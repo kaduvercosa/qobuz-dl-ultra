@@ -31,6 +31,8 @@ Para reaplicar os formatos a arquivos que já estão no disco, sem baixar de nov
   Especificação numérica como `{track_number:02d}` não funciona (dá erro); use
   `{track_number}`.
 - Variável desconhecida aparece como aviso de configuração na inicialização.
+- Para escrever uma chave **literal** no nome, dobre-a: `{{` vira `{` e `}}` vira `}`
+  (ex.: `{{{year}}} {album_title}` gera `{2024} Nome do álbum`).
 
 ## Variáveis do `folder_format` (e do `fallback_folder_format`)
 

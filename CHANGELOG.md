@@ -14,6 +14,8 @@ publicar, renomeie a seção para a nova versão e a data.
 ## [Não lançado]
 
 ### Adicionado
+- **`interactive -sq` / `--skip-quality`** (ou `interactive_skip_quality = true` no `config.ini`): o modo interativo não pergunta a qualidade no fim da seleção e usa a de `-q` ou do `default_quality`. `-sd` e as duas chaves passam a constar no `config.example.ini` e em `docs/MODO_INTERATIVO.md`.
+- `docs/TEMPLATES.md`: como escrever chave literal (`{{` e `}}`) nos formatos de pasta e arquivo.
 - **`qobuz-dl update`** (alias `upgrade`): confere o PyPI e atualiza conforme o jeito de instalar (pip: `python -m pip install -U`; pipx: `pipx upgrade`; código-fonte, Docker e iOS/a-Shell só mostram o comando certo, porque o iOS não deixa abrir processo). Pergunta antes de rodar; `-y` roda direto; `--check` só confere e sai com código **10** quando há versão nova; `--json` nunca roda o pip. A checagem de versão em segundo plano continua só avisando.
 - **`--limit-rate TAXA`** nos comandos que baixam: limita a velocidade **total** (soma de todos os downloads em andamento), no formato do curl (`500k`, `2M`; mínimo 1 KiB/s; `0` desliga). Também vale `limit_rate` no `config.ini` e `QOBUZ_DL_LIMIT_RATE`; a flag vence a variável, que vence o arquivo. Módulo novo `qobuz_dl/rede.py`.
 - **`--proxy URL`** (global): `http`, `https`, `socks5` e `socks5h` (SOCKS pede `pip install "httpx[socks]"`). Sem esquema, vale `http://`. Também por `QOBUZ_DL_PROXY`; as variáveis `HTTP_PROXY`/`HTTPS_PROXY`/`ALL_PROXY` do sistema continuam valendo. Senhas no endereço são escondidas nas mensagens.
@@ -25,6 +27,8 @@ publicar, renomeie a seção para a nova versão e a data.
 - Testes: `test_rede`, `test_perfil`, `test_completion`, `test_update_cmd`, `test_platform_fetcher`, `test_playlist_import_listenbrainz`, `test_empacotar` e `test_apple_cover_direto` (primeiro teste que importa `apple_cover.py` direto e confere que `utils` reexporta os mesmos objetos). `docs/COMANDOS.md` regenerado.
 
 ### Corrigido
+- `tools/empacotar.py` não tenta mais abrir o `git` quando ele não está no PATH (a-Shell): o teste imprimia "git: command not found". Sem git, o zip é montado varrendo a pasta, como antes.
+- **Faixa completa pulada como "Apenas amostra/demo":** o downloader considerava demo qualquer resposta de `get_track_url` que tivesse a chave `sample`, mesmo com `"sample": false`. Agora vale o valor (`download_utils.resposta_e_amostra`): só `sample` verdadeiro, ou resposta vazia, é demo. Ideia vinda do commit 2.5.6 do fork Sei969/qobuz-dl.
 - **`pip install -r requirements-dev.txt` falhava no a-Shell por causa do `hypothesis`** (o pip tenta compilar com maturin). Ele saiu do extra `dev` e foi para o novo extra `propriedades` (também incluído no `dev-full` e no `tests.yml`); sem ele, os testes de propriedade rodam com gerador fixo, como já faziam. Em PC: `pip install -e ".[dev,propriedades]"`.
 - **`import-playlist URL` dava `ImportError`:** o `core.py` importava `qobuz_dl/platform_fetcher.py`, que não existia no repositório (só os testes o simulavam). O módulo foi criado (ListenBrainz e Deezer).
 - `tools/radon_baseline.py` passa no `ruff`; o texto de cobertura do CHANGELOG e do `todo.md` agora diz o que é verdade: **piso** de 60% (`pyproject.toml` e `tests.yml`) e **meta** de 75% (`codecov.yml`).

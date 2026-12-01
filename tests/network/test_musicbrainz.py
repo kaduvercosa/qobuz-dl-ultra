@@ -31,6 +31,7 @@ import httpx
 import pytest
 
 from qobuz_dl import musicbrainz, resilient_http
+from qobuz_dl.http_download import make_client
 
 # Capturado aqui, na importação do módulo -- ANTES de qualquer fixture
 # rodar -- porque sem_throttle_de_verdade (autouse) substitui
@@ -90,7 +91,8 @@ class TestSessaoExterna:
         caminho own_session=True (sem passar `session`)."""
         httpx_mock.add_response(json=_resposta_com_recording())
 
-        async with httpx.AsyncClient() as client:
+        # make_client: com plano B para EMFILE ao carregar certificados (a-Shell).
+        async with make_client() as client:
             resultado = await musicbrainz.lookup_by_isrc("GBAYE0000077", session=client)
             assert resultado == ("track-mbid-123", "album-mbid-456", "artist-mbid-789")
             assert client.is_closed is False

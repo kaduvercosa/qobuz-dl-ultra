@@ -128,6 +128,7 @@ class QobuzDLSettings:
     smart_discography: bool
     filter_label: Any  # ver utils.normalize_label_filter
     interactive_sort_date: bool
+    interactive_skip_quality: bool
     dry_run: bool
     tag_only: bool
     since_date: Optional[str]
@@ -222,6 +223,8 @@ class QobuzDLSettings:
         self.filter_label = kwargs.get("filter_label")
         # --sort-date / interactive_sort_date: busca interativa do mais novo ao mais antigo.
         self.interactive_sort_date = kwargs.get("interactive_sort_date", False)
+        # --skip-quality / interactive_skip_quality: o interativo não pergunta a qualidade.
+        self.interactive_skip_quality = kwargs.get("interactive_skip_quality", False)
         self.dry_run = kwargs.get("dry_run", False)
         self.tag_only = kwargs.get("tag_only", False)
         self.musicbrainz = kwargs.get("musicbrainz", False)
@@ -385,6 +388,11 @@ class QobuzDLSettings:
                 arguments,
                 "sort_date",
                 config.getboolean(section, "interactive_sort_date", fallback=False),
+            ),
+            "interactive_skip_quality": _merge_bool_opt_in(
+                arguments,
+                "skip_quality",
+                config.getboolean(section, "interactive_skip_quality", fallback=False),
             ),
             "dry_run": getattr(arguments, "dry_run", False),
             "tag_only": getattr(arguments, "tag_only", False),

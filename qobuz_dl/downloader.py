@@ -131,6 +131,7 @@ from qobuz_dl.download_utils import (
     is_track_streamable,
     process_folder_format_with_subdirs,
     remove_missing_placeholder,  # noqa: F401 -- usado pelo comando retry
+    resposta_e_amostra,
 )
 
 # ANTES: as 10 funções/classe acima estavam definidas aqui direto. Movidas
@@ -570,7 +571,7 @@ class Download:
                 await report_track(i, t_num, "falha", f"Erro de API: {e}")
                 return False
 
-            if "sample" not in parse and parse.get("sampling_rate"):
+            if not resposta_e_amostra(parse):
                 is_mp3 = True if int(self.quality) == 5 else False
                 letras_info: dict[str, object] = {}
 
@@ -1417,7 +1418,7 @@ class Download:
         url = ""
         release_date = ""
 
-        is_sample_only = "sample" in parse or not parse.get("sampling_rate")
+        is_sample_only = resposta_e_amostra(parse)
 
         if is_sample_only:
             ui.skip(f"{track_title} (Apenas amostra/demo (30s))")

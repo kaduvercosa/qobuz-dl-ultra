@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import fnmatch
 import os
+import shutil
 import subprocess
 import sys
 import zipfile
@@ -58,7 +59,13 @@ def _excluido(caminho_relativo: str) -> bool:
 
 
 def _pelo_git(raiz: str) -> list[str] | None:
-    """Arquivos versionados + novos não ignorados; None se não há Git."""
+    """Arquivos versionados + novos não ignorados; None se não há Git.
+
+    Sem `git` no PATH (a-Shell, por exemplo) nem tenta abrir o processo: no iOS
+    isso só imprime "git: command not found" no terminal.
+    """
+    if sys.platform == "ios" or shutil.which("git") is None:
+        return None
     try:
         saida = subprocess.run(
             ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"],

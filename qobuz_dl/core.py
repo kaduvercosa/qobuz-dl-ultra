@@ -3553,17 +3553,23 @@ class QobuzDL:
                     break
 
             if final_url_list:
-                qualities_texts = [f"🎚️ {q.get('q_string')}" for q in qualities]
-                qual_res = await _tui_select(
-                    "Selecione a qualidade máxima do download",
-                    qualities_texts,
-                    is_multi=False,
-                    item_category="filter",
-                )
-                if not qual_res:
-                    return
-                selected_quality_visual, sq_idx = qual_res
-                self.quality = qualities[sq_idx]["q"]
+                # --skip-quality / interactive_skip_quality: não pergunta a
+                # qualidade; vale a que já está configurada (-q ou
+                # default_quality), que é o `self.quality` de agora.
+                if not getattr(
+                    getattr(self, "settings", None), "interactive_skip_quality", False
+                ):
+                    qualities_texts = [f"🎚️ {q.get('q_string')}" for q in qualities]
+                    qual_res = await _tui_select(
+                        "Selecione a qualidade máxima do download",
+                        qualities_texts,
+                        is_multi=False,
+                        item_category="filter",
+                    )
+                    if not qual_res:
+                        return
+                    selected_quality_visual, sq_idx = qual_res
+                    self.quality = qualities[sq_idx]["q"]
 
                 if download:
                     sys.stdout.write(ANSI_CLEAR_SCREEN)

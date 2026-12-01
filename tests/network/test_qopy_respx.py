@@ -2,6 +2,7 @@ import httpx
 import pytest
 import respx
 
+from qobuz_dl.http_download import make_client
 from qobuz_dl.qopy import Client
 
 pytestmark = pytest.mark.network
@@ -11,7 +12,10 @@ pytestmark = pytest.mark.network
 @respx.mock
 async def test_api_call_com_respx_intercepta_endpoint_async():
     client = Client()
-    client.session = httpx.AsyncClient()
+    # make_client (e não httpx.AsyncClient() puro): tem o plano B para EMFILE ao
+    # carregar os certificados, que no a-Shell aparece na suíte inteira (poucos
+    # descritores de arquivo) e derrubava este teste com OSError.
+    client.session = make_client()
     client.base = "https://api.test/"
     client.id = "app123"
     client.sec = "secret"

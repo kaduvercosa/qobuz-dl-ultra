@@ -294,6 +294,23 @@ def _clean_format_str(folder: str, track: str, file_format: str) -> tuple[str, s
     return final[0], final[1]
 
 
+def resposta_e_amostra(parse) -> bool:
+    """True se a resposta de `get_track_url` é só a amostra (demo de 30 s).
+
+    ANTES o downloader testava se a CHAVE `sample` existia na resposta
+    (`"sample" in parse`). Mas a API pode mandar `"sample": false` numa faixa
+    completa, e a presença da chave bastava para a faixa ser pulada como "Apenas
+    amostra/demo" (o mesmo que o fork do Sei969 corrigiu na 2.5.6). Agora vale o
+    VALOR: `sample` verdadeiro é amostra. Sem a chave, só é amostra quando a
+    resposta vem vazia (nem `url` nem `sampling_rate`).
+    """
+    if not isinstance(parse, dict):
+        return True
+    if parse.get("sample") is True:
+        return True
+    return not (parse.get("url") or parse.get("sampling_rate"))
+
+
 def _safe_get(d: dict, *keys, default=None):
     """Safely get a value from dictionary with fallback."""
     curr = d

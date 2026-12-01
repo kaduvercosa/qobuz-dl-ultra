@@ -243,6 +243,17 @@ def fun_args(subparsers: Any, default_limit: Any) -> Any:
         help="ordena os resultados da busca por data de lançamento, do mais novo ao mais antigo",
     )
     interactive.add_argument(
+        "-sq",
+        "--skip-quality",
+        dest="skip_quality",
+        action="store_true",
+        default=False,
+        help=(
+            "não pergunta a qualidade no fim da seleção: usa a de -q ou do "
+            "default_quality (também interactive_skip_quality no config.ini)"
+        ),
+    )
+    interactive.add_argument(
         "--filter-label",
         metavar="GRAVADORA",
         type=str,

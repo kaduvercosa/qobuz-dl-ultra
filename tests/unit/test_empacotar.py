@@ -68,3 +68,16 @@ def test_zip_dentro_da_pasta_nao_entra_em_si_mesmo(emp, tmp_path):
     emp.empacotar(str(destino), str(raiz))
     with zipfile.ZipFile(destino) as zf:
         assert "novo.zip" not in zf.namelist()
+
+
+def test_sem_git_no_path_nem_tenta_abrir_processo(emp, tmp_path, monkeypatch):
+    """No a-Shell não há `git`: abrir o processo só imprime "command not found"."""
+
+    def _nao_deve_rodar(*_a, **_k):
+        raise AssertionError("subprocess.run não deveria ser chamado sem git")
+
+    monkeypatch.setattr(emp.shutil, "which", lambda _nome: None)
+    monkeypatch.setattr(emp.subprocess, "run", _nao_deve_rodar)
+    raiz = tmp_path / "proj"
+    _criar(raiz, ["a.py", "pasta/b.py"])
+    assert emp.listar_arquivos(str(raiz)) == ["a.py", "pasta/b.py"]

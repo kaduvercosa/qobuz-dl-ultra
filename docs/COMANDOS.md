@@ -46,6 +46,7 @@ Busca interativa: procura faixas/álbuns e escolhe o que baixar na hora.
 | :--- | :--- | :--- | :--- |
 | `-l`, `--limit` | `N` | limite de resultados da pesquisa (padrão: 20) | `20` |
 | `-sd`, `--sort-date` |  | ordena os resultados da busca por data de lançamento, do mais novo ao mais antigo |  |
+| `-sq`, `--skip-quality` |  | não pergunta a qualidade no fim da seleção: usa a de -q ou do default_quality (também interactive_skip_quality no config.ini) |  |
 | `--filter-label` | `GRAVADORA` | Baixa só lançamentos desta gravadora (nome, ID numérico ou URL da gravadora no Qobuz) |  |
 | `-d`, `--directory` | `PASTA` | diretório para os downloads (padrão: "~/Qobuz Downloads") | `~/Qobuz Downloads` |
 | `--no-lrc-files` |  | não salva letras sincronizadas em arquivos .lrc externos |  |

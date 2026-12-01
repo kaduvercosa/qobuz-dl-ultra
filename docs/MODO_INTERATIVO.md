@@ -58,6 +58,11 @@ alfabeticamente (A-Z), `y` para ordenar por ano do mais novo ao mais antigo e
 da duração em todos os layouts. Discografias com mais de 20 álbuns também
 exigem confirmação explícita antes de entrar na fila.
 
+Duas opções do comando `interactive` (`i`, `fun`) mudam o fluxo:
+
+- `-sd` / `--sort-date` ordena os resultados da busca por data de lançamento, do mais novo ao mais antigo (ou `interactive_sort_date = true` no `config.ini`).
+- `-sq` / `--skip-quality` **não pergunta a qualidade** no fim da seleção e usa a de `-q` ou do `default_quality` (ou `interactive_skip_quality = true` no `config.ini`). Útil quando você sempre baixa na mesma qualidade.
+
 ## 💾 Verificação de espaço em disco
 
 Em dispositivos com pouco espaço livre, a verificação é automática: o programa
