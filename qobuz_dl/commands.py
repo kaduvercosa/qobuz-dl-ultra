@@ -833,11 +833,11 @@ def add_output_args(parser: Any, suppress: bool = False) -> Any:
 def add_conexao_args(parser: Any, suppress: bool = False) -> Any:
     """Opções globais de conta e rede (--perfil, --proxy), válidas em qualquer comando.
 
-    O `--perfil` é lido ANTES do argparse (`utils.aplicar_perfil_da_linha`),
+    O `--perfil` é lido ANTES do argparse (`perfil.preparar`, chamado em `qobuz_dl/__init__.py`),
     porque decide onde ficam o config.ini e os bancos; aqui ele só existe para
     aparecer na ajuda e não ser recusado como opção desconhecida.
     """
-    kwargs = {"default": argparse.SUPPRESS} if suppress else {"default": None}
+    kwargs: dict[str, Any] = {"default": argparse.SUPPRESS if suppress else None}
     group = parser.add_argument_group("conta e rede")
     group.add_argument(
         "--perfil",
