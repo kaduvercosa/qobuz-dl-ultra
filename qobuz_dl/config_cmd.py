@@ -28,9 +28,9 @@ import re
 import tempfile
 from typing import Any, Container, Optional
 
-from qobuz_dl import ui
+from qobuz_dl import perfil, ui
 
-ACOES = ("show", "path", "get", "set", "reset")
+ACOES = ("show", "path", "get", "set", "reset", "perfis")
 OCULTO = "<redacted>"
 
 # Opções com lista fechada de valores. Além de validar o `set`, elas são criadas
@@ -237,6 +237,7 @@ def _mostrar(
     if como_json:
         ui.emit_json(
             {
+                "perfil": perfil.nome_ativo() or "padrao",
                 "arquivo": config_file,
                 "estado": estado,
                 "banco_de_downloads": db_path,
@@ -246,6 +247,7 @@ def _mostrar(
         )
         return 0 if estado == "ok" else 1
     caminhos = ui.Painel("⚙️  CONFIGURAÇÃO")
+    caminhos.kv("Perfil", perfil.nome_ativo() or "padrão")
     caminhos.kv("Arquivo", config_file)
     caminhos.kv("Banco de downloads", db_path)
     if library_db:
@@ -266,6 +268,34 @@ def _mostrar(
     return 0
 
 
+def _listar_perfis(config_file: str, como_json: bool) -> int:
+    """`config perfis`: o perfil em uso e os que já têm pasta."""
+    ativo = perfil.nome_ativo()
+    existentes = perfil.listar_de(config_file)
+    if como_json:
+        ui.emit_json(
+            {
+                "ativo": ativo or "padrao",
+                "perfis": ["padrao", *existentes],
+                "pasta_dos_perfis": os.path.join(
+                    perfil.raiz_do_programa(config_file), perfil.PASTA
+                ),
+            }
+        )
+        return 0
+    painel = ui.Painel("👤 PERFIS")
+    painel.kv("Em uso", ativo or "padrão")
+    painel.rule()
+    painel.text(f"{'*' if ativo is None else ' '} padrão")
+    for nome in existentes:
+        painel.text(f"{'*' if nome == ativo else ' '} {nome}")
+    painel.rule()
+    painel.detail("Use outro perfil com: qobuz-dl --perfil NOME <comando>")
+    painel.detail("Um perfil novo nasce na primeira vez que você o usa.")
+    painel.emit()
+    return 0
+
+
 def cmd_config(
     args: Any,
     *,
@@ -279,6 +309,8 @@ def cmd_config(
     if acao == "path":
         ui.emit_always(config_file)
         return 0
+    if acao == "perfis":
+        return _listar_perfis(config_file, bool(getattr(args, "json", False)))
 
     cfg = ler_config(config_file)
     if acao == "show":

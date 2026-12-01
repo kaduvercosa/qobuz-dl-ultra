@@ -44,7 +44,7 @@ from typing import Any, Awaitable, Callable, Mapping, Optional, Union
 
 import httpx
 
-from qobuz_dl import fileio
+from qobuz_dl import fileio, rede
 
 logger = logging.getLogger(__name__)
 
@@ -630,6 +630,7 @@ async def _attempt(
                         if not chunk:
                             continue
                         await loop.run_in_executor(None, fh.write, chunk)
+                        await rede.consumir(len(chunk))  # --limit-rate
                         written += len(chunk)
                         if target is not None and written > target:
                             overrun = True

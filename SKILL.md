@@ -5,7 +5,7 @@ description: Guia completo do projeto qobuz-dl-ultra (fork em Python do qobuz-dl
 
 # QOBUZ-DL-ULTRA — guia do projeto (SKILL.md)
 
-> **Última revisão:** versão do pacote `2.6.8.5` · atualizado em 2026-11-26.
+> **Última revisão:** versão do pacote `2.6.9.1` · atualizado em 2026-12-01.
 > Idioma do projeto: **português do Brasil** (código-fonte, comentários, mensagens, README, commits e testes).
 
 ---
@@ -53,17 +53,18 @@ Este arquivo é a **memória do projeto**. Ele só serve se estiver sempre igual
 qobuz-dl-ultra/
 ├── qobuz_dl/            # o pacote (ver §3)
 ├── tests/               # pytest: unit/ ui/ lyrics/ network/ regression/ manual/
-├── docs/                # COMANDOS.md (gerado), AUTH_OAUTH.md, TEMPLATES.md, EVENTOS_E_HOOKS.md, config.example.ini
-├── tools/               # scripts auxiliares (changelog, requirements, canário, diagnóstico Apple)
+├── docs/                # COMANDOS.md (gerado), FUNCIONALIDADES.md, MODO_INTERATIVO.md, BIBLIOTECA.md, IOS_ATALHO.md, DESENVOLVIMENTO.md (README dividido), AUTH_OAUTH.md, TEMPLATES.md, EVENTOS_E_HOOKS.md, config.example.ini
+├── tools/               # scripts auxiliares (changelog, requirements, canário, diagnóstico Apple, `empacotar.py` = zip limpo)
 ├── .github/workflows/   # CI (ver §9)
-├── README.md            # documentação do usuário final (grande, ~50 KB)
+├── README.md            # documentação do usuário final (visão geral + seção de perfis/proxy; o resto vive em docs/, ~40 KB)
+├── README.en.md         # visão geral em inglês (resumo; a documentação completa é em pt-BR)
 ├── SKILL.md             # ESTE arquivo
 ├── pyproject.toml       # fonte única de dependências, extras, pytest, ruff, mypy, coverage
 ├── setup.py             # shim mínimo (não duplicar dependências — há teste que garante)
 ├── requirements.txt     # ESPELHO gerado do pyproject (tools/gerar_requirements.py)
 ├── Dockerfile           # python:3.12-slim + ffmpeg; entrypoint `python -m qobuz_dl`
 ├── MERGE_NOTES.md · README-SINCRONIZACAO.md · aplicar_patch.py · corrigir_teste_banda.py · cascata-letras.patch   # soltos na raiz (ver §11)
-├── MANIFEST.in          # inclui README, LICENSE, requirements.txt
+├── MANIFEST.in          # inclui README (pt e en), LICENSE, requirements.txt
 ├── todo.md              # pendências abertas (reescrito em 2026-10-13; antes falava da GUI removida)
 ├── codecov.yml · .pre-commit-config.yaml · .dockerignore · .gitignore
 └── blacklist_example.txt
@@ -84,6 +85,10 @@ Tamanhos aproximados em linhas. **“Mexa aqui quando…”** é o atalho para a
 | `cli.py` (~1700) | `main()` → `async_main()`: config.ini, assistente de 1ª execução (`_reset_config`), login/token/keyring, `auth`, `_handle_commands` (roteamento), logo/boas-vindas, checagem de atualização | roteamento de comando, config.ini, login |
 | `settings.py` (~350) | `QobuzDLSettings`: junta **CLI + config.ini** num só objeto (`from_arguments_configparser`). Helpers `_merge_bool_opt_in/out` | nova opção que existe na CLI **e** no config |
 | `config_cmd.py` | Comando `config`: leitura com credenciais ocultas e edição do `config.ini` linha a linha | ler/alterar opções por comando |
+| `perfil.py` | Perfis de conta (`--perfil NOME`/`--profile`, ou `QOBUZ_DL_PROFILE`): outra pasta `<config_dir>/qobuz-dl/perfis/<nome>/` (config.ini, bancos, fila) e serviço de keyring `qobuz-dl:<nome>`. Só stdlib e lido na **importação** (`qobuz_dl/__init__.py` chama `preparar_ou_sair`) porque `color` e `cli` calculam caminhos ao importar. `subpasta` é usada por `utils.get_config_paths` e `color._find_config_file`; `servico_keyring` por `cli`; `listar_de` por `config perfis`. Nome: `^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$`, sem `con/prn/aux/nul`; `padrao`/`default` = sem perfil; nome inválido encerra (nunca cai no perfil padrão em silêncio) | conta/pasta por perfil |
+| `rede.py` | Rede global: `--proxy URL` (valida http/https/socks5/socks5h, grava `HTTP(S)_PROXY`/`ALL_PROXY` que httpx e urllib já leem; socks5 exige `httpx[socks]`; `ocultar_credenciais` nas mensagens) e `--limit-rate TAXA` (`LimitadorBanda`, balde global; formato curl `500k`/`2M`, mínimo 1 KiB/s, `0` desliga). `configurar(...)` (chamado em `cli.async_main` logo após `ui.install_logging`): flag > `QOBUZ_DL_PROXY`/`QOBUZ_DL_LIMIT_RATE` > `limit_rate` do config.ini. `rede.consumir(n)` é chamado após cada chunk em `http_download._attempt` e `downloader.tqdm_download_segments` | limite de banda, proxy |
+| `update_cmd.py` | `update`/`upgrade`: confere o PyPI (`update_check.ultima_versao_pypi`) e roda/mostra o comando certo por `como_instalado` (ios/docker/editavel só orientam; pipx → `pipx upgrade`; pip → `python -m pip install -U`). `--check` sai com **10** se há versão nova; `-y` não pergunta; `--json` nunca roda o pip e, em erro de rede, emite só o JSON. Rede/pip/pergunta entram por parâmetro (testes sem rede) | atualizar o programa |
+| `completion.py` | `completion bash`, `zsh` ou `fish`: o script é **gerado do parser real** (`coletar` lê `commands.qobuz_dl_args()`), então comando/flag novo aparece sozinho; zsh usa `bashcompinit`; vale para `qobuz-dl` e `qdl`; no stdout só o script (`cli._bootstrap_ui` força modo silencioso) | autocompletar |
 | `duplicates_cmd.py` | Comando `duplicates`: escolha da cópia, mover para `_duplicatas`, diário e desfazer | regra de qual duplicata fica |
 | `library_cleanup.py` | Comando `cleanup`: temporários velhos e pastas vazias | o que a limpeza pode remover |
 | `paths.py` | Valida/cria a pasta de biblioteca (`directory`) testando escrita real | pasta de downloads/permissões |
@@ -107,6 +112,7 @@ Tamanhos aproximados em linhas. **“Mexa aqui quando…”** é o atalho para a
 | `storage.py` | Estimativa conservadora de tamanho e pré-verificação de espaço livre (`--check-storage`) | downloads em celular/iPad/NAS |
 | `search_prompt.py` | Tela “NOVA PESQUISA” (campo dentro de caixa arredondada) | tela de busca |
 | `playlist_import.py` | Lê TXT/CSV/JSON de qualquer plataforma → `{artist,title}` → fuzzy match com Qobuz | importar playlist |
+| `platform_fetcher.py` | Playlist por **link** para `import-playlist URL` (`core.import_playlist_from_url_or_file`): ListenBrainz (`/playlist/<uuid>`) e Deezer (`/playlist/<n>`, `link.deezer.com`), só API pública, sem token nem raspagem; devolve `{platform, name, tracks}`. Spotify/Apple Music/YouTube/Tidal/SoundCloud levantam `ValueError` explicando que é preciso exportar CSV/JSON. Rede só por `_obter_json` (o que os testes trocam). **Este módulo não existia** (o `core` o importava e só os testes o simulavam: `import-playlist URL` dava `ImportError`); criado em 2026-11-30 | importar playlist por link |
 | `sync_playlist.py` | Sincronização bidirecional playlist Qobuz ⇄ pasta local (+ `.m3u`) | `sync-playlist` |
 
 ### 3.3 Metadados, capas e letras
@@ -119,6 +125,8 @@ Tamanhos aproximados em linhas. **“Mexa aqui quando…”** é o atalho para a
 | `binilyrics.py` | Fonte BiniLyrics (TTML estilo Apple Music). **Módulo puro (sem rede)**; a rede fica em `LyricsEngine._provider_binilyrics` | LRC por palavra |
 | `musicbrainz.py` | Enriquecimento por **ISRC** (`MUSICBRAINZ_*`) | IDs MusicBrainz |
 | `utils.py` (~2020) | Miscelânea grande: `.m3u`, filtros de discografia, durações, binários externos (ffmpeg/fpcalc), integridade de áudio, nomes de arquivo, `get_config_paths()`, **busca de capa Apple/iTunes** (`get_apple_hq_cover`, `apple_release_kind`) | helper genérico; capa Apple |
+| `apple_cover.py` | Busca/validação de capa Apple/iTunes (`get_apple_hq_cover`, `apple_release_kind`, `score_artista`, `faixas_equivalentes`, `faixas_mesma_lista`…), extraída do `utils.py`; **`utils` reexporta tudo** (o `tags` e o `downloader` importam de lá e testes trocam `qobuz_dl.utils.get_apple_hq_cover`). Teste direto: `tests/unit/test_apple_cover_direto.py` (confere a identidade do reexport) | correspondência de capa Apple |
+| `update_check.py` | Checagem de versão no PyPI em segundo plano (só **avisa**; a ação é o comando `update`): `ultima_versao_pypi`, `PACOTE`, `COMANDO_ATUALIZAR` | aviso de versão nova |
 
 ### 3.4 Biblioteca local, banco e relatórios
 | Módulo | Papel | Mexa aqui quando… |
@@ -168,7 +176,7 @@ Definidos em `commands.py`, roteados em `cli.py::_handle_commands`. `DOWNLOAD_CO
 | `interactive` | `i`, `fun` | Busca interativa (TUI), menu de tipo (faixa/álbum/artista…) |
 | `dl` | — | Download por URL (álbum/faixa/artista/gravadora/playlist) ou arquivo `.txt` de URLs (marca `[DONE]`, retoma) |
 | `lucky` | — | Baixa os N primeiros resultados de uma busca |
-| `import-playlist` | `ip` | Importa playlist de TXT/CSV/JSON/Last.fm |
+| `import-playlist` | `ip` | Importa playlist de TXT/CSV/JSON (Exportify, Soundiiz, TuneMyMusic, Last.fm, JSPF/listens do ListenBrainz) **ou** do link de uma playlist pública do ListenBrainz/Deezer (`platform_fetcher.py`); Spotify/Apple Music exigem exportar o arquivo |
 | `sync-playlist` | `sp` | Sincroniza playlist Qobuz ⇄ pasta local |
 | `sync-favorites` | `sf` | Favoritos da conta ⇄ catálogo local |
 | `artists` | `artist-review` | Lista A-Z com checkbox (Espaço marca, O abre, / busca, F filtra, Enter confirma); confirmar cria a playlist com o nome do artista em MAIÚSCULAS e grava a conferência; sem terminal, cai no prompt `o N`/`m 1,3`; sorteio aceita `o` e `m`; novidades são filtradas pela data-base local; `--json` exporta favoritos com ID para Shortcuts sem escanear discografias |
@@ -182,15 +190,17 @@ Definidos em `commands.py`, roteados em `cli.py::_handle_commands`. `DOWNLOAD_CO
 | `stats` | — | Estatísticas (`--artistas` etc.) |
 | `auth` | `login`, `user`, `account`, `profile`, `me`, `info` | Mostra conta, assinatura e limites; `-l`/`--login` atualiza e-mail e token; `--json` mostra o JSON bruto |
 | `doctor` | `check` | Saúde do ambiente; `--fix` corrige só o seguro e reversível (`doctor.apply_fixes`: chmod 600 no `config.ini`, cria a pasta de downloads) e `--json` com `--fix` devolve `{correcoes, verificacoes}` |
-| `config` | `cfg` | `show` (padrão), `path`, `get CHAVE`, `set CHAVE VALOR [--nova]`, `reset [-y]`; edita o `config.ini` linha a linha (preserva comentários), recusa credenciais, confere tipo, grava 0600 (`config_cmd.py`). `reset` roda o assistente do `cli.py` e só pergunta se o arquivo existe |
+| `config` | `cfg` | `show` (padrão; mostra o perfil), `path`, `perfis` (lista as pastas de perfil), `get CHAVE`, `set CHAVE VALOR [--nova]`, `reset [-y]`; edita o `config.ini` linha a linha (preserva comentários), recusa credenciais, confere tipo, grava 0600 (`config_cmd.py`). `reset` roda o assistente do `cli.py` e só pergunta se o arquivo existe |
 | `duplicates` | `dups` | Lista faixas repetidas (usa `sync.find_duplicate_tracks`) e a cópia que fica; `--mover` leva as sobras a `PASTA/_duplicatas` com diário `.movidos.json`; `--desfazer` devolve; `--json` (`duplicates_cmd.py`) |
 | `cleanup` | `clean` | Simula por padrão; `--apagar` remove `.part`/temporários velhos (`fileio.STALE_PATTERNS`, `--idade` em horas) e pastas vazias (`library_cleanup.py`) |
 | `sync-db` | — | Subcomando de `--sync-db [PASTA]` (`cli._aplicar_atalhos` converte na flag) |
 | `watch` | — | Subcomando de `--watch [PASTA]` (idem) |
+| `update` | `upgrade` | Confere o PyPI e atualiza conforme a instalação (`update_cmd.py`); `--check` (código 10 = há versão nova), `-y/--yes`, `--json` |
+| `completion` | — | Imprime o autocompletar de `bash`, `zsh` ou `fish` (`completion.py`) |
 
-**`--json` e códigos de saída.** `--json` em `doctor`, `library`, `stats`, `config` e `duplicates` imprime o JSON sempre por `ui.emit_json` (INFO fica mudo; `ui.warn`/`ui.error` ignoram o silêncio e vão para o stdout, então em erro o stdout pode não ser JSON puro: confira o código de saída) (a lista de comandos fica em `cli._COMANDOS_JSON`; `cli._saida_so_json` silencia o INFO). `scan --json ARQUIVO` é outra coisa (grava arquivo). Códigos: 0 ok, 1 falha total/parcial (ou Ctrl+C), 2 uso errado; exceções por comando em `commands.SAIDA_POR_COMANDO` (só os conferidos no código; ao mudar o `return` de um `cmd_*`, atualize ali). **`docs/COMANDOS.md` é gerado** por `python tools/gerar_referencia.py` a partir do parser: depois de mexer em qualquer comando/flag, regenere; o teste `test_referencia_comandos.py` falha se estiver velho.
+**`--json` e códigos de saída.** `--json` em `doctor`, `library`, `stats`, `config`, `duplicates` e `update` imprime o JSON sempre por `ui.emit_json` (INFO fica mudo; `ui.warn`/`ui.error` ignoram o silêncio e vão para o stdout, então em erro o stdout pode não ser JSON puro: confira o código de saída) (a lista de comandos fica em `cli._COMANDOS_JSON`; `cli._saida_so_json` silencia o INFO). `scan --json ARQUIVO` é outra coisa (grava arquivo). Códigos: 0 ok, 1 falha total/parcial (ou Ctrl+C), 2 uso errado; exceções por comando em `commands.SAIDA_POR_COMANDO` (só os conferidos no código; ao mudar o `return` de um `cmd_*`, atualize ali). **`docs/COMANDOS.md` é gerado** por `python tools/gerar_referencia.py` a partir do parser: depois de mexer em qualquer comando/flag, regenere; o teste `test_referencia_comandos.py` falha se estiver velho.
 
-**Flags globais** (sem subcomando; as de `-r`, `-sc`, `--sync-db`, `--watch` têm subcomando equivalente, mas seguem valendo): `-r/--reset`, `-p/--purge`, `--sync-db [PATH]`, `--find-duplicates [PATH]`, `--watch [PATH]`, `-sc/--show-config`, mais `add_output_args` (saída/cores/progresso). Os downloads aceitam `--ui auto|compact|comfortable` e `--check-storage`.
+**Flags globais** (sem subcomando; as de `-r`, `-sc`, `--sync-db`, `--watch` têm subcomando equivalente, mas seguem valendo): `-r/--reset`, `-p/--purge`, `--sync-db [PATH]`, `--find-duplicates [PATH]`, `--watch [PATH]`, `-sc/--show-config`, mais `add_output_args` (saída/cores/progresso). Os downloads aceitam `--ui auto|compact|comfortable` e `--check-storage`. **Conta e rede** (aceitas no parser principal e em todos os subcomandos, `commands.add_conexao_args`): `--perfil/--profile NOME`, `--proxy URL`; `--limit-rate TAXA` vem de `add_common_arg` (comandos que baixam). `cli._FLAGS_COM_VALOR_GLOBAIS` faz o roteador pular o valor dessas flags ao procurar o subcomando.
 
 ---
 
@@ -212,7 +222,7 @@ Definidos em `commands.py`, roteados em `cli.py::_handle_commands`. `DOWNLOAD_CO
 
 ## 6. Configuração, arquivos e variáveis
 
-**Diretório de config** (`utils.get_config_paths()`), nesta ordem: `CONFIG_DIR` → `QOBUZ_DL_IOS_HOME` → detecção automática de iOS/a-Shell (`HOME` contém `Containers/Data/Application` ⇒ `~/Documents`) → `platformdirs.user_config_dir()`. Dentro dele, pasta `qobuz-dl/`:
+**Diretório de config** (`utils.get_config_paths()`), nesta ordem: `CONFIG_DIR` → `QOBUZ_DL_IOS_HOME` → detecção automática de iOS/a-Shell (`HOME` contém `Containers/Data/Application` ⇒ `~/Documents`) → `platformdirs.user_config_dir()`. Dentro dele, pasta `qobuz-dl/` (com `--perfil NOME`, a pasta passa a ser `qobuz-dl/perfis/NOME/`; ver `perfil.py`):
 
 | Arquivo | Conteúdo |
 |:--- |:--- |
@@ -222,11 +232,11 @@ Definidos em `commands.py`, roteados em `cli.py::_handle_commands`. `DOWNLOAD_CO
 
 **Arquivos gerados dentro da música baixada:** `.report.json` (oculto), `.streamrip.json` (sentinela), `collection_index.jsonl`, `Tracklist.txt`, `.m3u`, `.lrc`, `cover.jpg`/booklet.
 
-**Variáveis de ambiente lidas:** `CONFIG_DIR`, `QOBUZ_DL_IOS_HOME`, `NO_COLOR`, `FORCE_COLOR`, `COLUMNS`, `TERM`, `SSL_CERT_FILE`, `SSL_CERT_DIR`, `APPDIR` (a-Shell: procura ffmpeg em `$APPDIR/bin`), `QOBUZ_DL_STARTUP_TIMING`, `QOBUZ_API_RATE_LIMIT`, `QOBUZ_API_RATE_PERIOD`, e as de plataforma (`APPDATA`, `ANDROID_*`, `HOME`).
+**Variáveis de ambiente lidas:** `CONFIG_DIR`, `QOBUZ_DL_IOS_HOME`, `NO_COLOR`, `FORCE_COLOR`, `COLUMNS`, `TERM`, `SSL_CERT_FILE`, `SSL_CERT_DIR`, `APPDIR` (a-Shell: procura ffmpeg em `$APPDIR/bin`), `QOBUZ_DL_PROFILE`, `QOBUZ_DL_PROXY`, `QOBUZ_DL_LIMIT_RATE`, `HTTP_PROXY`/`HTTPS_PROXY`/`ALL_PROXY` (e minúsculas; também gravadas por `--proxy`), `QOBUZ_DL_STARTUP_TIMING`, `QOBUZ_API_RATE_LIMIT`, `QOBUZ_API_RATE_PERIOD`, e as de plataforma (`APPDATA`, `ANDROID_*`, `HOME`).
 
 **Eventos e hooks (leitura em `hooks.carregar`, NÃO em `settings.py`):** `events_file`, `on_complete`, `on_error`, `on_finish`, `hook_timeout`, `hook_http_timeout`, `webhook_url`, `webhook_secret`, `webhook_events`, `ntfy`, `ntfy_token`, `ntfy_events`, `rescan`, `subsonic_url`/`subsonic_user`/`subsonic_password`, `plex_url`/`plex_token`/`plex_section`, `jellyfin_url`/`jellyfin_api_key`. Também lidas de variáveis `QOBUZ_DL_<CHAVE>`. Documentação: `docs/EVENTOS_E_HOOKS.md`; modelo: `docs/config.example.ini`; variáveis de pasta/arquivo: `docs/TEMPLATES.md`.
 
-**Opções de config relevantes (leitura em `settings.py`):** `directory`, `write_sentinel`, `no_lrc_files`, `embed_lyrics`, `fetch_translation`, `only_synced_lyrics`, `lyrics_word_sync`, `artists_with_comma` (lista com `;`), `multi_value_tags`, `continuous_track_numbers`, `progress_json`, `check_storage`, além das de formato/qualidade/capa descritas no README. Precedência: **flag da CLI > config.ini > padrão**.
+**Opções de config relevantes (leitura em `settings.py`):** `directory`, `write_sentinel`, `no_lrc_files`, `embed_lyrics`, `fetch_translation`, `only_synced_lyrics`, `lyrics_word_sync`, `artists_with_comma` (lista com `;`), `multi_value_tags`, `continuous_track_numbers`, `progress_json`, `check_storage`, `limit_rate` (curl: `2M`; flag e `QOBUZ_DL_LIMIT_RATE` vencem), além das de formato/qualidade/capa descritas no README. Precedência: **flag da CLI > config.ini > padrão**.
 
 ---
 
@@ -259,8 +269,10 @@ Definidos em `commands.py`, roteados em `cli.py::_handle_commands`. `DOWNLOAD_CO
 - **O `conftest.py` também protege contra prompt real:** `prompt_toolkit.PromptSession()` sem `input=`/`output=` levanta `AssertionError` (no a-Shell abrir o terminal de verdade dá **segfault**; `isatty()` pode ser `True` mesmo com a saída capturada) e `library_cmd._interactive()` é falso por padrão. Teste de menu interativo troca `_interactive` e `_ask` na mão (ver `test_library_paineis.py`). Fixture autouse nova **não** deve pedir `monkeypatch`: isso muda a ordem de teardown dos fixtures dos módulos.
 - Telas em painéis têm testes em `tests/ui/` (`test_painel.py`, `test_library_paineis.py`, `test_stats_view`/`test_inspector_*` em `tests/unit/`): conferem título na borda, nenhuma linha acima da largura do terminal (inclusive CJK/emoji) e o conteúdo de cada painel. **Regra do dono:** quando teste e código divergem, o teste acompanha o código (exceção só para bug real, avisado antes).
 - Regra do projeto: bug corrigido ⇒ **teste de regressão** que falha antes e passa depois.
-- **Testes de propriedade** (`tests/ui/test_ui_propriedades.py`): quebra, preenchimento e corte de texto valem para qualquer mistura de ASCII/CJK/emoji; rodam com `hypothesis` (extra `dev`) e, sempre, com gerador fixo. `pytest -n auto` (xdist) roda em paralelo; `pytest-randomly` já embaralha a ordem.
-- Cobertura: `fail_under = 75` no `pyproject.toml`, igual ao `--cov-fail-under=75` do CI e ao alvo do projeto no `codecov.yml` (o alvo de *patch* continua 60%); medido no a-Shell: 79,42% (ver §11).
+- **Testes de propriedade** (`tests/ui/test_ui_propriedades.py`): quebra, preenchimento e corte de texto valem para qualquer mistura de ASCII/CJK/emoji; rodam com `hypothesis` (extra `propriedades`, **fora** do `dev`: não instala no a-Shell) e, sempre, com gerador fixo. `pytest -n auto` (xdist) roda em paralelo; `pytest-randomly` já embaralha a ordem.
+- Cobertura: o **piso** que derruba o CI é **60%** (`fail_under` no `pyproject.toml` = `--cov-fail-under=60` do `tests.yml`); a **meta** de 75% fica só no `codecov.yml` (o alvo de *patch* é 60%); medido no a-Shell: 79,42% (ver §11).
+- **Testes que mexem em `os.environ`** (ex.: `perfil.preparar`, `rede.aplicar_proxy` gravam direto): o fixture deve fazer `monkeypatch.setenv(NOME, "x")` e depois `monkeypatch.delenv(NOME)`; só `delenv(raising=False)` não registra nada quando a variável já está ausente e o valor vaza para os outros testes (foi o que derrubou `test_utils_pure`/`test_small_helpers` na suíte inteira em 2026-12-01).
+- Testes de módulos que outros testes trocam em `sys.modules` (ex.: `platform_fetcher`) carregam o arquivo por caminho com outro nome (ver `test_platform_fetcher.py`).
 
 ---
 
@@ -279,11 +291,11 @@ Definidos em `commands.py`, roteados em `cli.py::_handle_commands`. `DOWNLOAD_CO
 
 **Fonte única de dependências = `pyproject.toml`.** Depois de mudar dependências: `python tools/gerar_requirements.py` (atualiza `requirements.txt`). O Docker instala direto do pyproject (extras `speed,covers,watch,genius,analyze`).
 
-**Extras:** `speed` (rapidfuzz, brotli), `covers` (Pillow), `watch` (watchdog), `duplicates` (pyacoustid), `genius`, `analyze` (numpy), `enhanced` (aiolimiter), `all`, `dev` (tudo que o `pytest` precisa para rodar sem erro de coleta: pytest, asyncio, httpx, cov, randomly, xdist, hypothesis e `respx` para os testes HTTPX) e `dev-full` (`dev` + ruff, mypy, vulture, pip-audit). O extra `enhanced` é opcional: aiolimiter limita chamadas da API; o renderer próprio da UI continua ativo e responsivo, com fallback completo sem o extra. O cache de metadados usa `aiosqlite`, já presente no núcleo, e não adiciona dependência runtime.
+**Extras:** `speed` (rapidfuzz, brotli), `covers` (Pillow), `watch` (watchdog), `duplicates` (pyacoustid), `genius`, `analyze` (numpy), `enhanced` (aiolimiter), `all`, `dev` (tudo que o `pytest` precisa para rodar sem erro de coleta: pytest, asyncio, httpx, cov, randomly, xdist e `respx` para os testes HTTPX; **sem** `hypothesis`, que não instala no a-Shell), `propriedades` (só `hypothesis`; o CI instala) e `dev-full` (`dev` + `propriedades` + ruff, mypy, vulture, pip-audit). O extra `enhanced` é opcional: aiolimiter limita chamadas da API; o renderer próprio da UI continua ativo e responsivo, com fallback completo sem o extra. O cache de metadados usa `aiosqlite`, já presente no núcleo, e não adiciona dependência runtime.
 
 **Subir versão:** editar `qobuz_dl/__version__`; o commit costuma ser `Bump version to X.Y.Z`.
 
-**`tools/`:** `apple_cover_check.py`, `apple_porque.py`, `apple_text_compare.py` (diagnóstico da correspondência de capa Apple — explicam *por que* uma faixa foi aceita/rejeitada); `canary_check*.py`; `gerar_changelog.py`; `gerar_requirements.py`; `gerar_referencia.py` (gera `docs/COMANDOS.md`; `--check` só confere).
+**`tools/`:** `apple_cover_check.py`, `apple_porque.py`, `apple_text_compare.py` (diagnóstico da correspondência de capa Apple — explicam *por que* uma faixa foi aceita/rejeitada); `canary_check*.py`; `gerar_changelog.py`; `gerar_requirements.py`; `empacotar.py` (zip do projeto sem lixo: `.git`, caches, `.coverage`, `travamento.txt`; usa `git ls-files` quando há git); `gerar_referencia.py` (gera `docs/COMANDOS.md`; `--check` só confere).
 
 ---
 
@@ -309,6 +321,9 @@ Definidos em `commands.py`, roteados em `cli.py::_handle_commands`. `DOWNLOAD_CO
 | **Fila interativa** | URLs repetidas são deduplicadas; o fluxo é rotativo e preserva a fila ao voltar ao menu inicial ou iniciar nova pesquisa; antes do download há resumo por tipo, revisão com rótulo artista/título, remoção seletiva e cancelamento; discografias acima de 20 álbuns pedem confirmação; submenus de favoritos/artistas distinguem `b` (voltar aos resultados/contexto do artista), `n` (nova pesquisa) e `m` (menu inicial); esses atalhos só são registrados em listas de resultados, nunca em menus de confirmação/filtro; listas ordenam com `a` (A-Z), `y` (ano novo→antigo) e `Y` (ano antigo→novo); faixas exibem ANO no lugar de DURAÇÃO em tabela/cartão; a lista de Singles pode exibir FUNÇÃO no lugar de TIPO |
 | **Espaço em disco** | A checagem é automática e usa duração/qualidade com margem conservadora; `--no-check-storage` desliga. Quando a API não fornece duração, não inventa uma estimativa nem bloqueia o download |
 | **Cache de metadados** | Ativo por padrão por 12 h e 512 entradas; somente endpoints de leitura, com fallback silencioso e exclusão de tokens/assinaturas. Desligar com `QOBUZ_DL_DISABLE_METADATA_CACHE=1` |
+| **Perfis, proxy e limite de banda** | Decisão do dono (2026-11-30, "Todas" as propostas): `--perfil` separa config.ini, bancos, fila e token do keyring (`qobuz-dl:<nome>`) por pasta `perfis/<nome>/`; o padrão continua onde sempre ficou. Nome inválido encerra com mensagem em vez de cair no padrão (baixar com a conta errada seria pior). `--proxy` só configura as variáveis de ambiente que httpx/urllib já respeitam (socks5 pede `httpx[socks]`); `--limit-rate` é um balde **global** (soma de todos os downloads), aplicado por chunk |
+| **README dividido** | Decisão do dono (2026-11-30): o `README.md` ficou como visão geral e a documentação longa foi para `docs/` (`FUNCIONALIDADES`, `MODO_INTERATIVO`, `BIBLIOTECA`, `IOS_ATALHO`, `DESENVOLVIMENTO`); `README.en.md` é só um resumo em inglês. Os links internos e âncoras foram conferidos por script (âncora do GitHub mantém marcas Mn como U+FE0F). Não voltar a empilhar tudo no README |
+| **Funções gigantes** | A quebra de `core._tui_select`, `apple_cover.get_apple_hq_cover`, `cli.async_main` etc. **não** foi feita em 2026-11-30 de propósito: sem rodar a suíte completa (dependências ausentes no ambiente da IA) refatorar função desse tamanho é risco sem rede de segurança. Fazer no PC/CI do dono, uma função por vez |
 | **Relatório HTML** | `.report.json` é incremental; `report.html` só é gerado ao finalizar o álbum, reduzindo I/O no iPad |
 | **SQLite** | WAL é tentado, mas falhas de volume/FS não impedem a execução; migrações criam `.bak` antes da alteração quando possível |
 
@@ -320,14 +335,14 @@ Pendências abertas também estão em `todo.md`.
 
 - **Hooks e eventos:** (a) `--rescan` (Subsonic/Navidrome, Plex, Jellyfin) segue a documentação de cada servidor mas **não foi testado contra servidores reais** (não verificado); (b) `events.MOTIVO_EXISTENTE` depende do texto "Arquivo já existente" do downloader (há teste que confere); (c) no a-Shell/iOS não há `subprocess`, então `--on-*` só avisa (webhook, ntfy e eventos funcionam); (d) `--on-*` roda no shell: os dados vão por variável de ambiente, nunca interpolados no texto.
 
-1. **Cobertura mínima:** `pyproject.toml` (`fail_under`), `codecov.yml` e o `--cov-fail-under` do CI usam o mesmo valor, 75% (medido 79,42% no a-Shell em 2026-11-09, com os testes de ffmpeg/prompt_toolkit/Pillow pulados; o CI roda `-m "not slow"`). Se o CI mostrar mais, subir os três juntos. *(decisão do dono)*
+1. **Cobertura:** o piso é **60%** em `pyproject.toml` (`fail_under`) e `tests.yml` (`--cov-fail-under`), de propósito; a **meta** de 75% está no `codecov.yml` (medido 79,42% no a-Shell em 2026-11-09, com os testes de ffmpeg/prompt_toolkit/Pillow pulados; o CI roda `-m "not slow"`). Quando o CI mostrar o número real, subir os dois do piso juntos. *(Este item dizia 75% nos três lugares: estava errado, corrigido em 2026-12-01.)*
 2. **`mypy-baseline.txt` não versionado:** o CI gera um novo a cada execução quando ele não existe, então hoje o mypy não detecta erro *novo*. Gerar uma vez e fazer commit.
 3. **Teclado do iPad (Pontuação Inteligente do iOS):** ao editar `README.md` ou `SKILL.md` pelo iPad, `--` vira `—` e aspas retas viram curvas; isso quebrou comandos (corrigido no README e no SKILL.md em 2026-10-13 e de novo em 2026-10-18; agora `tests/regression/test_docs_sem_pontuacao_inteligente.py` falha se voltar). Desligar em Ajustes > Geral > Teclado e **conferir flags dentro de blocos de código** depois de editar. Em arquivos `.py`, `.toml` e `.yml` o mesmo problema seria erro de sintaxe.
 4. **README — linha `usage` dos comandos globais desatualizada:** não lista `tags`, `inspect`, `import-playlist`, `sync-favorites`, `scan`, `library`, `doctor`, `auth`, `user`.
 5. **Arquivos grandes:** `core.py` (~3600), `downloader.py` (~3700), `cli.py` (~2700); `utils.py` já caiu para ~1000 (capas Apple em `apple_cover.py`). Funções gigantes: `core._tui_select` (~1300 linhas), `apple_cover.get_apple_hq_cover` (~1000), `cli.async_main`, `retro_tags.retag_directory`, `downloader.download_release`. A quebra em módulos menores está em andamento (`download_utils.py`, `interactive_ui.py`, `stats_view.py` já extraídos). Ao extrair, mover **só** o que já tem teste.
 6. **`bundle.py`** depende do HTML/JS do Qobuz: quebra sem aviso quando o site muda (o canário existe para isso).
 7. **Testes placeholder:** `tests/unit/test_core_remaining_interactive_disabled.py` só tem testes `skip` (`pass`) criados para o iOS; a cobertura real do `interactive()` está em `test_core_interativo_favoritos_e_artista.py` e testes estáticos.
-8. **Zip do projeto:** ao compactar para enviar, excluir `.coverage` e `.pytest_cache/` (estão no `.gitignore`, mas foram no zip e pesam ~3 MB).
+8. **Zip do projeto:** use `python tools/empacotar.py` (exclui `.git`, `.coverage`, `.pytest_cache/`, `__pycache__`, `travamento.txt`; o `.coverage` e os caches pesavam ~3 MB).
 9. **Event loop:** nada síncrono e demorado (disco, `os.walk`, mutagen, HTTP) pode rodar direto numa função `async` — use `asyncio.to_thread`. O `LyricsEngine` usa um cliente HTTP **síncrono** (`make_sync_client`): chame `fetch_and_inject` sempre em thread. As letras retroativas são sequenciais por padrão e paralelas com `--max-workers` (teto 4, provedores limitam requisições); ao mexer na engine, não introduza estado compartilhado por arquivo. `tests/unit/test_sem_bloqueio_pesado_no_loop.py` (guarda por AST: falha se uma `async def` chamar I/O pesado direto; se a chamada for legítima, use `to_thread` ou liste a função em `PERMITIDOS` com o motivo), `tests/regression/test_loop_nao_bloqueia.py` e `tests/unit/test_retro_tagger_paralelo.py` guardam esse comportamento. **Nunca `asyncio.to_thread(shutil.rmtree, ...)`**: trava no a-Shell/iOS (`copyfile`/`copy2` em thread funcionam). Deixe o `rmtree` síncrono e registre em `PERMITIDOS`.
 10. **Arquivos soltos na raiz:** `aplicar_patch.py`, `corrigir_teste_banda.py`, `cascata-letras.patch`, `MERGE_NOTES.md` (relatório de um merge antigo) e `README-SINCRONIZACAO.md` parecem sobras; mover para `tools/`/`docs/` ou remover (decisão do dono).
 11. **Código sem uso no `ui.py`:** `center_cells` e `is_narrow` só são chamados por testes desde a remoção de `banner`/`kv`.
@@ -356,6 +371,8 @@ Mais recente primeiro. Uma linha por alteração pedida.
 
 | Data | Alteração | Arquivos principais |
 | :--- |:--- |:--- |
+| 2026-12-01 | `hypothesis` saiu do extra `dev` para o novo extra `propriedades` (no a-Shell o pip tentava compilar com maturin e a instalação do `dev` falhava; o teste de propriedade já tem gerador fixo como plano B). `dev-full` e o `tests.yml` (`.[all, dev, propriedades]`) o incluem | `pyproject.toml`, `.github/workflows/tests.yml`, `requirements-dev.txt`, `tests/unit/test_dependencias.py`, `tests/ui/test_ui_propriedades.py`, `CHANGELOG.md`, `SKILL.md` |
+| 2026-12-01 | Pacote de melhorias "Todas": `update` (PyPI, `--check` com código 10), `--limit-rate` (`rede.py`), `--proxy`, perfis (`--perfil`, `perfil.py`, `config perfis`), `completion` bash/zsh/fish (gerado do parser), ListenBrainz/Deezer no `import-playlist` (novo `platform_fetcher.py`, que **faltava** e dava `ImportError`; JSPF/listens em `playlist_import._parse_json`), README dividido em `docs/` + `README.en.md`, `tools/empacotar.py`, teste direto de `apple_cover`, correções (`ruff` em `tools/radon_baseline.py`, texto de cobertura no CHANGELOG/todo/SKILL: o piso é 60%, a meta 75%). Testes novos: `test_rede`, `test_perfil`, `test_completion`, `test_update_cmd`, `test_platform_fetcher`, `test_playlist_import_listenbrainz`, `test_empacotar`, `test_apple_cover_direto`; suíte inteira comparada com o original no ambiente da IA (sem dependências, async não roda): nenhuma falha nova | `qobuz_dl/rede.py`, `perfil.py`, `update_cmd.py`, `completion.py`, `platform_fetcher.py`, `cli.py`, `commands.py`, `home_screen.py`, `config_cmd.py`, `http_download.py`, `downloader.py`, `playlist_import.py`, `__init__.py`, `utils.py`, `color.py`, `README.md`, `README.en.md`, `docs/*.md`, `tools/empacotar.py`, `CHANGELOG.md`, `SKILL.md` |
 | 2026-11-26 | Teste intermitente no CI (py3.14) corrigido: `test_batimento_renova_o_titulo_com_os_segundos` (`test_partida.py`) falhava com `T0` perto de uma potência de 2 (`(T0 + 6) - T0` = 5,99…, título `4 s`); o teste fixa um `T0` assim (reproduz a falha) e usa meio segundo de folga no relógio falso; `test_titulo_traz_a_fase_e_os_segundos` (fronteira exata `T0 + 2.0`) caiu no mesmo vício e agora fixa `T0 = 1000.0`. Armadilha: teste que faz conta com o `T0` real (uptime) é intermitente; fixe o `T0`. Código-fonte intacto. Rodado só `test_partida.py` (os 4 testes de partida antecipada precisam de `httpx`, ausente aqui) | `tests/unit/test_partida.py`, `CHANGELOG.md`, `SKILL.md` |
 | 2026-11-25 | Faixa que está no disco mas não no banco passa a ser reconhecida **sozinha** (sem `--sync-db`): novo `indice_biblioteca.py` (índice persistente e incremental `track_index.db`, atualizado 1x por execução e só quando o banco não resolve); `faixa_existente` registra a faixa no banco com a qualidade medida no arquivo e, se o arquivo está abaixo do nível pedido, pergunta ao Qobuz o máximo da faixa (`consultar_maximo`; `core._maximo_da_faixa`) para saber se ele já é o melhor que existe; `reuso.adotar_copia_com_origem` usa o mesmo índice (qualquer qualidade, quem decide é a conferência com o Qobuz). Teste achou e corrigiu máximo inválido `(0, 0.0)` aceito como "é o máximo". Rodado só com leitores falsos e stubs de aiosqlite; suíte completa não rodada | `qobuz_dl/indice_biblioteca.py`, `qobuz_dl/faixa_existente.py`, `qobuz_dl/reuso.py`, `qobuz_dl/core.py`, `tests/unit/test_indice_biblioteca.py`, `tests/unit/test_faixa_existente.py`, `tests/unit/test_reuso_faixa_existente.py`, `README.md`, `CHANGELOG.md`, `SKILL.md` |
 | 2026-11-24 | Aviso de falha do download direto (`downloader`, antes do fallback segmentado) ficou neutro e curto: `_motivo_curto_da_falha` mostra só o último erro e não diz mais "Bloqueio Akamai" (a causa real é desconhecida: CDN ou rede). Comportamento igual | `qobuz_dl/downloader.py`, `tests/unit/test_motivo_curto_da_falha.py`, `CHANGELOG.md`, `SKILL.md` |

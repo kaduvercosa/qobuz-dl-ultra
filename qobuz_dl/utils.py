@@ -16,6 +16,7 @@ from typing import Any, Optional
 
 import platformdirs
 
+from qobuz_dl import perfil
 from qobuz_dl.apple_cover import (  # noqa: F401  (reexporta o que foi movido)
     _APPLE_FALLBACK_COUNTRIES,
     _APPLE_SINGLE,
@@ -988,7 +989,9 @@ def get_config_paths() -> Any:
                 # do sistema operacional.
                 config_dir = platformdirs.user_config_dir()
 
-    config_path = os.path.join(config_dir, "qobuz-dl")
+    # Perfil de conta (--perfil NOME): outra subpasta, com config.ini e bancos
+    # próprios. Sem perfil, o caminho é o de sempre (ver perfil.py).
+    config_path = perfil.subpasta(os.path.join(config_dir, "qobuz-dl"))
     config_file = os.path.join(config_path, "config.ini")
     qobuz_db = os.path.join(config_path, "qobuz_dl.db")
 

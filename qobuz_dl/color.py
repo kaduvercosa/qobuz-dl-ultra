@@ -188,7 +188,11 @@ def _find_config_file() -> str:
             else:
                 config_dir = os.path.join(home_dir, ".config")
 
-    return os.path.join(config_dir, "qobuz-dl", "config.ini")
+    from qobuz_dl import perfil  # só biblioteca padrão: sem ciclo de importação
+
+    return os.path.join(
+        perfil.subpasta(os.path.join(config_dir, "qobuz-dl")), "config.ini"
+    )
 
 
 def _rgb_escape(r: int, g: int, b: int) -> str:

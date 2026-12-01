@@ -62,7 +62,7 @@ EXEMPLOS = {
     "library": ("library [ação] [opções]", "library missing --limit 20"),
     "doctor": ("doctor [--json]", "doctor"),
     "config": (
-        "config [show|path|get|set|reset] [CHAVE] [VALOR]",
+        "config [show|path|get|set|reset|perfis] [CHAVE] [VALOR]",
         "config set default_quality 27",
     ),
     "duplicates": (
@@ -70,6 +70,8 @@ EXEMPLOS = {
         "duplicates ~/Music --mover",
     ),
     "cleanup": ("cleanup [PASTA] [--apagar] [--idade HORAS]", "cleanup --apagar"),
+    "update": ("update [--check] [-y]", "update --check"),
+    "completion": ("completion [bash|zsh|fish]", "completion bash"),
     "sync-db": ("sync-db [PASTA]", "sync-db ~/Music"),
     "watch": ("watch [PASTA]", "watch ~/Music"),
     "retry": ("retry [PASTA]", "retry ~/Music"),
@@ -522,6 +524,7 @@ GRUPOS_DOWNLOAD = [
             "--progress-json",
             "--check-storage",
             "--no-check-storage",
+            "--limit-rate",
         ],
     ),
     (

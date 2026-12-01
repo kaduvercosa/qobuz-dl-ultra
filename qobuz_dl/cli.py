@@ -30,9 +30,8 @@ import httpx
 import keyring
 import send2trash
 
-from qobuz_dl import fuzzy, ui, update_check
-
 # Módulos internos do ecossistema QOBUZ-DL
+from qobuz_dl import fuzzy, perfil, rede, ui, update_check
 from qobuz_dl.bundle import Bundle
 from qobuz_dl.color import (
     ACCENT_PRESETS,
@@ -86,7 +85,7 @@ CONFIG_FILE = _config_paths["config_file"]
 QOBUZ_DB = _config_paths["qobuz_db"]
 IOS_HOME = os.environ.get("QOBUZ_DL_IOS_HOME")
 
-KEYRING_SERVICE = "qobuz-dl"
+KEYRING_SERVICE = perfil.servico_keyring()  # um serviço por perfil de conta
 _SENSITIVE_CONFIG_KEYS = {
     "auth_token",
     "email",
@@ -169,6 +168,8 @@ _COMANDOS_JSON = frozenset(
         "dups",
         "doctor",
         "check",
+        "update",
+        "upgrade",
     }
 )
 
@@ -187,8 +188,10 @@ def _bootstrap_ui() -> None:
     argv = sys.argv[1:]
     # Modo Atalho do iOS: terminal mudo e sem cores desde o primeiro texto.
     atalho = "--atalho" in argv
+    # `completion` imprime um script que o shell executa: só ele pode sair.
+    so_script = "completion" in argv
     ui.configure(
-        quiet="--quiet" in argv or atalho or _saida_so_json(argv),
+        quiet="--quiet" in argv or atalho or so_script or _saida_so_json(argv),
         verbose=("--verbose" in argv or "-v" in argv),
         color=False if ("--no-color" in argv or atalho) else None,
     )
@@ -1946,14 +1949,16 @@ _COMMAND_DESCRIPTIONS_PT = {
     "library": "Status e manutenção do catálogo local (missing, history, reconcile, reset-stuck).",
     "organize": "Reaplica folder_format/track_format aos arquivos existentes, sem rede; use --dry-run para revisar e --undo para restaurar a organização anterior.",
     "doctor": "Diagnostica ambiente, config, bancos e sentinelas (somente leitura).",
-    "import-playlist": "Importa um arquivo de playlist (TXT, CSV, JSON) de qualquer plataforma para download.",
+    "import-playlist": "Importa uma playlist por link público (ListenBrainz, Deezer) ou por arquivo exportado (TXT, CSV, JSON) e baixa as faixas.",
     "retry": "Repete as faixas puladas ou que falharam em álbuns já baixados, na mesma pasta (usa o .report.json de cada álbum).",
     "stats": "Mostra estatísticas detalhadas sobre sua biblioteca e downloads efetuados.",
     "inspect": "Mostra tudo de uma faixa local: dados técnicos, tags por assunto, capas, letras, diagnóstico e autenticidade (ou resume uma pasta).",
     "auth": "Mostra a conta e a assinatura (perfil, plano, limites; --json traz o bruto) ou atualiza e-mail e token com -l. Também responde por user, account, profile, me e info.",
-    "config": "Mostra e altera o config.ini sem abrir um editor: show, path, get CHAVE, set CHAVE VALOR (preserva comentários) e reset. Credenciais ficam ocultas.",
+    "config": "Mostra e altera o config.ini sem abrir um editor: show, path, get CHAVE, set CHAVE VALOR (preserva comentários), reset e perfis. Credenciais ficam ocultas.",
     "duplicates": "Acha faixas repetidas e diz qual cópia fica; --mover leva as sobras para _duplicatas (sem apagar) e --desfazer devolve; --historico lista as faixas baixadas mais de uma vez.",
     "cleanup": "Limpa temporários de download abandonados e pastas vazias. Simula por padrão; --apagar remove de verdade.",
+    "update": "Confere o PyPI e atualiza o programa pelo jeito certo (pip, pipx, Docker, a-Shell). --check só confere.",
+    "completion": "Gera o autocompletar do shell (bash, zsh, fish) a partir dos comandos reais.",
     "sync-db": "Restaura no banco de downloads os IDs das faixas que já estão numa pasta (o mesmo que --sync-db).",
     "watch": "Observa a pasta e injeta letras em arquivos novos (o mesmo que --watch).",
 }
@@ -2174,6 +2179,9 @@ _COMANDOS_SEM_ASSISTENTE = frozenset(
         "cleanup",
         "clean",
         "inspect",
+        "update",
+        "upgrade",
+        "completion",
     }
 )
 
@@ -2221,6 +2229,11 @@ async def _initial_checks() -> None:
             sys.exit(0)
 
 
+_FLAGS_COM_VALOR_GLOBAIS = frozenset(
+    {"--perfil", "--profile", "--proxy", "--limit-rate"}
+)
+
+
 def _find_command(argv: list) -> str | None:
     """Primeiro argumento que é o nome (ou apelido) de um subcomando; None se não há."""
     parser = qobuz_dl_args()
@@ -2229,7 +2242,19 @@ def _find_command(argv: list) -> str | None:
         None,
     )
     names = set(sub_action.choices) if sub_action is not None else set()
-    return next((arg for arg in argv if arg in names), None)
+    # O valor de --perfil/--proxy/--limit-rate não é comando (um perfil pode
+    # se chamar "stats"): pula o argumento que vem logo depois dessas flags.
+    pula = False
+    for arg in argv:
+        if pula:
+            pula = False
+            continue
+        if arg in _FLAGS_COM_VALOR_GLOBAIS:
+            pula = True
+            continue
+        if arg in names:
+            return arg
+    return None
 
 
 def _config_directory_if_exists() -> Optional[str]:
@@ -2453,6 +2478,23 @@ async def async_main() -> None:
 
     offline_args, _unknown = qobuz_dl_args().parse_known_args()
     offline_command = getattr(offline_args, "command", None)
+
+    if offline_command == "completion":
+        update_task.cancel()  # nada além do script pode ir para o stdout
+        from qobuz_dl.completion import cmd_completion
+
+        sys.exit(cmd_completion(offline_args))
+
+    if offline_command in ("update", "upgrade"):
+        update_task.cancel()  # o próprio comando já consulta o PyPI
+        from qobuz_dl.update_cmd import cmd_update
+
+        try:
+            rede.configurar(proxy=getattr(offline_args, "proxy", None))
+        except rede.RedeErro as erro:
+            ui.error(f"Erro: {erro}")
+            sys.exit(2)
+        sys.exit(cmd_update(offline_args))
 
     if offline_command == "stats":
         from qobuz_dl.stats_view import render_stats
@@ -2738,6 +2780,17 @@ async def async_main() -> None:
     ui.install_logging(
         level=getattr(logging, _log_level_arg) if _log_level_arg else None
     )
+
+    # Proxy e limite de banda valem para tudo que vem depois (login incluso).
+    try:
+        rede.configurar(
+            proxy=getattr(arguments, "proxy", None),
+            limite=getattr(arguments, "limit_rate", None),
+            limite_config=config.get(section, "limit_rate", fallback=None),
+        )
+    except rede.RedeErro as erro:
+        ui.error(f"Erro: {erro}")
+        sys.exit(2)
 
     if arguments.reset:
         # `config reset` confirma antes de sobrescrever (a flag -r, não: é o

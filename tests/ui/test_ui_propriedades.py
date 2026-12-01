@@ -6,7 +6,7 @@ linha. Foi assim que apareceu o bug de `wrap_indented`/`labeled_lines`, que
 mediam em caracteres e deixavam a linha passar da tela com emoji/CJK.
 
 Cada propriedade roda de dois jeitos:
-- com `hypothesis` (extra `dev`), que gera e reduz os casos que falham;
+- com `hypothesis` (extra `propriedades`), que gera e reduz os casos que falham;
 - com um gerador fixo (`random.Random(semente)`), que roda sempre, até onde o
   `hypothesis` não está instalado (a-Shell), e é reproduzível.
 """

@@ -34,6 +34,7 @@ SAIDA_POR_COMANDO = {
     "scan": "1 se a pasta não existe",
     "sync-favorites": "1 se algum download falhou",
     "organize": "1 se houve conflito ou erro ao mover arquivos",
+    "update": "1 se não conseguiu consultar o PyPI ou o pip falhou; com --check, 10 se há versão mais nova",
 }
 
 
@@ -739,23 +740,26 @@ def import_playlist_args(subparsers: Any) -> Any:
         aliases=["ip"],
         usage="qobuz-dl import-playlist [opções] <URL_OU_ARQUIVO>",
         description=(
-            "Importa uma playlist de qualquer plataforma via URL ou arquivo exportado "
-            "(TXT, CSV, JSON) e baixa/copia as faixas correspondentes do Qobuz.\n\n"
+            "Importa uma playlist de qualquer plataforma via link público ou arquivo "
+            "exportado (TXT, CSV, JSON) e baixa/copia as faixas correspondentes do Qobuz.\n\n"
             "Fontes suportadas:\n"
-            "  URL Spotify   : open.spotify.com/playlist/...\n"
-            "  URL Deezer    : deezer.com/playlist/...\n"
-            "  URL Apple Music: music.apple.com/.../playlist/...\n"
+            "  Link ListenBrainz: listenbrainz.org/playlist/...\n"
+            "  Link Deezer      : deezer.com/playlist/... (só playlist pública)\n"
             "  TXT : um 'Artista - Título' por linha\n"
             "  CSV : colunas 'artist,title' (Exportify/Soundiiz/TuneMyMusic)\n"
-            "  JSON: formato de exportação do Spotify\n"
+            "  JSON: Spotify (Exportify), ListenBrainz (playlist JSPF ou histórico "
+            "de escutas) e Last.fm\n\n"
+            "Spotify, Apple Music e YouTube não abrem por link sem login: exporte "
+            "a playlist para CSV/JSON (Exportify, Soundiiz, TuneMyMusic) e importe "
+            "o arquivo.\n"
         ),
-        help="importa playlist por URL (Spotify/Deezer/Apple Music) ou arquivo",
+        help="importa playlist por link (ListenBrainz, Deezer) ou arquivo (TXT, CSV, JSON)",
     )
     ip.add_argument(
         "SOURCE",
         metavar="URL_OU_ARQUIVO",
         help=(
-            "URL de playlist (Spotify, Deezer, Apple Music) "
+            "link de playlist pública (ListenBrainz, Deezer) "
             "ou caminho para arquivo exportado (.txt, .csv, .json)."
         ),
     )
@@ -820,6 +824,38 @@ def add_output_args(parser: Any, suppress: bool = False) -> Any:
         help=(
             "controle fino do logger (sobrepõe -v/--quiet). Útil pra "
             "isolar ruído de rede/retry sem ligar todo o DEBUG do programa"
+        ),
+        **kwargs,
+    )
+    return parser
+
+
+def add_conexao_args(parser: Any, suppress: bool = False) -> Any:
+    """Opções globais de conta e rede (--perfil, --proxy), válidas em qualquer comando.
+
+    O `--perfil` é lido ANTES do argparse (`utils.aplicar_perfil_da_linha`),
+    porque decide onde ficam o config.ini e os bancos; aqui ele só existe para
+    aparecer na ajuda e não ser recusado como opção desconhecida.
+    """
+    kwargs = {"default": argparse.SUPPRESS} if suppress else {"default": None}
+    group = parser.add_argument_group("conta e rede")
+    group.add_argument(
+        "--perfil",
+        "--profile",
+        dest="perfil",
+        metavar="NOME",
+        help=(
+            "usa outra conta: config.ini, token e bancos separados em "
+            "perfis/NOME (também QOBUZ_DL_PROFILE). Sem a opção, vale o perfil padrão"
+        ),
+        **kwargs,
+    )
+    group.add_argument(
+        "--proxy",
+        metavar="URL",
+        help=(
+            "usa um proxy em todas as conexões (http://, https://, socks5://; "
+            "também QOBUZ_DL_PROXY). socks5 exige: pip install httpx[socks]"
         ),
         **kwargs,
     )
@@ -943,6 +979,17 @@ def add_common_arg(
         action="store_false",
         default=argparse.SUPPRESS,
         help=("desativa a verificação automática de espaço livre antes do álbum"),
+    )
+    custom_parser.add_argument(
+        "--limit-rate",
+        dest="limit_rate",
+        metavar="TAXA",
+        default=argparse.SUPPRESS,
+        help=(
+            "limita a velocidade total de download (ex.: 500k, 2M, 1.5MiB/s; "
+            "número sozinho = bytes por segundo; 0 desliga). Também "
+            "limit_rate no config.ini ou QOBUZ_DL_LIMIT_RATE"
+        ),
     )
     custom_parser.add_argument(
         "--delay",
@@ -1745,22 +1792,23 @@ def config_args(subparsers: Any) -> Any:
     cfg = subparsers.add_parser(
         "config",
         aliases=["cfg"],
-        usage="qobuz-dl config [show|path|get|set|reset] [CHAVE] [VALOR]",
+        usage="qobuz-dl config [show|path|get|set|reset|perfis] [CHAVE] [VALOR]",
         description=(
             "Mostra e altera o config.ini sem abrir um editor. 'show' (padrão) "
             "lista as opções com as credenciais ocultas; 'path' imprime só o "
             "caminho do arquivo; 'get CHAVE' lê uma opção; 'set CHAVE VALOR' "
             "altera uma opção existente preservando os comentários do arquivo "
             "(--nova cria a opção); 'reset' recria o arquivo. Credenciais não "
-            "são alteradas aqui: use 'qobuz-dl auth -l'."
+            "são alteradas aqui: use 'qobuz-dl auth -l'. 'perfis' lista os perfis "
+            "de conta (veja --perfil)."
         ),
-        help="mostra e altera o config.ini (show, path, get, set, reset)",
+        help="mostra e altera o config.ini (show, path, get, set, reset, perfis)",
     )
     cfg.add_argument(
         "action",
         nargs="?",
         default="show",
-        choices=["show", "path", "get", "set", "reset"],
+        choices=["show", "path", "get", "set", "reset", "perfis"],
         help="o que fazer (padrão: show)",
     )
     cfg.add_argument("key", nargs="?", default=None, metavar="CHAVE", help="opção")
@@ -1873,6 +1921,68 @@ def cleanup_args(subparsers: Any) -> Any:
 
 
 # ----------------------------------------------------------------------------
+# Subcomando: "update"  -- confere o PyPI e atualiza o programa
+# ----------------------------------------------------------------------------
+def update_args(subparsers: Any) -> Any:
+    """Define the 'update' subcommand."""
+    up = subparsers.add_parser(
+        "update",
+        aliases=["upgrade"],
+        usage="qobuz-dl update [--check] [-y] [--json]",
+        description=(
+            "Confere no PyPI se há uma versão mais nova do qobuz-dl-ultra e, "
+            "havendo, mostra (ou roda, depois de perguntar) o comando certo para "
+            "o seu jeito de instalação: pip, pipx, código-fonte, Docker ou a-Shell. "
+            "Com --check só confere (código de saída 10 se há versão nova)."
+        ),
+        help="confere o PyPI e atualiza o programa (pip, pipx, Docker, a-Shell)",
+    )
+    up.add_argument(
+        "--check",
+        action="store_true",
+        default=False,
+        help="só confere: código de saída 0 se está em dia, 10 se há versão nova",
+    )
+    up.add_argument(
+        "-y",
+        "--yes",
+        dest="yes",
+        action="store_true",
+        default=False,
+        help="não pergunta antes de rodar a atualização",
+    )
+    up.add_argument("--json", action="store_true", default=False, help="saída em JSON")
+    return up
+
+
+# ----------------------------------------------------------------------------
+# Subcomando: "completion"  -- autocompletar do shell
+# ----------------------------------------------------------------------------
+def completion_args(subparsers: Any) -> Any:
+    """Define the 'completion' subcommand."""
+    comp = subparsers.add_parser(
+        "completion",
+        usage="qobuz-dl completion [bash|zsh|fish]",
+        description=(
+            "Imprime o script de autocompletar do shell (Tab completa comandos, "
+            "opções e valores fechados), gerado do próprio programa. Bash/zsh: "
+            'eval "$(qobuz-dl completion bash)" no ~/.bashrc (ou zsh no ~/.zshrc). '
+            "Fish: qobuz-dl completion fish | source."
+        ),
+        help="gera o autocompletar do shell (bash, zsh, fish)",
+    )
+    comp.add_argument(
+        "shell",
+        nargs="?",
+        default="bash",
+        choices=["bash", "zsh", "fish"],
+        metavar="SHELL",
+        help="bash, zsh ou fish (padrão: bash)",
+    )
+    return comp
+
+
+# ----------------------------------------------------------------------------
 # Subcomandos "sync-db" e "watch": o mesmo que as flags --sync-db e --watch
 # ----------------------------------------------------------------------------
 def sync_db_args(subparsers: Any) -> Any:
@@ -1982,6 +2092,7 @@ def qobuz_dl_args(
     )
 
     add_output_args(parser)
+    add_conexao_args(parser)
 
     subparsers = parser.add_subparsers(
         title="comandos",
@@ -2012,6 +2123,8 @@ def qobuz_dl_args(
     cleanup_cmd = cleanup_args(subparsers)
     sync_db_cmd = sync_db_args(subparsers)
     watch_cmd = watch_args(subparsers)
+    update_cmd = update_args(subparsers)
+    completion_cmd = completion_args(subparsers)
 
     for subparser in (interactive, download, lucky, sync_pl_cmd, sync_fav_cmd):
         add_common_arg(subparser, default_folder, default_quality)
@@ -2039,7 +2152,10 @@ def qobuz_dl_args(
         cleanup_cmd,
         sync_db_cmd,
         watch_cmd,
+        update_cmd,
+        completion_cmd,
     ):
         add_output_args(subparser, suppress=True)
+        add_conexao_args(subparser, suppress=True)
 
     return parser

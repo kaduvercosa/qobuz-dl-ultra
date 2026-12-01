@@ -193,16 +193,29 @@ def _parse_json(path: str) -> list[dict[str, str]]:
          [{"name": "...", "artist": "..."}, ...]
       4. Last.fm JSON export:
          {"track": [{"name": "...", "artist": {"name": "..."}}]}
+      5. ListenBrainz, playlist em JSPF (botão Exportar da playlist):
+         {"playlist": {"title": "...", "track": [{"title": "...", "creator": "..."}]}}
+      6. ListenBrainz, histórico de escutas (export de listens):
+         [{"track_metadata": {"artist_name": "...", "track_name": "..."}}]
+         ou {"payload": {"listens": [...]}}. Repetições somem (o histórico
+         tem a mesma faixa várias vezes); a ordem da primeira escuta fica.
     """
     with open(path, encoding="utf-8", errors="ignore") as f:
         data = json.load(f)
 
     results = []
+    vistos_listens: set[tuple[str, str]] = set()
 
     # Normalizar para lista
     if isinstance(data, dict):
+        # ListenBrainz (JSPF): {"playlist": {"track": [...]}}
+        if isinstance(data.get("playlist"), dict):
+            data = data["playlist"].get("track") or []
+        # ListenBrainz (API de listens): {"payload": {"listens": [...]}}
+        elif isinstance(data.get("payload"), dict) and "listens" in data["payload"]:
+            data = data["payload"]["listens"] or []
         # Spotify API format: {"items": [...]}
-        if "items" in data:
+        elif "items" in data:
             data = data["items"]
         # Last.fm format: {"track": [...]}
         elif "track" in data:
@@ -226,6 +239,16 @@ def _parse_json(path: str) -> list[dict[str, str]]:
             title = t.get("name", "")
             arts = t.get("artists", [])
             artist = arts[0].get("name", "") if arts else ""
+
+        # ListenBrainz (listens): {"track_metadata": {"artist_name", "track_name"}}
+        elif isinstance(item.get("track_metadata"), dict):
+            meta = item["track_metadata"]
+            title = str(meta.get("track_name") or "")
+            artist = str(meta.get("artist_name") or "")
+            chave = (artist.strip().lower(), title.strip().lower())
+            if chave in vistos_listens:
+                continue  # a mesma faixa escutada de novo
+            vistos_listens.add(chave)
 
         # Exportify: {"Track Name": "...", "Artist Name(s)": "..."}
         elif "Track Name" in item or "Artist Name(s)" in item:
@@ -252,7 +275,9 @@ def _parse_json(path: str) -> list[dict[str, str]]:
             # chance de tratar o caso. O `str(artist).strip()" no fim da
             # função já cobre a normalização de string, então a chamada
             # aqui era redundante além de quebrada.
-            raw_artist = item.get("artist") or item.get("artists") or ""
+            raw_artist = (
+                item.get("artist") or item.get("artists") or item.get("creator") or ""
+            )  # "creator" é o artista no JSPF (ListenBrainz)
 
             if isinstance(raw_artist, list):
                 artist = str(raw_artist[0]) if raw_artist else ""

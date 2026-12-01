@@ -129,6 +129,7 @@ class TestExtras:
             "all",
             "dev",
             "dev-full",
+            "propriedades",
         ):
             assert nome in extras, f"extra '{nome}' desapareceu"
 
@@ -138,8 +139,8 @@ class TestExtras:
         extras = meta["optional-dependencies"]
         declarado = extras["all"][0]
         for nome in extras:
-            # dev/dev-full são ferramentas de desenvolvimento, não features.
-            if nome in ("all", "dev", "dev-full"):
+            # dev/dev-full/propriedades são ferramentas de desenvolvimento, não features.
+            if nome in ("all", "dev", "dev-full", "propriedades"):
                 continue
             assert nome in declarado, f"extra '{nome}' faltando no [all]"
 

@@ -31,7 +31,7 @@ from tqdm import tqdm
 
 import qobuz_dl.metadata as metadata
 import qobuz_dl.postprocess as postprocess
-from qobuz_dl import historico, musicbrainz, progresso_bytes, ui, vigia
+from qobuz_dl import historico, musicbrainz, progresso_bytes, rede, ui, vigia
 from qobuz_dl.color import (
     OFF,
     RED,
@@ -3736,6 +3736,7 @@ async def tqdm_download_segments(
                         vigia.pulso()
                         bar.update(len(chunk))
                         _contar_bytes(len(chunk))
+                        await rede.consumir(len(chunk))  # --limit-rate
                 return seg_data
 
     try:

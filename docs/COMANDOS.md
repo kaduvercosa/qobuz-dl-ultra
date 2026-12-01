@@ -29,6 +29,8 @@ Para a ajuda completa de um comando no terminal: `qobuz-dl <comando> --help`.
 - [`cleanup`](#cleanup)
 - [`sync-db`](#sync-db)
 - [`watch`](#watch)
+- [`update`](#update)
+- [`completion`](#completion)
 - [Flags globais](#flags-globais)
 - [Códigos de saída](#códigos-de-saída)
 
@@ -60,6 +62,7 @@ Busca interativa: procura faixas/álbuns e escolhe o que baixar na hora.
 | `--progress-json` |  | emite uma linha JSON para cada evento track-start/track-done no stdout para interfaces externas (scripts, apps). |  |
 | `--check-storage` |  | verifica o espaço livre antes de iniciar cada álbum (padrão) |  |
 | `--no-check-storage` |  | desativa a verificação automática de espaço livre antes do álbum |  |
+| `--limit-rate` | `TAXA` | limita a velocidade total de download (ex.: 500k, 2M, 1.5MiB/s; número sozinho = bytes por segundo; 0 desliga). Também limit_rate no config.ini ou QOBUZ_DL_LIMIT_RATE |  |
 | `--delay` | `SEGUNDOS` | Aguarda uma quantidade específica de segundos entre o download das faixas. |  |
 | `--playlist-as-albums` |  | Baixa itens de playlist usando a estrutura de pastas do álbum de origem. |  |
 | `--no-lyrics` |  | desativa a busca e injeção automática de letras para esta sessão. |  |
@@ -118,6 +121,8 @@ Busca interativa: procura faixas/álbuns e escolhe o que baixar na hora.
 | `--no-color` |  | desliga as cores ANSI (respeita também a variável NO_COLOR) |  |
 | `--ui` | `auto|compact|comfortable` | modo visual: auto detecta a largura; compact usa cartões para celular/iPad; comfortable privilegia detalhes |  |
 | `--log-level` | `DEBUG|INFO|WARNING|ERROR|CRITICAL` | controle fino do logger (sobrepõe -v/--quiet). Útil pra isolar ruído de rede/retry sem ligar todo o DEBUG do programa |  |
+| `--perfil`, `--profile` | `NOME` | usa outra conta: config.ini, token e bancos separados em perfis/NOME (também QOBUZ_DL_PROFILE). Sem a opção, vale o perfil padrão |  |
+| `--proxy` | `URL` | usa um proxy em todas as conexões (http://, https://, socks5://; também QOBUZ_DL_PROXY). socks5 exige: pip install httpx[socks] |  |
 
 ## dl
 
@@ -150,6 +155,7 @@ Baixa por URL de álbum, faixa, artista, gravadora ou playlist do Qobuz, ou um a
 | `--progress-json` |  | emite uma linha JSON para cada evento track-start/track-done no stdout para interfaces externas (scripts, apps). |  |
 | `--check-storage` |  | verifica o espaço livre antes de iniciar cada álbum (padrão) |  |
 | `--no-check-storage` |  | desativa a verificação automática de espaço livre antes do álbum |  |
+| `--limit-rate` | `TAXA` | limita a velocidade total de download (ex.: 500k, 2M, 1.5MiB/s; número sozinho = bytes por segundo; 0 desliga). Também limit_rate no config.ini ou QOBUZ_DL_LIMIT_RATE |  |
 | `--delay` | `SEGUNDOS` | Aguarda uma quantidade específica de segundos entre o download das faixas. |  |
 | `--playlist-as-albums` |  | Baixa itens de playlist usando a estrutura de pastas do álbum de origem. |  |
 | `--no-lyrics` |  | desativa a busca e injeção automática de letras para esta sessão. |  |
@@ -208,10 +214,12 @@ Baixa por URL de álbum, faixa, artista, gravadora ou playlist do Qobuz, ou um a
 | `--no-color` |  | desliga as cores ANSI (respeita também a variável NO_COLOR) |  |
 | `--ui` | `auto|compact|comfortable` | modo visual: auto detecta a largura; compact usa cartões para celular/iPad; comfortable privilegia detalhes |  |
 | `--log-level` | `DEBUG|INFO|WARNING|ERROR|CRITICAL` | controle fino do logger (sobrepõe -v/--quiet). Útil pra isolar ruído de rede/retry sem ligar todo o DEBUG do programa |  |
+| `--perfil`, `--profile` | `NOME` | usa outra conta: config.ini, token e bancos separados em perfis/NOME (também QOBUZ_DL_PROFILE). Sem a opção, vale o perfil padrão |  |
+| `--proxy` | `URL` | usa um proxy em todas as conexões (http://, https://, socks5://; também QOBUZ_DL_PROXY). socks5 exige: pip install httpx[socks] |  |
 
 ## import-playlist
 
-Importa um arquivo de playlist (TXT, CSV, JSON) de qualquer plataforma para download.
+Importa uma playlist por link público (ListenBrainz, Deezer) ou por arquivo exportado (TXT, CSV, JSON) e baixa as faixas.
 
 **Uso:** `qobuz-dl import-playlist [opções] <URL_OU_ARQUIVO>`
 
@@ -219,7 +227,7 @@ Importa um arquivo de playlist (TXT, CSV, JSON) de qualquer plataforma para down
 
 | Opção | Valor | O que faz | Padrão |
 | :--- | :--- | :--- | :--- |
-| `URL_OU_ARQUIVO` | `URL_OU_ARQUIVO` | URL de playlist (Spotify, Deezer, Apple Music) ou caminho para arquivo exportado (.txt, .csv, .json). |  |
+| `URL_OU_ARQUIVO` | `URL_OU_ARQUIVO` | link de playlist pública (ListenBrainz, Deezer) ou caminho para arquivo exportado (.txt, .csv, .json). |  |
 | `--name`, `-n` | `NOME` | Nome da pasta local onde as faixas serão salvas (padrão: nome do arquivo). |  |
 | `--auto` |  | Aceita automaticamente correspondências duvidosas (>=60%% de similaridade). |  |
 | `-v`, `--verbose` |  | mostra mensagens de diagnóstico (nível DEBUG) |  |
@@ -227,6 +235,8 @@ Importa um arquivo de playlist (TXT, CSV, JSON) de qualquer plataforma para down
 | `--no-color` |  | desliga as cores ANSI (respeita também a variável NO_COLOR) |  |
 | `--ui` | `auto|compact|comfortable` | modo visual: auto detecta a largura; compact usa cartões para celular/iPad; comfortable privilegia detalhes |  |
 | `--log-level` | `DEBUG|INFO|WARNING|ERROR|CRITICAL` | controle fino do logger (sobrepõe -v/--quiet). Útil pra isolar ruído de rede/retry sem ligar todo o DEBUG do programa |  |
+| `--perfil`, `--profile` | `NOME` | usa outra conta: config.ini, token e bancos separados em perfis/NOME (também QOBUZ_DL_PROFILE). Sem a opção, vale o perfil padrão |  |
+| `--proxy` | `URL` | usa um proxy em todas as conexões (http://, https://, socks5://; também QOBUZ_DL_PROXY). socks5 exige: pip install httpx[socks] |  |
 
 ## lucky
 
@@ -254,6 +264,7 @@ Baixa os N primeiros resultados de uma busca no Qobuz, sem passar URL.
 | `--progress-json` |  | emite uma linha JSON para cada evento track-start/track-done no stdout para interfaces externas (scripts, apps). |  |
 | `--check-storage` |  | verifica o espaço livre antes de iniciar cada álbum (padrão) |  |
 | `--no-check-storage` |  | desativa a verificação automática de espaço livre antes do álbum |  |
+| `--limit-rate` | `TAXA` | limita a velocidade total de download (ex.: 500k, 2M, 1.5MiB/s; número sozinho = bytes por segundo; 0 desliga). Também limit_rate no config.ini ou QOBUZ_DL_LIMIT_RATE |  |
 | `--delay` | `SEGUNDOS` | Aguarda uma quantidade específica de segundos entre o download das faixas. |  |
 | `--playlist-as-albums` |  | Baixa itens de playlist usando a estrutura de pastas do álbum de origem. |  |
 | `--no-lyrics` |  | desativa a busca e injeção automática de letras para esta sessão. |  |
@@ -312,6 +323,8 @@ Baixa os N primeiros resultados de uma busca no Qobuz, sem passar URL.
 | `--no-color` |  | desliga as cores ANSI (respeita também a variável NO_COLOR) |  |
 | `--ui` | `auto|compact|comfortable` | modo visual: auto detecta a largura; compact usa cartões para celular/iPad; comfortable privilegia detalhes |  |
 | `--log-level` | `DEBUG|INFO|WARNING|ERROR|CRITICAL` | controle fino do logger (sobrepõe -v/--quiet). Útil pra isolar ruído de rede/retry sem ligar todo o DEBUG do programa |  |
+| `--perfil`, `--profile` | `NOME` | usa outra conta: config.ini, token e bancos separados em perfis/NOME (também QOBUZ_DL_PROFILE). Sem a opção, vale o perfil padrão |  |
+| `--proxy` | `URL` | usa um proxy em todas as conexões (http://, https://, socks5://; também QOBUZ_DL_PROXY). socks5 exige: pip install httpx[socks] |  |
 
 ## lyrics
 
@@ -336,6 +349,8 @@ Varre uma pasta já baixada e injeta letras/traduções que estejam faltando.
 | `--no-color` |  | desliga as cores ANSI (respeita também a variável NO_COLOR) |  |
 | `--ui` | `auto|compact|comfortable` | modo visual: auto detecta a largura; compact usa cartões para celular/iPad; comfortable privilegia detalhes |  |
 | `--log-level` | `DEBUG|INFO|WARNING|ERROR|CRITICAL` | controle fino do logger (sobrepõe -v/--quiet). Útil pra isolar ruído de rede/retry sem ligar todo o DEBUG do programa |  |
+| `--perfil`, `--profile` | `NOME` | usa outra conta: config.ini, token e bancos separados em perfis/NOME (também QOBUZ_DL_PROFILE). Sem a opção, vale o perfil padrão |  |
+| `--proxy` | `URL` | usa um proxy em todas as conexões (http://, https://, socks5://; também QOBUZ_DL_PROXY). socks5 exige: pip install httpx[socks] |  |
 
 ## tags
 
@@ -367,6 +382,8 @@ Varre uma pasta já baixada, regrava/corrige as tags de metadados (com ou sem mu
 | `--no-color` |  | desliga as cores ANSI (respeita também a variável NO_COLOR) |  |
 | `--ui` | `auto|compact|comfortable` | modo visual: auto detecta a largura; compact usa cartões para celular/iPad; comfortable privilegia detalhes |  |
 | `--log-level` | `DEBUG|INFO|WARNING|ERROR|CRITICAL` | controle fino do logger (sobrepõe -v/--quiet). Útil pra isolar ruído de rede/retry sem ligar todo o DEBUG do programa |  |
+| `--perfil`, `--profile` | `NOME` | usa outra conta: config.ini, token e bancos separados em perfis/NOME (também QOBUZ_DL_PROFILE). Sem a opção, vale o perfil padrão |  |
+| `--proxy` | `URL` | usa um proxy em todas as conexões (http://, https://, socks5://; também QOBUZ_DL_PROXY). socks5 exige: pip install httpx[socks] |  |
 
 ## sync-playlist
 
@@ -395,6 +412,7 @@ Sincroniza uma pasta local com uma playlist do Qobuz (baixa o que falta, remove 
 | `--progress-json` |  | emite uma linha JSON para cada evento track-start/track-done no stdout para interfaces externas (scripts, apps). |  |
 | `--check-storage` |  | verifica o espaço livre antes de iniciar cada álbum (padrão) |  |
 | `--no-check-storage` |  | desativa a verificação automática de espaço livre antes do álbum |  |
+| `--limit-rate` | `TAXA` | limita a velocidade total de download (ex.: 500k, 2M, 1.5MiB/s; número sozinho = bytes por segundo; 0 desliga). Também limit_rate no config.ini ou QOBUZ_DL_LIMIT_RATE |  |
 | `--delay` | `SEGUNDOS` | Aguarda uma quantidade específica de segundos entre o download das faixas. |  |
 | `--playlist-as-albums` |  | Baixa itens de playlist usando a estrutura de pastas do álbum de origem. |  |
 | `--no-lyrics` |  | desativa a busca e injeção automática de letras para esta sessão. |  |
@@ -453,6 +471,8 @@ Sincroniza uma pasta local com uma playlist do Qobuz (baixa o que falta, remove 
 | `--no-color` |  | desliga as cores ANSI (respeita também a variável NO_COLOR) |  |
 | `--ui` | `auto|compact|comfortable` | modo visual: auto detecta a largura; compact usa cartões para celular/iPad; comfortable privilegia detalhes |  |
 | `--log-level` | `DEBUG|INFO|WARNING|ERROR|CRITICAL` | controle fino do logger (sobrepõe -v/--quiet). Útil pra isolar ruído de rede/retry sem ligar todo o DEBUG do programa |  |
+| `--perfil`, `--profile` | `NOME` | usa outra conta: config.ini, token e bancos separados em perfis/NOME (também QOBUZ_DL_PROFILE). Sem a opção, vale o perfil padrão |  |
+| `--proxy` | `URL` | usa um proxy em todas as conexões (http://, https://, socks5://; também QOBUZ_DL_PROXY). socks5 exige: pip install httpx[socks] |  |
 
 ## stats
 
@@ -469,6 +489,8 @@ Mostra estatísticas detalhadas sobre sua biblioteca e downloads efetuados.
 | `--no-color` |  | desliga as cores ANSI (respeita também a variável NO_COLOR) |  |
 | `--ui` | `auto|compact|comfortable` | modo visual: auto detecta a largura; compact usa cartões para celular/iPad; comfortable privilegia detalhes |  |
 | `--log-level` | `DEBUG|INFO|WARNING|ERROR|CRITICAL` | controle fino do logger (sobrepõe -v/--quiet). Útil pra isolar ruído de rede/retry sem ligar todo o DEBUG do programa |  |
+| `--perfil`, `--profile` | `NOME` | usa outra conta: config.ini, token e bancos separados em perfis/NOME (também QOBUZ_DL_PROFILE). Sem a opção, vale o perfil padrão |  |
+| `--proxy` | `URL` | usa um proxy em todas as conexões (http://, https://, socks5://; também QOBUZ_DL_PROXY). socks5 exige: pip install httpx[socks] |  |
 
 ## inspect
 
@@ -490,6 +512,8 @@ Mostra tudo de uma faixa local: dados técnicos, tags por assunto, capas, letras
 | `--no-color` |  | desliga as cores ANSI (respeita também a variável NO_COLOR) |  |
 | `--ui` | `auto|compact|comfortable` | modo visual: auto detecta a largura; compact usa cartões para celular/iPad; comfortable privilegia detalhes |  |
 | `--log-level` | `DEBUG|INFO|WARNING|ERROR|CRITICAL` | controle fino do logger (sobrepõe -v/--quiet). Útil pra isolar ruído de rede/retry sem ligar todo o DEBUG do programa |  |
+| `--perfil`, `--profile` | `NOME` | usa outra conta: config.ini, token e bancos separados em perfis/NOME (também QOBUZ_DL_PROFILE). Sem a opção, vale o perfil padrão |  |
+| `--proxy` | `URL` | usa um proxy em todas as conexões (http://, https://, socks5://; também QOBUZ_DL_PROXY). socks5 exige: pip install httpx[socks] |  |
 
 ## auth
 
@@ -510,6 +534,8 @@ Mostra a conta e a assinatura (perfil, plano, limites; --json traz o bruto) ou a
 | `--no-color` |  | desliga as cores ANSI (respeita também a variável NO_COLOR) |  |
 | `--ui` | `auto|compact|comfortable` | modo visual: auto detecta a largura; compact usa cartões para celular/iPad; comfortable privilegia detalhes |  |
 | `--log-level` | `DEBUG|INFO|WARNING|ERROR|CRITICAL` | controle fino do logger (sobrepõe -v/--quiet). Útil pra isolar ruído de rede/retry sem ligar todo o DEBUG do programa |  |
+| `--perfil`, `--profile` | `NOME` | usa outra conta: config.ini, token e bancos separados em perfis/NOME (também QOBUZ_DL_PROFILE). Sem a opção, vale o perfil padrão |  |
+| `--proxy` | `URL` | usa um proxy em todas as conexões (http://, https://, socks5://; também QOBUZ_DL_PROXY). socks5 exige: pip install httpx[socks] |  |
 
 ## retry
 
@@ -525,6 +551,8 @@ Repete as faixas puladas ou que falharam em álbuns já baixados, na mesma pasta
 | `--no-color` |  | desliga as cores ANSI (respeita também a variável NO_COLOR) |  |
 | `--ui` | `auto|compact|comfortable` | modo visual: auto detecta a largura; compact usa cartões para celular/iPad; comfortable privilegia detalhes |  |
 | `--log-level` | `DEBUG|INFO|WARNING|ERROR|CRITICAL` | controle fino do logger (sobrepõe -v/--quiet). Útil pra isolar ruído de rede/retry sem ligar todo o DEBUG do programa |  |
+| `--perfil`, `--profile` | `NOME` | usa outra conta: config.ini, token e bancos separados em perfis/NOME (também QOBUZ_DL_PROFILE). Sem a opção, vale o perfil padrão |  |
+| `--proxy` | `URL` | usa um proxy em todas as conexões (http://, https://, socks5://; também QOBUZ_DL_PROXY). socks5 exige: pip install httpx[socks] |  |
 
 ## sync-favorites
 
@@ -560,6 +588,7 @@ Sincroniza os favoritos da conta com o catálogo local (novos/removidos) e baixa
 | `--progress-json` |  | emite uma linha JSON para cada evento track-start/track-done no stdout para interfaces externas (scripts, apps). |  |
 | `--check-storage` |  | verifica o espaço livre antes de iniciar cada álbum (padrão) |  |
 | `--no-check-storage` |  | desativa a verificação automática de espaço livre antes do álbum |  |
+| `--limit-rate` | `TAXA` | limita a velocidade total de download (ex.: 500k, 2M, 1.5MiB/s; número sozinho = bytes por segundo; 0 desliga). Também limit_rate no config.ini ou QOBUZ_DL_LIMIT_RATE |  |
 | `--delay` | `SEGUNDOS` | Aguarda uma quantidade específica de segundos entre o download das faixas. |  |
 | `--playlist-as-albums` |  | Baixa itens de playlist usando a estrutura de pastas do álbum de origem. |  |
 | `--no-lyrics` |  | desativa a busca e injeção automática de letras para esta sessão. |  |
@@ -618,6 +647,8 @@ Sincroniza os favoritos da conta com o catálogo local (novos/removidos) e baixa
 | `--no-color` |  | desliga as cores ANSI (respeita também a variável NO_COLOR) |  |
 | `--ui` | `auto|compact|comfortable` | modo visual: auto detecta a largura; compact usa cartões para celular/iPad; comfortable privilegia detalhes |  |
 | `--log-level` | `DEBUG|INFO|WARNING|ERROR|CRITICAL` | controle fino do logger (sobrepõe -v/--quiet). Útil pra isolar ruído de rede/retry sem ligar todo o DEBUG do programa |  |
+| `--perfil`, `--profile` | `NOME` | usa outra conta: config.ini, token e bancos separados em perfis/NOME (também QOBUZ_DL_PROFILE). Sem a opção, vale o perfil padrão |  |
+| `--proxy` | `URL` | usa um proxy em todas as conexões (http://, https://, socks5://; também QOBUZ_DL_PROXY). socks5 exige: pip install httpx[socks] |  |
 
 ## artists
 
@@ -643,6 +674,8 @@ Lista artistas seguidos em ordem alfabética ou sorteia um para você conferir n
 | `--no-color` |  | desliga as cores ANSI (respeita também a variável NO_COLOR) |  |
 | `--ui` | `auto|compact|comfortable` | modo visual: auto detecta a largura; compact usa cartões para celular/iPad; comfortable privilegia detalhes |  |
 | `--log-level` | `DEBUG|INFO|WARNING|ERROR|CRITICAL` | controle fino do logger (sobrepõe -v/--quiet). Útil pra isolar ruído de rede/retry sem ligar todo o DEBUG do programa |  |
+| `--perfil`, `--profile` | `NOME` | usa outra conta: config.ini, token e bancos separados em perfis/NOME (também QOBUZ_DL_PROFILE). Sem a opção, vale o perfil padrão |  |
+| `--proxy` | `URL` | usa um proxy em todas as conexões (http://, https://, socks5://; também QOBUZ_DL_PROXY). socks5 exige: pip install httpx[socks] |  |
 
 ## scan
 
@@ -670,6 +703,8 @@ Casa sua pasta de música com o catálogo (tag de ID, UPC, nome, fuzzy) e grava 
 | `--no-color` |  | desliga as cores ANSI (respeita também a variável NO_COLOR) |  |
 | `--ui` | `auto|compact|comfortable` | modo visual: auto detecta a largura; compact usa cartões para celular/iPad; comfortable privilegia detalhes |  |
 | `--log-level` | `DEBUG|INFO|WARNING|ERROR|CRITICAL` | controle fino do logger (sobrepõe -v/--quiet). Útil pra isolar ruído de rede/retry sem ligar todo o DEBUG do programa |  |
+| `--perfil`, `--profile` | `NOME` | usa outra conta: config.ini, token e bancos separados em perfis/NOME (também QOBUZ_DL_PROFILE). Sem a opção, vale o perfil padrão |  |
+| `--proxy` | `URL` | usa um proxy em todas as conexões (http://, https://, socks5://; também QOBUZ_DL_PROXY). socks5 exige: pip install httpx[socks] |  |
 
 ## library
 
@@ -694,6 +729,8 @@ Status e manutenção do catálogo local (missing, history, reconcile, reset-stu
 | `--no-color` |  | desliga as cores ANSI (respeita também a variável NO_COLOR) |  |
 | `--ui` | `auto|compact|comfortable` | modo visual: auto detecta a largura; compact usa cartões para celular/iPad; comfortable privilegia detalhes |  |
 | `--log-level` | `DEBUG|INFO|WARNING|ERROR|CRITICAL` | controle fino do logger (sobrepõe -v/--quiet). Útil pra isolar ruído de rede/retry sem ligar todo o DEBUG do programa |  |
+| `--perfil`, `--profile` | `NOME` | usa outra conta: config.ini, token e bancos separados em perfis/NOME (também QOBUZ_DL_PROFILE). Sem a opção, vale o perfil padrão |  |
+| `--proxy` | `URL` | usa um proxy em todas as conexões (http://, https://, socks5://; também QOBUZ_DL_PROXY). socks5 exige: pip install httpx[socks] |  |
 
 ## organize
 
@@ -721,6 +758,8 @@ Reaplica folder_format/track_format aos arquivos existentes, sem rede; use --dry
 | `--no-color` |  | desliga as cores ANSI (respeita também a variável NO_COLOR) |  |
 | `--ui` | `auto|compact|comfortable` | modo visual: auto detecta a largura; compact usa cartões para celular/iPad; comfortable privilegia detalhes |  |
 | `--log-level` | `DEBUG|INFO|WARNING|ERROR|CRITICAL` | controle fino do logger (sobrepõe -v/--quiet). Útil pra isolar ruído de rede/retry sem ligar todo o DEBUG do programa |  |
+| `--perfil`, `--profile` | `NOME` | usa outra conta: config.ini, token e bancos separados em perfis/NOME (também QOBUZ_DL_PROFILE). Sem a opção, vale o perfil padrão |  |
+| `--proxy` | `URL` | usa um proxy em todas as conexões (http://, https://, socks5://; também QOBUZ_DL_PROXY). socks5 exige: pip install httpx[socks] |  |
 
 ## doctor
 
@@ -741,12 +780,14 @@ Diagnostica ambiente, config, bancos e sentinelas (somente leitura).
 | `--no-color` |  | desliga as cores ANSI (respeita também a variável NO_COLOR) |  |
 | `--ui` | `auto|compact|comfortable` | modo visual: auto detecta a largura; compact usa cartões para celular/iPad; comfortable privilegia detalhes |  |
 | `--log-level` | `DEBUG|INFO|WARNING|ERROR|CRITICAL` | controle fino do logger (sobrepõe -v/--quiet). Útil pra isolar ruído de rede/retry sem ligar todo o DEBUG do programa |  |
+| `--perfil`, `--profile` | `NOME` | usa outra conta: config.ini, token e bancos separados em perfis/NOME (também QOBUZ_DL_PROFILE). Sem a opção, vale o perfil padrão |  |
+| `--proxy` | `URL` | usa um proxy em todas as conexões (http://, https://, socks5://; também QOBUZ_DL_PROXY). socks5 exige: pip install httpx[socks] |  |
 
 ## config
 
-Mostra e altera o config.ini sem abrir um editor: show, path, get CHAVE, set CHAVE VALOR (preserva comentários) e reset. Credenciais ficam ocultas.
+Mostra e altera o config.ini sem abrir um editor: show, path, get CHAVE, set CHAVE VALOR (preserva comentários), reset e perfis. Credenciais ficam ocultas.
 
-**Uso:** `qobuz-dl config [show|path|get|set|reset] [CHAVE] [VALOR]`
+**Uso:** `qobuz-dl config [show|path|get|set|reset|perfis] [CHAVE] [VALOR]`
 
 **Apelidos:** `cfg`
 
@@ -754,7 +795,7 @@ Mostra e altera o config.ini sem abrir um editor: show, path, get CHAVE, set CHA
 
 | Opção | Valor | O que faz | Padrão |
 | :--- | :--- | :--- | :--- |
-| `action` | `show|path|get|set|reset` | o que fazer (padrão: show) | `show` |
+| `action` | `show|path|get|set|reset|perfis` | o que fazer (padrão: show) | `show` |
 | `CHAVE` | `CHAVE` | opção |  |
 | `VALOR` | `VALOR` | novo valor (set) |  |
 | `--nova` |  | com 'set': cria a opção se ela ainda não existir |  |
@@ -765,6 +806,8 @@ Mostra e altera o config.ini sem abrir um editor: show, path, get CHAVE, set CHA
 | `--no-color` |  | desliga as cores ANSI (respeita também a variável NO_COLOR) |  |
 | `--ui` | `auto|compact|comfortable` | modo visual: auto detecta a largura; compact usa cartões para celular/iPad; comfortable privilegia detalhes |  |
 | `--log-level` | `DEBUG|INFO|WARNING|ERROR|CRITICAL` | controle fino do logger (sobrepõe -v/--quiet). Útil pra isolar ruído de rede/retry sem ligar todo o DEBUG do programa |  |
+| `--perfil`, `--profile` | `NOME` | usa outra conta: config.ini, token e bancos separados em perfis/NOME (também QOBUZ_DL_PROFILE). Sem a opção, vale o perfil padrão |  |
+| `--proxy` | `URL` | usa um proxy em todas as conexões (http://, https://, socks5://; também QOBUZ_DL_PROXY). socks5 exige: pip install httpx[socks] |  |
 
 ## duplicates
 
@@ -788,6 +831,8 @@ Acha faixas repetidas e diz qual cópia fica; --mover leva as sobras para _dupli
 | `--no-color` |  | desliga as cores ANSI (respeita também a variável NO_COLOR) |  |
 | `--ui` | `auto|compact|comfortable` | modo visual: auto detecta a largura; compact usa cartões para celular/iPad; comfortable privilegia detalhes |  |
 | `--log-level` | `DEBUG|INFO|WARNING|ERROR|CRITICAL` | controle fino do logger (sobrepõe -v/--quiet). Útil pra isolar ruído de rede/retry sem ligar todo o DEBUG do programa |  |
+| `--perfil`, `--profile` | `NOME` | usa outra conta: config.ini, token e bancos separados em perfis/NOME (também QOBUZ_DL_PROFILE). Sem a opção, vale o perfil padrão |  |
+| `--proxy` | `URL` | usa um proxy em todas as conexões (http://, https://, socks5://; também QOBUZ_DL_PROXY). socks5 exige: pip install httpx[socks] |  |
 
 ## cleanup
 
@@ -809,6 +854,8 @@ Limpa temporários de download abandonados e pastas vazias. Simula por padrão; 
 | `--no-color` |  | desliga as cores ANSI (respeita também a variável NO_COLOR) |  |
 | `--ui` | `auto|compact|comfortable` | modo visual: auto detecta a largura; compact usa cartões para celular/iPad; comfortable privilegia detalhes |  |
 | `--log-level` | `DEBUG|INFO|WARNING|ERROR|CRITICAL` | controle fino do logger (sobrepõe -v/--quiet). Útil pra isolar ruído de rede/retry sem ligar todo o DEBUG do programa |  |
+| `--perfil`, `--profile` | `NOME` | usa outra conta: config.ini, token e bancos separados em perfis/NOME (também QOBUZ_DL_PROFILE). Sem a opção, vale o perfil padrão |  |
+| `--proxy` | `URL` | usa um proxy em todas as conexões (http://, https://, socks5://; também QOBUZ_DL_PROXY). socks5 exige: pip install httpx[socks] |  |
 
 ## sync-db
 
@@ -824,6 +871,8 @@ Restaura no banco de downloads os IDs das faixas que já estão numa pasta (o me
 | `--no-color` |  | desliga as cores ANSI (respeita também a variável NO_COLOR) |  |
 | `--ui` | `auto|compact|comfortable` | modo visual: auto detecta a largura; compact usa cartões para celular/iPad; comfortable privilegia detalhes |  |
 | `--log-level` | `DEBUG|INFO|WARNING|ERROR|CRITICAL` | controle fino do logger (sobrepõe -v/--quiet). Útil pra isolar ruído de rede/retry sem ligar todo o DEBUG do programa |  |
+| `--perfil`, `--profile` | `NOME` | usa outra conta: config.ini, token e bancos separados em perfis/NOME (também QOBUZ_DL_PROFILE). Sem a opção, vale o perfil padrão |  |
+| `--proxy` | `URL` | usa um proxy em todas as conexões (http://, https://, socks5://; também QOBUZ_DL_PROXY). socks5 exige: pip install httpx[socks] |  |
 
 ## watch
 
@@ -839,6 +888,48 @@ Observa a pasta e injeta letras em arquivos novos (o mesmo que --watch).
 | `--no-color` |  | desliga as cores ANSI (respeita também a variável NO_COLOR) |  |
 | `--ui` | `auto|compact|comfortable` | modo visual: auto detecta a largura; compact usa cartões para celular/iPad; comfortable privilegia detalhes |  |
 | `--log-level` | `DEBUG|INFO|WARNING|ERROR|CRITICAL` | controle fino do logger (sobrepõe -v/--quiet). Útil pra isolar ruído de rede/retry sem ligar todo o DEBUG do programa |  |
+| `--perfil`, `--profile` | `NOME` | usa outra conta: config.ini, token e bancos separados em perfis/NOME (também QOBUZ_DL_PROFILE). Sem a opção, vale o perfil padrão |  |
+| `--proxy` | `URL` | usa um proxy em todas as conexões (http://, https://, socks5://; também QOBUZ_DL_PROXY). socks5 exige: pip install httpx[socks] |  |
+
+## update
+
+Confere o PyPI e atualiza o programa pelo jeito certo (pip, pipx, Docker, a-Shell). --check só confere.
+
+**Uso:** `qobuz-dl update [--check] [-y] [--json]`
+
+**Apelidos:** `upgrade`
+
+**Saída diferente de 0:** 1 se não conseguiu consultar o PyPI ou o pip falhou; com --check, 10 se há versão mais nova
+
+| Opção | Valor | O que faz | Padrão |
+| :--- | :--- | :--- | :--- |
+| `--check` |  | só confere: código de saída 0 se está em dia, 10 se há versão nova |  |
+| `-y`, `--yes` |  | não pergunta antes de rodar a atualização |  |
+| `--json` |  | saída em JSON |  |
+| `-v`, `--verbose` |  | mostra mensagens de diagnóstico (nível DEBUG) |  |
+| `--quiet` |  | mostra apenas avisos e erros (bom para cron/scripts) |  |
+| `--no-color` |  | desliga as cores ANSI (respeita também a variável NO_COLOR) |  |
+| `--ui` | `auto|compact|comfortable` | modo visual: auto detecta a largura; compact usa cartões para celular/iPad; comfortable privilegia detalhes |  |
+| `--log-level` | `DEBUG|INFO|WARNING|ERROR|CRITICAL` | controle fino do logger (sobrepõe -v/--quiet). Útil pra isolar ruído de rede/retry sem ligar todo o DEBUG do programa |  |
+| `--perfil`, `--profile` | `NOME` | usa outra conta: config.ini, token e bancos separados em perfis/NOME (também QOBUZ_DL_PROFILE). Sem a opção, vale o perfil padrão |  |
+| `--proxy` | `URL` | usa um proxy em todas as conexões (http://, https://, socks5://; também QOBUZ_DL_PROXY). socks5 exige: pip install httpx[socks] |  |
+
+## completion
+
+Gera o autocompletar do shell (bash, zsh, fish) a partir dos comandos reais.
+
+**Uso:** `qobuz-dl completion [bash|zsh|fish]`
+
+| Opção | Valor | O que faz | Padrão |
+| :--- | :--- | :--- | :--- |
+| `SHELL` | `SHELL` | bash, zsh ou fish (padrão: bash) | `bash` |
+| `-v`, `--verbose` |  | mostra mensagens de diagnóstico (nível DEBUG) |  |
+| `--quiet` |  | mostra apenas avisos e erros (bom para cron/scripts) |  |
+| `--no-color` |  | desliga as cores ANSI (respeita também a variável NO_COLOR) |  |
+| `--ui` | `auto|compact|comfortable` | modo visual: auto detecta a largura; compact usa cartões para celular/iPad; comfortable privilegia detalhes |  |
+| `--log-level` | `DEBUG|INFO|WARNING|ERROR|CRITICAL` | controle fino do logger (sobrepõe -v/--quiet). Útil pra isolar ruído de rede/retry sem ligar todo o DEBUG do programa |  |
+| `--perfil`, `--profile` | `NOME` | usa outra conta: config.ini, token e bancos separados em perfis/NOME (também QOBUZ_DL_PROFILE). Sem a opção, vale o perfil padrão |  |
+| `--proxy` | `URL` | usa um proxy em todas as conexões (http://, https://, socks5://; também QOBUZ_DL_PROXY). socks5 exige: pip install httpx[socks] |  |
 
 ## Flags globais
 
@@ -857,6 +948,8 @@ Valem antes do comando (`qobuz-dl -v stats`) e, as de saída, também depois del
 | `--no-color` |  | desliga as cores ANSI (respeita também a variável NO_COLOR) |  |
 | `--ui` | `auto|compact|comfortable` | modo visual: auto detecta a largura; compact usa cartões para celular/iPad; comfortable privilegia detalhes | `auto` |
 | `--log-level` | `DEBUG|INFO|WARNING|ERROR|CRITICAL` | controle fino do logger (sobrepõe -v/--quiet). Útil pra isolar ruído de rede/retry sem ligar todo o DEBUG do programa |  |
+| `--perfil`, `--profile` | `NOME` | usa outra conta: config.ini, token e bancos separados em perfis/NOME (também QOBUZ_DL_PROFILE). Sem a opção, vale o perfil padrão |  |
+| `--proxy` | `URL` | usa um proxy em todas as conexões (http://, https://, socks5://; também QOBUZ_DL_PROXY). socks5 exige: pip install httpx[socks] |  |
 
 ## Códigos de saída
 

@@ -1,12 +1,16 @@
 # Instala o projeto em modo editavel (-e) JA COM tudo o que o pytest precisa
 # (extra `dev`: pytest, pytest-asyncio, pytest-httpx, pytest-cov, pytest-randomly,
-# pytest-xdist, hypothesis, respx). Um comando so':
+# pytest-xdist, respx). Um comando so':
 #
 #   pip install -r requirements-dev.txt
 #
 # O `pip install -e .` sozinho nao instala extras (o pip nao tem "extra padrao"),
 # e por isso este arquivo existe. No a-Shell use-o assim mesmo: o `dev` so tem
 # pacotes puros em Python.
+#
+# O `hypothesis` (testes de propriedade) NAO esta no `dev`: nao instala no a-Shell
+# (o pip tenta compilar com maturin) e, sem ele, os mesmos casos rodam com gerador
+# fixo. Em PC/CI: pip install -e ".[dev,propriedades]"
 #
 # Para tambem instalar os recursos opcionais (Pillow, watchdog, numpy, genius...):
 #   pip install -e ".[all,dev]"

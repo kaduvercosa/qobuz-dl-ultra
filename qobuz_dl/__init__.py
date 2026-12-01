@@ -1,5 +1,13 @@
+import os as _os
 import sys as _sys
 from typing import Any
+
+if any(a.startswith(("--perfil", "--profile")) for a in _sys.argv) or (
+    "QOBUZ_DL_PROFILE" in _os.environ
+):  # perfil de conta: tem de valer ANTES de `color`/`cli` calcularem os caminhos
+    from qobuz_dl import perfil as _perfil
+
+    _perfil.preparar_ou_sair(_sys.argv[1:])
 
 if "--atalho" in _sys.argv:  # modo Atalho do iOS: avisar o iOS já na partida
     from qobuz_dl import _partida

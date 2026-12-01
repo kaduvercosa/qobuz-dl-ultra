@@ -12,8 +12,6 @@ LIMITE = 10
 def medir() -> dict[str, int]:
     out: dict[str, int] = {}
     for p in sorted(pathlib.Path("qobuz_dl").rglob("*.py")):
-        from radon.visitors import Function
-
         for b in cc_visit(p.read_text(encoding="utf-8")):
             if isinstance(b, Function) and b.complexity > LIMITE:
                 out[f"{p.as_posix()}::{b.fullname}"] = b.complexity

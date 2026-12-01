@@ -1,0 +1,86 @@
+# QOBUZ-DL ULTRA
+
+[![PyPI version](https://img.shields.io/pypi/v/qobuz-dl-ultra.svg)](https://pypi.org/project/qobuz-dl-ultra/) [![codecov](https://codecov.io/gh/kaduvercosa/qobuz-dl-ultra/branch/master/graph/badge.svg)](https://codecov.io/gh/kaduvercosa/qobuz-dl-ultra)
+
+**Search, explore and download Lossless and Hi-Res music from [Qobuz](https://www.qobuz.com/).**
+
+🇧🇷 Português: [README.md](README.md)
+
+> This is the English overview. The full documentation (command reference, library tools, interactive mode, iOS, hooks, development) is written in Brazilian Portuguese and lives in [`docs/`](docs/COMANDOS.md). The command reference, [`docs/COMANDOS.md`](docs/COMANDOS.md), is generated from the program itself, and `qobuz-dl <command> -h` shows help in the terminal.
+
+`qobuz-dl-ultra` is a fork of `qobuz-dl` for the terminal (CLI plus a full-screen interactive mode). It runs on Windows, macOS, Linux, Android, Docker/NAS and on iOS/iPadOS through a-Shell. A Qobuz subscription is required.
+
+## Quick start
+
+```bash
+pip install qobuz-dl-ultra
+qobuz-dl                          # home screen: commands, global flags, quick start
+qobuz-dl dl "<QOBUZ_URL>"         # album, track, artist, label or playlist
+qobuz-dl i                        # interactive search (also: fun)
+```
+
+The first run opens a setup assistant that creates `config.ini`. The command is also available as `qdl` and `python -m qobuz_dl`. Python 3.10 or newer is required.
+
+Optional features are extras, so the core stays pure Python (important for a-Shell): `pip install "qobuz-dl-ultra[all]"` installs everything, or pick one (`speed`, `covers`, `watch`, `duplicates`, `genius`, `analyze`, `enhanced`). Run `qobuz-dl doctor` to see what your environment has. A Docker image and a `docker-compose.yml` are provided for NAS and servers.
+
+## What it does
+
+* **Rich metadata.** FLAC and MP3 tags, embedded and saved covers, ReplayGain, MusicBrainz IDs by ISRC (optional), classical-music tags, production credits, a clickable `QOBUZ ALBUM URL` tag, digital booklets and goodies. Synced lyrics (LRC) come from Qobuz, BiniLyrics, Musixmatch, LRCLIB and Genius, with bilingual and word-by-word options.
+* **Resilient downloads.** Atomic, resumable files with size checks, quality fallback, segmented downloads, free-space check before starting, per-album `.report.json` with a generated `report.html`, and folder states (`[IN PROGRESS]`, `[INCOMPLETE]`, then the clean name only at 100% success).
+* **Never downloads twice.** A track already on disk at the requested quality or better (matched by Qobuz track ID, not by name) is not downloaded again, for single tracks, albums and playlists.
+* **Local library tools.** `tags` rewrites tags and covers of files you already have, `lyrics` adds lyrics retroactively, `organize` reapplies folder and file name formats, `scan` and `sync-favorites` match your disk against your Qobuz account, `duplicates`, `cleanup`, `stats`, `inspect` (technical report of a file or folder) and `doctor`.
+* **Playlists.** `import-playlist` reads TXT, CSV and JSON exports (Exportify, Soundiiz, TuneMyMusic, Last.fm, ListenBrainz) or the link of a public ListenBrainz or Deezer playlist, matches the tracks on Qobuz (fuzzy matching) and downloads them or creates the playlist in your account. `sync-playlist` keeps a Qobuz playlist and a local folder in sync.
+* **Interactive mode.** Browse favorites and search results, select many releases with the space bar, adaptive layouts for phones, tablets and desktops (`--ui auto|compact|comfortable`).
+* **Automation.** `--json` output on several commands, JSON progress events (`--events`), post-download hooks (`--on-complete`, `--webhook`, `--ntfy`) and library rescans for Navidrome, Plex and Jellyfin.
+
+## Commands
+
+| Command | What it does |
+| :--- | :--- |
+| `dl` | Download by URL (or a `.txt` file of URLs; finished ones are marked `[DONE]`) |
+| `interactive` (`i`, `fun`) | Interactive search and favorites |
+| `lucky` | Download the first N results of a search |
+| `import-playlist` (`ip`) | Import a playlist from a file or a public link |
+| `sync-playlist` (`sp`), `sync-favorites` (`sf`) | Keep a playlist or your favorites in sync with local files |
+| `tags`, `lyrics`, `organize` | Fix tags, covers, lyrics and names of files already downloaded |
+| `scan`, `library`, `artists`, `retry` | Local catalog, artist review and retrying skipped tracks |
+| `inspect`, `stats`, `doctor` | Look at files, library statistics and environment checks |
+| `config`, `auth` | Read and change `config.ini`, show the account |
+| `duplicates`, `cleanup`, `sync-db`, `watch` | Library maintenance |
+| `update` | Check PyPI and update the program |
+| `completion` | Shell completion for bash, zsh and fish |
+
+Quality values: `5` MP3 320, `6` FLAC 16-bit/44.1 kHz, `7` FLAC 24-bit up to 96 kHz, `27` FLAC 24-bit above 96 kHz (`-q`, or `default_quality` in `config.ini`).
+
+## Accounts, proxy and bandwidth
+
+```bash
+qobuz-dl --perfil work dl "<QOBUZ_URL>"            # separate config, token and databases per profile
+qobuz-dl config perfis                             # list profiles (QOBUZ_DL_PROFILE also works)
+qobuz-dl --proxy http://127.0.0.1:8080 dl "<URL>"  # http, https, socks5 (needs httpx[socks]); QOBUZ_DL_PROXY
+qobuz-dl dl --limit-rate 2M "<URL>"                # total speed cap, curl style: 500k, 2M; 0 turns it off
+qobuz-dl update --check                            # exit code 10 when a newer version exists
+eval "$(qobuz-dl completion bash)"                 # in ~/.bashrc (zsh and fish also supported)
+```
+
+`--limit-rate` can also be set as `limit_rate` in `config.ini` or `QOBUZ_DL_LIMIT_RATE`; the flag wins over the variable, which wins over the file. `--profile` is accepted as an alias of `--perfil`.
+
+## Configuration
+
+`config.ini` lives in the user config directory (`CONFIG_DIR` overrides it); `qobuz-dl config path` prints it and `qobuz-dl config show` lists the values with credentials hidden. A commented model is in [`docs/config.example.ini`](docs/config.example.ini). The auth token goes to the OS keyring (or to `config.ini` with `disable_keyring = true`, for headless servers). Folder and file name formats are documented in [`docs/TEMPLATES.md`](docs/TEMPLATES.md).
+
+## Development
+
+```bash
+git clone https://github.com/kaduvercosa/qobuz-dl-ultra.git
+cd qobuz-dl-ultra
+pip install -r requirements-dev.txt     # editable install plus the pytest extras
+pytest -m "not slow"
+```
+
+More in [`docs/DESENVOLVIMENTO.md`](docs/DESENVOLVIMENTO.md) (Portuguese). The project is licensed under GPL-3.0-or-later.
+
+## Disclaimer
+
+* This tool was developed for educational purposes.
+* `qobuz-dl` is not affiliated with Qobuz.
