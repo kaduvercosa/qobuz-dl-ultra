@@ -1152,6 +1152,12 @@ async def _reset_config(config_file: str) -> None:
     )
     config["qobuz"]["max_workers"] = "3"
 
+    # Tudo o que o assistente não definiu acima vem da tabela única de padrões:
+    # o arquivo novo lista TODAS as opções, inclusive as desligadas (false).
+    from qobuz_dl.config_padroes import preencher
+
+    preencher(config["qobuz"])
+
     _write_config_secure(config, config_file)
     logging.info(f"\n{GREEN}[+] Configuração salva com sucesso em {config_file}!{OFF}")
 
@@ -1954,7 +1960,7 @@ _COMMAND_DESCRIPTIONS_PT = {
     "stats": "Mostra estatísticas detalhadas sobre sua biblioteca e downloads efetuados.",
     "inspect": "Mostra tudo de uma faixa local: dados técnicos, tags por assunto, capas, letras, diagnóstico e autenticidade (ou resume uma pasta).",
     "auth": "Mostra a conta e a assinatura (perfil, plano, limites; --json traz o bruto) ou atualiza e-mail e token com -l. Também responde por user, account, profile, me e info.",
-    "config": "Mostra e altera o config.ini sem abrir um editor: show, path, get CHAVE, set CHAVE VALOR (preserva comentários), reset e perfis. Credenciais ficam ocultas.",
+    "config": "Mostra e altera o config.ini sem abrir um editor: show, path, get CHAVE, set CHAVE VALOR (preserva comentários), reset (recria com todas as opções), completar (acrescenta as opções que faltam) e perfis. Credenciais ficam ocultas.",
     "duplicates": "Acha faixas repetidas e diz qual cópia fica; --mover leva as sobras para _duplicatas (sem apagar) e --desfazer devolve; --historico lista as faixas baixadas mais de uma vez.",
     "cleanup": "Limpa temporários de download abandonados e pastas vazias. Simula por padrão; --apagar remove de verdade.",
     "update": "Confere o PyPI e atualiza o programa pelo jeito certo (pip, pipx, Docker, a-Shell). --check só confere.",

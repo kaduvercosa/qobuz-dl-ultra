@@ -62,7 +62,7 @@ EXEMPLOS = {
     "library": ("library [ação] [opções]", "library missing --limit 20"),
     "doctor": ("doctor [--json]", "doctor"),
     "config": (
-        "config [show|path|get|set|reset|perfis] [CHAVE] [VALOR]",
+        "config [show|path|get|set|reset|completar|perfis] [CHAVE] [VALOR]",
         "config set default_quality 27",
     ),
     "duplicates": (

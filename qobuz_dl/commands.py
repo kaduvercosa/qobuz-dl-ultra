@@ -1803,23 +1803,25 @@ def config_args(subparsers: Any) -> Any:
     cfg = subparsers.add_parser(
         "config",
         aliases=["cfg"],
-        usage="qobuz-dl config [show|path|get|set|reset|perfis] [CHAVE] [VALOR]",
+        usage="qobuz-dl config [show|path|get|set|reset|completar|perfis] [CHAVE] [VALOR]",
         description=(
             "Mostra e altera o config.ini sem abrir um editor. 'show' (padrão) "
             "lista as opções com as credenciais ocultas; 'path' imprime só o "
             "caminho do arquivo; 'get CHAVE' lê uma opção; 'set CHAVE VALOR' "
             "altera uma opção existente preservando os comentários do arquivo "
-            "(--nova cria a opção); 'reset' recria o arquivo. Credenciais não "
+            "(--nova cria a opção); 'reset' recria o arquivo com todas as opções; "
+            "'completar' acrescenta ao arquivo atual as opções que faltam (com o "
+            "padrão do programa), sem alterar as que já existem. Credenciais não "
             "são alteradas aqui: use 'qobuz-dl auth -l'. 'perfis' lista os perfis "
             "de conta (veja --perfil)."
         ),
-        help="mostra e altera o config.ini (show, path, get, set, reset, perfis)",
+        help="mostra e altera o config.ini (show, path, get, set, reset, completar, perfis)",
     )
     cfg.add_argument(
         "action",
         nargs="?",
         default="show",
-        choices=["show", "path", "get", "set", "reset", "perfis"],
+        choices=["show", "path", "get", "set", "reset", "completar", "perfis"],
         help="o que fazer (padrão: show)",
     )
     cfg.add_argument("key", nargs="?", default=None, metavar="CHAVE", help="opção")

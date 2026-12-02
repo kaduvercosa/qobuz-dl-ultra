@@ -9,6 +9,7 @@
 #   get    CHAVE        imprime o valor de uma opção
 #   set    CHAVE VALOR  altera uma opção existente (ou cria, com --nova)
 #   reset  recria o arquivo (feito em cli.py, que tem o assistente de login)
+#   completar  acrescenta as opções que faltam (com o padrão), sem mexer nas que já existem
 #
 # A edição é feita LINHA A LINHA, não com `configparser.write`, para não perder
 # os comentários do arquivo. Credenciais (e-mail, senha, tokens, secrets) nunca
@@ -18,6 +19,7 @@
 #   - formato da tela                   -> `_mostrar`
 #   - regras de validação do `set`      -> `validar_valor`
 #   - edição preservando comentários    -> `definir_chave`
+#   - opções que faltam no arquivo      -> `_completar` (tabela: config_padroes.py)
 # ==============================================================================
 
 from __future__ import annotations
@@ -30,7 +32,7 @@ from typing import Any, Container, Optional
 
 from qobuz_dl import perfil, ui
 
-ACOES = ("show", "path", "get", "set", "reset", "perfis")
+ACOES = ("show", "path", "get", "set", "reset", "completar", "perfis")
 OCULTO = "<redacted>"
 
 # Opções com lista fechada de valores. Além de validar o `set`, elas são criadas
@@ -268,6 +270,58 @@ def _mostrar(
     return 0
 
 
+def _completar(
+    config_file: str, cfg: configparser.ConfigParser, como_json: bool
+) -> int:
+    """`config completar`: acrescenta ao config.ini as opções que ainda não estão lá.
+
+    Só ACRESCENTA, com o valor que o programa já usava quando a opção faltava;
+    nenhuma linha existente é alterada e os comentários ficam como estão.
+    """
+    from qobuz_dl.config_padroes import faltando
+
+    secao = secao_padrao(cfg)
+    novas = faltando(cfg, secao)
+    if not novas:
+        if como_json:
+            ui.emit_json({"arquivo": config_file, "secao": secao, "acrescentadas": {}})
+        else:
+            ui.Painel("✅ CONFIG COMPLETO").kv("Arquivo", config_file).detail(
+                "Todas as opções já estão no config.ini. Nada foi alterado."
+            ).emit()
+        return 0
+    try:
+        with open(config_file, encoding="utf-8") as arquivo:
+            texto = arquivo.read()
+        for chave, valor in novas.items():
+            texto, _ = definir_chave(texto, secao, chave, valor, criar=True)
+    except ConfigErro as erro:
+        ui.error(f"Não alterei nada: {erro}")
+        return 1
+    except OSError as erro:
+        ui.error(f"Não consegui ler o config.ini: {erro}")
+        return 1
+    try:
+        _gravar_texto(config_file, texto)
+    except OSError as erro:
+        ui.error(f"Não consegui gravar o config.ini: {erro}")
+        return 1
+    if como_json:
+        ui.emit_json({"arquivo": config_file, "secao": secao, "acrescentadas": novas})
+        return 0
+    painel = ui.Painel("🧩 CONFIG COMPLETADO")
+    painel.kv("Arquivo", config_file)
+    painel.kv("Seção", f"[{secao}]")
+    painel.kv("Acrescentadas", str(len(novas)))
+    painel.rule()
+    for chave, valor in novas.items():
+        painel.kv(chave, valor if valor != "" else "(vazio)")
+    painel.rule()
+    painel.detail("Nenhuma opção que já existia foi alterada.")
+    painel.emit()
+    return 0
+
+
 def _listar_perfis(config_file: str, como_json: bool) -> int:
     """`config perfis`: o perfil em uso e os que já têm pasta."""
     ativo = perfil.nome_ativo()
@@ -327,6 +381,9 @@ def cmd_config(
     if estado != "ok":
         ui.error(_AVISO_ESTADO[estado])
         return 1
+
+    if acao == "completar":
+        return _completar(config_file, cfg, bool(getattr(args, "json", False)))
 
     chave = getattr(args, "key", None)
     if not chave:

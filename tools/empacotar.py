@@ -64,7 +64,11 @@ def _pelo_git(raiz: str) -> list[str] | None:
     Sem `git` no PATH (a-Shell, por exemplo) nem tenta abrir o processo: no iOS
     isso só imprime "git: command not found" no terminal.
     """
-    if sys.platform == "ios" or shutil.which("git") is None:
+    # Variável `str` de propósito: com `sys.platform` direto, o mypy rodando
+    # no iOS (a-Shell) resolve `== "ios"` como sempre verdadeiro e acusa o
+    # resto da função como inalcançável.
+    plataforma: str = sys.platform
+    if plataforma == "ios" or shutil.which("git") is None:
         return None
     try:
         saida = subprocess.run(

@@ -176,6 +176,7 @@ qobuz-dl config get default_quality      # lê uma opção
 qobuz-dl config set default_quality 27   # altera uma opção (mantém os comentários)
 qobuz-dl config set --nova minha_opcao 1 # cria uma opção que ainda não existe
 qobuz-dl config reset [-y]               # recria o config.ini (pergunta antes; -y pula)
+qobuz-dl config completar               # acrescenta ao config.ini as opções que faltam (não altera as existentes)
 
 qobuz-dl duplicates [PASTA]              # lista faixas repetidas e qual cópia ficaria
 qobuz-dl duplicates [PASTA] --mover      # leva as sobras para PASTA/_duplicatas (não apaga)

@@ -786,9 +786,9 @@ Diagnostica ambiente, config, bancos e sentinelas (somente leitura).
 
 ## config
 
-Mostra e altera o config.ini sem abrir um editor: show, path, get CHAVE, set CHAVE VALOR (preserva comentários), reset e perfis. Credenciais ficam ocultas.
+Mostra e altera o config.ini sem abrir um editor: show, path, get CHAVE, set CHAVE VALOR (preserva comentários), reset (recria com todas as opções), completar (acrescenta as opções que faltam) e perfis. Credenciais ficam ocultas.
 
-**Uso:** `qobuz-dl config [show|path|get|set|reset|perfis] [CHAVE] [VALOR]`
+**Uso:** `qobuz-dl config [show|path|get|set|reset|completar|perfis] [CHAVE] [VALOR]`
 
 **Apelidos:** `cfg`
 
@@ -796,7 +796,7 @@ Mostra e altera o config.ini sem abrir um editor: show, path, get CHAVE, set CHA
 
 | Opção | Valor | O que faz | Padrão |
 | :--- | :--- | :--- | :--- |
-| `action` | `show|path|get|set|reset|perfis` | o que fazer (padrão: show) | `show` |
+| `action` | `show|path|get|set|reset|completar|perfis` | o que fazer (padrão: show) | `show` |
 | `CHAVE` | `CHAVE` | opção |  |
 | `VALOR` | `VALOR` | novo valor (set) |  |
 | `--nova` |  | com 'set': cria a opção se ela ainda não existir |  |
