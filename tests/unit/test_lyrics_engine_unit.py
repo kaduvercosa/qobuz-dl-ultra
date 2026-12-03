@@ -69,7 +69,7 @@ def test_qobuz_lines_to_lrc(engine):
     assert "[00:05.000]Segunda linha" in lrc_no_intro
 
 
-@pytest.mark.parametrize("gap_ms", [0, 249, 250, 499])
+@pytest.mark.parametrize("gap_ms", [0, 249, 500, 1500, 2999])
 def test_qobuz_short_explicit_pauses_do_not_get_a_symbol(engine, gap_ms):
     lines = [
         {"start": 1000, "end": 1500, "line": "Antes"},
@@ -82,16 +82,108 @@ def test_qobuz_short_explicit_pauses_do_not_get_a_symbol(engine, gap_ms):
     assert "♪ ♪ ♪" not in lrc
 
 
-def test_qobuz_explicit_pause_at_500ms_is_inserted_at_midpoint(engine):
+def test_qobuz_explicit_pause_at_minimum_is_inserted_at_verse_end(engine):
+    # Exatamente MIN_PAUSE_DURATION_MS (3 s): entra, no fim do verso anterior.
     lines = [
         {"start": 1000, "end": 1500, "line": "Antes"},
         {"line": ""},
-        {"start": 2000, "line": "Depois"},
+        {"start": 4500, "line": "Depois"},
     ]
 
     lrc = engine._qobuz_lines_to_lrc(lines)
 
-    assert "[00:01.750] ♪ ♪ ♪" in lrc
+    assert "[00:01.500] ♪ ♪ ♪" in lrc
+
+
+def test_qobuz_long_explicit_pause_starts_when_the_verse_ends(engine):
+    lines = [
+        {"start": 1000, "end": 4000, "line": "Verso 1"},
+        {"line": ""},
+        {"start": 10000, "end": 13000, "line": "Verso 2"},
+    ]
+
+    lrc = engine._qobuz_lines_to_lrc(lines)
+
+    assert lrc.splitlines() == [
+        "[00:01.000]Verso 1",
+        "[00:04.000] ♪ ♪ ♪",
+        "[00:10.000]Verso 2",
+    ]
+
+
+def test_qobuz_pause_without_end_does_not_get_a_symbol(engine):
+    # Sem "end" não dá para saber onde o verso terminou: o intervalo
+    # start→start é a duração do verso cantado, não silêncio.
+    lines = [
+        {"start": 1000, "line": "Verso 1"},
+        {"line": ""},
+        {"start": 5200, "line": "Verso 2"},
+    ]
+
+    lrc = engine._qobuz_lines_to_lrc(lines)
+
+    assert "♪ ♪ ♪" not in lrc
+    assert "[00:01.000]Verso 1" in lrc
+    assert "[00:05.200]Verso 2" in lrc
+
+
+def test_qobuz_pause_without_end_ignores_even_a_huge_gap(engine):
+    lines = [
+        {"start": 1000, "line": "Verso 1"},
+        {"line": ""},
+        {"start": 60000, "line": "Verso 2"},
+    ]
+
+    assert "♪ ♪ ♪" not in engine._qobuz_lines_to_lrc(lines)
+
+
+def test_qobuz_pause_with_end_before_start_does_not_get_a_symbol(engine):
+    # "end" anterior ao "start" é dado inválido: tratado como desconhecido.
+    lines = [
+        {"start": 5000, "end": 2000, "line": "Verso 1"},
+        {"line": ""},
+        {"start": 20000, "line": "Verso 2"},
+    ]
+
+    assert "♪ ♪ ♪" not in engine._qobuz_lines_to_lrc(lines)
+
+
+def test_qobuz_pause_with_end_equal_to_start_does_not_get_a_symbol(engine):
+    # Verso com duração zero: o "end" não diz onde a voz parou.
+    lines = [
+        {"start": 5000, "end": 5000, "line": "Verso 1"},
+        {"line": ""},
+        {"start": 20000, "line": "Verso 2"},
+    ]
+
+    assert "♪ ♪ ♪" not in engine._qobuz_lines_to_lrc(lines)
+
+
+def test_qobuz_pause_symbol_never_shares_the_timestamp_of_a_verse(engine):
+    lines = [
+        {"start": 1000, "end": 4000, "line": "Verso 1"},
+        {"line": ""},
+        {"start": 10000, "end": 13000, "line": "Verso 2"},
+    ]
+
+    marcas = [ln.split("]")[0] for ln in engine._qobuz_lines_to_lrc(lines).splitlines()]
+
+    assert len(marcas) == len(set(marcas))
+
+
+def test_qobuz_missing_end_on_one_line_does_not_affect_next_pause(engine):
+    # A pausa depois de uma linha COM "end" continua valendo mesmo que a
+    # linha anterior não tivesse.
+    lines = [
+        {"start": 1000, "line": "Sem fim"},
+        {"start": 3000, "end": 5000, "line": "Com fim"},
+        {"line": ""},
+        {"start": 11000, "line": "Depois"},
+    ]
+
+    lrc = engine._qobuz_lines_to_lrc(lines)
+
+    assert "[00:05.000] ♪ ♪ ♪" in lrc
 
 
 def test_long_gap_without_qobuz_blank_line_does_not_get_a_symbol(engine):

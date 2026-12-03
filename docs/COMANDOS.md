@@ -341,6 +341,7 @@ Varre uma pasta já baixada e injeta letras/traduções que estejam faltando.
 | `--dry-run` |  | SIMULA: consulta as fontes e mostra o que seria feito em cada faixa, sem gravar letra, .lrc nem progresso (também vale para --undo) |  |
 | `--resume` |  | continua uma execução interrompida (CTRL+C, queda de rede) e refaz as faixas adiadas ou com falha: pula as que já foram feitas |  |
 | `--incremental` |  | só processa arquivos novos ou alterados desde a última execução do lyrics nesta pasta (mais as adiadas ou com falha) |  |
+| `--refazer-pausas` |  | refaz as pausas ♪ ♪ ♪ das letras do Qobuz já gravadas, pela regra atual (só pausas de 3 s ou mais, com o fim do verso conhecido). Só olha arquivos cuja letra já tem o símbolo e só regrava os que mudam; não insere nem troca nenhuma outra letra. Combine com --dry-run para ver antes |  |
 | `--no-undo` |  | não guarda o estado anterior das letras; sem isso cada execução cria um registro para desfazer (são mantidas as 5 últimas) |  |
 | `--undo` | `ID` | desfaz uma execução do lyrics (letras embutidas e .lrc; a mais recente, ou a do ID dado; veja --undo-list) e não consulta o Qobuz |  |
 | `--undo-list` |  | lista as execuções do lyrics que podem ser desfeitas |  |

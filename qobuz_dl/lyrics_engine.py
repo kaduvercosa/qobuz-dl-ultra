@@ -39,8 +39,11 @@ logger = logging.getLogger(__name__)
 LYRICS_NETWORK_BUDGET = 15.0
 LYRICS_MAX_COOLDOWN_WAIT = 5.0
 # Uma pausa explícita do Qobuz só vira símbolo visível se o intervalo real
-# entre o fim de um verso e o início do próximo tiver ao menos meio segundo.
-MIN_PAUSE_DURATION_MS = 500
+# entre o fim de um verso e o início do próximo tiver ao menos 3 s. O símbolo
+# entra no instante em que o verso termina (o "end" dele) e fica na tela
+# durante todo o silêncio; abaixo de 3 s o player só o piscaria. Para mudar a
+# sensibilidade, ajuste só esta constante (em milissegundos).
+MIN_PAUSE_DURATION_MS = 3000
 
 # Marca de tempo LRC ([mm:ss.xx] / [mm:ss.mmm]). Sem ao menos uma, o texto e'
 # letra plana e nunca pode ser salvo nem injetado.
@@ -177,6 +180,39 @@ except ImportError:
     lyricsgenius = None
 
 
+# Símbolo gravado nas pausas instrumentais e leitura dos tempos dele numa letra.
+PAUSE_SYMBOL = "♪ ♪ ♪"
+_PAUSE_LINE_RE = re.compile(
+    r"\[(\d{1,}):(\d{2})\.(\d{1,3})\]\s*" + re.escape(PAUSE_SYMBOL)
+)
+
+
+def _fim_confiavel(start: Any, end: Any) -> Any:
+    """Devolve o `end` de uma linha do Qobuz, ou None se não dá para confiar.
+
+    Ausente ou não maior que o `start` (verso de duração zero ou negativa) não
+    diz onde a voz parou, então não serve para medir uma pausa.
+    """
+    if end is not None and start is not None and end > start:
+        return end
+    return None
+
+
+def pause_marks(lrc_text: Any) -> list[int]:
+    """Tempos (ms, em ordem) das linhas `♪ ♪ ♪` de uma letra LRC.
+
+    Serve para comparar as pausas de uma letra já gravada com as que a regra
+    atual geraria (`lyrics --refazer-pausas`). Texto vazio devolve lista vazia.
+    """
+    marks: list[int] = []
+    for m in _PAUSE_LINE_RE.finditer(str(lrc_text or "")):
+        minutos, segundos, fracao = m.groups()
+        marks.append(
+            int(minutos) * 60000 + int(segundos) * 1000 + int(fracao.ljust(3, "0")[:3])
+        )
+    return sorted(marks)
+
+
 @dataclass
 class LyricsQuery:
     """O que uma fonte precisa saber para procurar a letra de uma faixa."""
@@ -296,9 +332,15 @@ class LyricsEngine:
         """Converte linhas sincronizadas do Qobuz para LRC canonico.
 
         Linhas vazias ({"line": ""}) sao marcadores de pausa enviados pela
-        propria Qobuz. O simbolo "♪ ♪ ♪" so e' emitido no meio do intervalo
-        quando a duracao real entre o fim da linha anterior e o inicio da
-        seguinte e' de pelo menos MIN_PAUSE_DURATION_MS.
+        propria Qobuz. O simbolo "♪ ♪ ♪" so e' emitido quando a duracao real
+        entre o fim da linha anterior e o inicio da seguinte e' de pelo menos
+        MIN_PAUSE_DURATION_MS, e ENTRA NO FIM da linha anterior (o "end" dela):
+        assim ele aparece assim que a voz para e cobre o silencio inteiro.
+
+        O fim da linha anterior precisa ser conhecido ("end" presente e maior
+        que o "start"). Sem ele nao da' para saber onde a pausa comeca: usar
+        o "start" como fim contaria a propria duracao do verso cantado como
+        se fosse silencio. Nesse caso nenhum simbolo e' emitido.
         """
         lrc_rows = []
         prev_end = None
@@ -324,18 +366,21 @@ class LyricsEngine:
                 if prev_end is not None:
                     intervalo_ms = start - prev_end
                     if intervalo_ms >= MIN_PAUSE_DURATION_MS:
-                        meio_ms = prev_end + intervalo_ms // 2
-                        lrc_rows.append(f"{self._ms_to_lrc_timestamp(meio_ms)} ♪ ♪ ♪")
+                        marca = self._ms_to_lrc_timestamp(prev_end)
+                        lrc_rows.append(f"{marca} ♪ ♪ ♪")
 
                 pausa_pendente = False
 
             if text:
                 lrc_rows.append(f"{self._ms_to_lrc_timestamp(start)}{text}")
 
-            if end is not None:
-                prev_end = end
+            fim = _fim_confiavel(start, end)
+            if fim is not None:
+                prev_end = fim
             elif text:
-                prev_end = start
+                # Fim desconhecido ou invalido: sem como medir a pausa depois
+                # desta linha, entao nenhuma pausa e' inferida a partir dela.
+                prev_end = None
 
         return "\n".join(lrc_rows) if lrc_rows else None
 

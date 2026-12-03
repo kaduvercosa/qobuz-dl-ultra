@@ -258,6 +258,7 @@ module = [
     "qobuz_dl.core",
     "qobuz_dl.db",
     "qobuz_dl.doctor",
+    "qobuz_dl.download_utils",
     "qobuz_dl.downloader",
     "qobuz_dl.duplicates_cmd",
     "qobuz_dl.exceptions",

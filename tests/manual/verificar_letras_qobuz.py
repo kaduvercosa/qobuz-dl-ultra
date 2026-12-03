@@ -1,12 +1,13 @@
 # PARA TESTAR USE: python3 -m tests.manual.verificar_letras_qobuz
+# (letra original + tradução; para ver só as pausas use ver_pausas_qobuz)
 import asyncio
 import configparser
 import os
-import re
 import time
 import urllib.parse
 import urllib.request
 
+from qobuz_dl.lyrics_engine import LyricsEngine
 from qobuz_dl.qopy import Client
 from qobuz_dl.resilient_http import request_async
 from qobuz_dl.utils import get_url_info
@@ -38,72 +39,10 @@ def _encurtar(url):
         return url
 
 
-def _ms_to_lrc_timestamp(ms):
-    minutes = ms // 60000
-    seconds = (ms % 60000) / 1000.0
-    return f"[{minutes:02d}:{seconds:06.3f}]"
-
-
-def _qobuz_lines_to_lrc(lines):
-    lrc_rows = []
-    intro_added = False
-
-    for entry in lines:
-        start = entry.get("start")
-        if start is None:
-            continue
-
-        text = (entry.get("line") or "").strip()
-
-        if not intro_added and start > 0:
-            lrc_rows.append("[00:00.000] ~ ~ ~ ")
-            intro_added = True
-
-        if text:
-            lrc_rows.append(f"{_ms_to_lrc_timestamp(start)} {text}")
-        elif start == 0 and not intro_added:
-            lrc_rows.append("[00:00.000] ~ ~ ~ ")
-            intro_added = True
-
-    return "\n".join(lrc_rows) if lrc_rows else None
-
-
-def _build_bilingual_lrc(original_lrc, translated_lrc):
-    if not original_lrc or not translated_lrc:
-        return original_lrc or translated_lrc
-
-    def parse_lrc(lrc_text, is_translation):
-        parsed = []
-        for line in lrc_text.splitlines():
-            tags = re.findall(r"\\[\\d{2,}:\\d{2}\\.\\d{2,3}\\]", line)
-            text = re.sub(r"\\[\\d{2,}:\\d{2}\\.\\d{2,3}\\]", "", line).strip()
-            if not text:
-                continue
-            for tag in tags:
-                try:
-                    m, s = tag.strip("[]").split(":")
-                    s, ms = s.split(".")
-                    time_ms = int(m) * 60000 + int(s) * 1000 + int(ms.ljust(3, "0")[:3])
-                    parsed.append((time_ms, tag, text, is_translation))
-                except ValueError:
-                    continue
-        return parsed
-
-    orig_parsed = parse_lrc(original_lrc, False)
-    trans_parsed = parse_lrc(translated_lrc, True)
-
-    combined = orig_parsed + trans_parsed
-    combined.sort(key=lambda x: (x[0], x[3]))
-
-    final_lrc = []
-    for item in combined:
-        tag, text, is_trans = item[1], item[2], item[3]
-        if is_trans:
-            final_lrc.append(f"{tag} ~| {text}")
-        else:
-            final_lrc.append(f"{tag} {text}")
-
-    return "\n".join(final_lrc)
+# As conversões de letra vêm do motor real (`LyricsEngine`): este laboratório
+# mostra exatamente o que o download gravaria, sem uma cópia própria que
+# poderia ficar desatualizada. Só os métodos puros são usados (sem rede).
+_motor = LyricsEngine(session=object())
 
 
 async def main():
@@ -157,7 +96,7 @@ async def main():
         content_orig = r_orig.json()
 
         original_lines = content_orig.get("original", {}).get("lines", [])
-        lrc_original = _qobuz_lines_to_lrc(original_lines)
+        lrc_original = _motor._qobuz_lines_to_lrc(original_lines)
 
         available_langs = content_orig.get("translation_langs", [])
         lrc_translation = None
@@ -207,7 +146,7 @@ async def main():
                     trans_lines = content_trans.get("translation", {}).get("lines", [])
 
                     if trans_lines:
-                        lrc_translation = _qobuz_lines_to_lrc(trans_lines)
+                        lrc_translation = _motor._qobuz_lines_to_lrc(trans_lines)
                         print("Traducao obtida com sucesso!")
                     else:
                         print(
@@ -221,7 +160,7 @@ async def main():
         print("=" * 60)
 
         if lrc_original:
-            final_lrc = _build_bilingual_lrc(lrc_original, lrc_translation)
+            final_lrc = _motor._build_bilingual_lrc(lrc_original, lrc_translation)
             print(final_lrc)
         else:
             print("(Letra original vazia ou com falha)")

@@ -2467,6 +2467,59 @@ def _partida_antecipada() -> None:
     _partida.iniciar_batimento()
 
 
+def _lyrics_abrir_progresso(
+    arguments: Any, target_dir: Any, dry_run: bool, refazer: bool
+) -> Any:
+    """Abre o progresso do `lyrics` e avisa sobre --resume/--incremental.
+
+    `--refazer-pausas` não lê nem grava o progresso: ele marcaria como "feito"
+    arquivos que o `lyrics` normal ainda precisa analisar. Devolve None nesse
+    modo.
+    """
+    from qobuz_dl.lyrics_progress import LyricsProgress
+
+    if refazer:
+        if getattr(arguments, "incremental", False) or getattr(
+            arguments, "resume", False
+        ):
+            ui.warn(
+                "--resume e --incremental não valem com --refazer-pausas "
+                "(este modo não grava progresso); a pasta toda é conferida."
+            )
+        return None
+    progress = LyricsProgress.open(CONFIG_PATH, target_dir)
+    if getattr(arguments, "incremental", False):
+        progress.enable_skip()
+    elif getattr(arguments, "resume", False):
+        progress.enable_skip()
+        if progress.interrupted or progress.pending_count():
+            ui.step(
+                "Retomando: pulando o que já foi feito e refazendo o que ficou "
+                "pendente (adiado ou com falha)..."
+            )
+        else:
+            ui.warn(
+                "Não há execução interrompida nem faixa pendente nesta pasta: "
+                "só o que for novo ou alterado será processado."
+            )
+    elif progress.interrupted and not dry_run:
+        ui.warn(
+            "A última execução do lyrics nesta pasta foi interrompida. Para "
+            "continuar de onde parou, rode de novo com --resume."
+        )
+    return progress
+
+
+def _lyrics_extras_do_modo(progress: Any, refazer: bool) -> dict[str, Any]:
+    """Argumentos extras de `inject_lyrics_retroactively` ligados ao modo."""
+    extras: dict[str, Any] = {}
+    if progress is not None:
+        extras["progress"] = progress
+    if refazer:
+        extras["refazer_pausas"] = True
+    return extras
+
+
 async def async_main() -> None:
     main_started = time.perf_counter()
     await _initial_checks()
@@ -3016,28 +3069,10 @@ async def async_main() -> None:
                     "Nada foi alterado. Use --no-undo para rodar sem backup."
                 )
                 sys.exit(1)
-        from qobuz_dl.lyrics_progress import LyricsProgress
-
-        lyrics_progress = LyricsProgress.open(CONFIG_PATH, target_dir)
-        if getattr(arguments, "incremental", False):
-            lyrics_progress.enable_skip()
-        elif getattr(arguments, "resume", False):
-            lyrics_progress.enable_skip()
-            if lyrics_progress.interrupted or lyrics_progress.pending_count():
-                ui.step(
-                    "Retomando: pulando o que já foi feito e refazendo o que ficou "
-                    "pendente (adiado ou com falha)..."
-                )
-            else:
-                ui.warn(
-                    "Não há execução interrompida nem faixa pendente nesta pasta: "
-                    "só o que for novo ou alterado será processado."
-                )
-        elif lyrics_progress.interrupted and not lyrics_dry_run:
-            ui.warn(
-                "A última execução do lyrics nesta pasta foi interrompida. Para "
-                "continuar de onde parou, rode de novo com --resume."
-            )
+        lyrics_refazer = bool(getattr(arguments, "refazer_pausas", False))
+        lyrics_progress = _lyrics_abrir_progresso(
+            arguments, target_dir, lyrics_dry_run, lyrics_refazer
+        )
         lyrics_client = None
         try:
             lyrics_client = await Client.create(
@@ -3056,7 +3091,7 @@ async def async_main() -> None:
                 retro_extra["dry_run"] = True
             if lyrics_journal_run is not None:
                 retro_extra["journal"] = lyrics_journal_run
-            retro_extra["progress"] = lyrics_progress
+            retro_extra.update(_lyrics_extras_do_modo(lyrics_progress, lyrics_refazer))
             await inject_lyrics_retroactively(
                 target_dir,
                 client=lyrics_client,

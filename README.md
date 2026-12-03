@@ -28,6 +28,7 @@ Docker, código-fonte e configuração completa: [📥 Instalação e Configura�
   * [🔑 Como obter seu Auth Token](#-como-obter-seu-auth-token)
 
 * [💻 Uso e Exemplos Rápidos](#-uso-e-exemplos-rápidos)
+  * [🎵 Pausas nas letras sincronizadas](#-pausas-nas-letras-sincronizadas)
   * [📱 Layout do modo interativo (celular, tablet e PC)](#-layout-do-modo-interativo-celular-tablet-e-pc)
   * [🧭 Fluxo e atalhos do modo interativo](#-fluxo-e-atalhos-do-modo-interativo)
   * [💾 Verificação de espaço em disco](#-verificação-de-espaço-em-disco)
@@ -420,6 +421,35 @@ Baixe uma faixa mantendo o arquivo estritamente bit-perfect, sem gravar quaisque
 ```
 python -m qobuz_dl dl "URL" --no-replaygain-tag
 ```
+
+### 🎵 Pausas nas letras sincronizadas
+
+Nos trechos instrumentais longos, a letra `.lrc` (e a embutida nas tags) ganha uma linha `♪ ♪ ♪`, para o player não ficar parado no último verso. O símbolo só entra quando **as duas** condições são verdadeiras:
+
+- o Qobuz marcou a pausa na letra (uma linha vazia entre os versos);
+- o silêncio real, do fim de um verso ao início do próximo, tem **3 segundos ou mais**.
+
+Ele entra no instante em que o verso anterior termina (o `end` dele) e fica na tela durante todo o silêncio. Se o Qobuz não informar o fim (`end`) do verso anterior, não há como medir a pausa e **nenhum símbolo é gravado**. Só a letra vinda do Qobuz recebe o símbolo; as de Musixmatch, LRCLIB e ByniLyrics ficam como vieram.
+
+**Conferir uma faixa** (no código-fonte, Opção B): mostra cada pausa, se virou símbolo ou por que não, e um resumo. Não baixa áudio nem grava nada.
+
+```
+python3 -m tests.manual.ver_pausas_qobuz https://open.qobuz.com/track/104606212
+python3 -m tests.manual.ver_pausas_qobuz LINK --so-pausas   # só as pausas
+python3 -m tests.manual.ver_pausas_qobuz LINK --min 2       # testa outro mínimo (2 s), só nesta execução
+```
+
+**Corrigir pausas já gravadas.** O `lyrics` normal não mexe numa letra do Qobuz que já está no arquivo. Para refazer só as pausas de uma biblioteca antiga, use:
+
+```
+qobuz-dl lyrics --refazer-pausas --dry-run "PASTA"   # simula e mostra o que mudaria
+qobuz-dl lyrics --refazer-pausas "PASTA"             # grava
+qobuz-dl lyrics --undo                               # desfaz a última execução
+```
+
+Ele **não verifica nem regrava tudo**: só olha arquivos cuja letra do Qobuz já tem `♪ ♪ ♪` (os demais passam direto, sem consultar o Qobuz), gera a letra pela regra atual e só regrava quando os tempos dos símbolos mudam. Isso inclui letras gravadas antes com o símbolo no meio do silêncio: o símbolo é movido para o início da pausa. Não insere letras que faltam, não troca letras de outras fontes e não mexe numa letra bilíngue se o Qobuz hoje entrega outro tipo de letra (para isso, use o `lyrics` sem a opção). Vale `--max-workers`. `--resume` e `--incremental` não valem neste modo: ele não grava progresso, para não marcar como "feitos" arquivos que o `lyrics` normal ainda precisa analisar.
+
+A saída é colorida e desliga sozinha com `--no-color`, `NO_COLOR=1` ou ao redirecionar para um arquivo. Para mudar o mínimo de vez, edite `MIN_PAUSE_DURATION_MS` (em milissegundos) em `qobuz_dl/lyrics_engine.py`.
 
 ### 📱 Layout do modo interativo (celular, tablet e PC)
 

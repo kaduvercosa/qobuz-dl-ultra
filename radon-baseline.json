@@ -164,7 +164,6 @@
  "qobuz_dl/oauth.py::obtain_authorization_code": 13,
  "qobuz_dl/paths.py::resolve_library_directory": 18,
  "qobuz_dl/playlist_import.py::_parse_csv": 14,
- "qobuz_dl/playlist_import.py::_parse_json": 24,
  "qobuz_dl/playlist_links.py::_db_register_tracks": 14,
  "qobuz_dl/playlist_links.py::_rewrite_m3u": 12,
  "qobuz_dl/playlist_links.py::absorb_playlist_copies_sync": 43,

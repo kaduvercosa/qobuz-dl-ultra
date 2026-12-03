@@ -166,6 +166,12 @@ class TestParserPrincipal:
         assert simulado.dry_run is True and simulado.DIR == "/musicas"
         assert parser.parse_args(["tags", "--no-undo"]).no_undo is True
 
+    def test_lyrics_refazer_pausas(self, parser):
+        assert parser.parse_args(["lyrics"]).refazer_pausas is False
+        refeito = parser.parse_args(["lyrics", "--refazer-pausas", "--dry-run", "/m"])
+        assert refeito.refazer_pausas is True
+        assert refeito.dry_run is True and refeito.DIR == "/m"
+
     def test_tags_undo_com_e_sem_id(self, parser):
         assert parser.parse_args(["tags", "--undo"]).undo == "last"
         com_id = parser.parse_args(["tags", "--undo", "20261013_190000"])

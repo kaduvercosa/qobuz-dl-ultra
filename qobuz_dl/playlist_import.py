@@ -206,7 +206,26 @@ def _parse_json(path: str) -> list[dict[str, str]]:
     results = []
     vistos_listens: set[tuple[str, str]] = set()
 
-    # Normalizar para lista
+    for item in _json_para_lista(data):
+        if not isinstance(item, dict):
+            continue
+
+        artist, title, eh_listen = _artista_titulo_do_item(item)
+        if eh_listen and _listen_repetida(artist, title, vistos_listens):
+            continue  # a mesma faixa escutada de novo
+
+        title = str(title).strip()
+        artist = str(artist).strip()
+        if title:
+            results.append({"artist": artist, "title": title})
+
+    if not results:
+        raise ValueError(f"Nenhuma entrada válida encontrada em {path}")
+    return results
+
+
+def _json_para_lista(data: Any) -> list:
+    """Reduz qualquer um dos formatos de JSON à lista de itens (faixas)."""
     if isinstance(data, dict):
         # ListenBrainz (JSPF): {"playlist": {"track": [...]}}
         if isinstance(data.get("playlist"), dict):
@@ -225,73 +244,87 @@ def _parse_json(path: str) -> list[dict[str, str]]:
 
     if not isinstance(data, list):
         raise ValueError("JSON não contém uma lista de faixas reconhecível")
+    return data
 
-    for item in data:
-        if not isinstance(item, dict):
-            continue
 
-        artist = ""
-        title = ""
+def _artista_titulo_do_item(item: dict) -> tuple[Any, Any, bool]:
+    """Escolhe o formato do item e devolve (artista, título, é_listen).
 
-        # Spotify API: {"track": {"name": "...", "artists": [{"name": "..."}]}}
-        if "track" in item and isinstance(item["track"], dict):
-            t = item["track"]
-            title = t.get("name", "")
-            arts = t.get("artists", [])
-            artist = arts[0].get("name", "") if arts else ""
+    A ordem dos testes importa: um item do Spotify também tem "name", e um do
+    Last.fm também cairia no formato genérico. `é_listen` avisa que o item é
+    um registro de escuta do ListenBrainz (o mesmo som pode se repetir).
+    """
+    if isinstance(item.get("track"), dict):
+        return (*_item_spotify(item), False)
+    if isinstance(item.get("track_metadata"), dict):
+        return (*_item_listenbrainz(item), True)
+    if "Track Name" in item or "Artist Name(s)" in item:
+        return (*_item_exportify(item), False)
+    if "name" in item and "artist" in item:
+        return (*_item_lastfm(item), False)
+    return (*_item_generico(item), False)
 
-        # ListenBrainz (listens): {"track_metadata": {"artist_name", "track_name"}}
-        elif isinstance(item.get("track_metadata"), dict):
-            meta = item["track_metadata"]
-            title = str(meta.get("track_name") or "")
-            artist = str(meta.get("artist_name") or "")
-            chave = (artist.strip().lower(), title.strip().lower())
-            if chave in vistos_listens:
-                continue  # a mesma faixa escutada de novo
-            vistos_listens.add(chave)
 
-        # Exportify: {"Track Name": "...", "Artist Name(s)": "..."}
-        elif "Track Name" in item or "Artist Name(s)" in item:
-            title = item.get("Track Name", "")
-            artist = item.get("Artist Name(s)", "")
-            if "," in artist:
-                artist = artist.split(",")[0].strip()
+def _item_spotify(item: dict) -> tuple[Any, Any]:
+    """Spotify API: {"track": {"name": "...", "artists": [{"name": "..."}]}}"""
+    t = item["track"]
+    title = t.get("name", "")
+    arts = t.get("artists", [])
+    artist = arts[0].get("name", "") if arts else ""
+    return artist, title
 
-        # Last.fm: {"name": "...", "artist": {"name": "..."}}
-        elif "name" in item and "artist" in item:
-            title = item.get("name", "")
-            art = item.get("artist", {})
-            artist = art.get("name", "") if isinstance(art, dict) else str(art)
 
-        # Formato genérico: {"title": "...", "artist": "..."}
-        else:
-            title = (item.get("title") or item.get("name") or "").strip()
-            # BUGFIX: chamava .strip() aqui ANTES de checar se "artists"
-            # veio como lista (ex.: {"artists": ["Radiohead", "Outro"]},
-            # formato que o Exportify/Soundiiz às vezes usam) -- uma lista
-            # não tem `.strip()`, então isso quebrava com
-            # `AttributeError: 'list' object has no attribute 'strip'`
-            # bem antes do `isinstance(artist, list)` logo abaixo ter a
-            # chance de tratar o caso. O `str(artist).strip()" no fim da
-            # função já cobre a normalização de string, então a chamada
-            # aqui era redundante além de quebrada.
-            raw_artist = (
-                item.get("artist") or item.get("artists") or item.get("creator") or ""
-            )  # "creator" é o artista no JSPF (ListenBrainz)
+def _item_listenbrainz(item: dict) -> tuple[str, str]:
+    """ListenBrainz (listens): {"track_metadata": {"artist_name", "track_name"}}"""
+    meta = item["track_metadata"]
+    title = str(meta.get("track_name") or "")
+    artist = str(meta.get("artist_name") or "")
+    return artist, title
 
-            if isinstance(raw_artist, list):
-                artist = str(raw_artist[0]) if raw_artist else ""
-            else:
-                artist = str(raw_artist)
 
-        title = str(title).strip()
-        artist = str(artist).strip()
-        if title:
-            results.append({"artist": artist, "title": title})
+def _item_exportify(item: dict) -> tuple[Any, Any]:
+    """Exportify: {"Track Name": "...", "Artist Name(s)": "..."}"""
+    title = item.get("Track Name", "")
+    artist = item.get("Artist Name(s)", "")
+    # Pega só o primeiro
+    if "," in artist:
+        artist = artist.split(",")[0].strip()
+    return artist, title
 
-    if not results:
-        raise ValueError(f"Nenhuma entrada válida encontrada em {path}")
-    return results
+
+def _item_lastfm(item: dict) -> tuple[Any, Any]:
+    """Last.fm: {"name": "...", "artist": {"name": "..."}}"""
+    title = item.get("name", "")
+    art = item.get("artist", {})
+    artist = art.get("name", "") if isinstance(art, dict) else str(art)
+    return artist, title
+
+
+def _item_generico(item: dict) -> tuple[str, str]:
+    """Formato genérico: {"title": "...", "artist": "..."} (e variantes)."""
+    title = (item.get("title") or item.get("name") or "").strip()
+    # BUGFIX: não chamar .strip() aqui ANTES de checar se "artists" veio como
+    # lista (ex.: {"artists": ["Radiohead", "Outro"]}, formato que o Exportify
+    # e o Soundiiz às vezes usam): uma lista não tem `.strip()` e quebrava com
+    # AttributeError. O str(...).strip() final do chamador já normaliza.
+    raw_artist = (
+        item.get("artist") or item.get("artists") or item.get("creator") or ""
+    )  # "creator" é o artista no JSPF (ListenBrainz)
+
+    if isinstance(raw_artist, list):
+        artist = str(raw_artist[0]) if raw_artist else ""
+    else:
+        artist = str(raw_artist)
+    return artist, title
+
+
+def _listen_repetida(artist: str, title: str, vistos: set[tuple[str, str]]) -> bool:
+    """True se esta escuta já apareceu antes; senão a registra e devolve False."""
+    chave = (artist.strip().lower(), title.strip().lower())
+    if chave in vistos:
+        return True
+    vistos.add(chave)
+    return False
 
 
 # ─── Helpers ─────────────────────────────────────────────────────────────────

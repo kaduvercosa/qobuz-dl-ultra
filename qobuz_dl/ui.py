@@ -1136,8 +1136,12 @@ def box(
             out.append(f"{edge}{ml}{h * (total - 2)}{mr}{rst}")
             continue
         text = str(line)
-        pad = " " * max(0, inner - _cell_width(text))
-        out.append(f"{edge}{v}{rst} {text}{rst}{pad} {edge}{v}{rst}")
+        # Rede de segurança: linha mais larga que a caixa quebra em várias,
+        # em vez de empurrar a borda direita para fora da tela.
+        partes = _wrap_lines(text, inner) if _cell_width(text) > inner else [text]
+        for parte in partes:
+            pad = " " * max(0, inner - _cell_width(parte))
+            out.append(f"{edge}{v}{rst} {parte}{rst}{pad} {edge}{v}{rst}")
     out.append(f"{edge}{bl}{h * (total - 2)}{br}{rst}")
     return out
 
@@ -1649,6 +1653,25 @@ def center_cells(text: Any, cols: Any) -> str:
 # --------------------------------------------------------------------------
 # Ponte com o módulo logging
 # --------------------------------------------------------------------------
+def _colorir_por_nivel(levelno: int, msg: str) -> str:
+    # Avisos saem amarelos e erros vermelhos, igual a ui.warn()/ui.error(),
+    # mesmo quando quem chamou logger.warning()/logger.error() não pôs cor.
+    # Mensagem que já traz ANSI própria fica intacta (sem cor dobrada); sem
+    # cor (--no-color/NO_COLOR/pipe), c() devolve "" e nada muda. A cor é
+    # aplicada linha a linha para sobreviver à quebra e ao traceback.
+    if levelno >= logging.ERROR:
+        cor = c(ERROR)
+    elif levelno >= logging.WARNING:
+        cor = c(WARNING)
+    else:
+        return msg
+    if not cor or "\x1b[" in msg:
+        return msg
+    reset = c(RESET)
+    linhas = msg.split("\n")
+    return "\n".join(f"{cor}{x}{reset}" if x else x for x in linhas)
+
+
 class TqdmLoggingHandler(logging.Handler):
     # Handler de logging que redireciona toda mensagem (logger.info,
     # logger.warning, etc. de qualquer módulo do projeto) para emit()/
@@ -1679,6 +1702,7 @@ class TqdmLoggingHandler(logging.Handler):
         # logger.warning(...) real tambem precisa sobreviver, do contrario
         # a promessa da flag vale pra ui.warn() mas nao pra logging.warning(),
         # que e' o mesmo tipo de mensagem vindo de outro caminho de codigo.
+        msg = _colorir_por_nivel(record.levelno, msg)
         if record.levelno >= logging.WARNING or self.bypass_quiet:
             emit_always(msg)
         else:

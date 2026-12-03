@@ -30,6 +30,7 @@ from qobuz_dl.lyrics_engine import (
     LyricsEngine,
     has_lrc_timestamps,
     lyrics_source_rank,
+    pause_marks,
 )
 from qobuz_dl.resilient_http import request_async
 from qobuz_dl.settings import MAX_DOWNLOAD_WORKERS, QobuzDLSettings
@@ -435,6 +436,7 @@ _STATUS_TEXTO = {
     "ATUALIZADO -> BILINGUE": "tradução adicionada (agora bilíngue)",
     "UPGRADE -> SYNC": "texto simples → sincronizada",
     "UPGRADE -> SYNC BILINGUE": "texto simples → sincronizada bilíngue",
+    "ATUALIZADO -> PAUSAS": "pausas ♪ ♪ ♪ refeitas",
     "CORRIGIDO": "letra trocada pela nativa do Qobuz",
     "CORRIGIDO -> BILINGUE": "letra trocada pela versão bilíngue do Qobuz",
     "PRIORIDADE": "origem trocada por uma de maior prioridade",
@@ -447,6 +449,7 @@ _STATUS_TEXTO = {
 _RESUMO_STATUS = (
     ("texto simples → sincronizada", ("UPGRADE -> SYNC", "UPGRADE -> SYNC BILINGUE")),
     ("ganharam a tradução (bilíngue)", ("ATUALIZADO -> BILINGUE",)),
+    ("pausas ♪ ♪ ♪ refeitas", ("ATUALIZADO -> PAUSAS",)),
     ("letras novas inseridas", ("ATUALIZADO",)),
     ("letras novas por outros provedores", ("ATUALIZADO (FALLBACK)",)),
     ("trocadas pela nativa do Qobuz", ("CORRIGIDO", "CORRIGIDO -> BILINGUE")),
@@ -666,6 +669,30 @@ def _ler_album_e_artista(file_path: str) -> Any:
     return str(album or ""), str(artista or "")
 
 
+def _avisar_modo_refazer(refazer_pausas: bool) -> None:
+    """Linha de cabeçalho do `lyrics --refazer-pausas` (nada nos outros modos)."""
+    if refazer_pausas:
+        ui.emit_wrapped(
+            f"{CYAN} • Modo        :{RESET} refazer pausas ♪ ♪ ♪ "
+            "(só letras do Qobuz que já têm o símbolo; nada mais é inserido "
+            "nem trocado)"
+        )
+
+
+def _progresso_do_modo(progress: Any, refazer_pausas: bool) -> Any:
+    """`--refazer-pausas` nunca usa o progresso do lyrics normal.
+
+    Ele só confere pausas e não pode marcar como "feito" arquivos que o lyrics
+    normal ainda precisa analisar.
+    """
+    return None if refazer_pausas else progress
+
+
+def _extras_do_modo(refazer_pausas: bool) -> dict[str, Any]:
+    """Argumento extra de `process_retroactive_lyrics_async` ligado ao modo."""
+    return {"refazer_pausas": True} if refazer_pausas else {}
+
+
 async def process_retroactive_lyrics_async(
     directory_path: Any,
     client: Any,
@@ -675,6 +702,7 @@ async def process_retroactive_lyrics_async(
     dry_run: bool = False,
     journal: Any = None,
     progress: Any = None,
+    refazer_pausas: bool = False,
 ) -> Any:
     """
     Varre a biblioteca e decide se cada faixa precisa de letra, traducao ou correcao.
@@ -691,6 +719,7 @@ async def process_retroactive_lyrics_async(
     """
     if settings is None:
         settings = QobuzDLSettings()
+    progress = _progresso_do_modo(progress, refazer_pausas)
 
     target_lang = getattr(settings, "lyrics_translation_lang", "pt")
     save_lrc = getattr(settings, "lrc_files", True)
@@ -721,6 +750,7 @@ async def process_retroactive_lyrics_async(
     )
     if n_workers > 1:
         ui.emit_wrapped(f"{CYAN} • Em paralelo :{RESET} {n_workers} faixas por vez")
+    _avisar_modo_refazer(refazer_pausas)
     if dry_run:
         ui.emit_wrapped(
             f"{YELLOW} • SIMULAÇÃO   :{RESET} nada será gravado (nem letra, nem "
@@ -761,6 +791,8 @@ async def process_retroactive_lyrics_async(
             "upgraded_to_sync": 0,
             "priority_swaps": 0,
             "deferred": 0,
+            "updated_pausas": 0,
+            "unchanged_pausas": 0,
         }
         # Quantas faixas terminaram em cada status (alimenta o resumo final).
         status_counts: collections.Counter = collections.Counter()
@@ -792,6 +824,101 @@ async def process_retroactive_lyrics_async(
             """Anota o resultado da faixa (base do --resume/--incremental)."""
             if progress is not None and not dry_run:
                 await asyncio.to_thread(progress.record, file_path, status)
+
+        async def _refazer_pausas_da_faixa(
+            *,
+            rotulo: str,
+            display_name: str,
+            file_path: str,
+            lyrics_state: dict,
+            pausas_atuais: list,
+            antes: str,
+            nota_id: Any,
+            track_id_is_trusted: bool,
+            qobuz_orig_json: Any,
+            qobuz_trans_block: Any,
+            injetar: Any,
+            obter_resultado: Any,
+        ) -> Any:
+            """Modo `--refazer-pausas`: regrava só se as pausas realmente mudam.
+
+            Gera a letra do Qobuz como o download geraria hoje e compara os
+            tempos dos `♪ ♪ ♪` com os do arquivo. Iguais: não toca em nada.
+            Diferentes: regrava (com o mesmo tipo de letra: original ou
+            bilíngue), respeitando --dry-run e o registro para --undo.
+            """
+            status, desc = "SEM ALTERAÇÃO", ""
+            orig_block = (
+                (qobuz_orig_json.get("original") or {})
+                if isinstance(qobuz_orig_json, dict)
+                else {}
+            )
+            orig_lines = orig_block.get("lines") or []
+            orig_lang = str(orig_block.get("lang") or "").lower()
+            qobuz_sync = any(ln.get("start") is not None for ln in orig_lines)
+
+            if not track_id_is_trusted:
+                desc = "Track ID veio de busca (não confiável): pulado por segurança"
+            elif not qobuz_sync:
+                desc = (
+                    "O Qobuz não tem letra sincronizada para esta faixa hoje; "
+                    "nada alterado"
+                )
+            else:
+                novas = pause_marks(engine._qobuz_lines_to_lrc(orig_lines))
+                if novas == pausas_atuais:
+                    desc = f"Pausas já corretas ({len(pausas_atuais)})"
+                else:
+                    # Mesmo tipo de letra que o Qobuz entrega hoje? (original
+                    # ou bilíngue). Se mudou, quem decide é o lyrics normal.
+                    trans_sync = isinstance(qobuz_trans_block, dict) and any(
+                        ln.get("start") is not None
+                        for ln in (qobuz_trans_block.get("lines") or [])
+                    )
+                    pede_traducao = bool(
+                        target_lang and orig_lang != target_lang.lower() and trans_sync
+                    )
+                    if pede_traducao != bool(lyrics_state.get("is_bilingual")):
+                        desc = (
+                            "O Qobuz hoje entrega outro tipo de letra (tradução "
+                            "nova ou removida); rode o lyrics sem --refazer-pausas"
+                        )
+                    else:
+                        res = await injetar(
+                            qobuz_orig_json,
+                            qobuz_trans_block if pede_traducao else None,
+                        )
+                        if res.get("success"):
+                            stats["updated_pausas"] += 1
+                            status = "ATUALIZADO -> PAUSAS"
+                            desc = (
+                                f"Pausas ♪ ♪ ♪ refeitas: "
+                                f"{len(pausas_atuais)} → {len(novas)}"
+                            )
+                        else:
+                            stats["not_found"] += 1
+                            status, desc = "FALHA", "Falha ao refazer as pausas (Qobuz)"
+
+            if status == "SEM ALTERAÇÃO":
+                stats["unchanged_pausas"] += 1
+            await _registrar_progresso(file_path, status)
+            status_counts[status] += 1
+            depois = (
+                _descrever_resultado(obter_resultado())
+                if status.startswith(_STATUS_ALTERADOS)
+                else ""
+            )
+            return _bloco_faixa(
+                rotulo,
+                display_name,
+                status,
+                desc,
+                antes,
+                depois,
+                nota_id,
+                largura,
+                simulado=dry_run,
+            )
 
         async def _processar_arquivo(index: Any, file_path: Any) -> Any:
             """Decide e aplica a letra de UM arquivo; devolve as linhas do bloco."""
@@ -830,8 +957,38 @@ async def process_retroactive_lyrics_async(
                 target_lang and target_lang.lower() in idioma_existente
             )
 
+            pausas_atuais = pause_marks(lyrics_state.get("content"))
+            if refazer_pausas:
+                # Filtro local, sem rede: só entra quem tem letra do Qobuz que
+                # já traz o símbolo. Letra de outro provedor ou sem pausas fica.
+                motivo_fora = None
+                if not has_lyrics:
+                    motivo_fora = "Arquivo sem letra: nada a refazer"
+                elif not pausas_atuais:
+                    motivo_fora = "A letra não tem ♪ ♪ ♪: nada a refazer"
+                elif rank_existente is not None and rank_existente >= RANK_BINILYRICS:
+                    motivo_fora = (
+                        f"Letra de {lyrics_state.get('source') or 'outro provedor'}: "
+                        "só letras do Qobuz são refeitas"
+                    )
+                if motivo_fora:
+                    stats["unchanged_pausas"] += 1
+                    status_counts["SEM ALTERAÇÃO"] += 1
+                    await _registrar_progresso(file_path, "SEM ALTERAÇÃO")
+                    return _bloco_faixa(
+                        rotulo,
+                        display_name,
+                        "SEM ALTERAÇÃO",
+                        motivo_fora,
+                        antes,
+                        "",
+                        None,
+                        largura,
+                    )
+
             if (
-                has_lyrics
+                not refazer_pausas
+                and has_lyrics
                 and lyrics_state.get("is_synced")
                 and fonte_qobuz
                 and idioma_alvo_presente
@@ -1003,6 +1160,22 @@ async def process_retroactive_lyrics_async(
 
                 resultado = await asyncio.to_thread(_gravar)
                 return resultado
+
+            if refazer_pausas:
+                return await _refazer_pausas_da_faixa(
+                    rotulo=rotulo,
+                    display_name=display_name,
+                    file_path=file_path,
+                    lyrics_state=lyrics_state,
+                    pausas_atuais=pausas_atuais,
+                    antes=antes,
+                    nota_id=nota_id,
+                    track_id_is_trusted=track_id_is_trusted,
+                    qobuz_orig_json=qobuz_orig_json,
+                    qobuz_trans_block=qobuz_trans_block,
+                    injetar=_injetar,
+                    obter_resultado=lambda: resultado,
+                )
 
             status, desc = "SEM ALTERAÇÃO", ""
 
@@ -1310,11 +1483,13 @@ async def process_retroactive_lyrics_async(
             + stats["updated_to_bilingual"]
             + stats["updated_bilingual_direct"]
             + stats["updated_fallback"]
+            + stats["updated_pausas"]
         )
         sem_alteracao = (
             stats["unchanged_already_bilingual"]
             + stats["unchanged_already_pt"]
             + stats["unchanged_no_trans_yet"]
+            + stats["unchanged_pausas"]
         )
 
         ui.emit("")
@@ -1414,6 +1589,7 @@ async def inject_lyrics_retroactively(
     dry_run: bool = False,
     journal: Any = None,
     progress: Any = None,
+    refazer_pausas: bool = False,
 ) -> None:
     """
     Entrada publica: resolve a pasta configurada e inicia o processamento retroativo.
@@ -1456,6 +1632,7 @@ async def inject_lyrics_retroactively(
             extra["journal"] = journal
         if progress is not None:
             extra["progress"] = progress
+        extra.update(_extras_do_modo(refazer_pausas))
         await process_retroactive_lyrics_async(
             directory_path=directory_path,
             client=client,

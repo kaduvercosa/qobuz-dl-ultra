@@ -490,6 +490,19 @@ def lyrics_args(subparsers: Any, default_folder: Any = None) -> Any:
         ),
     )
     lyrics.add_argument(
+        "--refazer-pausas",
+        dest="refazer_pausas",
+        action="store_true",
+        default=False,
+        help=(
+            "refaz as pausas ♪ ♪ ♪ das letras do Qobuz já gravadas, pela regra "
+            "atual (só pausas de 3 s ou mais, com o fim do verso conhecido). "
+            "Só olha arquivos cuja letra já tem o símbolo e só regrava os que "
+            "mudam; não insere nem troca nenhuma outra letra. Combine com "
+            "--dry-run para ver antes"
+        ),
+    )
+    lyrics.add_argument(
         "--no-undo",
         dest="no_undo",
         action="store_true",

@@ -19,6 +19,7 @@ import logging
 import os
 import re
 import threading
+from typing import Any
 
 from pathvalidate import sanitize_filepath
 
@@ -48,7 +49,7 @@ def is_track_streamable(track: dict) -> tuple[bool, str]:
     return True, ""
 
 
-def format_track_label(track: dict, media_count=1, default=0) -> str:
+def format_track_label(track: dict, media_count: Any = 1, default: int = 0) -> str:
     """Rótulo de exibição da faixa: "NN" ou, em álbum com vários CDs, "DD.NN".
 
     Ex.: álbum de 1 disco -> "03"; álbum de 2+ discos -> "01.03" (disco 1,
@@ -57,7 +58,7 @@ def format_track_label(track: dict, media_count=1, default=0) -> str:
     TRACKNUMBER/DISCNUMBER e o relatório continuam com o número puro.
     """
 
-    def _to_int(value, fallback):
+    def _to_int(value: Any, fallback: int) -> int:
         try:
             return int(value)
         except (TypeError, ValueError):
@@ -89,8 +90,8 @@ def _short_track_name(track_name: str, desc_len: int) -> str:
 
 
 def create_missing_placeholder(
-    track: dict, folder_path: str, reason: str, media_count=1
-):
+    track: dict, folder_path: str, reason: str, media_count: Any = 1
+) -> None:
     """
     [OPÇÃO B] Cria o arquivo .missing.txt na pasta do álbum
     """
@@ -122,7 +123,7 @@ def create_missing_placeholder(
 _AUDIO_EXTS = (".flac", ".mp3", ".m4a", ".aac", ".ogg", ".opus", ".wav")
 
 
-def audio_bytes(path) -> int:
+def audio_bytes(path: str | os.PathLike[str]) -> int:
     """Soma, em bytes, dos arquivos de áudio dentro de `path` (recursivo).
 
     Usado para medir quanto um download trouxe (tamanho depois menos antes).
@@ -143,7 +144,7 @@ def audio_bytes(path) -> int:
     return total
 
 
-def remove_missing_placeholder(folder_path, title) -> bool:
+def remove_missing_placeholder(folder_path: str | os.PathLike[str], title: Any) -> bool:
     """Apaga o `.missing.txt` de uma faixa que acabou de ser baixada.
 
     O nome vem de `create_missing_placeholder`: `<nº>. <título> [INDISPONÍVEL]`.
@@ -167,12 +168,12 @@ def remove_missing_placeholder(folder_path, title) -> bool:
     return removido
 
 
-def _get_safe_ncols():
+def _get_safe_ncols() -> int:
     """Delegado para ``ui.progress_ncols()`` (fonte unica de largura)."""
     return ui.progress_ncols()
 
 
-def _desc_budget(ncols):
+def _desc_budget(ncols: int) -> int:
     """Calculate description budget for progress bar based on terminal width."""
     FIXED_OVERHEAD = 2 + 4 + 1 + 1 + 1 + 13
     MIN_BAR = 6
@@ -180,21 +181,21 @@ def _desc_budget(ncols):
 
 
 class _PositionPool:
-    def __init__(self, size):
+    def __init__(self, size: int) -> None:
         """Initialize position pool for managing parallel download progress bar positions."""
         self._lock = threading.Lock()
         self._free = list(range(max(size, 1)))
         self.ncols = _get_safe_ncols()
         self.desc_len = _desc_budget(self.ncols)
 
-    def acquire(self):
+    def acquire(self) -> int:
         """Acquire a slot from the semaphore (async context manager)."""
         with self._lock:
             if self._free:
                 return self._free.pop(0)
             return 0
 
-    def release(self, pos):
+    def release(self, pos: int) -> None:
         """Release a slot back to the semaphore."""
         with self._lock:
             if pos not in self._free:
@@ -204,10 +205,10 @@ class _PositionPool:
 
 def format_release_type(
     api_release_type: str,
-    track_count=0,
-    title=None,
-    version=None,
-    duration_seconds=0,
+    track_count: Any = 0,
+    title: Any = None,
+    version: Any = None,
+    duration_seconds: Any = 0,
 ) -> str:
     """
     Decide o texto final de {release_type} usado no nome da pasta
@@ -234,8 +235,11 @@ def format_release_type(
 
 
 def process_folder_format_with_subdirs(
-    folder_format, attr_dict, path=None, legacy_charmap=False
-):
+    folder_format: str,
+    attr_dict: dict,
+    path: str | os.PathLike[str] | None = None,
+    legacy_charmap: bool = False,
+) -> str:
     """Process folder format string and handle subdirectories."""
     path_parts = folder_format.split("/")
     cleaned_parts = []
@@ -294,7 +298,7 @@ def _clean_format_str(folder: str, track: str, file_format: str) -> tuple[str, s
     return final[0], final[1]
 
 
-def resposta_e_amostra(parse) -> bool:
+def resposta_e_amostra(parse: object) -> bool:
     """True se a resposta de `get_track_url` é só a amostra (demo de 30 s).
 
     ANTES o downloader testava se a CHAVE `sample` existia na resposta
@@ -311,7 +315,7 @@ def resposta_e_amostra(parse) -> bool:
     return not (parse.get("url") or parse.get("sampling_rate"))
 
 
-def _safe_get(d: dict, *keys, default=None):
+def _safe_get(d: dict, *keys: str, default: Any = None) -> Any:
     """Safely get a value from dictionary with fallback."""
     curr = d
     res = default
