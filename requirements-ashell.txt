@@ -1,0 +1,4 @@
+# Instalação do projeto no a-Shell com versões compatíveis com o iPad.
+# As constraints são locais e NÃO devem ser usadas no GitHub/Linux.
+-c constraints-ashell.txt
+-e .[dev]

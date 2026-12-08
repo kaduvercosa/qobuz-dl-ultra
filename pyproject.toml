@@ -96,7 +96,6 @@ dev = [
     "pytest-randomly>=3.15",
     # Em paralelo: `pytest -n auto`. Fica desligado por padrao (sem `-n`).
     "pytest-xdist>=3.5",
-    "tomli; python_version < '3.11'",
 ]
 
 # Testes de propriedade (tests/ui/test_ui_propriedades.py). Fica FORA do `dev`
@@ -109,9 +108,9 @@ propriedades = [
 dev-full = [
     "qobuz-dl-ultra[dev,propriedades]",
     "ruff>=0.6",
-    # Fixado na versão que roda no a-Shell, para o baseline e o CI concordarem
-    # com o que aparece no celular.
-    "mypy==1.15.0",
+    # Versão mínima compatível; o CI/GitHub pode testar versões mais recentes.
+    # No a-Shell, constraints-ashell.txt preserva a versão já validada localmente.
+    "mypy>=1.15.0",
     "types-aiofiles",
     "mypy-baseline>=0.7",
     # Qualidade (workflow qualidade.yml): codigo sem uso e vulnerabilidades.
