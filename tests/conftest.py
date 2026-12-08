@@ -43,6 +43,10 @@ os.environ["QOBUZ_DL_FILA_REDE"] = "0"
 os.environ["QOBUZ_DL_ATALHO_LIMITE_S"] = "0"
 # O anel fino e a batida do Atalho mudam o `progress` enviado; os testes antigos
 # contam 1 unidade por faixa e sem batida (os testes novos passam os valores).
+# Diário de erros da capa Apple desligado nos testes: uma recusa gravada num teste
+# faria os seguintes (mesmo pedido falso) pularem o candidato. Os testes do diário
+# apontam para um arquivo próprio com monkeypatch.setenv.
+os.environ["QOBUZ_DL_APPLE_COVER_ERROS"] = "off"
 os.environ["QOBUZ_DL_ATALHO_ESCALA"] = "1"
 os.environ["QOBUZ_DL_ATALHO_BATIDA_S"] = "0"
 

@@ -17,7 +17,7 @@ import mutagen.id3 as id3
 from mutagen.flac import FLAC, Picture, VCFLACDict
 from mutagen.id3 import ID3NoHeaderError
 
-from qobuz_dl import lyrics_comment
+from qobuz_dl import apple_links, lyrics_comment
 from qobuz_dl.settings import QobuzDLSettings
 from qobuz_dl.utils import (
     classify_release_type,
@@ -177,6 +177,7 @@ ID3_LEGEND = {
     "title": id3.TIT2,
     "date": id3.TDRC,
     "mediatype": id3.TMED,
+    "releasetype": id3.TXXX,
     "genre": id3.TCON,
     "composer": id3.TCOM,
     "itunesadvisory": id3.TXXX,
@@ -212,8 +213,14 @@ COVER_SOURCE_APPLE = "Apple/iTunes"  # mesmo texto do comando `tags` e da busca 
 COVER_SOURCE_QOBUZ = "Qobuz"
 COVER_SOURCE_UNKNOWN = "Desconhecida"
 
-# # Limite máximo de um bloco de metadados FLAC: 0xFFFFFF bytes.
+# # Gêneros que o Qobuz às vezes devolve em francês, traduzidos para o inglês
+# # padrão para a biblioteca não ficar com "Jazz vocal" e "Vocal Jazz" juntos.
+# # Fonte das chaves: a árvore de gêneros da loja do Qobuz em francês (nível
+# # principal e subgêneros). Gêneros que já são iguais em inglês (Jazz, Metal,
+# # Reggae, House, Techno...) não entram. Use `translate_genre()` para consultar:
+# # ela ignora caixa, acento e pontuação, então "Jazz vocal" e "jazz Vocal" valem.
 LOCAL_GENRE_MAP = {
+    # --- entradas originais ---
     "Électronique": "Electronic",
     "Ambiance": "Ambient",
     "Classique": "Classical",
@@ -240,7 +247,73 @@ LOCAL_GENRE_MAP = {
     "Religieux": "Religious",
     "Détente": "Relaxation",
     "Fêtes": "Holiday",
+    # --- Nível principal ---
+    "Chanson française": "French Chanson",
+    "Chanson francophone": "French Chanson",
+    "Bandes originales": "Soundtrack",
+    # --- Pop/Rock ---
+    "Variété internationale": "International Pop",
+    "Rock progressif": "Progressive Rock",
+    "Rock français": "French Rock",
+    "Pop indé": "Indie Pop",
+    # --- Chanson ---
+    "Chanson française rétro": "Retro French Chanson",
+    "Chanson francophone rétro": "Retro French Chanson",
+    "Interprètes de chanson française": "French Chanson Performers",
+    "Interprètes de chanson francophone": "French Chanson Performers",
+    # --- Jazz ---
+    "Be Bop": "Bebop",
+    "Jazz manouche": "Gypsy Jazz",
+    "Jazz traditionnel & New Orleans": "Traditional Jazz & New Orleans",
+    # --- Classique ---
+    "Électronique ou concrète": "Electronic or Concrete Music",
+    "Mélodies & Lieder": "Art Song & Lieder",
+    "Musique concertante": "Concertos",
+    "Musique symphonique": "Symphonic",
+    "Musique chorale (pour chœur)": "Choral",
+    "Musique vocale (profane et sacrée)": "Vocal Music (Secular & Sacred)",
+    "Musique vocale profane": "Secular Vocal Music",
+    "Musique vocale sacrée": "Sacred Vocal Music",
+    "Opérette": "Operetta",
+    "Extraits d'opéra": "Opera Excerpts",
+    "Piano solo": "Solo Piano",
+    "Lieder (Allemagne)": "Lieder (Germany)",
+    # --- Bandes originales ---
+    "Bandes originales de films": "Film Soundtrack",
+    "Musiques pour le cinéma": "Film Music",
+    "Comédies musicales": "Musical",
+    "Jeux vidéo": "Video Game Soundtrack",
+    "Séries TV": "TV Soundtrack",
+    # --- Musiques du monde ---
+    "Afrique": "Africa",
+    "Amérique du Nord": "North America",
+    "Brésil": "Brazil",
+    "Allemagne": "Germany",
 }
+
+
+def _chave_genero(nome: Any) -> str:
+    """Minúsculas, sem acento nem pontuação: 'Jazz vocal' == 'jazzvocal'."""
+    base = unicodedata.normalize("NFKD", str(nome or ""))
+    sem_acento = "".join(c for c in base if not unicodedata.combining(c))
+    return re.sub(r"[\W_]+", "", sem_acento.casefold())
+
+
+_GENRE_MAP_NORMALIZADO = {_chave_genero(k): v for k, v in LOCAL_GENRE_MAP.items()}
+
+
+def translate_genre(nome: Any) -> Any:
+    """Traduz um gênero do francês para o inglês pelo LOCAL_GENRE_MAP.
+
+    Acha a entrada mesmo que a caixa, os acentos ou a pontuação mudem ("jazz
+    vocal", "Electronique", "Extraits d’opéra"). Sem entrada, devolve o gênero
+    como veio; vazio ou None também voltam como vieram.
+    """
+    if not nome:
+        return nome
+    return LOCAL_GENRE_MAP.get(nome) or _GENRE_MAP_NORMALIZADO.get(
+        _chave_genero(nome), nome
+    )
 
 
 # # Move artigos iniciais para o final: "The Beatles" -> "Beatles, The".
@@ -668,6 +741,51 @@ def _set_cover_source(tags: Any, source: Optional[str]) -> None:
         tags.pop(COVER_SOURCE_TAG, None)
 
 
+def _linhas_links_qobuz(track_id: object, album_id: object) -> list[str]:
+    """Linhas do COMMENT com os links open.qobuz.com da faixa e do álbum.
+
+    Esses links abrem direto no app do Qobuz. Sem ID (ausente ou "?"), a linha
+    correspondente não é gerada.
+    """
+    linhas: list[str] = []
+    for rotulo, tipo, ident in (
+        ("Faixa Qobuz", "track", track_id),
+        ("Álbum Qobuz", "album", album_id),
+    ):
+        ident_txt = str(ident if ident is not None else "").strip()
+        if ident_txt and ident_txt != "?":
+            linhas.append(f"{rotulo}: https://open.qobuz.com/{tipo}/{ident_txt}")
+    return linhas
+
+
+def _linhas_links_servicos_existentes(comentario: Any) -> list[str]:
+    """Extrai links Qobuz/Apple existentes sem os consultar ou reescrever."""
+    linhas: list[str] = []
+    for parte in lyrics_comment.split_segments(comentario):
+        linha = parte.strip()
+        if linha.startswith(("Faixa Qobuz:", "Álbum Qobuz:", *apple_links.PREFIXOS)):
+            if linha not in linhas:
+                linhas.append(linha)
+    return linhas
+
+
+def _linhas_links_apple(
+    qobuz_album: Any, qobuz_item: Any, comentario_atual: Any
+) -> list[str]:
+    """Linhas "Faixa/Álbum Apple Music" do COMMENT (ver apple_links.py).
+
+    Usa o que a busca da capa achou nesta execução e mantém as linhas que o
+    arquivo já tinha quando a Apple não foi consultada ou não achou.
+    """
+    try:
+        return apple_links.linhas_para(
+            (qobuz_album or {}).get("id"), qobuz_item, comentario_atual
+        )
+    except Exception:  # os links são um bônus: nunca derrubam a gravação das tags
+        logger.debug("Falha ao montar os links do Apple Music", exc_info=True)
+        return []
+
+
 def _cover_comment_line(source: Optional[str]) -> str:
     """Gera a linha legível da origem da capa"""
     return f"Capa: {source or COVER_SOURCE_UNKNOWN}"
@@ -1044,6 +1162,7 @@ def tag_flac(
     musicbrainz_ids: Any = None,
     cover_source: Optional[str] = None,
     preserve_cover_info: bool = False,
+    include_service_links: bool = True,
 ) -> None:
     """Apply tags to FLAC file.
 
@@ -1161,6 +1280,16 @@ def tag_flac(
             f"Tipo: {_rtype.capitalize()}",
             f"Lançamento: {_rel_date}",
             f"Trk ID: {_trk_id}",
+            *(
+                _linhas_links_qobuz(_trk_id, qobuz_album.get("id"))
+                if include_service_links
+                else []
+            ),
+            *(
+                _linhas_links_apple(qobuz_album, qobuz_item, audio.get("COMMENT"))
+                if include_service_links
+                else []
+            ),
         ]
     )
 
@@ -1187,6 +1316,10 @@ def tag_flac(
     for line in lyrics_comment.extract_flac_lines(audio.get("COMMENT")):
         if line not in comment_lines:
             comment_lines.append(line)
+    if not include_service_links:
+        for line in _linhas_links_servicos_existentes(audio.get("COMMENT")):
+            if line not in comment_lines:
+                comment_lines.append(line)
     tags["COMMENT"] = "\n".join(comment_lines)
 
     # # Só grava valores preenchidos. Com multi_value_tags, ARTIST/COMPOSER/
@@ -1239,6 +1372,7 @@ def tag_mp3(
     musicbrainz_ids: Any = None,
     cover_source: Optional[str] = None,
     preserve_cover_info: bool = False,
+    include_service_links: bool = True,
 ) -> None:
     """Apply tags to MP3 file (preserve_cover_info: ver tag_flac)."""
     if settings is None:
@@ -1324,6 +1458,16 @@ def tag_mp3(
         f"Tipo: {str(_rtype).capitalize()}",
         f"Lançamento: {_rel_date}",
         f"Trk ID: {_trk_id}",
+        *(
+            _linhas_links_qobuz(_trk_id, qobuz_album.get("id"))
+            if include_service_links
+            else []
+        ),
+        *(
+            _linhas_links_apple(qobuz_album, qobuz_item, _id3_comment_text(audio))
+            if include_service_links
+            else []
+        ),
     ]
 
     if em_image:
@@ -1346,6 +1490,10 @@ def tag_mp3(
         # a qualquer retag, independentemente da preservação das informações
         # de capa. merge_mp3 também evita duplicar a linha existente.
         comment_lines.extend(lyrics_comment.extract_mp3_segments(existing_comment))
+        if not include_service_links:
+            for line in _linhas_links_servicos_existentes(existing_comment):
+                if line not in comment_lines:
+                    comment_lines.append(line)
 
     tags["COMMENT"] = "\n".join(comment_lines)
 
@@ -1453,12 +1601,14 @@ def replace_cover_only(
     cover_path: Any,
     cover_source: Optional[str] = None,
     settings: Optional[QobuzDLSettings] = None,
+    qobuz_album: Any = None,
+    qobuz_item: Any = None,
 ) -> bool:
     """Troca SOMENTE a imagem embutida (modo `tags --covers-only`).
 
-    Não regrava nenhuma tag de metadados. Só acompanha a capa: a origem
-    ("Capa: ...", COVER_SOURCE) e o tamanho no COMMENT são atualizados; o
-    resto do comentário e das tags fica intacto. Devolve True se gravou.
+    Não regrava tags de metadados. Só acompanha a capa: origem/tamanho e,
+    quando disponíveis, os links Apple Music capturados pela mesma busca.
+    O restante do comentário e das tags fica intacto. Devolve True se gravou.
     """
     if not cover_path or not os.path.isfile(cover_path):
         return False
@@ -1494,6 +1644,17 @@ def replace_cover_only(
         segments.append(f"Cover: {size_text} (Req: {req_size}, Org: {is_org})")
         if cover_source:
             segments.append(_cover_comment_line(cover_source))
+        apple_lines = (
+            apple_links.linhas_para(
+                (qobuz_album or {}).get("id"), qobuz_item, comentario_atual
+            )
+            if qobuz_album and qobuz_item
+            else apple_links.extrair_linhas(comentario_atual)
+        )
+        segments = [
+            part for part in segments if not part.startswith(apple_links.PREFIXOS)
+        ]
+        segments.extend(apple_lines)
         new_comment = lyrics_comment.separator_of(comentario_atual).join(segments)
 
         comm_frame = _id3_comment_frame(audio)
@@ -1522,12 +1683,21 @@ def replace_cover_only(
     current_comment = flac_audio.get("COMMENT") or []
     if isinstance(current_comment, str):
         current_comment = [current_comment]
+    comentario_atual = "\n".join(str(value) for value in current_comment)
     for value in current_comment:
         for line in str(value).splitlines():
             if line.strip() and not line.strip().startswith(
-                _FLAC_COVER_COMMENT_PREFIXES
+                _FLAC_COVER_COMMENT_PREFIXES + apple_links.PREFIXOS
             ):
                 lines.append(line)
+    apple_lines = (
+        apple_links.linhas_para(
+            (qobuz_album or {}).get("id"), qobuz_item, comentario_atual
+        )
+        if qobuz_album and qobuz_item
+        else apple_links.extrair_linhas(comentario_atual)
+    )
+    lines.extend(apple_lines)
     lines.append(f"Capa embutida: {size_text} | {cover_kind} | Solicitada: {req_size}")
     if cover_source:
         lines.append(_cover_comment_line(cover_source))
@@ -1537,7 +1707,104 @@ def replace_cover_only(
     return True
 
 
+def update_service_links_only(filename: Any, qobuz_album: Any, qobuz_item: Any) -> bool:
+    """Atualiza somente links Qobuz/Apple no COMMENT, preservando o restante.
+
+    Usado por ``tags --covers-only`` mesmo quando a capa atual é mantida.
+    Links Qobuz são montados pelos IDs já presentes nos metadados; links Apple
+    vêm da mesma busca de capa (sem uma segunda consulta) ou são preservados.
+    """
+    if not filename or not os.path.isfile(filename):
+        return False
+    extension = os.path.splitext(filename)[1].lower()
+    album_id = (qobuz_album or {}).get("id")
+    track_id = (qobuz_item or {}).get("id")
+    novas_qobuz = _linhas_links_qobuz(track_id, album_id)
+
+    def atualizar(comentario: str) -> str:
+        partes = lyrics_comment.split_segments(comentario)
+        outras = [
+            parte
+            for parte in partes
+            if not parte.strip().startswith(
+                ("Faixa Qobuz:", "Álbum Qobuz:", *apple_links.PREFIXOS)
+            )
+        ]
+        antigas_apple = apple_links.extrair_linhas(comentario)
+        novas_apple = apple_links.linhas_para(album_id, qobuz_item, comentario)
+        # Se não há IDs Qobuz válidos, mantém linhas antigas em vez de apagá-las.
+        if not novas_qobuz:
+            antigas_qobuz = [
+                parte
+                for parte in partes
+                if parte.strip().startswith(("Faixa Qobuz:", "Álbum Qobuz:"))
+            ]
+            novas_qobuz.extend(antigas_qobuz)
+        return lyrics_comment.separator_of(comentario).join(
+            outras + novas_qobuz + apple_links.mesclar(novas_apple, antigas_apple)
+        )
+
+    if extension == ".mp3":
+        try:
+            audio = id3.ID3(filename)
+            had_header = True
+        except ID3NoHeaderError:
+            audio = id3.ID3()
+            had_header = False
+        frame = _id3_comment_frame(audio)
+        comentario = _id3_comment_text(audio)
+        novo = atualizar(comentario)
+        if novo == comentario:
+            return False
+        if frame is not None:
+            frame.text = [novo]
+        else:
+            audio.add(id3.COMM(encoding=3, lang="eng", desc="", text=[novo]))
+        version = audio.version[1] if had_header else 3
+        audio.save(filename, v2_version=version if version in (3, 4) else 4)
+        return True
+
+    if extension == ".flac":
+        flac_audio = FLAC(filename)
+        valores = flac_audio.get("COMMENT") or []
+        if isinstance(valores, str):
+            valores = [valores]
+        comentario = "\n".join(str(v) for v in valores)
+        novo = atualizar(comentario)
+        if novo == comentario:
+            return False
+        flac_audio["COMMENT"] = novo
+        flac_audio.save(padding=lambda info: 8192)
+        return True
+    return False
+
+
+# Compatibilidade com chamadas antigas e testes existentes.
+update_apple_links_only = update_service_links_only
+
+
 # # Constrói o dicionário unificado de tags a partir dos metadados Qobuz.
+def _tag_release_type(qobuz_album: dict, settings: Any) -> dict[str, str]:
+    """RELEASETYPE (album, single, ep, compilation, live), como o MusicBrainz.
+
+    Usa a mesma classificação do `{release_type}` do nome da pasta, que olha a
+    contagem real de faixas e não a tag da API (que vem errada com frequência).
+    Sem tipo reconhecido, não grava nada.
+    """
+    if getattr(settings, "no_release_type_tag", False):
+        return {}
+    tipo = classify_release_type(
+        title=qobuz_album.get("title"),
+        version=qobuz_album.get("version"),
+        track_count=qobuz_album.get("tracks_count", 0),
+        duration_seconds=qobuz_album.get("duration", 0),
+        api_release_type=qobuz_album.get("release_type"),
+    )
+    if not tipo or tipo == "unknown":
+        return {}
+    return {"RELEASETYPE": tipo}
+
+
 def _get_tags_to_add(
     qobuz_album: dict,
     qobuz_item: dict,
@@ -1718,18 +1985,14 @@ def _get_tags_to_add(
     if not settings.no_genre_tag:
         # # Substitui o gênero principal pelo equivalente LOCAL_GENRE_MAP antes de juntar a lista.
         raw_main_genre = qobuz_album.get("genre", {}).get("name")
-        main_genre = (
-            LOCAL_GENRE_MAP.get(raw_main_genre, raw_main_genre)
-            if raw_main_genre
-            else None
-        )
+        main_genre = translate_genre(raw_main_genre) if raw_main_genre else None
 
         # Fallback: usa o último nome do primeiro caminho de genres.list
         if not main_genre:
             lista = qobuz_item.get("genres_list") or []
             primeiro = str(lista[0]).strip() if lista else ""
             primeiro = primeiro.split("\u2192")[-1].strip()
-            main_genre = LOCAL_GENRE_MAP.get(primeiro, primeiro) or None
+            main_genre = translate_genre(primeiro) or None
 
         if main_genre:
             tags["GENRE"] = main_genre
@@ -1747,6 +2010,7 @@ def _get_tags_to_add(
 
     if not settings.no_media_type_tag:
         tags["MEDIATYPE"] = qobuz_album.get("product_type", "").upper()
+    tags.update(_tag_release_type(qobuz_album, settings))
     if not settings.no_explicit_tag:
         tags["ITUNESADVISORY"] = "1" if is_explicit_track else ""
         # EXPLICIT E RATING garantem suporte do icone nativo E em players FLAC

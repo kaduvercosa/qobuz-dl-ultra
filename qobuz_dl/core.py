@@ -1980,7 +1980,9 @@ class QobuzDL:
         try:
             url_type, item_id = get_url_info(url)
             type_dict = possibles[url_type]
-        except (KeyError, IndexError):
+        except (KeyError, IndexError, AttributeError):
+            # AttributeError: get_url_info não reconheceu o formato da URL
+            # (outro site, página de artista da loja etc.).
             logger.info(
                 f'{RED}Invalid url: "{url}". Use urls from https://play.qobuz.com!'
             )

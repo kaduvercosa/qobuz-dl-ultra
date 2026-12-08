@@ -3,6 +3,8 @@
 lógica de string/nome que alimenta tag_flac()/tag_mp3().
 """
 
+import pytest
+
 from qobuz_dl.metadata import (
     _format_copyright,
     _format_genres,
@@ -502,6 +504,7 @@ class TestGetTagsToAdd:
             ("no_isrc_tag", ["ISRC"]),
             ("no_upc_tag", ["BARCODE"]),
             ("no_media_type_tag", ["MEDIATYPE"]),
+            ("no_release_type_tag", ["RELEASETYPE"]),
             ("no_album_url_tag", ["QOBUZ ALBUM URL"]),
         ]
         for flag, chaves_esperadas_ausentes in casos:
@@ -509,6 +512,38 @@ class TestGetTagsToAdd:
             tags = _get_tags_to_add(_album(), _item(), settings)
             for chave in chaves_esperadas_ausentes:
                 assert chave not in tags, f"{flag}=True deveria remover {chave}"
+
+    @pytest.mark.parametrize(
+        "faixas, esperado", [(2, "single"), (5, "ep"), (12, "album")]
+    )
+    def test_releasetype_vem_da_contagem_real_de_faixas(self, faixas, esperado):
+        # A tag da API ("single") vem errada com frequência: a contagem manda.
+        album = _album(tracks_count=faixas, release_type="single")
+
+        tags = _get_tags_to_add(album, _item(), QobuzDLSettings())
+
+        assert tags["RELEASETYPE"] == esperado
+
+    def test_releasetype_reconhece_ao_vivo_e_coletanea_pelo_titulo(self):
+        ao_vivo = _album(title="Concerto (Live)", tracks_count=12)
+        coletanea = _album(title="Greatest Hits", tracks_count=12)
+
+        assert (
+            _get_tags_to_add(ao_vivo, _item(), QobuzDLSettings())["RELEASETYPE"]
+            == "live"
+        )
+        assert (
+            _get_tags_to_add(coletanea, _item(), QobuzDLSettings())["RELEASETYPE"]
+            == "compilation"
+        )
+
+    def test_releasetype_nao_e_gravado_quando_o_tipo_e_desconhecido(self):
+        album = _album(tracks_count=0, duration=0, release_type="unknown")
+        album.pop("product_type", None)
+
+        tags = _get_tags_to_add(album, _item(), QobuzDLSettings())
+
+        assert "RELEASETYPE" not in tags
 
     def test_no_explicit_tag_suprime_as_tres_tags_de_aviso(self):
         settings = QobuzDLSettings(no_explicit_tag=True)

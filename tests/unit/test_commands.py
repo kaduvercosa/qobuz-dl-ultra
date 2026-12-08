@@ -166,6 +166,23 @@ class TestParserPrincipal:
         assert simulado.dry_run is True and simulado.DIR == "/musicas"
         assert parser.parse_args(["tags", "--no-undo"]).no_undo is True
 
+    def test_flags_de_tags_de_musica_classica_e_releasetype(self, parser):
+        flags = [
+            "no_conductor_tag",
+            "no_ensemble_tag",
+            "no_work_tag",
+            "no_credits_tag",
+            "no_release_type_tag",
+        ]
+        padrao = parser.parse_args(["dl", "https://play.qobuz.com/album/1"])
+        assert all(getattr(padrao, f) is False for f in flags)
+
+        args = ["dl", "https://play.qobuz.com/album/1"] + [
+            "--" + f.replace("_", "-") for f in flags
+        ]
+        ligadas = parser.parse_args(args)
+        assert all(getattr(ligadas, f) is True for f in flags)
+
     def test_lyrics_refazer_pausas(self, parser):
         assert parser.parse_args(["lyrics"]).refazer_pausas is False
         refeito = parser.parse_args(["lyrics", "--refazer-pausas", "--dry-run", "/m"])

@@ -1309,7 +1309,23 @@ def decisao_env(monkeypatch):
 
     monkeypatch.setattr("qobuz_dl.utils.get_apple_hq_cover", get_album)
     monkeypatch.setattr(retro_tags, "_fetch_apple_cover_for_track", por_faixa)
+    # Estes testes cobrem a votação por consenso, que só existe no modo `normal`
+    # (no estrito, o padrão, maioria não é certeza: ver TestSemConsensoNoEstrito).
+    monkeypatch.setenv("QOBUZ_DL_APPLE_COVER_MATCH", "normal")
     return env
+
+
+class TestSemConsensoNoEstrito:
+    async def test_modo_estrito_nao_decide_por_maioria(self, decisao_env, monkeypatch):
+        monkeypatch.delenv("QOBUZ_DL_APPLE_COVER_MATCH")  # volta ao padrão: estrito
+        decisao_env.album = (None, None, "nenhum álbum compatível")
+        for i in range(4):
+            decisao_env.faixa[i] = ("URL-CONSENSO", "Apple/iTunes", None)
+        resultados = {}
+        d = await retro_tags._decide_album_cover(_album_qobuz(5), object(), resultados)
+        assert d["url"] is None and d["method"] is None
+        assert d["note"] == "nenhum álbum compatível"
+        assert decisao_env.faixas_pesquisadas == []  # ninguém votou
 
 
 class TestDecideAlbumCover:

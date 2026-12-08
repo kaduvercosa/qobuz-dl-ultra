@@ -7,9 +7,14 @@
 #   duplicates [PASTA]             só lista os grupos e qual cópia ficaria
 #   duplicates [PASTA] --mover     move as sobras para PASTA/_duplicatas/
 #   duplicates [PASTA] --desfazer  devolve ao lugar o que o último --mover tirou
+#   duplicates [PASTA] --por-isrc  também junta o que tem o MESMO ISRC (a mesma
+#                                  gravação em lançamentos diferentes)
+#   duplicates [PASTA] --versoes   só INFORMA a mesma música em versões diferentes
+#                                  (remaster, ao vivo, deluxe...); nunca move
 #
 # A detecção é a de `sync.find_duplicate_tracks` (MD5 do áudio FLAC, ID/ISRC,
 # metadados). Este módulo só decide QUAL cópia fica e cuida da movimentação.
+# `--por-isrc` e `--versoes` vêm de `identidade.py` (níveis de certeza).
 # Nada é apagado: o diário `_duplicatas/.movidos.json` registra origem e destino
 # de cada arquivo, e `--desfazer` usa esse diário.
 #
@@ -29,7 +34,7 @@ import os
 import shutil
 from typing import Any, Awaitable, Callable, Optional
 
-from qobuz_dl import historico, ui
+from qobuz_dl import historico, identidade, ui
 
 PASTA_SOBRAS = "_duplicatas"
 DIARIO = ".movidos.json"
@@ -172,6 +177,86 @@ def _painel_plano(plano: list[tuple[str, list[str]]], diretorio: str) -> None:
         ui.emit_always(f"   … e mais {len(plano) - _LISTA_MAX} grupo(s).")
 
 
+def _duracao(segundos: float) -> str:
+    total = int(round(segundos or 0))
+    return f"{total // 60}:{total % 60:02d}" if total else "--:--"
+
+
+async def _buscar_grupos(
+    args: Any,
+    diretorio: str,
+    buscar: Callable[[str], Awaitable[dict[str, list[str]]]],
+    leitor: Optional[Callable[[str], Any]],
+) -> dict[str, list[str]]:
+    """Grupos de duplicatas; com --por-isrc junta também os de mesmo ISRC.
+
+    Um arquivo fica em um grupo só: se o MD5 e o ISRC apontam para os mesmos
+    arquivos, o resultado é um grupo, não dois.
+    """
+    grupos = await buscar(diretorio)
+    if not getattr(args, "por_isrc", False):
+        return grupos
+    leituras = await identidade.ler_pasta(diretorio, leitor or identidade.ler_faixa)
+    return identidade.unir_grupos(grupos, identidade.agrupar_por_isrc(leituras))
+
+
+def _linha_versao(v: dict[str, Any]) -> str:
+    marcas = ", ".join(v["qualificadores"]) or "original/sem marca"
+    return (
+        f"{_cortar(v['titulo'], 40)} [{marcas}] · {v['isrc'] or 'sem ISRC'} · "
+        f"{_duracao(v['duracao_s'])} · {len(v['arquivos'])} arquivo(s)"
+    )
+
+
+def _painel_versoes(diretorio: str, grupos: list[dict[str, Any]]) -> None:
+    resumo = ui.Painel("🎼 MESMA MÚSICA, VERSÕES DIFERENTES").kv("Pasta", diretorio)
+    resumo.kv("Músicas com mais de uma versão", str(len(grupos)))
+    if not grupos:
+        resumo.ok("Nenhuma música aparece em versões diferentes.")
+    resumo.emit()
+    for grupo in grupos[:_LISTA_MAX]:
+        painel = ui.Painel(_cortar(grupo["obra"], 60))
+        for v in grupo["versoes"]:
+            painel.info(_linha_versao(v))
+        painel.emit(lead=False)
+    if len(grupos) > _LISTA_MAX:
+        ui.emit_always(f"   … e mais {len(grupos) - _LISTA_MAX} música(s).")
+    if grupos:
+        ui.info("Só informativo: versões diferentes nunca são movidas.")
+
+
+async def _mostrar_versoes(
+    diretorio: str, como_json: bool, leitor: Optional[Callable[[str], Any]]
+) -> int:
+    """`--versoes`: a mesma música em gravações diferentes. Só informa."""
+    if not os.path.isdir(diretorio):
+        ui.error(f"Pasta não encontrada: {diretorio}")
+        return 1
+    leituras = await identidade.ler_pasta(diretorio, leitor or identidade.ler_faixa)
+    grupos = identidade.agrupar_versoes(leituras)
+    if como_json:
+        ui.emit_json(grupos)
+        return 0
+    _painel_versoes(diretorio, grupos)
+    return 0
+
+
+async def _modo_informativo(
+    args: Any,
+    directory: str,
+    db_path: Optional[str],
+    leitor: Optional[Callable[[str], Any]],
+) -> Optional[int]:
+    """Os modos que só mostram informação (--historico, --versoes), ou None."""
+    como_json = bool(getattr(args, "json", False))
+    if getattr(args, "historico", False):
+        return _mostrar_historico(db_path, como_json)
+    if getattr(args, "versoes", False):
+        pasta = os.path.abspath(os.path.expanduser(directory))
+        return await _mostrar_versoes(pasta, como_json, leitor)
+    return None
+
+
 def _cortar(texto: str, largura: int) -> str:
     """Corta com reticências para caber em `largura` colunas."""
     texto = " ".join(str(texto).split())
@@ -232,10 +317,12 @@ async def cmd_duplicates(
     directory: str,
     buscar: Optional[Callable[[str], Awaitable[dict[str, list[str]]]]] = None,
     db_path: Optional[str] = None,
+    leitor: Optional[Callable[[str], Any]] = None,
 ) -> int:
     """Executa ``duplicates``; devolve o código de saída (0 ok, 1 erro parcial)."""
-    if getattr(args, "historico", False):
-        return _mostrar_historico(db_path, bool(getattr(args, "json", False)))
+    informativo = await _modo_informativo(args, directory, db_path, leitor)
+    if informativo is not None:
+        return informativo
 
     diretorio = os.path.abspath(os.path.expanduser(directory))
     if not os.path.isdir(diretorio):
@@ -256,7 +343,7 @@ async def cmd_duplicates(
 
         buscar = find_duplicate_tracks
 
-    grupos = await buscar(diretorio)
+    grupos = await _buscar_grupos(args, diretorio, buscar, leitor)
     if not grupos:
         ui.Painel("🔁 FAIXAS DUPLICADAS").kv("Pasta", diretorio).ok(
             "Nenhuma duplicata encontrada."

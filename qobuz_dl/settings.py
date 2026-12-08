@@ -93,6 +93,14 @@ def _merge_bool_opt_in(arguments, dest, config_value):
 
 
 # # Estado imutável por convenção durante uma operação; downloader e tagging leem estes atributos.
+def _flag_ou_config(arguments: Any, config: Any, section: str, nome: str) -> bool:
+    """True se a flag foi passada na linha de comando ou ligada no config.ini."""
+    return bool(
+        getattr(arguments, nome, False)
+        or config.getboolean(section, nome, fallback=False)
+    )
+
+
 class QobuzDLSettings:
     """
     Central configuration object for Qobuz-DL Ultimate Edition.
@@ -160,6 +168,7 @@ class QobuzDLSettings:
     no_track_title_tag: bool
     no_release_date_tag: bool
     no_media_type_tag: bool
+    no_release_type_tag: bool
     no_genre_tag: bool
     no_track_number_tag: bool
     no_track_total_tag: bool
@@ -253,6 +262,7 @@ class QobuzDLSettings:
         self.no_track_title_tag = kwargs.get("no_track_title_tag", False)
         self.no_release_date_tag = kwargs.get("no_release_date_tag", False)
         self.no_media_type_tag = kwargs.get("no_media_type_tag", False)
+        self.no_release_type_tag = kwargs.get("no_release_type_tag", False)
         self.no_genre_tag = kwargs.get("no_genre_tag", False)
         self.no_track_number_tag = kwargs.get("no_track_number_tag", False)
         self.no_track_total_tag = kwargs.get("no_track_total_tag", False)
@@ -450,6 +460,9 @@ class QobuzDLSettings:
             or config.getboolean(section, "no_release_date_tag", fallback=False),
             "no_media_type_tag": getattr(arguments, "no_media_type_tag", False)
             or config.getboolean(section, "no_media_type_tag", fallback=False),
+            "no_release_type_tag": _flag_ou_config(
+                arguments, config, section, "no_release_type_tag"
+            ),
             "no_genre_tag": getattr(arguments, "no_genre_tag", False)
             or config.getboolean(section, "no_genre_tag", fallback=False),
             "no_track_number_tag": getattr(arguments, "no_track_number_tag", False)

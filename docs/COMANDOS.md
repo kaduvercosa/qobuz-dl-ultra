@@ -89,6 +89,11 @@ Busca interativa: procura faixas/álbuns e escolhe o que baixar na hora.
 | `--no-disc-number-tag` |  | não adiciona o número do disco |  |
 | `--no-disc-total-tag` |  | não adiciona o total de discos |  |
 | `--no-composer-tag` |  | não adiciona a tag do compositor |  |
+| `--no-conductor-tag` |  | não adiciona a tag do regente (música clássica) |  |
+| `--no-ensemble-tag` |  | não adiciona a tag do conjunto/orquestra/coro (música clássica) |  |
+| `--no-work-tag` |  | não adiciona a tag da obra (música clássica) |  |
+| `--no-credits-tag` |  | não adiciona as tags de créditos (produtor, mixagem, letrista...) |  |
+| `--no-release-type-tag` |  | não adiciona a tag RELEASETYPE (album, single, ep, compilation, live) |  |
 | `--no-explicit-tag` |  | não adiciona a tag de conteúdo explícito |  |
 | `--musicbrainz` |  | grava os IDs do MusicBrainz (faixa, álbum, artista) quando título, versão, álbum e artista conferem; adiciona cerca de 1 s por faixa |  |
 | `--no-copyright-tag` |  | não adiciona a tag de copyright |  |
@@ -182,6 +187,11 @@ Baixa por URL de álbum, faixa, artista, gravadora ou playlist do Qobuz, ou um a
 | `--no-disc-number-tag` |  | não adiciona o número do disco |  |
 | `--no-disc-total-tag` |  | não adiciona o total de discos |  |
 | `--no-composer-tag` |  | não adiciona a tag do compositor |  |
+| `--no-conductor-tag` |  | não adiciona a tag do regente (música clássica) |  |
+| `--no-ensemble-tag` |  | não adiciona a tag do conjunto/orquestra/coro (música clássica) |  |
+| `--no-work-tag` |  | não adiciona a tag da obra (música clássica) |  |
+| `--no-credits-tag` |  | não adiciona as tags de créditos (produtor, mixagem, letrista...) |  |
+| `--no-release-type-tag` |  | não adiciona a tag RELEASETYPE (album, single, ep, compilation, live) |  |
 | `--no-explicit-tag` |  | não adiciona a tag de conteúdo explícito |  |
 | `--musicbrainz` |  | grava os IDs do MusicBrainz (faixa, álbum, artista) quando título, versão, álbum e artista conferem; adiciona cerca de 1 s por faixa |  |
 | `--no-copyright-tag` |  | não adiciona a tag de copyright |  |
@@ -291,6 +301,11 @@ Baixa os N primeiros resultados de uma busca no Qobuz, sem passar URL.
 | `--no-disc-number-tag` |  | não adiciona o número do disco |  |
 | `--no-disc-total-tag` |  | não adiciona o total de discos |  |
 | `--no-composer-tag` |  | não adiciona a tag do compositor |  |
+| `--no-conductor-tag` |  | não adiciona a tag do regente (música clássica) |  |
+| `--no-ensemble-tag` |  | não adiciona a tag do conjunto/orquestra/coro (música clássica) |  |
+| `--no-work-tag` |  | não adiciona a tag da obra (música clássica) |  |
+| `--no-credits-tag` |  | não adiciona as tags de créditos (produtor, mixagem, letrista...) |  |
+| `--no-release-type-tag` |  | não adiciona a tag RELEASETYPE (album, single, ep, compilation, live) |  |
 | `--no-explicit-tag` |  | não adiciona a tag de conteúdo explícito |  |
 | `--musicbrainz` |  | grava os IDs do MusicBrainz (faixa, álbum, artista) quando título, versão, álbum e artista conferem; adiciona cerca de 1 s por faixa |  |
 | `--no-copyright-tag` |  | não adiciona a tag de copyright |  |
@@ -440,6 +455,11 @@ Sincroniza uma pasta local com uma playlist do Qobuz (baixa o que falta, remove 
 | `--no-disc-number-tag` |  | não adiciona o número do disco |  |
 | `--no-disc-total-tag` |  | não adiciona o total de discos |  |
 | `--no-composer-tag` |  | não adiciona a tag do compositor |  |
+| `--no-conductor-tag` |  | não adiciona a tag do regente (música clássica) |  |
+| `--no-ensemble-tag` |  | não adiciona a tag do conjunto/orquestra/coro (música clássica) |  |
+| `--no-work-tag` |  | não adiciona a tag da obra (música clássica) |  |
+| `--no-credits-tag` |  | não adiciona as tags de créditos (produtor, mixagem, letrista...) |  |
+| `--no-release-type-tag` |  | não adiciona a tag RELEASETYPE (album, single, ep, compilation, live) |  |
 | `--no-explicit-tag` |  | não adiciona a tag de conteúdo explícito |  |
 | `--musicbrainz` |  | grava os IDs do MusicBrainz (faixa, álbum, artista) quando título, versão, álbum e artista conferem; adiciona cerca de 1 s por faixa |  |
 | `--no-copyright-tag` |  | não adiciona a tag de copyright |  |
@@ -616,6 +636,11 @@ Sincroniza os favoritos da conta com o catálogo local (novos/removidos) e baixa
 | `--no-disc-number-tag` |  | não adiciona o número do disco |  |
 | `--no-disc-total-tag` |  | não adiciona o total de discos |  |
 | `--no-composer-tag` |  | não adiciona a tag do compositor |  |
+| `--no-conductor-tag` |  | não adiciona a tag do regente (música clássica) |  |
+| `--no-ensemble-tag` |  | não adiciona a tag do conjunto/orquestra/coro (música clássica) |  |
+| `--no-work-tag` |  | não adiciona a tag da obra (música clássica) |  |
+| `--no-credits-tag` |  | não adiciona as tags de créditos (produtor, mixagem, letrista...) |  |
+| `--no-release-type-tag` |  | não adiciona a tag RELEASETYPE (album, single, ep, compilation, live) |  |
 | `--no-explicit-tag` |  | não adiciona a tag de conteúdo explícito |  |
 | `--musicbrainz` |  | grava os IDs do MusicBrainz (faixa, álbum, artista) quando título, versão, álbum e artista conferem; adiciona cerca de 1 s por faixa |  |
 | `--no-copyright-tag` |  | não adiciona a tag de copyright |  |
@@ -813,9 +838,9 @@ Mostra e altera o config.ini sem abrir um editor: show, path, get CHAVE, set CHA
 
 ## duplicates
 
-Acha faixas repetidas e diz qual cópia fica; --mover leva as sobras para _duplicatas (sem apagar) e --desfazer devolve; --historico lista as faixas baixadas mais de uma vez.
+Acha faixas repetidas e diz qual cópia fica; --mover leva as sobras para _duplicatas (sem apagar) e --desfazer devolve; --historico lista as faixas baixadas mais de uma vez; --por-isrc também junta a mesma gravação em lançamentos diferentes; --versoes só informa a mesma música em versões diferentes.
 
-**Uso:** `qobuz-dl duplicates [PASTA] [--mover | --desfazer | --historico] [--json]`
+**Uso:** `qobuz-dl duplicates [PASTA] [--por-isrc] [--mover | --desfazer | --historico | --versoes] [--json]`
 
 **Apelidos:** `dups`
 
@@ -827,6 +852,8 @@ Acha faixas repetidas e diz qual cópia fica; --mover leva as sobras para _dupli
 | `--mover` |  | move as cópias a mais para PASTA/_duplicatas |  |
 | `--desfazer` |  | devolve ao lugar o que o último --mover tirou |  |
 | `--historico` |  | lista as faixas baixadas mais de uma vez (do histórico de downloads) |  |
+| `--versoes` |  | só informa a mesma música em versões diferentes (remaster, ao vivo, deluxe...), mesmo artista e título-base com ISRC diferente; nunca move |  |
+| `--por-isrc` |  | também agrupa arquivos com o mesmo ISRC (a mesma gravação em lançamentos diferentes, que o MD5 do áudio não pega) |  |
 | `--json` |  | saída em JSON |  |
 | `-v`, `--verbose` |  | mostra mensagens de diagnóstico (nível DEBUG) |  |
 | `--quiet` |  | mostra apenas avisos e erros (bom para cron/scripts) |  |

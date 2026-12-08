@@ -16,7 +16,7 @@ from typing import Any, Optional
 
 import platformdirs
 
-from qobuz_dl import perfil
+from qobuz_dl import apple_links, perfil
 from qobuz_dl.apple_cover import (  # noqa: F401  (reexporta o que foi movido)
     _APPLE_FALLBACK_COUNTRIES,
     _APPLE_SINGLE,
@@ -38,6 +38,7 @@ from qobuz_dl.apple_cover import (  # noqa: F401  (reexporta o que foi movido)
     faixas_mesma_lista,
     get_apple_hq_cover,
     marcadores_versao,
+    numeros_do_titulo,
     score_artista,
     termo_de_busca,
     titulo_album_comparavel,
@@ -908,7 +909,33 @@ def qobuz_track_title(item: dict) -> str:
     return title
 
 
-async def find_apple_cover(
+def qobuz_provas_de_identidade(album: dict, item: Optional[dict] = None) -> dict:
+    """Dados da Qobuz que a Apple precisa confirmar (ver apple_certeza.py).
+
+    Álbum: nº de faixas e capa de referência. Faixa: além disso, duração e
+    posição (faixa/disco). Só entram os que existem; o que falta não é cobrado.
+    """
+    album = album or {}
+    imagem = album.get("image") or {}
+    provas: dict = {
+        "album_track_count": album.get("tracks_count") or None,
+        "reference_cover_url": imagem.get("large")
+        or imagem.get("small")
+        or imagem.get("thumbnail")
+        or None,
+    }
+    if item is not None:
+        provas.update(
+            {
+                "duration": item.get("duration") or None,
+                "track_number": item.get("track_number") or None,
+                "disc_number": item.get("media_number") or None,
+            }
+        )
+    return {k: v for k, v in provas.items() if v}
+
+
+async def _buscar_capa_apple(
     session: Any,
     album: dict,
     item: Optional[dict] = None,
@@ -942,6 +969,7 @@ async def find_apple_cover(
             album_tracks=[qobuz_track_title(t) for t in tracks] or None,
             fallback_countries=True,
             strict_edition=True,
+            **qobuz_provas_de_identidade(album),
             **kwargs,
         )
 
@@ -958,8 +986,32 @@ async def find_apple_cover(
         track_title=qobuz_track_title(item),
         release_kind=qobuz_release_kind(album) or qobuz_release_kind(album_data),
         strict_edition=True,
+        **qobuz_provas_de_identidade(album_data or album, item),
         **kwargs,
     )
+
+
+async def find_apple_cover(
+    session: Any,
+    album: dict,
+    item: Optional[dict] = None,
+    artist: Optional[str] = None,
+    trace: Optional[list] = None,
+) -> tuple[Optional[str], Optional[str], Optional[str]]:
+    """Busca de capa Apple (ver `_buscar_capa_apple`) que também guarda os links
+    do Apple Music achados, pelo ID do álbum/faixa do Qobuz, para o COMMENT."""
+    token = apple_links.iniciar_captura()
+    try:
+        return await _buscar_capa_apple(
+            session, album, item=item, artist=artist, trace=trace
+        )
+    finally:
+        album_id = (album or {}).get("id") or ((item or {}).get("album") or {}).get(
+            "id"
+        )
+        apple_links.finalizar_captura(
+            token, album_id, (item or {}).get("id") if item else None
+        )
 
 
 def get_config_paths() -> Any:

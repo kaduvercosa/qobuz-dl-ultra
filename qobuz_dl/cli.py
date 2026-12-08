@@ -1129,6 +1129,7 @@ async def _reset_config(config_file: str) -> None:
     config["qobuz"]["no_track_title_tag"] = "false"
     config["qobuz"]["no_release_date_tag"] = "false"
     config["qobuz"]["no_media_type_tag"] = "false"
+    config["qobuz"]["no_release_type_tag"] = "false"
     config["qobuz"]["no_genre_tag"] = "false"
     config["qobuz"]["no_track_number_tag"] = "false"
     config["qobuz"]["no_track_total_tag"] = "false"
@@ -1961,7 +1962,7 @@ _COMMAND_DESCRIPTIONS_PT = {
     "inspect": "Mostra tudo de uma faixa local: dados técnicos, tags por assunto, capas, letras, diagnóstico e autenticidade (ou resume uma pasta).",
     "auth": "Mostra a conta e a assinatura (perfil, plano, limites; --json traz o bruto) ou atualiza e-mail e token com -l. Também responde por user, account, profile, me e info.",
     "config": "Mostra e altera o config.ini sem abrir um editor: show, path, get CHAVE, set CHAVE VALOR (preserva comentários), reset (recria com todas as opções), completar (acrescenta as opções que faltam) e perfis. Credenciais ficam ocultas.",
-    "duplicates": "Acha faixas repetidas e diz qual cópia fica; --mover leva as sobras para _duplicatas (sem apagar) e --desfazer devolve; --historico lista as faixas baixadas mais de uma vez.",
+    "duplicates": "Acha faixas repetidas e diz qual cópia fica; --mover leva as sobras para _duplicatas (sem apagar) e --desfazer devolve; --historico lista as faixas baixadas mais de uma vez; --por-isrc também junta a mesma gravação em lançamentos diferentes; --versoes só informa a mesma música em versões diferentes.",
     "cleanup": "Limpa temporários de download abandonados e pastas vazias. Simula por padrão; --apagar remove de verdade.",
     "update": "Confere o PyPI e atualiza o programa pelo jeito certo (pip, pipx, Docker, a-Shell). --check só confere.",
     "completion": "Gera o autocompletar do shell (bash, zsh, fish) a partir dos comandos reais.",
@@ -2160,11 +2161,35 @@ def _confirmar_reset() -> bool:
     return resposta in ("s", "sim", "y", "yes")
 
 
-def _pasta_da_biblioteca(argumento: Any, padrao: str) -> str:
-    """Pasta pedida no comando ou a do config.ini (relativa à home no iOS)."""
-    pasta = os.path.expanduser(argumento or padrao)
-    if IOS_HOME and not os.path.isabs(pasta):
-        pasta = os.path.join(IOS_HOME, pasta)
+def _avisar_pasta_padrao(pasta: str) -> None:
+    """Diz de onde veio a pasta quando o comando não recebeu nenhuma."""
+    ui.step(f"Nenhuma pasta informada: usando a pasta padrão do config.ini ({pasta})")
+
+
+def _avisa_pasta_padrao(args: Any) -> bool:
+    """Só avisa a pasta padrão quando a saída não é JSON e o modo usa a pasta."""
+    return not (getattr(args, "json", False) or getattr(args, "historico", False))
+
+
+def _pasta_da_biblioteca(argumento: Any, padrao: str, *, avisar: bool = False) -> str:
+    """Pasta pedida no comando ou, sem ela, a do config.ini.
+
+    A pasta padrão passa pelo mesmo resolvedor do `tags` (inclusive a regra do
+    sandbox do iOS/a-Shell), para que `duplicates` e `cleanup` achem a mesma pasta
+    que ele. Um caminho digitado no comando é só normalizado, nunca remapeado
+    (pastas externas, como Arquivos/iCloud, continuam onde estão).
+    Com ``avisar``, diz de onde veio a pasta quando nenhuma foi informada.
+    """
+    if argumento:
+        from qobuz_dl.paths import resolve_library_directory
+
+        return resolve_library_directory(argumento)
+
+    from qobuz_dl.retro_tags import resolve_library_dir
+
+    pasta = resolve_library_dir(padrao)
+    if avisar:
+        _avisar_pasta_padrao(pasta)
     return pasta
 
 
@@ -2632,7 +2657,11 @@ async def async_main() -> None:
             sys.exit(
                 await cmd_duplicates(
                     offline_args,
-                    directory=_pasta_da_biblioteca(offline_args.DIR, cfg_dir),
+                    directory=_pasta_da_biblioteca(
+                        offline_args.DIR,
+                        cfg_dir,
+                        avisar=_avisa_pasta_padrao(offline_args),
+                    ),
                     db_path=QOBUZ_DB,
                 )
             )
@@ -2642,7 +2671,11 @@ async def async_main() -> None:
             sys.exit(
                 await cmd_cleanup(
                     offline_args,
-                    directory=_pasta_da_biblioteca(offline_args.DIR, cfg_dir),
+                    directory=_pasta_da_biblioteca(
+                        offline_args.DIR,
+                        cfg_dir,
+                        avisar=_avisa_pasta_padrao(offline_args),
+                    ),
                 )
             )
 
@@ -2933,13 +2966,11 @@ async def async_main() -> None:
             user_auth_token=token,
             force_english=force_english,
         )
-        sync_dir = (
-            default_folder if arguments.sync_db == "DEFAULT" else arguments.sync_db
+        sync_dir = _pasta_da_biblioteca(
+            None if arguments.sync_db == "DEFAULT" else arguments.sync_db,
+            default_folder,
+            avisar=True,
         )
-        if os.name == "nt":
-            sync_dir = os.path.abspath(sync_dir)
-            if not sync_dir.startswith("\\\\?\\"):
-                sync_dir = "\\\\?\\" + sync_dir
         try:
             await sync_database(sync_dir, QOBUZ_DB, sync_client)
         finally:
@@ -2955,15 +2986,10 @@ async def async_main() -> None:
             sys.exit(
                 f"{RED}[!] --find-duplicates precisa do pacote extra 'duplicates'.{RESET}\n Instale com: pip install 'qobuz-dl-ultra[duplicates]'\n E instale o Chromaprint: apt install libchromaprint-tools\n (Detalhe técnico: {e})"
             )
-        dup_dir = (
-            default_folder
-            if arguments.find_duplicates == "DEFAULT"
-            else arguments.find_duplicates
+        dup_arg = arguments.find_duplicates
+        dup_dir = _pasta_da_biblioteca(
+            None if dup_arg == "DEFAULT" else dup_arg, default_folder, avisar=True
         )
-        if os.name == "nt":
-            dup_dir = os.path.abspath(dup_dir)
-            if not dup_dir.startswith("\\\\?\\"):
-                dup_dir = "\\\\?\\" + dup_dir
         await find_duplicate_tracks(dup_dir)
         sys.exit(0)
 
@@ -2977,12 +3003,11 @@ async def async_main() -> None:
             )
         from qobuz_dl.qopy import Client
 
-        watch_dir = default_folder if watch_target == "DEFAULT" else watch_target
-        watch_dir = os.path.expanduser(watch_dir)
-        if os.name == "nt":
-            watch_dir = os.path.abspath(watch_dir)
-            if not watch_dir.startswith("\\\\?\\"):
-                watch_dir = "\\\\?\\" + watch_dir
+        watch_dir = _pasta_da_biblioteca(
+            None if watch_target == "DEFAULT" else watch_target,
+            default_folder,
+            avisar=True,
+        )
         lrc_pref = not config.getboolean(section, "no_lrc_files", fallback=False)
         embed_pref = config.getboolean(section, "embed_lyrics", fallback=True)
         trans_lang = config.get(section, "lyrics_translation_lang", fallback="pt")
@@ -3026,20 +3051,13 @@ async def async_main() -> None:
         from qobuz_dl.qopy import Client
         from qobuz_dl.retro_tagger import inject_lyrics_retroactively
 
-        target_dir = getattr(arguments, "DIR", None) or default_folder
-        target_dir = os.path.expanduser(target_dir)
-        home_dir = os.environ.get("HOME", "")
-        if "Containers/Data/Application" in home_dir:
-            docs_dir = os.path.join(home_dir, "Documents")
-            if not target_dir.startswith(docs_dir):
-                base_name = os.path.basename(target_dir.rstrip("/\\"))
-                target_dir = os.path.join(
-                    docs_dir, base_name if base_name else "Qobuz Downloads"
-                )
-        if os.name == "nt":
-            target_dir = os.path.abspath(target_dir)
-            if not target_dir.startswith("\\\\?\\"):
-                target_dir = "\\\\?\\" + target_dir
+        # Mesma regra do `tags` (inclusive a do sandbox do iOS/a-Shell).
+        from qobuz_dl.retro_tags import resolve_library_dir as _resolve_lyrics_dir
+
+        informed_lyrics_dir = getattr(arguments, "DIR", None)
+        target_dir = _resolve_lyrics_dir(informed_lyrics_dir or default_folder)
+        if not informed_lyrics_dir:
+            _avisar_pasta_padrao(target_dir)
         lrc_pref = not config.getboolean(section, "no_lrc_files", fallback=False)
         embed_pref = config.getboolean(section, "embed_lyrics", fallback=True)
         trans_lang = config.get(section, "lyrics_translation_lang", fallback="pt")

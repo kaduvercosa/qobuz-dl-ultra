@@ -8,11 +8,12 @@
 # e preservada (junto com as linhas de capa do comentario).
 #
 # Tres modos (`tags`, `tags --tags-only`, `tags --covers-only`):
-#   - padrao / ambos : regrava as tags E troca a capa quando a Apple valida.
-#   - so tags        : (tags_only=True) regrava as tags; NAO consulta a Apple e
-#                      mantem a capa embutida como esta.
-#   - so capas       : (covers_only=True) NAO regrava nenhuma tag; apenas troca
-#                      a imagem embutida quando a Apple valida uma capa superior.
+#   - padrao / ambos : regrava as tags, atualiza links Qobuz/Apple e troca a
+#                      capa quando a Apple valida uma imagem.
+#   - so tags        : regrava as tags; NAO consulta a Apple nem atualiza links
+#                      de serviços, preservando os que já existem.
+#   - so capas       : preserva as tags de metadados; atualiza links Qobuz/Apple
+#                      no COMMENT e troca a imagem quando necessário.
 # Para cada arquivo, o log mostra o diff exato das tags alteradas.
 # ============================================================================
 
@@ -403,8 +404,12 @@ async def _decide_album_cover(
        que a maioria das faixas encontrou vale para todas (a faixa que a Apple
        não localizou, ou localizou em outro lugar, herda a capa do álbum).
        Só vale se pelo menos 2 faixas concordam e nenhuma outra capa empata.
+       NÃO é feito no modo estrito (o padrão, ver apple_certeza.py): maioria
+       não é certeza, e a faixa que não foi localizada herdaria uma capa que
+       ninguém confirmou para ela.
     3) Sem consenso (coletâneas, faixas espalhadas por vários álbuns): sem
-       decisão por álbum, e cada faixa é avaliada sozinha.
+       decisão por álbum, e cada faixa é avaliada sozinha (cada uma com a
+       prova de identidade: duração, posição, versão e imagem).
 
     Devolve {"url", "source", "method", "note", "path", "used"}. Os resultados
     por faixa obtidos na votação ficam em `track_results` (não se pesquisa
@@ -449,8 +454,10 @@ async def _decide_album_cover(
         reason = f"erro ({type(exc).__name__}: {exc})"
         logger.debug("Falha na busca de capa do álbum", exc_info=True)
 
+    from qobuz_dl import apple_certeza
+
     items = (album.get("tracks") or {}).get("items") or []
-    if len(items) >= 2:
+    if len(items) >= 2 and not apple_certeza.estrito_ativo():
         votes: dict = {}
         for item in items[:_MAX_CONSENSUS_TRACKS]:
             try:
@@ -899,10 +906,10 @@ async def retag_directory(
     download da imagem falhou ou se nenhuma correspondencia foi aceita, e
     mostra o diff exato das tags que mudaram.
 
-    covers_only=True: nao regrava tags; so troca a imagem embutida (e a origem
-    da capa no comentario) quando a Apple tem uma capa validada e superior.
-    tags_only=True: regrava as tags e NAO consulta a Apple; a capa embutida e
-    as linhas de capa do comentario ficam como estao.
+    covers_only=True: preserva as tags de metadados; atualiza os links Qobuz e
+    Apple no COMMENT e troca a imagem embutida quando necessário.
+    tags_only=True: regrava as tags sem consultar a Apple nem atualizar links
+    de serviços; a capa e os links existentes ficam como estão.
     Os dois juntos nao fazem sentido (ValueError); nenhum dos dois = ambos.
 
     force_covers=True: troca a capa SEMPRE que a Apple devolver uma capa
@@ -937,7 +944,8 @@ async def retag_directory(
         )
     if covers_only:
         ui.emit_wrapped(
-            f"{CYAN} • Modo        :{RESET} SOMENTE CAPAS (nenhuma tag será regravada)"
+            f"{CYAN} • Modo        :{RESET} SOMENTE CAPAS "
+            "(metadados preservados; links Apple no COMMENT podem ser atualizados)"
         )
     else:
         if tags_only:
@@ -1274,6 +1282,26 @@ async def retag_directory(
                             cover_outcome = "embed_failed"
                             cover_status = "a gravação da imagem no arquivo falhou"
                             stats["apple_failed"] += 1
+                    # Mesmo que a capa atual seja mantida (ou não haja imagem
+                    # para embutir), aproveita os links capturados pela busca.
+                    try:
+                        await loop.run_in_executor(
+                            None,
+                            functools.partial(
+                                metadata.update_service_links_only,
+                                work_path,
+                                album,
+                                item,
+                            ),
+                        )
+                    except Exception:
+                        # Links são complementares: uma falha ao atualizar o
+                        # COMMENT não pode invalidar a troca da capa.
+                        logger.debug(
+                            "Falha ao atualizar links Apple em %s",
+                            file_path,
+                            exc_info=True,
+                        )
                 else:
                     await loop.run_in_executor(
                         None,
@@ -1292,6 +1320,7 @@ async def retag_directory(
                             # Sem capa nova, mantem no comentario as linhas de
                             # capa que ja estavam la (senao o retag as apagava).
                             preserve_cover_info=True,
+                            include_service_links=not tags_only,
                         ),
                     )
 

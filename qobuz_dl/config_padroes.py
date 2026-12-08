@@ -91,6 +91,7 @@ CONFIG_PADROES: dict[str, str] = {
     "no_track_title_tag": "false",
     "no_release_date_tag": "false",
     "no_media_type_tag": "false",
+    "no_release_type_tag": "false",
     "no_genre_tag": "false",
     "no_track_number_tag": "false",
     "no_track_total_tag": "false",

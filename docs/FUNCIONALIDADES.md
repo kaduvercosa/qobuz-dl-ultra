@@ -19,7 +19,7 @@
   O mecanismo de tags reformulado suporta metadados altamente detalhados de música clássica. Quase todas as tags podem ser ativadas/desativadas via argumentos de linha de comando (CLI).
  
 * **Tradução Inteligente de Gêneros:**  
-  Traduz automaticamente gêneros persistentes em francês (ex.: *Électronique*, *Bande Originale*) para o inglês padrão, garantindo que sua biblioteca permaneça consistente e pesquisável.
+  Traduz automaticamente gêneros persistentes em francês (ex.: *Électronique*, *Bande Originale*) para o inglês padrão, garantindo que sua biblioteca permaneça consistente e pesquisável. O dicionário cobre a árvore de gêneros da loja do Qobuz em francês (61 entradas: jazz, clássica, trilhas sonoras, música do mundo, chanson etc.) e a busca ignora caixa, acento e pontuação, então "Jazz vocal", "jazz Vocal" e "Electronique" também são reconhecidos. Gêneros sem entrada ficam como vieram.
  
 * **Tagging Nativo Multi-Artista / Multi-Valor e Análise Profunda de Intérpretes:**  
   Detecta e separa automaticamente artistas principais, participações especiais e extrai *todos* os compositores/letristas de strings de metadados complexas do Qobuz.  
@@ -54,6 +54,7 @@
 * **Sincronização Bidirecional de Playlists (`sync-playlist`):**  
   Um poderoso mecanismo de espelhamento para playlists dinâmicas. Mantenha suas pastas locais perfeitamente sincronizadas com as alterações online (baixando novas faixas e excluindo de forma limpa as que foram removidas). **A v2.0.1 introduz a Lógica Inteligente de Pastas (Smart Folder Logic):**  
   Ao usar `-d .` ou caminhos genéricos, ele cria automaticamente uma subpasta com o nome da playlist, evitando a exclusão acidental de arquivos no seu diretório raiz.
+  **Arquivos sem tag de ID Qobuz** (baixados por outra ferramenta ou por versões antigas) são reconhecidos pelo ISRC, ou pelo título e artista juntos, e não são baixados de novo. Esses arquivos nunca são excluídos pela sincronização: só os que têm a tag de ID e saíram da playlist vão para a lixeira.
  
 * **Tabela Profissional de Faixas Ausentes:** Se o mecanismo de sincronização detectar faixas na sua playlist online que estejam ausentes no seu disco local, ele gera uma tabela ASCII limpa e colorida com Título, Artista e ID para fácil acompanhamento.
  
@@ -122,7 +123,8 @@ O Qobuz-DL Ultra permite profunda personalização da estrutura da sua bibliotec
  
 -  **Capas em Alta Resolução da Apple/iTunes:**  
   Antes de usar a capa do Qobuz, o programa procura a mesma capa na Apple/iTunes (até 10000×10000 px). A busca começa pelo **UPC** do álbum e pelo **ISRC** da faixa (identificadores exatos) e só depois cai para a busca por texto, que exige artista, álbum e título compatíveis.  
-  Colaborações são reconhecidas (um álbum de `Cardi B` casa com `Cardi B & Bruno Mars` na Apple), e resultados de karaokê, tributo, instrumental, edições ao vivo ou deluxe diferentes do que você baixou são recusados: sem certeza, a capa do Qobuz é mantida. Se a versão maior passar de 16 MB, o programa desce em cascata (6000, 3000, 1200 e 600 px).
+  Colaborações são reconhecidas (um álbum de `Cardi B` casa com `Cardi B & Bruno Mars` na Apple), e resultados de karaokê, tributo, instrumental, edições ao vivo ou deluxe diferentes do que você baixou são recusados: sem certeza, a capa do Qobuz é mantida. Se a versão maior passar de 16 MB, o programa desce em cascata (6000, 3000, 1200 e 600 px).  
+  **Só troca com certeza.** Além do texto, o candidato da Apple precisa ser a mesma gravação na mesma versão: os **mesmos artistas** (`A1, A2, A3` na Qobuz = `A1, A2 & A3` na Apple, em qualquer ordem; faltar ou sobrar um artista recusa, exceto quando a Qobuz lista só o principal e a Apple acrescenta colaboradores), números iguais no título e no álbum (`Part 1` não vira `Part 2`, remaster de 2013 não vira o de 2019), mesmas palavras entre parênteses (`Radio Edit`, `Mono`, `Spanish Version`...), duração dentro de 3 s, mesma posição e mesmo número de faixas no álbum e a **mesma arte** da capa da Qobuz (comparação da imagem; precisa do Pillow, `pip install "qobuz-dl-ultra[covers]"`). Qualquer divergência mantém a capa original. O que foi recusado depois de passar pelo texto fica anotado em `apple_cover_erros.json` (pasta de config) com o motivo, e a próxima busca do mesmo pedido pula o candidato. `QOBUZ_DL_APPLE_COVER_MATCH=normal` volta ao comportamento antigo; `QOBUZ_DL_APPLE_COVER_ERROS=off` desliga o diário.
  
 -  **Substituição de Modo de Álbum (`--playlist-as-albums`):**  
   *Novo recurso.* Se você usa playlists para buscar músicas específicas, essa flag ignora completamente a lógica de Pasta Plana. O mecanismo vai “explodir” a playlist, direcionando cada faixa para sua respectiva pasta de álbum original usando o seu `folder_format` padrão, mantendo os números de faixa originais e baixando a capa específica de cada álbum.

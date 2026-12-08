@@ -256,3 +256,21 @@ async def test_download_from_playlist_file_restores_settings_on_error(monkeypatc
 
     assert app.folder_format == "original"
     assert settings.multiple_disc_one_dir is False
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        # página de artista da loja: não é um formato que o programa conheça
+        "https://www.qobuz.com/us-en/interpreter/radiohead/26000",
+        "https://exemplo.com/qualquer-coisa",
+        "isto nao e uma url",
+        "https://play.qobuz.com/",
+    ],
+)
+async def test_handle_url_com_url_invalida_devolve_false_sem_estourar(url):
+    # Usa o get_url_info REAL: ele levanta AttributeError quando nada casa, e
+    # isso não pode derrubar o `dl` (o lote já lidava com isso; a URL avulsa não).
+    app = SimpleNamespace(client=_client())
+
+    assert await core.QobuzDL.handle_url(app, url) is False

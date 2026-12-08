@@ -17,12 +17,14 @@
 # arriscar colar a capa errada num album.
 # ------------------------------------------------------------------------
 
+import asyncio
 import difflib
 import re
 import unicodedata
 import urllib.parse
 from typing import Optional
 
+from qobuz_dl import apple_links
 from qobuz_dl.http_download import make_client
 
 _TRANSLITERACAO: dict[str, str | int | None] = {
@@ -254,6 +256,38 @@ def extrair_titulo_comparavel(texto: str) -> str:
     return limpo or base
 
 
+_ROMANOS = {
+    "i": 1, "ii": 2, "iii": 3, "iv": 4, "v": 5,
+    "vi": 6, "vii": 7, "viii": 8, "ix": 9, "x": 10,
+}  # fmt: skip
+_NUMEROS_POR_EXTENSO = {
+    "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6,
+    "seven": 7, "eight": 8, "nine": 9, "ten": 10, "um": 1, "dois": 2,
+    "tres": 3, "quatro": 4, "cinco": 5,
+}  # fmt: skip
+_NUMERO_DE_SERIE = re.compile(
+    r"\b(?:part|parte|volume|act|ato|chapter|capitulo|book|episode)\s+"
+    r"([ivx]{1,4}|one|two|three|four|five|six|seven|eight|nine|ten|um|dois|"
+    r"tres|quatro|cinco)\b"
+)
+
+
+def numeros_do_titulo(texto: str) -> tuple:
+    """Números do título comparável, ordenados: "Part 1" -> ("1",), "Part II" -> ("2",).
+
+    A similaridade de texto quase não enxerga um número ("Interlude 1" x
+    "Interlude 2" dá 0.95), mas ele troca a faixa/álbum. Inclui algarismos,
+    romanos e por extenso depois de Part/Vol./Act e o ano do remaster.
+    """
+    base = extrair_titulo_comparavel(texto)
+    achados = [str(int(n)) for n in re.findall(r"\d+", base)]
+    for palavra in _NUMERO_DE_SERIE.findall(base):
+        valor = _ROMANOS.get(palavra) or _NUMEROS_POR_EXTENSO.get(palavra)
+        if valor:
+            achados.append(str(valor))
+    return tuple(sorted(achados))
+
+
 def faixas_equivalentes(
     pedido: str,
     candidata: str,
@@ -265,6 +299,8 @@ def faixas_equivalentes(
     pedida = marcadores_versao(pedido) | marcadores_versao(album_pedido)
     achada = marcadores_versao(candidata) | marcadores_versao(album_candidata)
     if pedida != achada:
+        return False
+    if numeros_do_titulo(pedido) != numeros_do_titulo(candidata):
         return False
     a, b = extrair_titulo_comparavel(pedido), extrair_titulo_comparavel(candidata)
     if not a and not b:  # títulos só de pontuação, como ":("
@@ -358,6 +394,12 @@ async def get_apple_hq_cover(
     countries: Optional[tuple] = None,
     fallback_countries: bool = False,
     strict_edition: bool = False,
+    duration: Optional[float] = None,
+    track_number: Optional[int] = None,
+    disc_number: Optional[int] = None,
+    album_track_count: Optional[int] = None,
+    reference_cover_url: Optional[str] = None,
+    prova_identidade: Optional[bool] = None,
 ) -> tuple[Optional[str], Optional[str], Optional[str]]:
     """Busca uma capa Apple e devolve URL, fonte e motivo se não encontrar.
 
@@ -383,6 +425,19 @@ async def get_apple_hq_cover(
     neutros. Sem isso, um pedido padrão aceitava a Deluxe quando a faixa só
     aparecia nela. Sem candidato da edição certa, devolve "não encontrada"
     (quem chamou mantém a capa atual) em vez de arriscar a capa errada.
+
+    PROVA DE IDENTIDADE (modo estrito, o padrão; ver apple_certeza.py): além do
+    texto, o candidato precisa ter os mesmos números e a mesma versão no título
+    e não contradizer a duração (`duration`, segundos), a posição
+    (`track_number`/`disc_number`) e o nº de faixas (`album_track_count`) da
+    Qobuz. Quando `duration` ou `reference_cover_url` (URL da capa da Qobuz)
+    são informados, o candidato também precisa de PELO MENOS UMA prova positiva
+    (duração confere, lista de faixas confere ou a imagem é a mesma arte); a
+    imagem, quando verificável e diferente, veta. Todo candidato vetado depois
+    de passar pelas regras de texto é um erro evitado e fica anotado em
+    apple_memoria.py (a próxima busca do mesmo pedido o pula).
+    `prova_identidade=False` (ou QOBUZ_DL_APPLE_COVER_MATCH=normal) volta ao
+    comportamento só por texto.
 
     Resultado: (url, fonte, motivo). Em sucesso, motivo é None. Em falha,
     url/fonte são None e motivo explica a principal causa da rejeição.
@@ -423,6 +478,25 @@ async def get_apple_hq_cover(
     # quando a Qobuz omite o sufixo no titulo da faixa.
     q_track_full = extrair_titulo_comparavel(track_title or "")
     q_markers = marcadores_versao(track_title or "") | marcadores_versao(album or "")
+
+    # --- Prova de identidade (apple_certeza.py) e diário de erros (apple_memoria.py).
+    from qobuz_dl import apple_certeza as certeza
+    from qobuz_dl import apple_memoria as memoria
+
+    estrito = certeza.estrito_ativo(prova_identidade)
+    # Com duração ou capa de referência informadas, é preciso ao menos UMA prova
+    # positiva (duração, lista de faixas ou imagem); sem elas não há o que provar.
+    exige_prova = estrito and bool(duration or reference_cover_url)
+    chave_pedido = memoria.chave(upc, artist, album, track_title) if estrito else ""
+    erros_conhecidos: dict = (
+        await asyncio.to_thread(memoria.erros_do_pedido, chave_pedido)
+        if estrito
+        else {}
+    )
+    # Por URL validada: provas positivas e dados do candidato (para o diário).
+    provas_por_url: dict[str, set] = {}
+    info_por_url: dict[str, dict] = {}
+    erros_novos: list[dict] = []
 
     # (proximidade, motivo, descricao do candidato) de cada rejeicao. A
     # proximidade permite explicar a falha pelo candidato MAIS PARECIDO, em
@@ -474,6 +548,105 @@ async def get_apple_hq_cover(
             return
         rejections.append((closeness, reason, candidate))
         trace_add({"type": "reject", "reason": reason, "label": candidate})
+
+    def anotar_erro(tipo: str, motivo: str, info: dict) -> None:
+        # Um candidato que o texto aceitou e a prova de identidade vetou é um
+        # ERRO evitado: fica no diário para a próxima busca não repeti-lo.
+        if not estrito:
+            return
+        # A mesma busca reavalia o mesmo candidato em várias etapas/países:
+        # anota uma vez só, para `vezes` contar buscas e não repetições.
+        if any(e["candidato"] == info.get("id", "?") for e in erros_novos):
+            return
+        erros_novos.append(
+            {
+                "chave": chave_pedido,
+                "candidato": info.get("id", "?"),
+                "tipo": tipo,
+                "motivo": motivo[:300],
+                "pedido": f"{artist or ''} | {album or ''} | {track_title or ''}"[:200],
+                "achado": str(info.get("label", ""))[:300],
+            }
+        )
+
+    def ja_recusada(info: dict, label: str) -> bool:
+        antigo = erros_conhecidos.get(info.get("id", ""))
+        if not antigo:
+            return False
+        reject(
+            f"já recusada antes ({antigo.get('tipo', '')}: "
+            f"{antigo.get('motivo', '')}; {antigo.get('vezes', 1)}x)",
+            label,
+        )
+        return True
+
+    def identidade(result: dict, titulos: bool = True) -> tuple[Optional[str], set]:
+        # (motivo do veto | None, provas positivas). Só veta por CONTRADIÇÃO:
+        # dado ausente não veta (a exigência de prova é feita em confirmar()).
+        provas: set = set()
+        if not estrito:
+            return None, provas
+        cand_album = str(result.get("collectionName") or "")
+        cand_track = str(result.get("trackName") or "")
+        if titulos:
+            motivo = None
+            if artist and result.get("artistName"):
+                # O conjunto de artistas inteiro, não "algum parece com algum".
+                motivo = certeza.veto_artista(artist, str(result["artistName"]))
+            if motivo:
+                return motivo, provas
+            if track_title and cand_track:
+                motivo = certeza.veto_titulo(
+                    track_title, cand_track, album or "", cand_album
+                )
+            elif album and cand_album:
+                motivo = certeza.veto_titulo(album, cand_album)
+            if motivo:
+                return motivo, provas
+            if (
+                track_title
+                and album
+                and cand_album
+                and certeza.numeros_do_titulo(album)
+                != certeza.numeros_do_titulo(cand_album)
+            ):
+                return (
+                    f"números diferentes no álbum ({album!r} x {cand_album!r})",
+                    provas,
+                )
+        if cand_track:
+            duracao = certeza.duracao_confere(duration, result.get("trackTimeMillis"))
+            if duracao is False:
+                return (
+                    f"duração diferente (Qobuz {float(duration or 0):.0f}s, "
+                    f"Apple {float(result.get('trackTimeMillis') or 0) / 1000:.0f}s)",
+                    provas,
+                )
+            if duracao:
+                provas.add("duração")
+            posicao = certeza.posicao_confere(
+                track_number,
+                disc_number,
+                result.get("trackNumber"),
+                result.get("discNumber"),
+            )
+            if posicao is False:
+                return (
+                    f"posição da faixa diferente (Qobuz disco {disc_number or 1} "
+                    f"faixa {track_number}, Apple disco {result.get('discNumber')} "
+                    f"faixa {result.get('trackNumber')})",
+                    provas,
+                )
+        if (
+            certeza.contagem_confere(album_track_count, result.get("trackCount"))
+            is False
+        ):
+            return (
+                f"número de faixas do álbum diferente (Qobuz {album_track_count}, "
+                f"Apple {result.get('trackCount')})",
+                provas,
+            )
+        return None, provas
 
     def final_reason() -> str:
         if not search_had_results:
@@ -547,6 +720,14 @@ async def get_apple_hq_cover(
                 reject("resultado sem collectionName", label)
                 continue
 
+            cand_info = {
+                "id": memoria.id_candidato(result),
+                "label": label,
+                "apple": apple_links.de_resultado(result),
+            }
+            if ja_recusada(cand_info, label):
+                continue
+
             candidate_album_norm = extrair_essencia(candidate_album)
             candidate_track_norm = extrair_essencia(candidate_track)
             artist_score = (
@@ -600,6 +781,7 @@ async def get_apple_hq_cover(
             # mesma release/gravacao, entao nao reprovamos por artista/titulo
             # (colaboracoes, "- Single", versao no titulo etc.).
             if exact:
+                provas: set = set()
                 if exact == "isrc" and q_album and album_score < 0.45:
                     # O mesmo ISRC pode aparecer em coletaneas: nesse caso so'
                     # aceitamos se o album tiver pelo menos alguma relacao.
@@ -665,6 +847,17 @@ async def get_apple_hq_cover(
                             closeness,
                         )
                         continue
+                    if apple_titles:
+                        provas.add("lista de faixas")
+                # Prova de identidade: o UPC/ISRC já diz que é a mesma release/
+                # gravação, mas a Qobuz erra UPC e o ISRC aparece em coletâneas;
+                # duração, posição e nº de faixas não podem contradizer.
+                motivo_id, provas_id = identidade(result, titulos=False)
+                if motivo_id:
+                    reject(f"prova de identidade: {motivo_id}", label, closeness)
+                    anotar_erro("identidade", motivo_id, cand_info)
+                    continue
+                provas |= provas_id
                 valid_url, url_error = await artwork_url(
                     client, str(result.get("artworkUrl100") or "")
                 )
@@ -686,6 +879,8 @@ async def get_apple_hq_cover(
                 if score > best_score or best_url is None:
                     best_score = score
                     best_url = valid_url
+                    provas_por_url[valid_url] = provas
+                    info_por_url[valid_url] = cand_info
                 continue
 
             # --- Busca textual (fuzzy): mantem todas as travas.
@@ -800,6 +995,14 @@ async def get_apple_hq_cover(
                 )
                 continue
 
+            # Prova de identidade: o texto aceitou, mas números, versão, duração,
+            # posição e nº de faixas ainda podem desmentir.
+            motivo_id, provas_id = identidade(result)
+            if motivo_id:
+                reject(f"prova de identidade: {motivo_id}", label, closeness)
+                anotar_erro("identidade", motivo_id, cand_info)
+                continue
+
             # Edição do álbum: entre candidatos igualmente válidos, o álbum de
             # título idêntico ao pedido (ex.: "Lobos" e não "LOBOS (Deluxe)")
             # vence. A validação da imagem (HEAD) fica para o melhor colocado.
@@ -819,6 +1022,8 @@ async def get_apple_hq_cover(
                     closeness,
                     str(result.get("artworkUrl100") or ""),
                     score >= 0.999 and album_full_sim >= 0.999,
+                    provas_id,
+                    cand_info,
                 )
             )
 
@@ -832,6 +1037,8 @@ async def get_apple_hq_cover(
                 closeness,
                 artwork,
                 perfect,
+                provas_cand,
+                info_cand,
             ) in fuzzy_candidates:
                 valid_url, url_error = await artwork_url(client, artwork)
                 if not valid_url:
@@ -840,6 +1047,8 @@ async def get_apple_hq_cover(
                     )
                     continue
                 accepted.append((rank, len(accepted), valid_url, perfect))
+                provas_por_url[valid_url] = provas_cand
+                info_por_url[valid_url] = info_cand
                 trace_add(
                     {"type": "accept", "rank": rank, "perfect": perfect, "label": label}
                 )
@@ -848,11 +1057,48 @@ async def get_apple_hq_cover(
 
         return best_url
 
-    def pick_best() -> tuple[Optional[str], Optional[str], Optional[str]]:
+    async def confirmar(client, url: str) -> bool:
+        # Últimas provas, só para o candidato que seria usado: a imagem tem de
+        # ser a mesma arte da Qobuz e, com duração/capa de referência
+        # informadas, ao menos uma prova positiva precisa ter confirmado.
+        provas = set(provas_por_url.get(url, ()))
+        info = info_por_url.get(url, {})
+        if estrito and reference_cover_url:
+            igual, detalhe = await certeza.comparar_imagens(
+                client, reference_cover_url, url, headers
+            )
+            if igual is False:
+                motivo = f"a imagem da Apple não é a mesma arte da Qobuz ({detalhe})"
+                reject(
+                    f"prova de identidade: {motivo}", str(info.get("label", "")), 0.5
+                )
+                anotar_erro("imagem", motivo, info)
+                return False
+            if igual:
+                provas.add("imagem")
+        if exige_prova and not provas:
+            reject(
+                "sem prova independente de que é a mesma gravação "
+                "(duração, lista de faixas ou imagem não confirmadas)",
+                str(info.get("label", "")),
+                0.5,
+            )
+            return False
+        trace_add({"type": "provas", "provas": sorted(provas), "url": url})
+        return True
+
+    async def pick_best(
+        client,
+    ) -> Optional[tuple[Optional[str], Optional[str], Optional[str]]]:
         # Maior rank; em empate vale o primeiro avaliado (a Apple já ordena
-        # por relevância).
-        best = max(accepted, key=lambda item: (item[0], -item[1]))
-        return best[2], "Apple/iTunes", None
+        # por relevância). Candidato que não passa na confirmação sai da lista
+        # e vale o próximo.
+        while accepted:
+            best = max(accepted, key=lambda item: (item[0], -item[1]))
+            accepted.remove(best)
+            if await confirmar(client, best[2]):
+                return best[2], "Apple/iTunes", None
+        return None
 
     async def cached_get(client, url: str, params: dict, tag: str):
         # Respostas de álbum são reaproveitadas na mesma sessão: um retag de
@@ -945,17 +1191,26 @@ async def get_apple_hq_cover(
         return results
 
     async def accept_best(client, candidates: list) -> Optional[str]:
-        # candidates: (rank, ordem, rótulo, proximidade, artwork, perfeito).
-        # Valida a imagem só do melhor colocado e registra o aceito.
+        # candidates: (rank, ordem, rótulo, proximidade, artwork, perfeito,
+        # provas, info). Valida a imagem só do melhor colocado e registra o aceito.
         best_url = None
-        for rank, _order, label, closeness, artwork, perfect in sorted(
-            candidates, key=lambda item: (-item[0], item[1])
-        ):
+        for (
+            rank,
+            _order,
+            label,
+            closeness,
+            artwork,
+            perfect,
+            provas_cand,
+            info_cand,
+        ) in sorted(candidates, key=lambda item: (-item[0], item[1])):
             valid_url, url_error = await artwork_url(client, artwork)
             if not valid_url:
                 reject(f"URL da imagem não validada ({url_error})", label, closeness)
                 continue
             accepted.append((rank, len(accepted), valid_url, perfect))
+            provas_por_url[valid_url] = provas_cand
+            info_por_url[valid_url] = info_cand
             trace_add(
                 {"type": "accept", "rank": rank, "perfect": perfect, "label": label}
             )
@@ -1009,6 +1264,24 @@ async def get_apple_hq_cover(
                 continue
             if any(w in name.casefold() and w not in requested_text for w in junk):
                 continue
+            if estrito:
+                info_album = {
+                    "id": f"c{collection_id}",
+                    "label": f"artist={result.get('artistName')!r}, album={name!r}",
+                }
+                if ja_recusada(info_album, info_album["label"]):
+                    continue
+                motivo_id = certeza.veto_titulo(
+                    album or "", name
+                ) or certeza.veto_artista(
+                    artist or "", str(result.get("artistName") or "")
+                )
+                if motivo_id:
+                    reject(
+                        f"prova de identidade: {motivo_id}", info_album["label"], 0.5
+                    )
+                    anotar_erro("identidade", motivo_id, info_album)
+                    continue
             similarity = difflib.SequenceMatcher(
                 None, q_album_full, titulo_album_comparavel(name)
             ).ratio()
@@ -1073,6 +1346,12 @@ async def get_apple_hq_cover(
                     jaccard,
                     str(result.get("artworkUrl100") or ""),
                     jaccard >= 0.999 and similarity >= 0.999,
+                    {"lista de faixas"},
+                    {
+                        "id": f"c{collection_id}",
+                        "label": label,
+                        "apple": apple_links.de_resultado(result),
+                    },
                 )
             )
         await accept_best(client, candidates)
@@ -1190,7 +1469,7 @@ async def get_apple_hq_cover(
                         data,
                     )
                     url = await evaluate(data, client, exact=kind, country=country)
-                    if url:
+                    if url and await confirmar(client, url):
                         return url, "Apple/iTunes", None
                 except Exception as exc:
                     network_errors.append(
@@ -1216,7 +1495,9 @@ async def get_apple_hq_cover(
                             f"álbuns {country}: {type(exc).__name__}: {exc}"
                         )
                     if any(item[3] for item in accepted):
-                        return pick_best()
+                        found = await pick_best(client)
+                        if found:
+                            return found
                     continue
 
                 try:
@@ -1254,7 +1535,9 @@ async def get_apple_hq_cover(
                         f"search {country}: {type(exc).__name__}: {exc}"
                     )
                 if any(item[3] for item in accepted):
-                    return pick_best()
+                    found = await pick_best(client)
+                    if found:
+                        return found
 
                 # Faixa: segunda busca de músicas, agora pelo nome do ÁLBUM
                 # (traz as faixas do álbum, não só as que casam com o título).
@@ -1278,7 +1561,9 @@ async def get_apple_hq_cover(
                             f"faixas do álbum {country}: {type(exc).__name__}: {exc}"
                         )
                     if any(item[3] for item in accepted):
-                        return pick_best()
+                        found = await pick_best(client)
+                        if found:
+                            return found
 
                 # Faixa: termo limpo. Títulos com "(From The "X" Soundtrack)" e
                 # aspas pioram a busca; o que está entre parênteses é conferido
@@ -1304,7 +1589,9 @@ async def get_apple_hq_cover(
                             f"faixa limpa {country}: {type(exc).__name__}: {exc}"
                         )
                     if any(item[3] for item in accepted):
-                        return pick_best()
+                        found = await pick_best(client)
+                        if found:
+                            return found
 
                 # Álbum (usado pelo retag, que decide a capa por álbum): as
                 # demais fontes de álbuns, avaliadas com as mesmas travas.
@@ -1324,7 +1611,9 @@ async def get_apple_hq_cover(
                             f"álbuns {country}: {type(exc).__name__}: {exc}"
                         )
                     if any(item[3] for item in accepted):
-                        return pick_best()
+                        found = await pick_best(client)
+                        if found:
+                            return found
 
                 # Faixa: procura o ÁLBUM certo e confere a faixa dentro dele.
                 # A busca por faixa pode trazer só outra versão (ex.: ao vivo)
@@ -1337,10 +1626,14 @@ async def get_apple_hq_cover(
                             f"álbum {country}: {type(exc).__name__}: {exc}"
                         )
                     if any(item[3] for item in accepted):
-                        return pick_best()
+                        found = await pick_best(client)
+                        if found:
+                            return found
 
         if accepted:
-            return pick_best()
+            found = await pick_best(client)
+            if found:
+                return found
         return None
 
     async def search(client) -> tuple[Optional[str], Optional[str], Optional[str]]:
@@ -1351,8 +1644,46 @@ async def get_apple_hq_cover(
                 return found
         return None, None, final_reason()
 
+    async def preencher_links(client, url: Optional[str]) -> None:
+        # Links do Apple Music do candidato escolhido. Só age se alguém pediu a
+        # captura (apple_links.iniciar_captura); sem ela, nenhuma consulta extra.
+        # É um bônus: nunca derruba a busca da capa.
+        destino = apple_links.destino_atual()
+        if destino is None or not url:
+            return
+        try:
+            apple = dict((info_por_url.get(url) or {}).get("apple") or {})
+            if not apple:
+                return
+            colecao = apple.get("album_id")
+            if colecao:
+                pais = apple_links.pais_da_url(apple.get("album_url")) or "us"
+                dados = await cached_get(
+                    client,
+                    "https://itunes.apple.com/lookup",
+                    {"id": colecao, "entity": "song", "country": pais, "limit": 200},
+                    f"lookup álbum {pais}",
+                )
+                apple["faixas"] = apple_links.faixas_de_lookup(dados)
+            destino.clear()
+            destino.update(apple)
+        except Exception:
+            # Bônus: sem os links a capa segue normal; o COMMENT só fica sem a linha Apple.
+            pass
+
+    async def search_e_anotar(
+        client,
+    ) -> tuple[Optional[str], Optional[str], Optional[str]]:
+        try:
+            resultado = await search(client)
+            await preencher_links(client, resultado[0])
+            return resultado
+        finally:
+            if erros_novos:
+                await asyncio.to_thread(memoria.anotar, list(erros_novos))
+
     if session is not None:
-        return await search(session)
+        return await search_e_anotar(session)
 
     async with make_client() as client:
-        return await search(client)
+        return await search_e_anotar(client)

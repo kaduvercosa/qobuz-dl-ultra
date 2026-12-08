@@ -31,7 +31,15 @@ from tqdm import tqdm
 
 import qobuz_dl.metadata as metadata
 import qobuz_dl.postprocess as postprocess
-from qobuz_dl import historico, musicbrainz, progresso_bytes, rede, ui, vigia
+from qobuz_dl import (
+    apple_links,
+    historico,
+    musicbrainz,
+    progresso_bytes,
+    rede,
+    ui,
+    vigia,
+)
 from qobuz_dl.color import (
     OFF,
     RED,
@@ -89,6 +97,7 @@ from qobuz_dl.utils import (
     classify_release_type,
     clean_filename,
     get_apple_hq_cover,
+    qobuz_provas_de_identidade,
     qobuz_release_kind,
     qobuz_track_title,
     verify_audio_integrity,
@@ -914,6 +923,8 @@ class Download:
             if self.settings.no_cover and not self.settings.embed_art:
                 pass
             else:
+                # Guarda os links do Apple Music achados junto com a capa.
+                _apple_cap = apple_links.iniciar_captura()
                 cover_source = await _get_cover_and_embed(
                     album_meta["image"]["large"],
                     dirn,
@@ -941,7 +952,9 @@ class Download:
                         for t in (album_meta.get("tracks") or {}).get("items") or []
                     ]
                     or None,
+                    identidade=qobuz_provas_de_identidade(album_meta),
                 )
+                apple_links.finalizar_captura(_apple_cap, album_meta.get("id"))
 
             if "goodies" in album_meta:
                 await _download_goodies(
@@ -1600,6 +1613,8 @@ class Download:
                 cover_source = None
                 if save_cover_now or self.settings.embed_art:
                     async with _get_dir_lock(dirn):
+                        # Guarda os links do Apple Music achados junto com a capa.
+                        _apple_cap = apple_links.iniciar_captura()
                         cover_source = await _get_cover_and_embed(
                             track_meta["album"]["image"]["large"],
                             dirn,
@@ -1629,6 +1644,14 @@ class Download:
                             ),
                             track_title=track_meta.get("title", ""),
                             notas=notas_capa,
+                            identidade=qobuz_provas_de_identidade(
+                                track_meta.get("album", {}), track_meta
+                            ),
+                        )
+                        apple_links.finalizar_captura(
+                            _apple_cap,
+                            (track_meta.get("album") or {}).get("id"),
+                            track_meta.get("id"),
                         )
                 if notas_capa:
                     _PROGRESS_NOTES[rotulo_faixa] = ui.join_meta(
@@ -2882,7 +2905,7 @@ class Download:
         label = _safe_get(meta, "label", "name", default="Independent")
         raw_genre = _safe_get(meta, "genre", "name", default="Unknown Genre")
         genre = (
-            metadata.LOCAL_GENRE_MAP.get(raw_genre, raw_genre)
+            metadata.translate_genre(raw_genre)
             if raw_genre != "Unknown Genre"
             else raw_genre
         )
@@ -3373,6 +3396,7 @@ async def _try_apple_cover_bytes(
     track_title: Any = None,
     release_kind: Any = None,
     album_tracks: Any = None,
+    identidade: Any = None,
 ) -> Any:
     """
     Tenta achar E baixar a capa da Apple, em cascata de resolucoes ate
@@ -3404,6 +3428,9 @@ async def _try_apple_cover_bytes(
             album_tracks=album_tracks,
             deep_album_search=bool(album_tracks),
             fallback_countries=bool(album_tracks),
+            # Prova de identidade (duração, posição, nº de faixas, capa da
+            # Qobuz como referência): ver apple_certeza.py.
+            **(identidade or {}),
         )
     except Exception as e:
         logger.debug(f"Busca de capa na Apple falhou, indo pra Qobuz: {e}")
@@ -3466,6 +3493,7 @@ async def _get_cover_and_embed(
     release_kind: Any = None,
     notas: Any = None,
     album_tracks: Any = None,
+    identidade: Any = None,
 ) -> Any:
     """
     Baixa a capa salva (cover.jpg) e a capa de embed.
@@ -3553,6 +3581,7 @@ async def _get_cover_and_embed(
         track_title=track_title,
         release_kind=release_kind,
         album_tracks=album_tracks,
+        identidade=identidade,
     )
     if apple_bytes:
         if precisa_salva:

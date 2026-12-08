@@ -25,7 +25,9 @@ from typing import Optional
 logger = logging.getLogger(__name__)
 
 FILE_NAME = "tags_progress.json"
-VERSION = 1
+# Versão 2: o `tags` passou a gravar os links do Apple Music no COMMENT; subir a
+# versão descarta o progresso antigo, e o --incremental refaz os arquivos já prontos.
+VERSION = 2
 # Grava o estado a cada N arquivos (e sempre no fim), para que uma queda
 # repentina perca pouco trabalho sem regravar o JSON a cada faixa.
 SAVE_EVERY = 25

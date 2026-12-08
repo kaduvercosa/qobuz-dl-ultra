@@ -67,6 +67,8 @@ A Edição Ultra inclui poderosos gerenciadores de biblioteca local para acompan
 
   **Busca da capa dentro do álbum certo.** A busca por faixa não decide pelo primeiro resultado: quando ela não traz um candidato idêntico, o `tags` localiza o álbum pedido na Apple (mesmo artista, mesmo nome, mesmo tipo de versão), lista as faixas dele e confere a faixa lá dentro. Todos os candidatos de todas as etapas e países são avaliados e a capa só é escolhida no fim, preferindo o álbum de título idêntico ao pedido (ex.: `Lobos` em vez de `LOBOS (Deluxe)`). Só um candidato perfeito (artista, álbum e título idênticos) encerra a busca mais cedo. As respostas de álbum são reaproveitadas durante a execução, então um álbum inteiro não é consultado uma vez por faixa.
 
+  **Capa só com certeza.** O `tags` só troca a capa embutida quando a Apple confirma a mesma gravação, na mesma versão e edição (números, parênteses, duração, posição, nº de faixas e a mesma arte da capa da Qobuz; veja `docs/FUNCIONALIDADES.md`). Não há mais decisão por maioria de faixas: cada faixa sem confirmação do álbum é avaliada sozinha, e sem prova a capa que já estava no arquivo é preservada. Os candidatos recusados ficam em `apple_cover_erros.json` (pasta de config) e o log diz `prova de identidade: ...` com o motivo.
+
   **O que alterar: só tags, só capas ou os dois.** Por padrão o `tags` faz as duas coisas. Para escolher:
 
 | Opção | Tags | Capa | Consulta a Apple? |
@@ -182,6 +184,8 @@ qobuz-dl duplicates [PASTA]              # lista faixas repetidas e qual cópia 
 qobuz-dl duplicates [PASTA] --mover      # leva as sobras para PASTA/_duplicatas (não apaga)
 qobuz-dl duplicates [PASTA] --desfazer   # devolve ao lugar o que o --mover tirou
 qobuz-dl duplicates --historico          # faixas baixadas mais de uma vez (do histórico de downloads)
+qobuz-dl duplicates [PASTA] --por-isrc  # também junta a MESMA GRAVAÇÃO em lançamentos diferentes (mesmo ISRC)
+qobuz-dl duplicates [PASTA] --versoes   # só informa a mesma música em versões diferentes (remaster, ao vivo, deluxe...)
 
 qobuz-dl cleanup [PASTA]                 # simula: .part abandonados e pastas vazias
 qobuz-dl cleanup [PASTA] --apagar        # remove de verdade (--idade HORAS; padrão 24)
@@ -189,6 +193,16 @@ qobuz-dl cleanup [PASTA] --apagar        # remove de verdade (--idade HORAS; pad
 qobuz-dl sync-db [PASTA]                 # o mesmo que --sync-db
 qobuz-dl watch [PASTA]                   # o mesmo que --watch (extra [watch])
 ```
+
+**Como o `duplicates` decide que é a mesma música** (do mais seguro ao mais informativo):
+
+| Critério | Certeza | O que o programa faz |
+|---|---|---|
+| Mesmo áudio (MD5 do FLAC) ou mesmo ID do Qobuz | alta | lista e, com `--mover`, tira a sobra |
+| **Mesmo ISRC** (`--por-isrc`), a mesma gravação em outro lançamento | alta | lista e, com `--mover`, tira a sobra |
+| Mesmo artista e título-base, ISRC **diferente** (`--versoes`): remaster, ao vivo, deluxe, acústica, remix... | só informa | **nunca move**: é outra gravação |
+
+O ISRC é da gravação, então um remaster, uma versão ao vivo ou a versão "clean" têm ISRC próprio e não são tratados como repetidos. ISRC ausente ou mal formado (por exemplo `000000000000`) é ignorado e nunca agrupa arquivos. Título parecido sozinho nunca basta para mover nada. O `--mover` continua sem apagar: as sobras vão para `_duplicatas` e o `--desfazer` as devolve.
 
 **`config`, `duplicates` e `cleanup` não pedem login nem rede.** O `config set` recusa credenciais (use `qobuz-dl auth -l`), confere o tipo do valor (true/false, número) antes de gravar e mantém o arquivo com permissão 0600. O `duplicates` nunca apaga: o `--mover` guarda origem e destino em `_duplicatas/.movidos.json`, e o `--desfazer` usa esse diário. Fica a cópia FLAC (antes de outros formatos), depois a maior. O `cleanup` só mexe em temporários (`*.part`, `*.atomic.tmp`...) parados há mais de 24 h e em pastas sem nenhum arquivo; áudio, capas, letras e relatórios ficam intactos. As flags antigas `-r`, `-sc`, `--sync-db`, `--watch` e `--find-duplicates` continuam funcionando.
 

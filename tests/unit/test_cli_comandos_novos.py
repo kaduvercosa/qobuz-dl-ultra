@@ -1,5 +1,7 @@
 """Parser e atalhos dos comandos novos: config, duplicates, cleanup, sync-db, watch."""
 
+import os
+
 import pytest
 
 from qobuz_dl import cli
@@ -8,6 +10,17 @@ from qobuz_dl.commands import qobuz_dl_args
 
 def _parse(*argv):
     return qobuz_dl_args().parse_args(list(argv))
+
+
+def _home_fora_do_ios(monkeypatch):
+    """Isola o teste da regra do sandbox do iOS.
+
+    No a-Shell o tmp_path do pytest já fica em .../Containers/Data/Application/...;
+    com HOME = tmp_path o código remapeia a pasta para Documents. HOME fixo e fora
+    desse padrão faz o teste valer igual no PC e no iOS.
+    """
+    monkeypatch.setenv("HOME", "/casa/teste-sem-sandbox")
+    monkeypatch.delenv("QOBUZ_DL_IOS_HOME", raising=False)
 
 
 @pytest.mark.parametrize(
@@ -123,17 +136,61 @@ def test_flags_legadas_continuam_funcionando():
 
 
 def test_pasta_da_biblioteca_usa_o_argumento_ou_o_padrao(monkeypatch):
-    monkeypatch.setattr(cli, "IOS_HOME", None)
+    _home_fora_do_ios(monkeypatch)
     assert cli._pasta_da_biblioteca("/a/b", "/x") == "/a/b"
     assert cli._pasta_da_biblioteca(None, "/x") == "/x"
 
 
-def test_pasta_da_biblioteca_relativa_vai_para_a_home_do_ios(monkeypatch):
-    monkeypatch.setattr(cli, "IOS_HOME", "/home/ios")
-    assert cli._pasta_da_biblioteca(None, "Qobuz Downloads") == (
-        "/home/ios/Qobuz Downloads"
+def test_pasta_da_biblioteca_padrao_relativa_vira_absoluta(monkeypatch, tmp_path):
+    _home_fora_do_ios(monkeypatch)
+    monkeypatch.chdir(tmp_path)
+    esperado = os.path.abspath("Qobuz Downloads")
+    assert cli._pasta_da_biblioteca(None, "Qobuz Downloads") == esperado
+
+
+def test_pasta_da_biblioteca_padrao_relativa_no_ios_igual_ao_tags(
+    monkeypatch, tmp_path
+):
+    # a-Shell: HOME dentro do container do app e QOBUZ_DL_IOS_HOME ausente. O
+    # `tags` manda a pasta padrão relativa para Documents; o `duplicates` e o
+    # `cleanup` têm que achar a mesma pasta (antes olhavam a pasta atual).
+    from qobuz_dl.retro_tags import resolve_library_dir
+
+    home = tmp_path / "Containers" / "Data" / "Application" / "ABC"
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.delenv("QOBUZ_DL_IOS_HOME", raising=False)
+    monkeypatch.chdir(tmp_path)
+    esperado = resolve_library_dir("Qobuz Downloads")
+    assert esperado == os.path.join(str(home), "Documents", "Qobuz Downloads")
+    assert cli._pasta_da_biblioteca(None, "Qobuz Downloads") == esperado
+
+
+def test_pasta_da_biblioteca_caminho_digitado_nao_e_remapeado_no_ios(
+    monkeypatch, tmp_path
+):
+    home = tmp_path / "Containers" / "Data" / "Application" / "ABC"
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.delenv("QOBUZ_DL_IOS_HOME", raising=False)
+    assert cli._pasta_da_biblioteca("/externa/Musica", "Qobuz Downloads") == (
+        "/externa/Musica"
     )
-    assert cli._pasta_da_biblioteca("/abs", "x") == "/abs"
+
+
+def test_pasta_da_biblioteca_avisa_so_quando_usa_a_pasta_padrao(monkeypatch, capsys):
+    _home_fora_do_ios(monkeypatch)
+    cli._pasta_da_biblioteca(None, "/x", avisar=True)
+    assert "pasta padrão do config.ini (/x)" in capsys.readouterr().out
+    cli._pasta_da_biblioteca("/y", "/x", avisar=True)
+    assert capsys.readouterr().out == ""
+    cli._pasta_da_biblioteca(None, "/x")
+    assert capsys.readouterr().out == ""
+
+
+def test_avisa_pasta_padrao_fica_quieto_em_json_e_historico():
+    assert cli._avisa_pasta_padrao(_parse("duplicates")) is True
+    assert cli._avisa_pasta_padrao(_parse("duplicates", "--json")) is False
+    assert cli._avisa_pasta_padrao(_parse("duplicates", "--historico")) is False
+    assert cli._avisa_pasta_padrao(_parse("cleanup")) is True
 
 
 def test_confirmar_reset(monkeypatch):

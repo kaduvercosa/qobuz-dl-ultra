@@ -5,6 +5,7 @@
 import asyncio
 import logging
 import os
+import re
 
 from mutagen.flac import FLAC
 from mutagen.id3 import ID3
@@ -13,6 +14,7 @@ from send2trash import send2trash
 from qobuz_dl.color import GREEN, OFF, RED
 from qobuz_dl.color import INFO as CYAN
 from qobuz_dl.color import WARNING as YELLOW
+from qobuz_dl.identidade import chave_texto as _chave_texto
 from qobuz_dl.playlist_links import remove_link, valid_links
 
 logger = logging.getLogger(__name__)
@@ -70,6 +72,119 @@ def _scan_local_tracks(directory):
                 untagged_files.append(fpath)
 
     return local_tracks, untagged_files
+
+
+# # Reconhecimento de arquivos SEM tag de ID Qobuz (baixados por outra ferramenta
+# # ou por versões antigas). Sem isso eles seriam baixados de novo. Só entram
+# # como "já sincronizados": um arquivo sem tag NUNCA é excluído.
+def _tags_flac(path):
+    audio = FLAC(path)
+    return {
+        "isrc": (audio.get("ISRC") or [""])[0],
+        "title": (audio.get("TITLE") or [""])[0],
+        "artist": (audio.get("ARTIST") or [""])[0],
+    }
+
+
+def _tags_id3(path):
+    audio = ID3(path)
+
+    def _texto(frame):
+        quadro = audio.get(frame)
+        return str(quadro.text[0]) if quadro and quadro.text else ""
+
+    return {
+        "isrc": _texto("TSRC"),
+        "title": _texto("TIT2"),
+        "artist": _texto("TPE1"),
+    }
+
+
+def _ler_tags_basicas(path):
+    """ISRC, título e artista de um FLAC/MP3 (vazios se não for possível ler)."""
+    try:
+        if path.lower().endswith(".flac"):
+            return _tags_flac(path)
+        return _tags_id3(path)
+    except Exception as e:
+        logger.debug(f"Falha ao ler tags de {path}: {e}")
+        return {"isrc": "", "title": "", "artist": ""}
+
+
+def _titulos_aceitos(item):
+    """Chaves de título aceitas para a faixa remota (com e sem a versão)."""
+    titulo = item.get("title") or ""
+    chaves = {_chave_texto(titulo)}
+    if item.get("version"):
+        chaves.add(_chave_texto(f"{titulo} {item['version']}"))
+    chaves.discard("")
+    return chaves
+
+
+def _artistas_aceitos(item):
+    """Chaves de artista aceitas: intérprete da faixa e artista do álbum."""
+    nomes = (
+        (item.get("performer") or {}).get("name"),
+        ((item.get("album") or {}).get("artist") or {}).get("name"),
+    )
+    return {chave for chave in map(_chave_texto, nomes) if chave}
+
+
+def _artista_confere(artista_local, aceitos):
+    """O artista da tag é um dos aceitos? Entende 'A, B', 'A & B' e 'A feat. B'."""
+    if _chave_texto(artista_local) in aceitos:
+        return True
+    partes = re.split(r"[,;/&]|\bfeat\.?|\bft\.?", str(artista_local or ""), flags=re.I)
+    return any(_chave_texto(parte) in aceitos for parte in partes)
+
+
+def _arquivo_da_faixa(item, infos, usados):
+    """Caminho do arquivo sem tag que é esta faixa, ou None.
+
+    1) ISRC igual (identifica a gravação). 2) Título E artista iguais depois de
+    normalizar: título sozinho não basta ("Intro" existe em todo álbum).
+    """
+    isrc = str(item.get("isrc") or "").strip().upper()
+    if isrc:
+        for caminho, info in infos.items():
+            if caminho not in usados and info["isrc"].strip().upper() == isrc:
+                return caminho
+    titulos, artistas = _titulos_aceitos(item), _artistas_aceitos(item)
+    for caminho, info in infos.items():
+        if caminho in usados:
+            continue
+        if _chave_texto(info["title"]) in titulos and _artista_confere(
+            info["artist"], artistas
+        ):
+            return caminho
+    return None
+
+
+def _casar_sem_tag(arquivos, pendentes):
+    """{id_remoto: caminho} dos arquivos sem tag que já são faixas pendentes."""
+    infos = {caminho: _ler_tags_basicas(caminho) for caminho in sorted(arquivos)}
+    usados: set[str] = set()
+    casados: dict[str, str] = {}
+    for tid, item in pendentes.items():
+        caminho = _arquivo_da_faixa(item, infos, usados)
+        if caminho:
+            casados[tid] = caminho
+            usados.add(caminho)
+    return casados
+
+
+async def _reconhecer_sem_tag(untagged, to_download_ids, remote_ids):
+    """Reconhece, entre os arquivos sem tag, faixas que a playlist pede baixar."""
+    if not untagged or not to_download_ids:
+        return {}
+    pendentes = {tid: remote_ids[tid] for tid in sorted(to_download_ids)}
+    casados = await asyncio.to_thread(_casar_sem_tag, untagged, pendentes)
+    if casados:
+        logger.info(
+            f"{CYAN}      {len(casados)} arquivo(s) sem tag de ID reconhecido(s) "
+            f"por ISRC ou título+artista: não serão baixados de novo.{OFF}"
+        )
+    return casados
 
 
 # # Consome o gerador paginado do cliente e junta todas as faixas da playlist.
@@ -212,8 +327,8 @@ async def sync_playlist(qobuz_dl, url, folder, auto_confirm=False):
     )
     if untagged:
         logger.info(
-            f"{YELLOW}      {len(untagged)} arquivos não possuem tag QOBUZTRACKID "
-            f"e serão ignorados.{OFF}"
+            f"{YELLOW}      {len(untagged)} arquivos não possuem tag QOBUZTRACKID: "
+            f"serão reconhecidos por ISRC ou título+artista e nunca excluídos.{OFF}"
         )
 
     # Faixas que pertencem à playlist mas moram na pasta de um álbum (ver
@@ -226,8 +341,10 @@ async def sync_playlist(qobuz_dl, url, folder, auto_confirm=False):
 
     # # Faixas remotas ausentes precisam ser baixadas; IDs locais ausentes do remoto são órfãos.
     to_download_ids = remote_id_set - local_id_set
+    reconhecidos = await _reconhecer_sem_tag(untagged, to_download_ids, remote_ids)
+    to_download_ids -= set(reconhecidos)
     to_delete_ids = set(local_tracks.keys()) - remote_id_set
-    already_synced = local_id_set & remote_id_set
+    already_synced = (local_id_set & remote_id_set) | set(reconhecidos)
 
     logger.info(f"\n{CYAN}[3/4] Resumo da sincronização:{OFF}")
     logger.info(f"  {GREEN}↓ A baixar   : {len(to_download_ids)} faixas{OFF}")

@@ -9,7 +9,8 @@ Dois comportamentos do comando `tags` que apareciam no log como
    "Capa embutida: ..." / "Capa: ...". A origem da capa ia embora a cada
    retag. `preserve_cover_info=True` mantém essas linhas.
 2. Modo `--covers-only`: `replace_cover_only` troca só a imagem (e o que
-   descreve a capa no comentário/`COVER_SOURCE`), sem regravar nenhuma tag.
+   descreve a capa); os links Apple podem ser atualizados isoladamente no
+   COMMENT, sem regravar as demais tags.
 
 Tudo roda com fakes (nada abre áudio de verdade).
 """
@@ -495,3 +496,32 @@ class TestTagMp3PreservaOrigemDaLetra:
         )
         novos = [f for f in audio_id3.values() if isinstance(f, id3_real.COMM)]
         assert novos[-1].text[0].endswith("\nLetra: BiniLyrics (sincronizada, EN)")
+
+
+class TestUpdateAppleLinksOnly:
+    def test_atualiza_apenas_comment_flac_e_e_idempotente(self, monkeypatch, tmp_path):
+        fake = FakeFLAC()
+        fake["TITLE"] = "Titulo Original"
+        fake["COMMENT"] = "Fonte: Qobuz\\nObservacao preservada"
+        monkeypatch.setattr(metadata, "FLAC", lambda path: fake)
+        arquivo = tmp_path / "a.flac"
+        arquivo.write_bytes(b"x")
+        url = "https://music.apple.com/br/album/rare/1503587217"
+        metadata.apple_links.guardar(999, None, {"album_url": url})
+
+        assert (
+            metadata.update_apple_links_only(str(arquivo), {"id": 999}, {"id": 123})
+            is True
+        )
+        assert fake["TITLE"] == "Titulo Original"
+        assert "Observacao preservada" in fake["COMMENT"]
+        assert "Faixa Qobuz: https://open.qobuz.com/track/123" in fake["COMMENT"]
+        assert "Álbum Qobuz: https://open.qobuz.com/album/999" in fake["COMMENT"]
+        assert f"Álbum Apple Music: {url}" in fake["COMMENT"]
+        assert fake.saved == 1
+
+        assert (
+            metadata.update_apple_links_only(str(arquivo), {"id": 999}, {"id": 123})
+            is False
+        )
+        assert fake.saved == 1

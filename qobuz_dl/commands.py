@@ -1152,6 +1152,31 @@ def add_common_arg(
         help="não adiciona a tag do compositor",
     )
     tag_group.add_argument(
+        "--no-conductor-tag",
+        action="store_true",
+        help="não adiciona a tag do regente (música clássica)",
+    )
+    tag_group.add_argument(
+        "--no-ensemble-tag",
+        action="store_true",
+        help="não adiciona a tag do conjunto/orquestra/coro (música clássica)",
+    )
+    tag_group.add_argument(
+        "--no-work-tag",
+        action="store_true",
+        help="não adiciona a tag da obra (música clássica)",
+    )
+    tag_group.add_argument(
+        "--no-credits-tag",
+        action="store_true",
+        help="não adiciona as tags de créditos (produtor, mixagem, letrista...)",
+    )
+    tag_group.add_argument(
+        "--no-release-type-tag",
+        action="store_true",
+        help="não adiciona a tag RELEASETYPE (album, single, ep, compilation, live)",
+    )
+    tag_group.add_argument(
         "--no-explicit-tag",
         action="store_true",
         help="não adiciona a tag de conteúdo explícito",
@@ -1867,12 +1892,17 @@ def duplicates_args(subparsers: Any) -> Any:
     dup = subparsers.add_parser(
         "duplicates",
         aliases=["dups"],
-        usage="qobuz-dl duplicates [PASTA] [--mover | --desfazer | --historico] [--json]",
+        usage=(
+            "qobuz-dl duplicates [PASTA] [--por-isrc] "
+            "[--mover | --desfazer | --historico | --versoes] [--json]"
+        ),
         description=(
             "Acha faixas repetidas (MD5 do áudio FLAC, ID/ISRC ou metadados) e "
             "diz qual cópia ficaria: FLAC antes de outros formatos, depois o "
             "maior arquivo. Por padrão só lista. Com --mover, as sobras vão para "
-            "PASTA/_duplicatas (nada é apagado); --desfazer devolve tudo."
+            "PASTA/_duplicatas (nada é apagado); --desfazer devolve tudo. "
+            "--por-isrc também junta a mesma gravação em lançamentos diferentes; "
+            "--versoes só informa a mesma música em versões diferentes."
         ),
         help="acha faixas repetidas e tira as sobras do caminho (sem apagar)",
     )
@@ -1901,6 +1931,25 @@ def duplicates_args(subparsers: Any) -> Any:
         action="store_true",
         default=False,
         help="lista as faixas baixadas mais de uma vez (do histórico de downloads)",
+    )
+    grupo.add_argument(
+        "--versoes",
+        action="store_true",
+        default=False,
+        help=(
+            "só informa a mesma música em versões diferentes (remaster, ao vivo, "
+            "deluxe...), mesmo artista e título-base com ISRC diferente; nunca move"
+        ),
+    )
+    dup.add_argument(
+        "--por-isrc",
+        dest="por_isrc",
+        action="store_true",
+        default=False,
+        help=(
+            "também agrupa arquivos com o mesmo ISRC (a mesma gravação em "
+            "lançamentos diferentes, que o MD5 do áudio não pega)"
+        ),
     )
     dup.add_argument("--json", action="store_true", default=False, help="saída em JSON")
     return dup

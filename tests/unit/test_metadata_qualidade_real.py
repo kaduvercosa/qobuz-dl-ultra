@@ -192,3 +192,88 @@ class TestHelpers:
     def test_mp3_real_bitrate_arquivo_inexistente(self, tmp_path):
         arquivo = tmp_path / "nao_existe.mp3"
         assert metadata._mp3_real_bitrate_kbps(str(arquivo)) is None
+
+
+class TestLinksQobuzNoComentario:
+    def test_flac_tem_link_da_faixa_e_do_album(self, monkeypatch, tmp_path):
+        comentario = _comentario_flac(monkeypatch, tmp_path, FakeFLAC())
+        linhas = comentario.splitlines()
+        assert "Trk ID: 555" in linhas
+        assert "Faixa Qobuz: https://open.qobuz.com/track/555" in linhas
+        assert "Álbum Qobuz: https://open.qobuz.com/album/999" in linhas
+
+    def test_mp3_tem_link_da_faixa_e_do_album(self, monkeypatch, tmp_path):
+        comentario = _comentario_mp3(monkeypatch, tmp_path, 320)
+        linhas = comentario.splitlines()
+        assert "Trk ID: 555" in linhas
+        assert "Faixa Qobuz: https://open.qobuz.com/track/555" in linhas
+        assert "Álbum Qobuz: https://open.qobuz.com/album/999" in linhas
+        assert " | " not in comentario
+
+    def test_links_vem_logo_depois_do_trk_id(self, monkeypatch, tmp_path):
+        linhas = _comentario_mp3(monkeypatch, tmp_path, 320).splitlines()
+        i = linhas.index("Trk ID: 555")
+        assert linhas[i + 1].startswith("Faixa Qobuz: ")
+        assert linhas[i + 2].startswith("Álbum Qobuz: ")
+
+    def test_helper_sem_id_nao_gera_a_linha(self):
+        assert metadata._linhas_links_qobuz("?", None) == []
+        assert metadata._linhas_links_qobuz(555, "") == [
+            "Faixa Qobuz: https://open.qobuz.com/track/555"
+        ]
+        assert metadata._linhas_links_qobuz(None, "abc123") == [
+            "Álbum Qobuz: https://open.qobuz.com/album/abc123"
+        ]
+
+
+class TestLinksAppleMusicNoComentario:
+    ALBUM = "https://music.apple.com/br/album/rare/1503587217"
+    FAIXA = ALBUM + "?i=1503587220"
+
+    @pytest.fixture(autouse=True)
+    def _registro_limpo(self):
+        from qobuz_dl import apple_links
+
+        apple_links.limpar_registro()
+        yield
+        apple_links.limpar_registro()
+
+    def _registrar(self):
+        from qobuz_dl import apple_links
+
+        apple_links.guardar(
+            999, 555, {"album_url": self.ALBUM, "track_url": self.FAIXA}
+        )
+
+    def _confere(self, comentario):
+        linhas = comentario.splitlines()
+        i = linhas.index("Álbum Qobuz: https://open.qobuz.com/album/999")
+        assert linhas[i + 1] == f"Faixa Apple Music: {self.FAIXA}"
+        assert linhas[i + 2] == f"Álbum Apple Music: {self.ALBUM}"
+
+    def test_flac_tem_os_links_da_apple_abaixo_dos_do_qobuz(
+        self, monkeypatch, tmp_path
+    ):
+        self._registrar()
+        self._confere(_comentario_flac(monkeypatch, tmp_path, FakeFLAC()))
+
+    def test_mp3_tem_os_links_da_apple_abaixo_dos_do_qobuz(self, monkeypatch, tmp_path):
+        self._registrar()
+        self._confere(_comentario_mp3(monkeypatch, tmp_path, 320))
+
+    def test_sem_busca_na_apple_nao_ha_linhas(self, monkeypatch, tmp_path):
+        comentario = _comentario_flac(monkeypatch, tmp_path, FakeFLAC())
+        assert "Apple Music" not in comentario
+
+    def test_sem_busca_na_apple_mantem_as_linhas_que_o_arquivo_ja_tinha(
+        self, monkeypatch, tmp_path
+    ):
+        fake = FakeFLAC()
+        fake["COMMENT"] = [
+            "Fonte: Qobuz\n"
+            f"Faixa Apple Music: {self.FAIXA}\n"
+            f"Álbum Apple Music: {self.ALBUM}"
+        ]
+        linhas = _comentario_flac(monkeypatch, tmp_path, fake).splitlines()
+        assert f"Faixa Apple Music: {self.FAIXA}" in linhas
+        assert f"Álbum Apple Music: {self.ALBUM}" in linhas
