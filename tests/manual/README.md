@@ -32,3 +32,14 @@ pytest                       # tudo
 pytest -m "not slow"         # pula os que abrem subprocesso
 pytest tests/test_rede.py -v # só a camada de rede (offline, via pytest-httpx)
 ```
+
+## Tradução do Musixmatch
+
+```bash
+python -m tests.manual.ver_traducao_musixmatch "ARTISTA" "TÍTULO" --album "ÁLBUM" --duracao 215 --pares --bruto
+```
+
+Só usa a rede do Musixmatch (sem conta do Qobuz). Mostra o status de traduções do
+servidor, a cobertura, o idioma detectado e cada linha original com a tradução; o
+`--bruto` imprime os nomes dos campos da resposta (confere se o código lê os
+campos certos). Código de saída: 0 aceita, 2 recusada, 1 sem letra/tradução.

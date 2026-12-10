@@ -80,6 +80,7 @@ CONFIG_PADROES: dict[str, str] = {
     # ---- Letras ---------------------------------------------------------------
     "only_synced_lyrics": "false",
     "lyrics_word_sync": "false",
+    "lyrics_providers": "",
     # ---- Tags -----------------------------------------------------------------
     "musicbrainz": "false",
     "multi_value_tags": "false",

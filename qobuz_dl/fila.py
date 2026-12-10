@@ -10,8 +10,14 @@
 #
 #     adicionar (rápido):  python3 -m qobuz_dl.fila adicionar "LINK"
 #     baixar (Long):       qobuz-dl dl --atalho @fila
+#     baixar (no a-Shell): qobuz-dl fila baixar      (ou: qobuz-dl dl @fila)
 #
 #   `@fila` pode vir junto de links normais: `dl --atalho LINK1 @fila`.
+#
+#   O mesmo conjunto de ações existe como subcomando do programa:
+#   `qobuz-dl fila adicionar|listar|nome|repetir|limpar|baixar` (`executar` daqui
+#   cuida das cinco primeiras, sem login; o `baixar` roda pelo `dl @fila`).
+#   Com `--perfil NOME` (ou QOBUZ_DL_PROFILE) a fila é a do perfil.
 #
 # Como a fila é guardada (sem trava, sem banco)
 #   Uma pasta `fila/` ao lado do config.ini, um arquivo por link:
@@ -799,12 +805,65 @@ def _comando_nome(fila: Fila, links: list[str]) -> int:
     return 0
 
 
+ACOES = ("adicionar", "listar", "nome", "repetir", "limpar")
+LIMPAR_OPCOES = ("tudo", "falhos", "pendentes")
+
+
+def _comando_repetir(fila: Fila) -> int:
+    total = fila.repetir()
+    print(f"{total} link(s) voltaram para a fila.")
+    return 0
+
+
+def _comando_limpar(fila: Fila, o_que: str = "tudo") -> int:
+    total = fila.limpar(
+        pendentes=o_que in ("tudo", "pendentes"),
+        falhos=o_que in ("tudo", "falhos"),
+    )
+    print(f"{total} link(s) apagados da fila.")
+    return 0
+
+
+def _uso(texto: str) -> int:
+    """Mensagem de uso errado (código 2, como os demais comandos)."""
+    print(texto, file=sys.stderr)
+    return 2
+
+
+def executar(
+    acao: str, argumentos: Iterable[str] = (), fila: Fila | None = None
+) -> int:
+    """Roda uma ação da fila e devolve o código de saída.
+
+    É o que `qobuz-dl fila AÇÃO ...` usa (sem login nem rede, exceto a consulta
+    do nome do link). `python3 -m qobuz_dl.fila` faz o mesmo pelo argparse
+    daqui. Uso errado devolve 2 e escreve no stderr.
+    """
+    itens = [str(a) for a in argumentos]
+    f = fila or Fila()
+    if acao in ("adicionar", "nome"):
+        if not itens:
+            return _uso(f"Uso: qobuz-dl fila {acao} LINK [LINK ...]")
+        return (_comando_adicionar if acao == "adicionar" else _comando_nome)(f, itens)
+    if acao == "limpar":
+        o_que = itens[0] if itens else "tudo"
+        if len(itens) > 1 or o_que not in LIMPAR_OPCOES:
+            return _uso(f"Uso: qobuz-dl fila limpar [{' | '.join(LIMPAR_OPCOES)}]")
+        return _comando_limpar(f, o_que)
+    if acao in ("listar", "repetir"):
+        if itens:
+            return _uso(f"Uso: qobuz-dl fila {acao} (sem argumentos)")
+        return _comando_listar(f) if acao == "listar" else _comando_repetir(f)
+    return _uso(f"Ação desconhecida: {acao}. Use: {', '.join(ACOES)}.")
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="python3 -m qobuz_dl.fila",
         description=(
             "Fila de links do modo Atalho do iOS. Para baixar a fila: "
-            "qobuz-dl dl --atalho @fila"
+            "qobuz-dl dl --atalho @fila (no Atalho) ou qobuz-dl fila baixar "
+            "(direto no a-Shell)"
         ),
     )
     parser.add_argument(
@@ -821,28 +880,17 @@ def main(argv: list[str] | None = None) -> int:
     lim.add_argument(
         "o_que",
         nargs="?",
-        choices=("tudo", "falhos", "pendentes"),
+        choices=LIMPAR_OPCOES,
         default="tudo",
         help="o que apagar (padrão: pendentes e falhos)",
     )
     args = parser.parse_args(argv)
     fila = Fila(args.dir)
-    if args.acao == "adicionar":
-        return _comando_adicionar(fila, args.LINK)
-    if args.acao == "listar":
-        return _comando_listar(fila)
-    if args.acao == "nome":
-        return _comando_nome(fila, args.LINK)
-    if args.acao == "repetir":
-        total = fila.repetir()
-        print(f"{total} link(s) voltaram para a fila.")
-        return 0
-    total = fila.limpar(
-        pendentes=args.o_que in ("tudo", "pendentes"),
-        falhos=args.o_que in ("tudo", "falhos"),
-    )
-    print(f"{total} link(s) apagados da fila.")
-    return 0
+    if args.acao in ("adicionar", "nome"):
+        return executar(args.acao, args.LINK, fila)
+    if args.acao == "limpar":
+        return executar("limpar", [args.o_que], fila)
+    return executar(args.acao, (), fila)
 
 
 if __name__ == "__main__":

@@ -70,6 +70,10 @@ EXEMPLOS = {
         "duplicates ~/Music --mover",
     ),
     "cleanup": ("cleanup [PASTA] [--apagar] [--idade HORAS]", "cleanup --apagar"),
+    "fila": (
+        "fila [adicionar|listar|nome|repetir|limpar|baixar] [LINK ...]",
+        "fila baixar",
+    ),
     "update": ("update [--check] [-y]", "update --check"),
     "completion": ("completion [bash|zsh|fish]", "completion bash"),
     "sync-db": ("sync-db [PASTA]", "sync-db ~/Music"),
@@ -553,7 +557,13 @@ GRUPOS_DOWNLOAD = [
     ),
     (
         "Letras",
-        ["--no-lyrics", "--no-embed-lyrics", "--no-lrc-files", "--lyrics-word-sync"],
+        [
+            "--no-lyrics",
+            "--no-embed-lyrics",
+            "--no-lrc-files",
+            "--provedor",
+            "--lyrics-word-sync",
+        ],
     ),
     (
         "Tags e metadados",

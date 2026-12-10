@@ -52,7 +52,7 @@ from qobuz_dl.commands import qobuz_dl_args
 from qobuz_dl.core import QobuzDL
 from qobuz_dl.downloader import DEFAULT_FOLDER, DEFAULT_TRACK
 from qobuz_dl.paths import DirectoryNotUsable, ensure_directory_ready
-from qobuz_dl.settings import QobuzDLSettings
+from qobuz_dl.settings import QobuzDLSettings, _provedores_de_letra_da_config
 from qobuz_dl.utils import checar_binarios_externos, get_config_paths
 
 logger = logging.getLogger(__name__)
@@ -1772,6 +1772,14 @@ async def _garantir_assinatura_ativa(qobuz: QobuzDL) -> bool:
     return True
 
 
+def _eh_fila_baixar(arguments: Any) -> bool:
+    """`qobuz-dl fila baixar`: a única ação da fila que entra na conta."""
+    return (
+        getattr(arguments, "command", None) == "fila"
+        and getattr(arguments, "action", None) == "baixar"
+    )
+
+
 async def _handle_commands(qobuz: QobuzDL, arguments: Any) -> None:
     """Roteia argumentos para o comando apropriado."""
 
@@ -1801,13 +1809,34 @@ async def _handle_commands(qobuz: QobuzDL, arguments: Any) -> None:
         "retry",
     }
 
-    if arguments.command in DOWNLOAD_COMMANDS or arguments.command is None:
+    if (
+        arguments.command in DOWNLOAD_COMMANDS
+        or arguments.command is None
+        or _eh_fila_baixar(arguments)
+    ):
         if not await _garantir_assinatura_ativa(qobuz):
             return
 
     try:
         if arguments.command == "dl":
             await _baixar_fontes(qobuz, arguments.SOURCE)
+        elif _eh_fila_baixar(arguments):
+            from qobuz_dl import fila as _fila
+
+            # Links dados depois de `baixar` vão antes da fila (como `dl LINK @fila`).
+            resultado = await _baixar_fontes(
+                qobuz, [*getattr(arguments, "items", []), _fila.TOKEN]
+            )
+            if resultado is None:
+                # Fila ocupada por outro download (o aviso já foi mostrado): nada
+                # foi baixado, e um script não pode tomar isso por sucesso.
+                sys.exit(1)
+            if resultado.falharam:
+                ui.warn(
+                    f"{len(resultado.falharam)} link(s) não baixaram; "
+                    "veja com: qobuz-dl fila listar (e devolva com: qobuz-dl fila repetir)."
+                )
+                sys.exit(1)
         elif arguments.command in ("sync-playlist", "sp"):
             from qobuz_dl.playlist_links import playlist_root
             from qobuz_dl.sync_playlist import sync_playlist
@@ -1964,6 +1993,7 @@ _COMMAND_DESCRIPTIONS_PT = {
     "config": "Mostra e altera o config.ini sem abrir um editor: show, path, get CHAVE, set CHAVE VALOR (preserva comentários), reset (recria com todas as opções), completar (acrescenta as opções que faltam) e perfis. Credenciais ficam ocultas.",
     "duplicates": "Acha faixas repetidas e diz qual cópia fica; --mover leva as sobras para _duplicatas (sem apagar) e --desfazer devolve; --historico lista as faixas baixadas mais de uma vez; --por-isrc também junta a mesma gravação em lançamentos diferentes; --versoes só informa a mesma música em versões diferentes.",
     "cleanup": "Limpa temporários de download abandonados e pastas vazias. Simula por padrão; --apagar remove de verdade.",
+    "fila": "Fila de links do Atalho do iOS: adicionar, listar, nome, repetir, limpar e baixar (direto no terminal, o mesmo que dl @fila).",
     "update": "Confere o PyPI e atualiza o programa pelo jeito certo (pip, pipx, Docker, a-Shell). --check só confere.",
     "completion": "Gera o autocompletar do shell (bash, zsh, fish) a partir dos comandos reais.",
     "sync-db": "Restaura no banco de downloads os IDs das faixas que já estão numa pasta (o mesmo que --sync-db).",
@@ -2110,18 +2140,23 @@ def _pede_reset(argv: list) -> bool:
     )
 
 
-async def _baixar_fontes(qobuz: Any, fontes: list[str]) -> None:
+async def _baixar_fontes(qobuz: Any, fontes: list[str]) -> Any:
     """`dl`: baixa as URLs. `@fila` também esvazia a fila de links do Atalho
-    (`python3 -m qobuz_dl.fila adicionar LINK`), um link por vez."""
+    (`python3 -m qobuz_dl.fila adicionar LINK`), um link por vez.
+
+    Devolve o `fila.Resultado` quando a fila foi consumida (None nos demais
+    casos, inclusive quando a fila está ocupada por outro download); o
+    `fila baixar` usa isso para o código de saída.
+    """
     from qobuz_dl import atalho as _atalho
     from qobuz_dl import fila as _fila
 
     if _fila.TOKEN not in fontes:
         await qobuz.download_list_of_urls(fontes)
-        return
+        return None
     modo = _atalho.ativo()
     try:
-        await _fila.consumir(
+        return await _fila.consumir(
             qobuz.download_list_of_urls,
             [f for f in fontes if f != _fila.TOKEN],
             ao_link=modo.definir_link if modo else None,
@@ -2130,6 +2165,7 @@ async def _baixar_fontes(qobuz: Any, fontes: list[str]) -> None:
         )
     except _fila.FilaOcupada as exc:
         ui.warn(str(exc))
+        return None
 
 
 def _aplicar_atalhos(arguments: Any) -> None:
@@ -2236,6 +2272,9 @@ def _dispensa_assistente(argv: list) -> bool:
     oauth_solicitado = "--oauth" in argv or "--oauth-no-browser" in argv
     if comando in comandos_auth and oauth_solicitado:
         return True
+    # `fila` só lê e grava a pasta da fila; apenas `fila baixar` entra na conta.
+    if comando == "fila":
+        return "baixar" not in argv
     return comando in _COMANDOS_SEM_ASSISTENTE
 
 
@@ -2579,6 +2618,17 @@ async def async_main() -> None:
             ui.error(f"Erro: {erro}")
             sys.exit(2)
         sys.exit(cmd_update(offline_args))
+
+    if offline_command == "fila" and getattr(offline_args, "action", "") != "baixar":
+        update_task.cancel()  # só mexe na pasta da fila; não precisa de rede
+        from qobuz_dl import fila as _fila
+
+        sys.exit(
+            _fila.executar(
+                getattr(offline_args, "action", "listar"),
+                getattr(offline_args, "items", []),
+            )
+        )
 
     if offline_command == "stats":
         from qobuz_dl.stats_view import render_stats
@@ -3017,6 +3067,9 @@ async def async_main() -> None:
             section, "fetch_translation", fallback=True
         )
         watch_settings.default_folder = watch_dir
+        watch_settings.lyrics_providers = _provedores_de_letra_da_config(
+            arguments, config, section
+        )
         watch_client = None
         try:
             watch_client = await Client.create(
@@ -3072,6 +3125,9 @@ async def async_main() -> None:
             section, "fetch_translation", fallback=True
         )
         local_settings.default_folder = target_dir
+        local_settings.lyrics_providers = _provedores_de_letra_da_config(
+            arguments, config, section
+        )
         lyrics_dry_run = bool(getattr(arguments, "dry_run", False))
         lyrics_journal_run = None
         if not lyrics_dry_run and not getattr(arguments, "no_undo", False):

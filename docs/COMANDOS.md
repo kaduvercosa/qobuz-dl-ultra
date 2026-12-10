@@ -27,6 +27,7 @@ Para a ajuda completa de um comando no terminal: `qobuz-dl <comando> --help`.
 - [`config`](#config)
 - [`duplicates`](#duplicates)
 - [`cleanup`](#cleanup)
+- [`fila`](#fila)
 - [`sync-db`](#sync-db)
 - [`watch`](#watch)
 - [`update`](#update)
@@ -68,6 +69,7 @@ Busca interativa: procura faixas/álbuns e escolhe o que baixar na hora.
 | `--playlist-as-albums` |  | Baixa itens de playlist usando a estrutura de pastas do álbum de origem. |  |
 | `--no-lyrics` |  | desativa a busca e injeção automática de letras para esta sessão. |  |
 | `--no-embed-lyrics` |  | não embute letras nas tags do arquivo de áudio (salva apenas como .lrc/.txt) |  |
+| `--provedor`, `--lyrics-provider` | `NOME` | busca letras só nesta fonte: qobuz, binilyrics, musixmatch ou lrclib (vários: separe por vírgula ou repita a opção; a ordem da cascata não muda). Sem a opção, usa todas. Também lê lyrics_providers do config.ini |  |
 | `--lyrics-word-sync` |  | grava letras sincronizadas por palavra (LRC estendido) quando a fonte oferece (BiniLyrics); a maioria dos players só lê por linha |  |
 | `--multi-tags` |  | grava artistas, compositores e gêneros como tags múltiplas de verdade: o campo principal continua com vírgula (é o que o player mostra) e os valores separados vão em ARTISTS, ALBUMARTISTS, COMPOSERS e GENRES |  |
 | `--no-multi-tags` |  | desativa temporariamente a divisão de metadados em múltiplas tags (sobrescreve config.ini) |  |
@@ -166,6 +168,7 @@ Baixa por URL de álbum, faixa, artista, gravadora ou playlist do Qobuz, ou um a
 | `--playlist-as-albums` |  | Baixa itens de playlist usando a estrutura de pastas do álbum de origem. |  |
 | `--no-lyrics` |  | desativa a busca e injeção automática de letras para esta sessão. |  |
 | `--no-embed-lyrics` |  | não embute letras nas tags do arquivo de áudio (salva apenas como .lrc/.txt) |  |
+| `--provedor`, `--lyrics-provider` | `NOME` | busca letras só nesta fonte: qobuz, binilyrics, musixmatch ou lrclib (vários: separe por vírgula ou repita a opção; a ordem da cascata não muda). Sem a opção, usa todas. Também lê lyrics_providers do config.ini |  |
 | `--lyrics-word-sync` |  | grava letras sincronizadas por palavra (LRC estendido) quando a fonte oferece (BiniLyrics); a maioria dos players só lê por linha |  |
 | `--multi-tags` |  | grava artistas, compositores e gêneros como tags múltiplas de verdade: o campo principal continua com vírgula (é o que o player mostra) e os valores separados vão em ARTISTS, ALBUMARTISTS, COMPOSERS e GENRES |  |
 | `--no-multi-tags` |  | desativa temporariamente a divisão de metadados em múltiplas tags (sobrescreve config.ini) |  |
@@ -280,6 +283,7 @@ Baixa os N primeiros resultados de uma busca no Qobuz, sem passar URL.
 | `--playlist-as-albums` |  | Baixa itens de playlist usando a estrutura de pastas do álbum de origem. |  |
 | `--no-lyrics` |  | desativa a busca e injeção automática de letras para esta sessão. |  |
 | `--no-embed-lyrics` |  | não embute letras nas tags do arquivo de áudio (salva apenas como .lrc/.txt) |  |
+| `--provedor`, `--lyrics-provider` | `NOME` | busca letras só nesta fonte: qobuz, binilyrics, musixmatch ou lrclib (vários: separe por vírgula ou repita a opção; a ordem da cascata não muda). Sem a opção, usa todas. Também lê lyrics_providers do config.ini |  |
 | `--lyrics-word-sync` |  | grava letras sincronizadas por palavra (LRC estendido) quando a fonte oferece (BiniLyrics); a maioria dos players só lê por linha |  |
 | `--multi-tags` |  | grava artistas, compositores e gêneros como tags múltiplas de verdade: o campo principal continua com vírgula (é o que o player mostra) e os valores separados vão em ARTISTS, ALBUMARTISTS, COMPOSERS e GENRES |  |
 | `--no-multi-tags` |  | desativa temporariamente a divisão de metadados em múltiplas tags (sobrescreve config.ini) |  |
@@ -351,6 +355,7 @@ Varre uma pasta já baixada e injeta letras/traduções que estejam faltando.
 | Opção | Valor | O que faz | Padrão |
 | :--- | :--- | :--- | :--- |
 | `PASTA` | `PASTA` | O diretório local contendo os arquivos a serem escaneados (padrão: "~/Qobuz Downloads") |  |
+| `--provedor`, `--lyrics-provider` | `NOME` | busca letras só nesta fonte: qobuz, binilyrics, musixmatch ou lrclib (vários: separe por vírgula ou repita a opção; a ordem da cascata não muda). Sem a opção, usa todas. Também lê lyrics_providers do config.ini |  |
 | `--max-workers` | `N` | arquivos processados ao mesmo tempo (padrão: 1 -- sequencial; também lê max_workers do config.ini). O máximo efetivo é 3, porque os provedores de letra limitam requisições |  |
 | `--watch` |  | fica observando a PASTA e injeta letras nos arquivos de áudio novos que aparecerem (precisa do extra: pip install 'qobuz-dl-ultra[watch]'); é o mesmo que a flag global --watch |  |
 | `--dry-run` |  | SIMULA: consulta as fontes e mostra o que seria feito em cada faixa, sem gravar letra, .lrc nem progresso (também vale para --undo) |  |
@@ -434,6 +439,7 @@ Sincroniza uma pasta local com uma playlist do Qobuz (baixa o que falta, remove 
 | `--playlist-as-albums` |  | Baixa itens de playlist usando a estrutura de pastas do álbum de origem. |  |
 | `--no-lyrics` |  | desativa a busca e injeção automática de letras para esta sessão. |  |
 | `--no-embed-lyrics` |  | não embute letras nas tags do arquivo de áudio (salva apenas como .lrc/.txt) |  |
+| `--provedor`, `--lyrics-provider` | `NOME` | busca letras só nesta fonte: qobuz, binilyrics, musixmatch ou lrclib (vários: separe por vírgula ou repita a opção; a ordem da cascata não muda). Sem a opção, usa todas. Também lê lyrics_providers do config.ini |  |
 | `--lyrics-word-sync` |  | grava letras sincronizadas por palavra (LRC estendido) quando a fonte oferece (BiniLyrics); a maioria dos players só lê por linha |  |
 | `--multi-tags` |  | grava artistas, compositores e gêneros como tags múltiplas de verdade: o campo principal continua com vírgula (é o que o player mostra) e os valores separados vão em ARTISTS, ALBUMARTISTS, COMPOSERS e GENRES |  |
 | `--no-multi-tags` |  | desativa temporariamente a divisão de metadados em múltiplas tags (sobrescreve config.ini) |  |
@@ -615,6 +621,7 @@ Sincroniza os favoritos da conta com o catálogo local (novos/removidos) e baixa
 | `--playlist-as-albums` |  | Baixa itens de playlist usando a estrutura de pastas do álbum de origem. |  |
 | `--no-lyrics` |  | desativa a busca e injeção automática de letras para esta sessão. |  |
 | `--no-embed-lyrics` |  | não embute letras nas tags do arquivo de áudio (salva apenas como .lrc/.txt) |  |
+| `--provedor`, `--lyrics-provider` | `NOME` | busca letras só nesta fonte: qobuz, binilyrics, musixmatch ou lrclib (vários: separe por vírgula ou repita a opção; a ordem da cascata não muda). Sem a opção, usa todas. Também lê lyrics_providers do config.ini |  |
 | `--lyrics-word-sync` |  | grava letras sincronizadas por palavra (LRC estendido) quando a fonte oferece (BiniLyrics); a maioria dos players só lê por linha |  |
 | `--multi-tags` |  | grava artistas, compositores e gêneros como tags múltiplas de verdade: o campo principal continua com vírgula (é o que o player mostra) e os valores separados vão em ARTISTS, ALBUMARTISTS, COMPOSERS e GENRES |  |
 | `--no-multi-tags` |  | desativa temporariamente a divisão de metadados em múltiplas tags (sobrescreve config.ini) |  |
@@ -878,6 +885,26 @@ Limpa temporários de download abandonados e pastas vazias. Simula por padrão; 
 | `PASTA` | `PASTA` | biblioteca a limpar (padrão: directory do config.ini) |  |
 | `--apagar` |  | remove de verdade (sem isto, só simula) |  |
 | `--idade` | `HORAS` | idade mínima dos temporários, em horas (padrão: 24) |  |
+| `-v`, `--verbose` |  | mostra mensagens de diagnóstico (nível DEBUG) |  |
+| `--quiet` |  | mostra apenas avisos e erros (bom para cron/scripts) |  |
+| `--no-color` |  | desliga as cores ANSI (respeita também a variável NO_COLOR) |  |
+| `--ui` | `auto|compact|comfortable` | modo visual: auto detecta a largura; compact usa cartões para celular/iPad; comfortable privilegia detalhes |  |
+| `--log-level` | `DEBUG|INFO|WARNING|ERROR|CRITICAL` | controle fino do logger (sobrepõe -v/--quiet). Útil pra isolar ruído de rede/retry sem ligar todo o DEBUG do programa |  |
+| `--perfil`, `--profile` | `NOME` | usa outra conta: config.ini, token e bancos separados em perfis/NOME (também QOBUZ_DL_PROFILE). Sem a opção, vale o perfil padrão |  |
+| `--proxy` | `URL` | usa um proxy em todas as conexões (http://, https://, socks5://; também QOBUZ_DL_PROXY). socks5 exige: pip install httpx[socks] |  |
+
+## fila
+
+Fila de links do Atalho do iOS: adicionar, listar, nome, repetir, limpar e baixar (direto no terminal, o mesmo que dl @fila).
+
+**Uso:** `qobuz-dl fila [adicionar|listar|nome|repetir|limpar|baixar] [LINK ...]`
+
+**Saída diferente de 0:** 2 se falta o link (adicionar, nome), o argumento é inválido ou algum link adicionado não é do Qobuz; com baixar, 1 se algum link não baixou (ele fica em .falhou; 'fila repetir' devolve à fila) ou se a fila estava ocupada por outro download
+
+| Opção | Valor | O que faz | Padrão |
+| :--- | :--- | :--- | :--- |
+| `action` | `adicionar|listar|nome|repetir|limpar|baixar` | o que fazer (padrão: listar) | `listar` |
+| `LINK` | `LINK` | links do Qobuz (adicionar, nome, baixar) ou o que limpar (tudo, pendentes ou falhos) |  |
 | `-v`, `--verbose` |  | mostra mensagens de diagnóstico (nível DEBUG) |  |
 | `--quiet` |  | mostra apenas avisos e erros (bom para cron/scripts) |  |
 | `--no-color` |  | desliga as cores ANSI (respeita também a variável NO_COLOR) |  |

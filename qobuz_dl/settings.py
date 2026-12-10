@@ -12,6 +12,11 @@ from qobuz_dl.constants import (
     DEFAULT_TRACK,
     DEFAULT_VARIOUS_ARTISTS_ALIASES,
 )
+from qobuz_dl.provedores_letra import (  # noqa: F401  (reexporta para quem já importa daqui)
+    PROVEDORES_DE_LETRA,
+    PROVEDORES_ROTULOS,
+    normalizar_provedores_de_letra,
+)
 from qobuz_dl.utils import normalize_label_filter
 
 _MISSING = object()
@@ -80,6 +85,28 @@ def _merge_bool_opt_out(arguments, dest, config_value):
     if cli_value is _MISSING or cli_value is None:
         return bool(config_value)
     return bool(cli_value)
+
+
+def _provedores_de_letra_da_config(arguments: Any, config: Any, section: str) -> tuple:
+    """`--provedor` (CLI) vale mais que `lyrics_providers` do config.ini.
+
+    Valor inválido no config.ini avisa e volta a usar todas as fontes (como o
+    `interactive_layout`); na CLI o argparse já recusou antes de chegar aqui.
+    """
+    da_cli = getattr(arguments, "lyrics_providers", None)
+    if da_cli:
+        try:
+            return normalizar_provedores_de_letra(da_cli)
+        except ValueError:
+            return ()
+    texto = config.get(section, "lyrics_providers", fallback="")
+    try:
+        return normalizar_provedores_de_letra(texto)
+    except ValueError as exc:
+        from qobuz_dl import ui
+
+        ui.warn(f"lyrics_providers no config.ini: {exc}; usando todas as fontes.")
+        return ()
 
 
 # # Resolve opção opt-in: no_<opção> tem prioridade para desligar, depois a CLI para ligar.
@@ -196,6 +223,7 @@ class QobuzDLSettings:
     adaptive_workers: bool
     only_synced_lyrics: bool
     lyrics_word_sync: bool
+    lyrics_providers: tuple[str, ...]  # () = todas as fontes da cascata
 
     # Capas
     embed_art: bool
@@ -291,6 +319,9 @@ class QobuzDLSettings:
         self.adaptive_workers = bool(kwargs.get("adaptive_workers", False))
         self.only_synced_lyrics = kwargs.get("only_synced_lyrics", False)
         self.lyrics_word_sync = kwargs.get("lyrics_word_sync", False)
+        self.lyrics_providers = normalizar_provedores_de_letra(
+            kwargs.get("lyrics_providers", ())
+        )
 
         self.multi_value_tags = kwargs.get("multi_value_tags", False)
         # # Álbum com vários discos: False (padrão) = TRACKNUMBER por disco; True =
@@ -544,6 +575,10 @@ class QobuzDLSettings:
                 arguments,
                 "lyrics_word_sync",
                 config.getboolean(section, "lyrics_word_sync", fallback=False),
+            ),
+            # # --provedor NOME[,NOME] restringe a busca de letras a essas fontes.
+            "lyrics_providers": _provedores_de_letra_da_config(
+                arguments, config, section
             ),
             # # Opcional: nomes com vírgula extras, separados por ";" (ex.:
             # # artists_with_comma = Tyler, The Creator; Earth, Wind & Fire).

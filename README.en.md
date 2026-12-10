@@ -48,6 +48,7 @@ Optional features are extras, so the core stays pure Python (important for a-She
 | `inspect`, `stats`, `doctor` | Look at files, library statistics and environment checks |
 | `config`, `auth` | Read and change `config.ini`, show the account |
 | `duplicates`, `cleanup`, `sync-db`, `watch` | Library maintenance |
+| `fila` | The iOS Shortcut link queue from the terminal: `fila adicionar`, `listar`, `repetir`, `limpar` and `fila baixar` (same as `dl @fila`) |
 | `update` | Check PyPI and update the program |
 | `completion` | Shell completion for bash, zsh and fish |
 

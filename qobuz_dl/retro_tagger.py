@@ -33,6 +33,7 @@ from qobuz_dl.lyrics_engine import (
     pause_marks,
 )
 from qobuz_dl.resilient_http import request_async
+from qobuz_dl.provedores_letra import PROVEDORES_ROTULOS
 from qobuz_dl.settings import MAX_DOWNLOAD_WORKERS, QobuzDLSettings
 
 logger = logging.getLogger(__name__)
@@ -744,10 +745,18 @@ async def process_retroactive_lyrics_async(
     ui.emit_wrapped(f"{CYAN} • Pasta raiz  :{RESET} {directory_path}")
     ui.emit_wrapped(f"{CYAN} • Idioma alvo :{RESET} {lang_display}")
     ui.emit_wrapped(f"{CYAN} • Gravação    :{RESET} {destino}")
-    ui.emit_wrapped(
-        f"{CYAN} • Prioridade  :{RESET} Qobuz bilíngue > Qobuz > BiniLyrics > "
-        "Musixmatch > LRCLIB (só letra sincronizada)"
-    )
+    so_estas = tuple(getattr(settings, "lyrics_providers", ()) or ())
+    if so_estas:
+        ui.emit_wrapped(
+            f"{CYAN} • Provedor    :{RESET} só "
+            + ", ".join(PROVEDORES_ROTULOS.get(n, n) for n in so_estas)
+            + " (--provedor); as outras fontes não serão consultadas"
+        )
+    else:
+        ui.emit_wrapped(
+            f"{CYAN} • Prioridade  :{RESET} Qobuz bilíngue > Qobuz > BiniLyrics > "
+            "Musixmatch > LRCLIB (só letra sincronizada)"
+        )
     if n_workers > 1:
         ui.emit_wrapped(f"{CYAN} • Em paralelo :{RESET} {n_workers} faixas por vez")
     _avisar_modo_refazer(refazer_pausas)

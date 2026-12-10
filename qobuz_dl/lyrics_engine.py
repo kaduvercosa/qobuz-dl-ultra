@@ -26,7 +26,7 @@ from mutagen.flac import FLAC
 from mutagen.id3 import COMM, ID3, TXXX, USLT, ID3NoHeaderError
 from tqdm import tqdm
 
-from qobuz_dl import __version__, binilyrics, lyrics_comment, ui
+from qobuz_dl import __version__, binilyrics, lyrics_comment, mxm_traducao, ui
 from qobuz_dl.http_download import make_sync_client
 from qobuz_dl.resilient_http import HttpBudgetExceeded, http_budget, request_sync
 from qobuz_dl.settings import QobuzDLSettings
@@ -37,6 +37,11 @@ logger = logging.getLogger(__name__)
 # em fetch_and_inject): ate' quanto uma fonte pode esperar cooldown/retries antes
 # de ser pulada, e a maior pausa de cooldown (429) que vale a pena esperar.
 LYRICS_NETWORK_BUDGET = 15.0
+# `QOBUZ_DL_MXM_TRADUCAO=off` desliga a traducao do Musixmatch (a letra sincronizada
+# dele continua valendo, so' sem a traducao).
+ENV_MXM_TRADUCAO = "QOBUZ_DL_MXM_TRADUCAO"
+# `QOBUZ_DL_MXM_ISRC=off` nao envia o ISRC ao Musixmatch (so nome, album e duracao).
+ENV_MXM_ISRC = "QOBUZ_DL_MXM_ISRC"
 LYRICS_MAX_COOLDOWN_WAIT = 5.0
 # Uma pausa explícita do Qobuz só vira símbolo visível se o intervalo real
 # entre o fim de um verso e o início do próximo tiver ao menos 3 s. O símbolo
@@ -60,7 +65,7 @@ def has_lrc_timestamps(text: Any) -> bool:
 # So letra SINCRONIZADA e' aceita, em qualquer posicao.
 #   1. Qobuz bilingue (original + traducao sincronizadas)
 #   2. Qobuz sincronizada
-#   3. BiniLyrics sincronizada
+#   3. BiniLyrics sincronizada (ou Musixmatch bilingue, com traducao verificada)
 #   4. Musixmatch sincronizada
 #   5. LRCLIB sincronizada
 # ---------------------------------------------------------------------------
@@ -85,7 +90,9 @@ def lyrics_source_rank(source: Any, bilingual: bool = False) -> Any:
     if "binilyrics" in nome:
         return RANK_BINILYRICS
     if "musixmatch" in nome or "musicmatch" in nome:
-        return RANK_MUSIXMATCH
+        # Musixmatch COM traducao verificada vale como o BiniLyrics: assim o
+        # `lyrics` nao troca uma letra bilingue dele por uma sem traducao.
+        return RANK_BINILYRICS if bilingual else RANK_MUSIXMATCH
     if "lrclib" in nome:
         return RANK_LRCLIB
     return None
@@ -115,7 +122,9 @@ _TITLE_VERSION_PAREN_RE = re.compile(
 _LRC_TS_CAPTURE_RE = re.compile(r"\[(\d{2,}):(\d{2})(?:\.(\d+))?\]")
 # Folga entre o ultimo verso e a duracao da faixa (arredondamentos, silencio).
 _LAST_LINE_SLACK_S = 5
-MAX_QUERY_VARIANTS = 4
+MAX_QUERY_VARIANTS = (
+    5  # as 4 de sempre + a variante "A & B" (so' p/ listas com virgula)
+)
 
 
 def artist_variants(artist: Any) -> list[str]:
@@ -151,8 +160,25 @@ def query_variants(artist: Any, track: Any) -> Any:
         for a in artist_variants(artist):
             if (a, t) not in pairs:
                 pairs.append((a, t))
-    # Ordem: exato, so artista limpo, so titulo limpo, ambos.
+    # "A, B" -> "A & B": e' como o Musixmatch costuma cadastrar faixas com convidado
+    # (ex.: "Kendrick Lamar & SZA"); com virgula ele nao acha. Entra logo depois da
+    # tentativa exata e so' com o titulo exato; as demais variantes seguem como antes.
+    e_comercial = _artist_with_ampersand(artist)
+    if e_comercial and pairs:
+        par = (e_comercial, pairs[0][1])
+        if par not in pairs:
+            pairs.insert(1, par)
+    # Ordem: exato, "A & B", so artista limpo, so titulo limpo, ambos.
     return pairs[:MAX_QUERY_VARIANTS]
+
+
+def _artist_with_ampersand(artist: Any) -> str:
+    """ "A, B" -> "A & B" e "A, B, C" -> "A, B & C"; '' se nao for lista com virgula."""
+    artist = (artist or "").strip()
+    partes = [p.strip() for p in artist.split(",")]
+    if len(partes) < 2 or not all(partes) or re.search(r"[;&]", artist):
+        return ""
+    return ", ".join(partes[:-1]) + " & " + partes[-1]
 
 
 def lrc_fits_duration(text: Any, duration: Any) -> bool:
@@ -278,6 +304,18 @@ class LyricsEngine:
     # na classe (e nao em __init__) para valer tambem em instancias criadas sem
     # __init__; so' serializa a obtencao do token, que acontece uma vez.
     _mxm_lock = threading.Lock()
+    # Dados da ULTIMA consulta de letra do Musixmatch FEITA POR ESTA THREAD (id da
+    # faixa e status das traducoes). Por thread porque varias faixas buscam
+    # letra ao mesmo tempo; `_fetch_musixmatch_lyrics` continua devolvendo so' o
+    # texto da letra.
+    _mxm_local = threading.local()
+
+    # Fontes que podem devolver letra BILINGUE e as que, ao devolver letra sem
+    # traducao, deixam a busca continuar nelas (so' quando o usuario pediu
+    # traducao): a letra sem traducao fica de reserva ate' ver se uma fonte
+    # seguinte tem a bilingue. Ver `_fetch_and_inject`.
+    TRANSLATING_PROVIDERS = ("_provider_musixmatch",)
+    TRANSLATION_SEEKERS = ("_provider_binilyrics",)
 
     # Nome mostrado ao usuario quando uma fonte e' pulada por limite de requisicoes.
     PROVIDER_LABELS = {
@@ -561,6 +599,7 @@ class LyricsEngine:
             "x-mxm-app-version": "10.1.1",
             "User-Agent": "Musixmatch/2025120901 CFNetwork/1404.0.5 Darwin/22.3.0",
         }
+        self._mxm_local.meta = None  # so' vale para a consulta que acabar bem
 
         try:
             with self._mxm_lock:
@@ -599,6 +638,7 @@ class LyricsEngine:
                     params["q_duration"] = int(round(float(duration)))
                 if isrc:
                     params["track_isrc"] = isrc
+                params.update(self._mxm_part_param())
 
                 resp_lyric = request_sync(
                     self.session,
@@ -609,8 +649,20 @@ class LyricsEngine:
                     timeout=8,
                 )
 
+                if resp_lyric.status_code != 200:
+                    logger.debug(
+                        f"Musixmatch: HTTP {resp_lyric.status_code} para "
+                        f"{artist!r} / {title!r}"
+                    )
                 if resp_lyric.status_code == 200:
                     data = resp_lyric.json()
+                    cab = data.get("message", {}).get("header", {})
+                    if cab.get("status_code") != 200:
+                        logger.debug(
+                            f"Musixmatch: status {cab.get('status_code')} "
+                            f"({cab.get('hint') or 'sem dica'}) para "
+                            f"{artist!r} / {title!r}"
+                        )
                     if (
                         data.get("message", {}).get("header", {}).get("status_code")
                         == 200
@@ -630,7 +682,18 @@ class LyricsEngine:
                             ):
                                 subtitle_list = sub_msg["body"]["subtitle_list"]
                                 if subtitle_list:
+                                    self._mxm_local.meta = self._mxm_meta(data, body)
                                     return subtitle_list[0]["subtitle"]["subtitle_body"]
+                            logger.debug(
+                                f"Musixmatch: sem letra sincronizada para "
+                                f"{artist!r} / {title!r} "
+                                f"(status {sub_msg['header']['status_code']})"
+                            )
+                        else:
+                            logger.debug(
+                                f"Musixmatch: sem 'track.subtitles.get' para "
+                                f"{artist!r} / {title!r}"
+                            )
         except HttpBudgetExceeded:
             # Limite de requisições/prazo: quem chama (fetch_and_inject) pula
             # esta fonte em vez de repetir a mesma consulta com outras dicas.
@@ -638,6 +701,116 @@ class LyricsEngine:
         except Exception as e:
             logger.debug(f"Erro ao buscar no Musixmatch: {e}")
         return None
+
+    def _mxm_wants_translation(self) -> bool:
+        """True se o usuario pediu traducao e ela nao foi desligada por variavel."""
+        if os.environ.get(ENV_MXM_TRADUCAO, "").strip().lower() in {"off", "0", "no"}:
+            return False
+        return bool(getattr(self.settings, "lyrics_translation_lang", ""))
+
+    def _mxm_part_param(self) -> dict:
+        """Pede junto da letra, sem requisicao extra, em que idiomas ha' traducao."""
+        if not self._mxm_wants_translation():
+            return {}
+        return {"part": "track_lyrics_translation_status"}
+
+    @staticmethod
+    def _mxm_meta(data: Any, body: Any) -> dict:
+        """Id da faixa e status das traducoes, lidos da resposta da letra."""
+        track_id = None
+        try:
+            calls = body["macro_calls"]
+            track = calls["matcher.track.get"]["message"]["body"]["track"]
+            track_id = track.get("track_id")
+        except (KeyError, TypeError, AttributeError):
+            # Resposta sem `matcher.track.get`: sem id da faixa nao ha' como pedir
+            # a traducao; a letra em si continua valendo.
+            pass
+        return {
+            "track_id": track_id,
+            "status": mxm_traducao.status_entries(data),
+        }
+
+    def _fetch_musixmatch_translation(self, track_id: Any, lang: str) -> Any:
+        """Traducoes de uma faixa no Musixmatch (`crowd.track.translations.get`).
+
+        Devolve o JSON da resposta ou None. Erros de rede sobem para quem chama.
+        """
+        headers = {
+            "x-mxm-app-version": "10.1.1",
+            "User-Agent": "Musixmatch/2025120901 CFNetwork/1404.0.5 Darwin/22.3.0",
+        }
+        if not self._mxm_token:
+            return None
+        response = request_sync(
+            self.session,
+            "GET",
+            "https://apic-appmobile.musixmatch.com/ws/1.1/crowd.track.translations.get",
+            params={
+                "track_id": track_id,
+                "selected_language": lang,
+                "translation_fields_set": "minimal",
+                "comment_format": "text",
+                "format": "json",
+                "app_id": "mac-ios-v2.0",
+                "usertoken": self._mxm_token,
+            },
+            headers=headers,
+            timeout=8,
+        )
+        if response.status_code != 200:
+            return None
+        data = response.json()
+        header = (data.get("message") or {}).get("header") or {}
+        return data if header.get("status_code") == 200 else None
+
+    def _mxm_pode_traduzir(self, alvo: str, meta: Any) -> bool:
+        """Ha' idioma pedido, id da faixa e a traducao nao foi desligada."""
+        if not (alvo and meta and meta.get("track_id")):
+            return False
+        return self._mxm_wants_translation()
+
+    def _mxm_veredito(self, text: str, meta: dict, base: str) -> Any:
+        """Veredito da traducao (ou None se nao ha' o que verificar ou deu erro)."""
+        try:
+            if mxm_traducao.status_allows(meta.get("status"), base) is False:
+                return (
+                    None  # o proprio Musixmatch diz que nao ha' (ou esta' incompleta)
+                )
+            data = self._fetch_musixmatch_translation(meta["track_id"], base)
+            pares = mxm_traducao.parse_translation_list(data)
+            return mxm_traducao.verify(text, pares, base)
+        except Exception as e:
+            # Inclui HttpBudgetExceeded (limite de requisicoes): a letra sincronizada
+            # ja' achada vale mais que a traducao, entao segue sem ela.
+            logger.debug(f"traducao do Musixmatch falhou: {e}", exc_info=True)
+            return None
+
+    def _musixmatch_with_translation(self, candidate: Any, query: Any) -> Any:
+        """Junta a traducao do Musixmatch a letra SE ela passar em todas as checagens.
+
+        Em qualquer duvida (sem traducao, incompleta, idioma errado, outra versao
+        da letra, erro de rede) devolve `candidate` como veio: a letra sincronizada
+        original nunca se perde por causa da traducao. Veja mxm_traducao.py.
+        """
+        alvo = str(getattr(self.settings, "lyrics_translation_lang", "") or "")
+        meta: dict = getattr(self._mxm_local, "meta", None) or {}
+        if not self._mxm_pode_traduzir(alvo, meta):
+            return candidate
+        base = mxm_traducao.lang_base(alvo)
+        veredito = self._mxm_veredito(candidate.text, meta, base)
+        if veredito is None or not veredito.ok:
+            if veredito is not None:
+                logger.debug(f"traducao do Musixmatch recusada: {veredito.motivo}")
+            return candidate
+        origem = veredito.idioma_original or "unknown"
+        return LyricsCandidate(
+            self._build_bilingual_lrc(candidate.text, veredito.lrc or ""),
+            candidate.source,
+            True,
+            language=f"{origem}+{base}",
+            bilingual=True,
+        )
 
     # ------------------------------------------------------------------
     # Fontes de letra: cada `_provider_*` recebe um LyricsQuery e devolve um
@@ -782,19 +955,37 @@ class LyricsEngine:
     def _provider_musixmatch(self, query: Any) -> Any:
         """Musixmatch: so letra sincronizada (texto puro e' descartado).
 
-        Usa album/duracao/ISRC como dicas; se com elas nao vier nada, repete so
-        com artista + titulo e depois com as variantes limpas (sem feat. etc.).
+        Ordem das tentativas: (1) so na primeira variante de nome, com o ISRC
+        (identifica a gravacao exata, e e' dela que vem a traducao) + album +
+        duracao; (2) album + duracao; (3) so artista + titulo. Cada variante
+        limpa (sem feat. etc.) repete (2) e (3). Se o ISRC nao achar nada, tudo
+        segue como antes: ele so' acrescenta uma tentativa, nunca tira uma.
         """
-        # Identificacao por nome, artista, album e duracao (sem ISRC).
         hints = {"album": query.album, "duration": query.duration}
         has_hints = any(hints.values())
-        for artist, track in query_variants(query.artist, query.track):
+        isrc = self._mxm_isrc(query)
+        for i, (artist, track) in enumerate(query_variants(query.artist, query.track)):
             attempts = [hints, {}] if has_hints else [{}]
+            if isrc and i == 0:
+                attempts.insert(0, {**hints, "isrc": isrc})
             for extra in attempts:
                 text = self._fetch_musixmatch_lyrics(artist, track, **extra)
                 if has_lrc_timestamps(text) and lrc_fits_duration(text, query.duration):
-                    return LyricsCandidate(text, "Musixmatch", True)
+                    return self._musixmatch_with_translation(
+                        LyricsCandidate(text, "Musixmatch", True), query
+                    )
         return None
+
+    @staticmethod
+    def _mxm_isrc(query: Any) -> str:
+        """ISRC valido (12 caracteres) para a busca, ou '' (sem ISRC ou desligado).
+
+        `QOBUZ_DL_MXM_ISRC=off` volta a identificar so por nome/album/duracao.
+        """
+        if os.environ.get(ENV_MXM_ISRC, "").strip().lower() in {"off", "0", "no"}:
+            return ""
+        isrc = re.sub(r"[\s-]", "", str(getattr(query, "isrc", "") or "")).upper()
+        return isrc if re.fullmatch(r"[A-Z]{2}[A-Z0-9]{3}\d{7}", isrc) else ""
 
     def _provider_lrclib(self, query: Any) -> Any:
         """LRCLIB: so `syncedLyrics`.
@@ -1056,6 +1247,150 @@ class LyricsEngine:
                     for linha in saida:
                         tqdm.write(linha)
 
+    def _consultar_fonte(
+        self, provider_name: str, query: Any, network_budget: Any
+    ) -> Any:
+        """Consulta uma fonte e devolve a candidata (ou None).
+
+        Cada fonte tem o proprio orcamento de espera: uma fonte limitada nao
+        consome o tempo das seguintes. Barreira final: so letra sincronizada
+        passa, qualquer que seja a fonte (inclusive as adicionadas no futuro).
+        """
+        orcamento: Any = contextlib.nullcontext()
+        if network_budget:
+            orcamento = http_budget(
+                network_budget,
+                max_cooldown_wait=min(LYRICS_MAX_COOLDOWN_WAIT, network_budget),
+            )
+        with orcamento:
+            candidate = getattr(self, provider_name)(query)
+        if candidate is None:
+            return None
+        if not (candidate.synchronized and has_lrc_timestamps(candidate.text)):
+            return None
+        candidate.text = self._inject_instrumental_pauses(candidate.text)
+        return candidate
+
+    def _acao_da_candidata(
+        self, candidate: Any, provider_name: str, quer_traducao: bool, tem_reserva: bool
+    ) -> str:
+        """`entregar`, `reserva` (guarda e segue procurando) ou `seguir` (ignora).
+
+        Letra sem traducao vinda de uma fonte de TRANSLATION_SEEKERS (BiniLyrics),
+        com traducao pedida, fica de reserva para o Musixmatch tentar a bilingue.
+        Com reserva, so' uma letra bilingue a substitui.
+        """
+        if not candidate or not candidate.text:
+            return "seguir"
+        if candidate.bilingual:
+            return "entregar"
+        if tem_reserva:
+            return "seguir"
+        if quer_traducao and provider_name in self.TRANSLATION_SEEKERS:
+            return "reserva"
+        return "entregar"
+
+    def _entregar_letra(
+        self,
+        candidate: Any,
+        result: Any,
+        _tw: Any,
+        _ident: str,
+        track: Any,
+        limitadas: list,
+        destino: tuple,
+    ) -> Any:
+        """Grava `candidate`, avisa o usuario e devolve `result`.
+
+        `destino` = (file_path, embed_lyrics, save_lrc, dry_run).
+        """
+        file_path, embed_lyrics, save_lrc, dry_run = destino
+        if limitadas:
+            _tw(
+                "warn",
+                ui.tail(
+                    f" {ui.tree_mid()} Letras: {_ident}",
+                    ui.join_meta(
+                        f"limite de requisições em {', '.join(limitadas)}",
+                        "usando outra fonte",
+                    ),
+                ),
+            )
+        try:
+            ok = self._deliver(
+                file_path, candidate, result, embed_lyrics, save_lrc, dry_run
+            )
+            _tw(*self._delivery_message(candidate, embed_lyrics, save_lrc, ok, _ident))
+        except Exception as e:
+            _tw(
+                "error",
+                ui.tail(
+                    f" {ui.tree_last()} Erro na pesquisa de letras: {_ident}",
+                    str(e),
+                ),
+            )
+            logger.debug(f"gravacao falhou para {track}: {e}", exc_info=True)
+            result["error"] = str(e)
+        return result
+
+    def _provedores_ativos(self) -> tuple[str, ...]:
+        """Fontes da cascata que a busca pode usar (`PROVIDERS` filtrada).
+
+        Sem restrição (`settings.lyrics_providers` vazio) devolve todas. Com
+        `--provedor musixmatch`, só essa; a ordem da cascata é sempre a de
+        `PROVIDERS`, não a ordem em que o usuário escreveu os nomes.
+        """
+        escolhidos = getattr(self.settings, "lyrics_providers", None)
+        if not isinstance(escolhidos, (tuple, list, set, frozenset)) or not escolhidos:
+            return tuple(self.PROVIDERS)
+        nomes = {f"_provider_{n}" for n in escolhidos}
+        return tuple(p for p in self.PROVIDERS if p in nomes)
+
+    def _rotulo_restricao(self) -> str:
+        """ "Musixmatch" / "Musixmatch e LRCLIB" quando a busca foi restrita; senão ''."""
+        ativos = self._provedores_ativos()
+        if tuple(ativos) == tuple(self.PROVIDERS):
+            return ""
+        rotulos = [self.PROVIDER_LABELS.get(p, p) for p in ativos]
+        if len(rotulos) == 1:
+            return rotulos[0]
+        return ", ".join(rotulos[:-1]) + " e " + rotulos[-1]
+
+    def _avisar_sem_letra(
+        self, result: Any, _tw: Any, _ident: str, last_error: Any, limitadas: list
+    ) -> None:
+        """Nenhuma fonte entregou: diz por que (erro, limite de requisicoes ou nada)."""
+        if last_error is not None:
+            _tw(
+                "error",
+                ui.tail(
+                    f" {ui.tree_last()} Erro na pesquisa de letras: {_ident}",
+                    str(last_error),
+                ),
+            )
+            result["error"] = str(last_error)
+        elif limitadas:
+            # Nao achou E houve fonte pulada: pode existir letra la. Avisa para
+            # rodar de novo depois (o comando `lyrics` refaz so' as faltantes).
+            _tw(
+                "warn",
+                ui.tail(
+                    f" {ui.tree_last()} Nenhuma letra encontrada: {_ident}",
+                    f"limite de requisições em {', '.join(limitadas)}",
+                ),
+            )
+        else:
+            restrita = self._rotulo_restricao()
+            _tw(
+                "warn",
+                ui.tail(
+                    f" {ui.tree_last()} Nenhuma letra encontrada: {_ident}",
+                    f"buscado só em {restrita} (--provedor)",
+                )
+                if restrita
+                else f" {ui.tree_last()} Nenhuma letra encontrada: {_ident}",
+            )
+
     def _fetch_and_inject(
         self,
         _escrever: Any,
@@ -1121,34 +1456,29 @@ class LyricsEngine:
         last_error = None
         # Fontes puladas por limite de requisicoes/prazo (nomes para o aviso).
         limitadas: list[str] = []
+        # Letra sincronizada SEM traducao achada por uma fonte em TRANSLATION_SEEKERS
+        # (BiniLyrics): fica de reserva enquanto as fontes que traduzem
+        # (TRANSLATING_PROVIDERS, o Musixmatch) tentam achar a versao bilingue.
+        # So' vale se o usuario pediu traducao.
+        quer_traducao = bool(getattr(self.settings, "lyrics_translation_lang", ""))
+        reserva: Any = None
 
-        for provider_name in self.PROVIDERS:
+        def _entregar(candidate: Any) -> Any:
+            return self._entregar_letra(
+                candidate, result, _tw, _ident, track, limitadas,
+                (file_path, embed_lyrics, save_lrc, dry_run),
+            )  # fmt: skip
+
+        for provider_name in self._provedores_ativos():
             if (
                 better_than is not None
                 and self.PROVIDER_RANKS.get(provider_name, RANK_PLAIN) >= better_than
             ):
                 continue
+            if reserva is not None and provider_name not in self.TRANSLATING_PROVIDERS:
+                continue  # com letra de reserva, so' interessa quem pode traduzir
             try:
-                # Cada fonte tem o proprio orcamento de espera: uma fonte
-                # limitada nao consome o tempo das seguintes.
-                orcamento = (
-                    http_budget(
-                        network_budget,
-                        max_cooldown_wait=min(LYRICS_MAX_COOLDOWN_WAIT, network_budget),
-                    )
-                    if network_budget
-                    else contextlib.nullcontext()
-                )
-                with orcamento:
-                    candidate = getattr(self, provider_name)(query)
-                # Barreira final: so letra sincronizada passa, qualquer que
-                # seja a fonte (inclusive as adicionadas no futuro).
-                if candidate is not None and not (
-                    candidate.synchronized and has_lrc_timestamps(candidate.text)
-                ):
-                    candidate = None
-                if candidate is not None:
-                    candidate.text = self._inject_instrumental_pauses(candidate.text)
+                candidate = self._consultar_fonte(provider_name, query, network_budget)
             except HttpBudgetExceeded as e:
                 # Fonte em cooldown (429) ou sem prazo: pula para a proxima em
                 # vez de esperar. Nao conta como erro da faixa.
@@ -1165,63 +1495,20 @@ class LyricsEngine:
                 )
                 continue
 
-            if candidate is None or not candidate.text:
+            acao = self._acao_da_candidata(
+                candidate, provider_name, quer_traducao, reserva is not None
+            )
+            if acao == "reserva":
+                reserva = candidate
+            if acao != "entregar":
                 continue
-
             # Achou: grava e encerra (nao tenta as fontes seguintes).
-            if limitadas:
-                _tw(
-                    "warn",
-                    ui.tail(
-                        f" {ui.tree_mid()} Letras: {_ident}",
-                        ui.join_meta(
-                            f"limite de requisições em {', '.join(limitadas)}",
-                            "usando outra fonte",
-                        ),
-                    ),
-                )
-            try:
-                ok = self._deliver(
-                    file_path, candidate, result, embed_lyrics, save_lrc, dry_run
-                )
-                _tw(
-                    *self._delivery_message(
-                        candidate, embed_lyrics, save_lrc, ok, _ident
-                    )
-                )
-            except Exception as e:
-                _tw(
-                    "error",
-                    ui.tail(
-                        f" {ui.tree_last()} Erro na pesquisa de letras: {_ident}",
-                        str(e),
-                    ),
-                )
-                logger.debug(f"gravacao falhou para {track}: {e}", exc_info=True)
-                result["error"] = str(e)
-            return result
+            return _entregar(candidate)
 
-        if last_error is not None:
-            _tw(
-                "error",
-                ui.tail(
-                    f" {ui.tree_last()} Erro na pesquisa de letras: {_ident}",
-                    str(last_error),
-                ),
-            )
-            result["error"] = str(last_error)
-        elif limitadas:
-            # Nao achou E houve fonte pulada: pode existir letra la. Avisa para
-            # rodar de novo depois (o comando `lyrics` refaz so' as faltantes).
-            _tw(
-                "warn",
-                ui.tail(
-                    f" {ui.tree_last()} Nenhuma letra encontrada: {_ident}",
-                    f"limite de requisições em {', '.join(limitadas)}",
-                ),
-            )
-        else:
-            _tw("warn", f" {ui.tree_last()} Nenhuma letra encontrada: {_ident}")
+        if reserva is not None:
+            return _entregar(reserva)
+
+        self._avisar_sem_letra(result, _tw, _ident, last_error, limitadas)
         return result
 
     def _save_lrc_file(

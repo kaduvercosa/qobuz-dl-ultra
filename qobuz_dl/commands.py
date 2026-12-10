@@ -30,6 +30,7 @@ SAIDA_POR_COMANDO = {
     "config": "1 se o config.ini não existe ou está vazio, a opção não existe, o valor é recusado ou o arquivo não pôde ser gravado; 2 se falta CHAVE ou VALOR",
     "duplicates": "1 se a pasta não existe, se o --desfazer deixou algo sem devolver ou se algum arquivo não pôde ser movido",
     "cleanup": "1 se a pasta não existe",
+    "fila": "2 se falta o link (adicionar, nome), o argumento é inválido ou algum link adicionado não é do Qobuz; com baixar, 1 se algum link não baixou (ele fica em .falhou; 'fila repetir' devolve à fila) ou se a fila estava ocupada por outro download",
     "library": "1 em reconcile com sentinelas inválidas; 2 para ação desconhecida ou --json em reset-stuck/unmark",
     "scan": "1 se a pasta não existe",
     "sync-favorites": "1 se algum download falhou",
@@ -421,6 +422,35 @@ def auth_args(subparsers: Any) -> Any:
 # ----------------------------------------------------------------------------
 # Subcomando: "lyrics"
 # ----------------------------------------------------------------------------
+def _provedor_de_letra(texto: str) -> tuple[str, ...]:
+    """`type=` do --provedor: valida os nomes na hora, com a lista dos válidos."""
+    from qobuz_dl.provedores_letra import normalizar_provedores_de_letra
+
+    try:
+        return normalizar_provedores_de_letra(texto)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(str(exc)) from None
+
+
+def _add_provedor_arg(parser: Any) -> None:
+    """--provedor NOME[,NOME]: restringe a busca de letras (lyrics e downloads)."""
+    parser.add_argument(
+        "--provedor",
+        "--lyrics-provider",
+        dest="lyrics_providers",
+        action="extend",
+        type=_provedor_de_letra,
+        metavar="NOME",
+        default=argparse.SUPPRESS,
+        help=(
+            "busca letras só nesta fonte: qobuz, binilyrics, musixmatch ou lrclib "
+            "(vários: separe por vírgula ou repita a opção; a ordem da cascata "
+            "não muda). Sem a opção, usa todas. Também lê lyrics_providers do "
+            "config.ini"
+        ),
+    )
+
+
 def lyrics_args(subparsers: Any, default_folder: Any = None) -> Any:
     """Define the 'lyrics' subcommand and its arguments."""
     lyrics = subparsers.add_parser(
@@ -436,6 +466,7 @@ def lyrics_args(subparsers: Any, default_folder: Any = None) -> Any:
         default=None,
         help=f'O diretório local contendo os arquivos a serem escaneados (padrão: "{default_folder}")',
     )
+    _add_provedor_arg(lyrics)
     lyrics.add_argument(
         "--max-workers",
         type=int,
@@ -1039,6 +1070,7 @@ def add_common_arg(
         default=argparse.SUPPRESS,
         help="não embute letras nas tags do arquivo de áudio (salva apenas como .lrc/.txt)",
     )
+    _add_provedor_arg(custom_parser)
     custom_parser.add_argument(
         "--lyrics-word-sync",
         dest="lyrics_word_sync",
@@ -1996,6 +2028,44 @@ def cleanup_args(subparsers: Any) -> Any:
 
 
 # ----------------------------------------------------------------------------
+# Subcomando: "fila"  -- fila de links (a mesma do Atalho do iOS)
+# ----------------------------------------------------------------------------
+def fila_args(subparsers: Any) -> Any:
+    """Define the 'fila' subcommand."""
+    fl = subparsers.add_parser(
+        "fila",
+        usage="qobuz-dl fila [adicionar|listar|nome|repetir|limpar|baixar] [LINK ...]",
+        description=(
+            "Fila de links do modo Atalho do iOS, usada também direto no "
+            "terminal. 'adicionar LINK...' coloca links na fila; 'listar' (padrão) "
+            "mostra o que espera, baixa e falhou; 'nome LINK...' mostra artista e "
+            "título; 'repetir' devolve à fila os que falharam; 'limpar "
+            "[tudo|pendentes|falhos]' apaga links; 'baixar' baixa a fila, um link "
+            "por vez, com a saída normal do terminal (o mesmo que dl @fila; links "
+            "dados depois de 'baixar' vão primeiro). Só o 'baixar' entra na conta; "
+            "as demais ações não pedem login. Com --perfil NOME a fila é a do perfil. "
+            "O 'baixar' usa as opções do config.ini; para qualidade, pasta e outras "
+            "opções de download, use: qobuz-dl dl [opções] @fila."
+        ),
+        help="fila de links do Atalho: adicionar, listar, repetir, limpar e baixar",
+    )
+    fl.add_argument(
+        "action",
+        nargs="?",
+        default="listar",
+        choices=["adicionar", "listar", "nome", "repetir", "limpar", "baixar"],
+        help="o que fazer (padrão: listar)",
+    )
+    fl.add_argument(
+        "items",
+        nargs="*",
+        metavar="LINK",
+        help="links do Qobuz (adicionar, nome, baixar) ou o que limpar (tudo, pendentes ou falhos)",
+    )
+    return fl
+
+
+# ----------------------------------------------------------------------------
 # Subcomando: "update"  -- confere o PyPI e atualiza o programa
 # ----------------------------------------------------------------------------
 def update_args(subparsers: Any) -> Any:
@@ -2196,6 +2266,7 @@ def qobuz_dl_args(
     config_cmd = config_args(subparsers)
     duplicates_cmd = duplicates_args(subparsers)
     cleanup_cmd = cleanup_args(subparsers)
+    fila_cmd = fila_args(subparsers)
     sync_db_cmd = sync_db_args(subparsers)
     watch_cmd = watch_args(subparsers)
     update_cmd = update_args(subparsers)
@@ -2225,6 +2296,7 @@ def qobuz_dl_args(
         config_cmd,
         duplicates_cmd,
         cleanup_cmd,
+        fila_cmd,
         sync_db_cmd,
         watch_cmd,
         update_cmd,

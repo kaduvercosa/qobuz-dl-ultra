@@ -481,6 +481,18 @@ def test_has_lrc_timestamps():
 
 
 # ------------------------------------------------- variantes de busca
+def test_query_variants_acrescenta_artista_com_e_comercial():
+    pares = le.query_variants("Kendrick Lamar, SZA", "luther")
+    assert pares[:2] == [
+        ("Kendrick Lamar, SZA", "luther"),
+        ("Kendrick Lamar & SZA", "luther"),
+    ]
+    assert ("Kendrick Lamar", "luther") in pares
+    assert le.query_variants("A, B, C", "t")[1] == ("A, B & C", "t")
+    assert le.query_variants("A & B", "t") == [("A & B", "t"), ("A", "t")]
+    assert le.query_variants("Solo", "t") == [("Solo", "t")]
+
+
 def test_artist_variants():
     assert le.artist_variants("Drake, Rihanna") == ["Drake, Rihanna", "Drake"]
     assert le.artist_variants("A feat. B") == ["A feat. B", "A"]
@@ -665,17 +677,48 @@ def test_mensagem_de_falha_e_erro_e_identifica_a_faixa(monkeypatch):
     assert "Falha ao gravar letras: [07] Faixa" in linhas[0]
 
 
-def test_musixmatch_identifica_so_por_nome_artista_album_e_duracao():
+def _pedidos_musixmatch(monkeypatch, isrc, achar_em=None, env=None):
+    """Roda a busca e devolve (artista, titulo, dicas) de cada pedido ao Musixmatch."""
+    if env is not None:
+        monkeypatch.setenv("QOBUZ_DL_MXM_ISRC", env)
     eng = _engine()
     pedidos = []
 
     def fake(artista, titulo, **dicas):
-        pedidos.append(dicas)
-        return SYNC
+        pedidos.append((artista, titulo, dicas))
+        return SYNC if achar_em is not None and achar_em(dicas) else None
 
     eng._fetch_musixmatch_lyrics = fake
     eng.session.get.return_value = _resp(status=404)
     eng.fetch_and_inject(
-        "/m/a.flac", "Drake", "One Dance", "Views", isrc="X", upc="123", duration=174
+        "/m/a.flac", "Drake", "One Dance", "Views", isrc=isrc, upc="123", duration=174
     )
-    assert pedidos[0] == {"album": "Views", "duration": 174}
+    return pedidos
+
+
+def test_musixmatch_tenta_primeiro_com_isrc_album_e_duracao(monkeypatch):
+    pedidos = _pedidos_musixmatch(monkeypatch, "GBCEL1600001", lambda d: True)
+    assert pedidos[0][2] == {"album": "Views", "duration": 174, "isrc": "GBCEL1600001"}
+
+
+def test_musixmatch_isrc_sem_resultado_cai_nas_tentativas_de_antes(monkeypatch):
+    pedidos = _pedidos_musixmatch(
+        monkeypatch, "gb-cel-16-00001", lambda d: "isrc" not in d
+    )
+    dicas = [d for _, _, d in pedidos]
+    assert dicas[0]["isrc"] == "GBCEL1600001"  # normalizado
+    assert dicas[1] == {"album": "Views", "duration": 174}
+
+
+def test_musixmatch_isrc_so_na_primeira_variante_de_nome(monkeypatch):
+    pedidos = _pedidos_musixmatch(monkeypatch, "GBCEL1600001")
+    assert sum("isrc" in d for _, _, d in pedidos) == 1
+
+
+def test_musixmatch_isrc_invalido_ou_desligado_nao_e_enviado(monkeypatch):
+    assert all(
+        "isrc" not in d
+        for _, _, d in _pedidos_musixmatch(monkeypatch, "X", lambda d: 1)
+    )
+    desligado = _pedidos_musixmatch(monkeypatch, "GBCEL1600001", lambda d: 1, env="off")
+    assert desligado[0][2] == {"album": "Views", "duration": 174}

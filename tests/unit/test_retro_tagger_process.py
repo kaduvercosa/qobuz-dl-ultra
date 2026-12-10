@@ -733,7 +733,8 @@ async def test_bloco_de_faixa_alterada_mostra_antes_e_agora(ambiente, monkeypatc
 # --------------------------------------------------------------------------
 @pytest.mark.parametrize(
     "origem, prioridade",
-    [("BiniLyrics", 3), ("Musixmatch", 4), ("LRCLIB", 5)],
+    # Musixmatch COM traducao (bilingue) vale como o BiniLyrics: prioridade 3.
+    [("BiniLyrics", 3), ("Musixmatch", 3), ("LRCLIB", 5)],
 )
 async def test_letra_de_fonte_inferior_e_trocada_pela_qobuz_bilingue(
     ambiente, monkeypatch, origem, prioridade

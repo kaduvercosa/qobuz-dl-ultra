@@ -501,6 +501,8 @@ Formato dos eventos, variáveis, segurança e limites: [`docs/EVENTOS_E_HOOKS.md
 
 Com `--atalho`, o download roda no **Execute Long Command** do a-Shell e avisa cada etapa no banner do iOS. Passo a passo, fila de links e solução de problemas: [`docs/IOS_ATALHO.md`](docs/IOS_ATALHO.md).
 
+**Fila de links sem o Long Command:** o Atalho só adiciona (`python3 -m qobuz_dl.fila adicionar "LINK"`) e você baixa direto no a-Shell, quando quiser, com `qobuz-dl fila baixar` (o mesmo que `qobuz-dl dl @fila`). `qobuz-dl fila` lista o que espera; `fila repetir` e `fila limpar` gerenciam os que falharam.
+
 ### 🌐 Perfis, proxy, limite de banda, update e autocompletar (novo)
 
 **Várias contas: `--perfil NOME`.** Cada perfil tem `config.ini`, token, bancos e fila próprios (o token vai para um item separado do chaveiro). Sem a opção, tudo continua onde sempre esteve (perfil padrão). Na primeira vez que um perfil novo é usado, o assistente de configuração roda só para ele.

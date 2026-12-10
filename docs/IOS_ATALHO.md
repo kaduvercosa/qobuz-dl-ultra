@@ -50,6 +50,30 @@ python3 -m qobuz_dl.atalho
   python3 -m qobuz_dl.fila limpar     # esvazia (aceita: tudo | pendentes | falhos)
   ```
 
+  **Baixar a fila direto no a-Shell (sem o Long Command do Atalho).** O Atalho só precisa adicionar; quando quiser baixar, abra o a-Shell e rode:
+
+  ```bash
+  qobuz-dl fila baixar                # baixa a fila, um link por vez (saída normal do terminal)
+  qobuz-dl fila baixar "LINK"         # baixa este link primeiro e depois a fila
+  qobuz-dl dl -q 27 @fila             # o mesmo, mas com opções de download (qualidade, pasta...)
+  ```
+
+  É a mesma fila do Atalho (pasta `fila/`, ao lado do `config.ini`): o que o Atalho adicionou aparece aqui. Sem `--atalho`, a saída é a de sempre (barras de progresso e cores), e não o resumo em texto para a notificação. O comando termina quando a fila esvazia; se algum link não baixar, ele fica em `.falhou`, o código de saída é 1 e `qobuz-dl fila repetir` o devolve à fila (o código 1 também vale quando a fila está ocupada por outro download). Se Ctrl+C interromper um link, ele volta à fila e nada se perde. Só um consumidor roda por vez: com um Long Command do Atalho em andamento, o `fila baixar` avisa `Outro download da fila já está rodando` e não baixa nada (se o outro foi encerrado à força, espere cerca de 30 s).
+
+  O `fila baixar` usa as opções do `config.ini` (qualidade, pasta, letras...); opções só de linha de comando entram por `dl [opções] @fila`. Ele usa o mesmo índice da biblioteca do `dl`: faixa que já está no disco não baixa de novo. Os hooks do `config.ini` (webhook, ntfy, `--rescan`) também valem.
+
+  **Gerenciar a fila pelo a-Shell** (mesmas ações do `python3 -m qobuz_dl.fila`, sem login e sem o `python3 -m`):
+
+  ```bash
+  qobuz-dl fila                       # = listar: o que espera, baixa e falhou
+  qobuz-dl fila adicionar "LINK"      # coloca na fila (aceita vários links)
+  qobuz-dl fila nome "LINK"           # mostra [ ÁLBUM ] Artista — Título
+  qobuz-dl fila repetir               # devolve à fila os que falharam
+  qobuz-dl fila limpar falhos         # apaga: tudo (padrão) | pendentes | falhos
+  ```
+
+  Os Atalhos continuam usando `python3 -m qobuz_dl.fila ...`, que é mais rápido por não carregar o programa inteiro. Com `--perfil NOME` (ou `QOBUZ_DL_PROFILE=NOME`) a fila é a do perfil: `qobuz-dl --perfil casa fila listar`. No `python3 -m qobuz_dl.fila` o perfil só vale pela variável: `QOBUZ_DL_PROFILE=casa python3 -m qobuz_dl.fila listar`.
+
   O alerta do "adicionar" diz se há download rodando (`Há um download em andamento: este link entra sozinho.`) ou não (`Nenhum download rodando: inicie o Long Command.`): use o texto num **If** do Atalho para iniciar o Long Command só quando for preciso. Link repetido ou que não é do Qobuz é recusado. O banner ganha a tela `Fila: 2 esperando · link 3/5` e o resumo final traz `Fila: 5 links · 1 não baixou` e a lista dos links que falharam. A fila fica em `fila/`, ao lado do `config.ini`, um arquivo por link (por isso dois Atalhos nunca se atrapalham). O comando termina quando a fila esvazia: esperar parado faria o iOS cancelar por falta de progresso. Cada link baixa sozinho, sem o paralelismo do lote de faixas. Um link adicionado depois do fim fica pendente até o próximo Long Command.
 
   **Nome e artista:** o `adicionar` (confirmação) e o `listar` mostram `[ ÁLBUM ] Artista — Título`, não o id. O nome vem da API pública do Qobuz (com o `app_id` e o token da conta do `config.ini`, que o Qobuz às vezes exige (se o token for recusado, tenta sem ele); até 4 s por link, 8 s no total do `listar`) e fica em `nomes.json`, na pasta da fila, então cada link é consultado uma vez. Sem rede ou sem resposta, aparece `[ ÁLBUM ] <id>` (ou o trecho do link, quando ele tem). Quando a consulta falha, a última linha diz o motivo (`Sem o nome: HTTP 400: …`, `Sem o nome: URLError: …`); se aparecer `Álbum <id>` sem colchetes, o `fila.py` do a-Shell ainda é o antigo. `QOBUZ_DL_FILA_REDE=0` desliga a consulta.

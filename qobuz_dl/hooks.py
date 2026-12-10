@@ -40,6 +40,10 @@ from qobuz_dl import events
 logger = logging.getLogger(__name__)
 
 # Comandos que baixam. Os outros (config, stats, tags...) não disparam hooks.
+# `fila` só chega aqui no `fila baixar` (as outras ações da fila saem antes do
+# login). Esta lista também decide quem indexa a biblioteca antes de baixar
+# (`cli.py`, `faixa_existente.preparar_indice`): o `fila baixar` precisa dele
+# para nunca repetir uma faixa que já está no disco, como o `dl @fila`.
 COMANDOS_DE_DOWNLOAD = frozenset(
     {
         "dl",
@@ -54,6 +58,7 @@ COMANDOS_DE_DOWNLOAD = frozenset(
         "sync-favorites",
         "sf",
         "retry",
+        "fila",
         None,
     }
 )

@@ -1,0 +1,68 @@
+# ==============================================================================
+# provedores_letra.py
+# ------------------------------------------------------------------------------
+# Nomes das fontes de letra e a leitura de `--provedor` / `lyrics_providers`.
+# Só biblioteca padrão de propósito: o parser de comandos (`commands.py`) usa
+# isto para validar a opção sem carregar rede, tags nem capas.
+#
+# ONDE PROCURAR quando precisar mexer em algo:
+#   - fonte nova de letra: some o nome em PROVEDORES_DE_LETRA/PROVEDORES_ROTULOS
+#     (na ordem da cascata de `LyricsEngine.PROVIDERS`) e crie o `_provider_<nome>`;
+#   - apelido ou erro de digitação aceito: _APELIDOS_PROVEDOR;
+#   - como o motor aplica a escolha: `LyricsEngine._provedores_ativos`.
+# ==============================================================================
+
+from __future__ import annotations
+
+from typing import Any
+
+# # Fontes de letra que a busca pode usar, na ordem da cascata
+# # (`LyricsEngine.PROVIDERS`). Escolher só algumas não muda essa ordem.
+PROVEDORES_DE_LETRA: tuple[str, ...] = ("qobuz", "binilyrics", "musixmatch", "lrclib")
+PROVEDORES_ROTULOS: dict[str, str] = {
+    "qobuz": "Qobuz",
+    "binilyrics": "BiniLyrics",
+    "musixmatch": "Musixmatch",
+    "lrclib": "LRCLIB",
+}
+# # Grafias aceitas além do nome certo (inclui erros comuns de digitação).
+_APELIDOS_PROVEDOR = {
+    "musicmatch": "musixmatch",
+    "musix": "musixmatch",
+    "mxm": "musixmatch",
+    "bini": "binilyrics",
+    "binylyrics": "binilyrics",
+    "binilyric": "binilyrics",
+    "lrc": "lrclib",
+}
+
+
+def normalizar_provedores_de_letra(valor: Any) -> tuple[str, ...]:
+    """Converte "musixmatch,lrclib" (ou uma lista) na tupla de nomes certos.
+
+    A saída segue a ordem da cascata e não repete nome. Vazio, "todos" ou "all"
+    devolvem () = todas as fontes. Nome desconhecido levanta ValueError com a
+    lista dos válidos (mensagem pronta para o usuário).
+    """
+    if valor is None:
+        return ()
+    if isinstance(valor, str):
+        pedacos: list[str] = [valor]
+    else:
+        pedacos = [str(p) for p in valor]
+    escolhidos: set[str] = set()
+    for pedaco in pedacos:
+        for nome in pedaco.replace(";", ",").replace(" ", ",").split(","):
+            nome = nome.strip().lower()
+            if not nome:
+                continue
+            if nome in ("todos", "todas", "all"):
+                return ()
+            nome = _APELIDOS_PROVEDOR.get(nome, nome)
+            if nome not in PROVEDORES_DE_LETRA:
+                raise ValueError(
+                    f"provedor de letra desconhecido: '{nome}' "
+                    f"(valores: {', '.join(PROVEDORES_DE_LETRA)})"
+                )
+            escolhidos.add(nome)
+    return tuple(n for n in PROVEDORES_DE_LETRA if n in escolhidos)
