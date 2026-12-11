@@ -14,7 +14,7 @@ if "--atalho" in _sys.argv:  # modo Atalho do iOS: avisar o iOS já na partida
 
     _partida.ligar()
 
-__version__ = "2.6.9.4"
+__version__ = "2.6.9.5"
 
 
 def __getattr__(name: str) -> Any:
