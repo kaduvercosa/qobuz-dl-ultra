@@ -323,3 +323,36 @@ def test_hooks_preparar_aceita_o_namespace_enxuto_do_fila():
     config.read_dict({"qobuz": {}})
     # Sem nada configurado: custo zero, e sem erro por faltar as flags de download.
     assert hooks.preparar(_args(), config, "qobuz", "x", ambiente={}) is None
+
+
+def test_fila_baixar_aceita_as_opcoes_de_rede_e_chegam_nas_configuracoes():
+    """`fila baixar --download-parts 4` não pode dar "unrecognized arguments"."""
+    import configparser
+
+    from qobuz_dl.settings import QobuzDLSettings
+
+    args = _parse(
+        "fila",
+        "baixar",
+        "--download-parts",
+        "4",
+        "--max-workers",
+        "2",
+        "--segment-workers",
+        "3",
+    )
+    assert (args.action, args.items) == ("baixar", [])
+    assert (args.download_parts, args.max_workers, args.segment_workers) == (4, 2, 3)
+
+    config = configparser.ConfigParser()
+    config["DEFAULT"] = {}
+    settings = QobuzDLSettings.from_arguments_configparser(args, config)
+    assert settings.download_parts == 4
+    assert settings.max_workers == 2
+    assert settings.segment_workers == 3
+
+
+def test_fila_baixar_sem_opcoes_de_rede_continua_igual():
+    args = _parse("fila", "baixar", "https://play.qobuz.com/album/abc")
+    assert args.items == ["https://play.qobuz.com/album/abc"]
+    assert args.download_parts is None

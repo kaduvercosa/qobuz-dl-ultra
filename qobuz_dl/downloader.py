@@ -62,6 +62,7 @@ from qobuz_dl.http_download import (
     DownloadAborted,
     DownloadError,
     download_file,
+    http2_ativo,
     make_client,
 )
 from qobuz_dl.http_download import (
@@ -78,7 +79,7 @@ from qobuz_dl.playlist_links import (
 )
 from qobuz_dl.resilient_http import http_budget, request_async
 from qobuz_dl.reuso import adotar_copia_com_origem, esperado_do_qobuz, pasta_de_origem
-from qobuz_dl.settings import QobuzDLSettings
+from qobuz_dl.settings import QobuzDLSettings, download_parts_efetivo
 from qobuz_dl.storage import (
     InsufficientStorageError,
     ensure_free_space,
@@ -115,6 +116,9 @@ SEGMENTO_TENTATIVAS = 8
 SEGMENTO_LEITURA_S = 60.0  # espera por dados de um trecho antes de reconectar
 SEGMENTO_CONEXAO_S = 15.0
 SEGMENTO_ESPERA_MAX_S = 60  # espera máxima entre uma tentativa e a seguinte
+# Consulta de tamanho (HEAD) dos segmentos: com HTTP/2 todas as consultas viajam
+# multiplexadas na mesma conexão, então lotes maiores não abrem conexões novas.
+HEAD_LOTE_H2 = 16
 
 
 def _flatten_artists(artist_data: Any) -> str:
@@ -2242,6 +2246,10 @@ class Download:
                             is_parallel=is_parallel,
                             session=self.http_session,
                             position_pool=position_pool,
+                            parts=download_parts_efetivo(
+                                getattr(self.settings, "download_parts", 1),
+                                getattr(self.settings, "max_workers", 1),
+                            ),
                         )
                         success = True
                         final_fmt = attempt_fmt
@@ -3067,6 +3075,7 @@ async def _tqdm_download_atomic(
     is_parallel: bool = False,
     session: Any = None,
     position_pool: Any = None,
+    parts: int = 1,
 ) -> None:
     """Baixa áudio em ``.part`` e promove atomicamente após validar o corpo."""
     if abort_event.is_set():
@@ -3124,16 +3133,23 @@ async def _tqdm_download_atomic(
             chunk_size=1024 * 1024,
             on_progress=on_progress,
             should_abort=abort_event.is_set,
+            parts=parts,
         )
         if bar is not None:
             bar.close()
             bar = None
-        ui.done(
-            ui.tail(
-                f" Concluído: {track_name}",
-                ui.stats_text(result.size, time.monotonic() - started),
+        if result.parts_note:
+            ui.warn(
+                f"Partes indisponíveis ({result.parts_note}); baixei em uma conexão"
             )
+        metricas = ui.stats_text(
+            result.size,
+            time.monotonic() - started,
+            transferred=result.transferred,
         )
+        if result.parts > 1:
+            metricas = ui.join_meta(metricas, f"{result.parts} conexões")
+        ui.done(ui.tail(f" Concluído: {track_name}", metricas))
     except HttpPermanentDownloadError as exc:
         ui.warn(f"Indisponível: {track_name} ({exc})")
         raise _PermanentDownloadError(str(exc)) from exc
@@ -3207,6 +3223,7 @@ async def tqdm_download(
     is_parallel: bool = False,
     session: Any = None,
     position_pool: Any = None,
+    parts: int = 1,
 ) -> Any:
     """Download file with tqdm progress bar and atomic finalization."""
     return await _tqdm_download_atomic(
@@ -3216,6 +3233,7 @@ async def tqdm_download(
         is_parallel=is_parallel,
         session=session,
         position_pool=position_pool,
+        parts=parts,
     )
 
 
@@ -3694,8 +3712,9 @@ async def tqdm_download_segments(
     # Consulta tamanhos em janelas limitadas. Criar uma task por segmento de
     # uma faixa longa causava uma rajada de conexões antes mesmo do download.
     sizes = []
-    for inicio in range(0, n_segments + 1, workers):
-        lote = range(inicio, min(inicio + workers, n_segments + 1))
+    tamanho_lote = max(workers, HEAD_LOTE_H2) if http2_ativo(http) else workers
+    for inicio in range(0, n_segments + 1, tamanho_lote):
+        lote = range(inicio, min(inicio + tamanho_lote, n_segments + 1))
         sizes.extend(await asyncio.gather(*(get_seg_size(i) for i in lote)))
     total_size = sum(sizes)
 
@@ -3865,7 +3884,11 @@ async def tqdm_download_segments(
         ui.done(
             ui.tail(
                 f"Concluído: {track_name}",
-                ui.stats_text(total_size, time.monotonic() - _t0),
+                ui.stats_text(
+                    total_size,
+                    time.monotonic() - _t0,
+                    transferred=_baixados[0],
+                ),
             )
         )
 

@@ -17,7 +17,7 @@ import mutagen.id3 as id3
 from mutagen.flac import FLAC, Picture, VCFLACDict
 from mutagen.id3 import ID3NoHeaderError
 
-from qobuz_dl import apple_links, lyrics_comment
+from qobuz_dl import apple_links, link_tags, lyrics_comment
 from qobuz_dl.settings import QobuzDLSettings
 from qobuz_dl.utils import (
     classify_release_type,
@@ -741,8 +741,19 @@ def _set_cover_source(tags: Any, source: Optional[str]) -> None:
         tags.pop(COVER_SOURCE_TAG, None)
 
 
-def _linhas_links_qobuz(track_id: object, album_id: object) -> list[str]:
-    """Linhas do COMMENT com os links open.qobuz.com da faixa e do álbum.
+def _id_do_artista(qobuz_album: Any, qobuz_item: Any) -> Any:
+    """ID do artista principal: o do álbum e, na falta dele, o da faixa."""
+    for dono, chave in ((qobuz_album, "artist"), (qobuz_item, "performer")):
+        achado = ((dono or {}).get(chave) or {}).get("id")
+        if achado:
+            return achado
+    return None
+
+
+def _linhas_links_qobuz(
+    track_id: object, album_id: object, artist_id: object = None
+) -> list[str]:
+    """Linhas do COMMENT com os links open.qobuz.com da faixa, álbum e artista.
 
     Esses links abrem direto no app do Qobuz. Sem ID (ausente ou "?"), a linha
     correspondente não é gerada.
@@ -751,6 +762,7 @@ def _linhas_links_qobuz(track_id: object, album_id: object) -> list[str]:
     for rotulo, tipo, ident in (
         ("Faixa Qobuz", "track", track_id),
         ("Álbum Qobuz", "album", album_id),
+        ("Artista Qobuz", "artist", artist_id),
     ):
         ident_txt = str(ident if ident is not None else "").strip()
         if ident_txt and ident_txt != "?":
@@ -763,10 +775,60 @@ def _linhas_links_servicos_existentes(comentario: Any) -> list[str]:
     linhas: list[str] = []
     for parte in lyrics_comment.split_segments(comentario):
         linha = parte.strip()
-        if linha.startswith(("Faixa Qobuz:", "Álbum Qobuz:", *apple_links.PREFIXOS)):
+        if linha.startswith((*link_tags.PREFIXOS_QOBUZ, *apple_links.PREFIXOS)):
             if linha not in linhas:
                 linhas.append(linha)
     return linhas
+
+
+def _aplicar_links_flac(audio: Any, comentario: Any, settings: Any = None) -> bool:
+    """Grava no FLAC a URL pura de cada link do COMMENT (`link_tags.LINKS`).
+
+    As tags seguem o COMMENT: link novo ou trocado atualiza a tag, e link que
+    saiu do COMMENT (por exemplo, a faixa Apple de uma edição antiga) remove a
+    tag, porque link errado é pior que link ausente. Devolve True se mudou algo.
+    """
+    if getattr(settings, "no_link_tags", False):
+        return False
+    urls = link_tags.urls_do_comentario(comentario)
+    mudou = False
+    for campo in link_tags.CAMPOS_VORBIS:
+        atual = audio.get(campo) or []
+        atual = [atual] if isinstance(atual, str) else list(atual)
+        if campo in urls:
+            if atual != [urls[campo]]:
+                audio[campo] = urls[campo]
+                mudou = True
+        elif atual:
+            del audio[campo]
+            mudou = True
+    return mudou
+
+
+def _aplicar_links_id3(audio: Any, comentario: Any, settings: Any = None) -> bool:
+    """Como `_aplicar_links_flac`, em frames `WXXX` (URL definida pelo usuário)."""
+    if getattr(settings, "no_link_tags", False):
+        return False
+    urls = link_tags.urls_do_comentario(comentario)
+    mudou = False
+    for _prefixo, campo, descricao in link_tags.LINKS:
+        chave = f"WXXX:{descricao}"
+        existente = audio.get(chave)
+        url = urls.get(campo)
+        if url:
+            try:
+                url.encode("latin-1")  # o ID3 grava a URL em Latin-1
+            except UnicodeEncodeError:
+                url = None
+        if url:
+            if existente is None or str(existente.url) != url:
+                audio.pop(chave, None)
+                audio.add(id3.WXXX(encoding=3, desc=descricao, url=url))
+                mudou = True
+        elif existente is not None:
+            audio.pop(chave, None)
+            mudou = True
+    return mudou
 
 
 def _linhas_links_apple(
@@ -1281,7 +1343,11 @@ def tag_flac(
             f"Lançamento: {_rel_date}",
             f"Trk ID: {_trk_id}",
             *(
-                _linhas_links_qobuz(_trk_id, qobuz_album.get("id"))
+                _linhas_links_qobuz(
+                    _trk_id,
+                    qobuz_album.get("id"),
+                    _id_do_artista(qobuz_album, qobuz_item),
+                )
                 if include_service_links
                 else []
             ),
@@ -1341,6 +1407,10 @@ def tag_flac(
             audio[k] = multi_values
         else:
             audio[k] = v
+
+    # Links em tags próprias (URL pura), derivados do COMMENT que acabou de ser
+    # montado (links novos + os que o arquivo já tinha).
+    _aplicar_links_flac(audio, tags.get("COMMENT"), settings)
 
     if em_image:
         _embed_flac_img(root_dir, audio, cover_override=embed_cover_path)
@@ -1459,7 +1529,11 @@ def tag_mp3(
         f"Lançamento: {_rel_date}",
         f"Trk ID: {_trk_id}",
         *(
-            _linhas_links_qobuz(_trk_id, qobuz_album.get("id"))
+            _linhas_links_qobuz(
+                _trk_id,
+                qobuz_album.get("id"),
+                _id_do_artista(qobuz_album, qobuz_item),
+            )
             if include_service_links
             else []
         ),
@@ -1578,6 +1652,9 @@ def tag_mp3(
     if _tpos:
         audio["TPOS"] = id3.TPOS(encoding=3, text=_tpos)
 
+    # Links em frames WXXX (URL pura), derivados do COMMENT recém-montado.
+    _aplicar_links_id3(audio, tags.get("COMMENT"), settings)
+
     if em_image:
         _embed_id3_img(root_dir, audio, cover_override=embed_cover_path)
 
@@ -1662,6 +1739,7 @@ def replace_cover_only(
             comm_frame.text = [new_comment]
         else:
             audio.add(id3.COMM(encoding=3, lang="eng", desc="", text=[new_comment]))
+        _aplicar_links_id3(audio, new_comment, settings)
 
         # Mantém a versão ID3 do arquivo: baixar de v2.4 para v2.3 mexeria nos
         # frames multivalorados.
@@ -1703,23 +1781,30 @@ def replace_cover_only(
         lines.append(_cover_comment_line(cover_source))
         flac_audio[COVER_SOURCE_TAG] = cover_source
     flac_audio["COMMENT"] = "\n".join(lines)
+    _aplicar_links_flac(flac_audio, flac_audio["COMMENT"], settings)
     flac_audio.save(padding=lambda info: 8192)
     return True
 
 
-def update_service_links_only(filename: Any, qobuz_album: Any, qobuz_item: Any) -> bool:
+def update_service_links_only(
+    filename: Any, qobuz_album: Any, qobuz_item: Any, settings: Any = None
+) -> bool:
     """Atualiza somente links Qobuz/Apple no COMMENT, preservando o restante.
 
     Usado por ``tags --covers-only`` mesmo quando a capa atual é mantida.
     Links Qobuz são montados pelos IDs já presentes nos metadados; links Apple
     vêm da mesma busca de capa (sem uma segunda consulta) ou são preservados.
+    As tags de link (`link_tags`) acompanham o COMMENT, inclusive quando ele não
+    muda mas o arquivo ainda não tinha as tags.
     """
     if not filename or not os.path.isfile(filename):
         return False
     extension = os.path.splitext(filename)[1].lower()
     album_id = (qobuz_album or {}).get("id")
     track_id = (qobuz_item or {}).get("id")
-    novas_qobuz = _linhas_links_qobuz(track_id, album_id)
+    novas_qobuz = _linhas_links_qobuz(
+        track_id, album_id, _id_do_artista(qobuz_album, qobuz_item)
+    )
 
     def atualizar(comentario: str) -> str:
         partes = lyrics_comment.split_segments(comentario)
@@ -1727,21 +1812,23 @@ def update_service_links_only(filename: Any, qobuz_album: Any, qobuz_item: Any) 
             parte
             for parte in partes
             if not parte.strip().startswith(
-                ("Faixa Qobuz:", "Álbum Qobuz:", *apple_links.PREFIXOS)
+                (*link_tags.PREFIXOS_QOBUZ, *apple_links.PREFIXOS)
             )
         ]
         antigas_apple = apple_links.extrair_linhas(comentario)
         novas_apple = apple_links.linhas_para(album_id, qobuz_item, comentario)
-        # Se não há IDs Qobuz válidos, mantém linhas antigas em vez de apagá-las.
-        if not novas_qobuz:
-            antigas_qobuz = [
-                parte
-                for parte in partes
-                if parte.strip().startswith(("Faixa Qobuz:", "Álbum Qobuz:"))
-            ]
-            novas_qobuz.extend(antigas_qobuz)
+        # Link sem ID válido agora (ou arquivo sem esse ID) mantém a linha antiga
+        # em vez de apagá-la.
+        qobuz_final = list(novas_qobuz)
+        for prefixo in link_tags.PREFIXOS_QOBUZ:
+            if not any(linha.startswith(prefixo) for linha in qobuz_final):
+                qobuz_final.extend(
+                    parte.strip()
+                    for parte in partes
+                    if parte.strip().startswith(prefixo)
+                )
         return lyrics_comment.separator_of(comentario).join(
-            outras + novas_qobuz + apple_links.mesclar(novas_apple, antigas_apple)
+            outras + qobuz_final + apple_links.mesclar(novas_apple, antigas_apple)
         )
 
     if extension == ".mp3":
@@ -1754,12 +1841,14 @@ def update_service_links_only(filename: Any, qobuz_album: Any, qobuz_item: Any) 
         frame = _id3_comment_frame(audio)
         comentario = _id3_comment_text(audio)
         novo = atualizar(comentario)
-        if novo == comentario:
+        links_mudaram = _aplicar_links_id3(audio, novo, settings)
+        if novo == comentario and not links_mudaram:
             return False
-        if frame is not None:
-            frame.text = [novo]
-        else:
-            audio.add(id3.COMM(encoding=3, lang="eng", desc="", text=[novo]))
+        if novo != comentario:
+            if frame is not None:
+                frame.text = [novo]
+            else:
+                audio.add(id3.COMM(encoding=3, lang="eng", desc="", text=[novo]))
         version = audio.version[1] if had_header else 3
         audio.save(filename, v2_version=version if version in (3, 4) else 4)
         return True
@@ -1771,9 +1860,11 @@ def update_service_links_only(filename: Any, qobuz_album: Any, qobuz_item: Any) 
             valores = [valores]
         comentario = "\n".join(str(v) for v in valores)
         novo = atualizar(comentario)
-        if novo == comentario:
+        links_mudaram = _aplicar_links_flac(flac_audio, novo, settings)
+        if novo == comentario and not links_mudaram:
             return False
-        flac_audio["COMMENT"] = novo
+        if novo != comentario:
+            flac_audio["COMMENT"] = novo
         flac_audio.save(padding=lambda info: 8192)
         return True
     return False

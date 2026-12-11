@@ -96,7 +96,7 @@ def test_downloader_registra_os_bytes_e_limpa_ao_terminar() -> None:
         vistos.append(progresso_bytes.parcial())
         kw["on_progress"](100, 100)
         vistos.append(progresso_bytes.parcial())
-        return SimpleNamespace(size=100)
+        return SimpleNamespace(size=100, transferred=100, parts=1, parts_note=None)
 
     _baixar(falso)
     assert vistos[0] == pytest.approx(0.5)

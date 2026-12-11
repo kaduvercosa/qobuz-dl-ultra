@@ -48,7 +48,12 @@ from qobuz_dl import fileio, rede
 
 logger = logging.getLogger(__name__)
 
-DEFAULT_CHUNK_SIZE = 1024 * 1024  # 1 MiB
+DEFAULT_CHUNK_SIZE = 1024 * 1024
+# Download em partes (opcional): teto de conexões por arquivo, tamanho mínimo
+# para valer a pena e tentativas seguidas sem progresso por parte.
+MAX_PARTS = 4
+PARTS_MIN_SIZE = 8 * 1024 * 1024
+PARTS_TENTATIVAS = 4  # 1 MiB
 DEFAULT_TIMEOUT = httpx.Timeout(60.0, connect=10.0)
 
 # Aceita str, função que devolve str (URL "fresca" a cada tentativa, útil
@@ -106,6 +111,18 @@ class _Retry(Exception):
         self.retry_after = retry_after
 
 
+class _PartsIndisponivel(Exception):
+    """Interno: o download em partes não serve aqui; use o fluxo único.
+
+    ``avisar`` False = motivo esperado (arquivo pequeno), sem aviso ao usuário.
+    """
+
+    def __init__(self, reason: str, *, avisar: bool = True):
+        super().__init__(reason)
+        self.reason = reason
+        self.avisar = avisar
+
+
 def _remove_partial_or_raise(part: str) -> None:
     """Remove um parcial inválido; nunca continua usando-o se falhar."""
     fileio.safe_remove(part)
@@ -131,6 +148,14 @@ class DownloadResult:
     # áudio (ex.: verify_audio_integrity) antes de confiar nele.
     size_verified: bool
     sha256: str | None = None
+    # Bytes que realmente chegaram pela rede nesta chamada (somando as
+    # tentativas). Serve para a velocidade média: o tamanho do arquivo pode
+    # diferir disso (ex.: 416 com parcial já completo = 0 bytes recebidos).
+    transferred: int = 0
+    # Conexões usadas no corpo do arquivo (1 = fluxo único, como sempre foi).
+    parts: int = 1
+    # Por que o download em partes pedido não foi usado (None = sem aviso).
+    parts_note: str | None = None
 
 
 @dataclass
@@ -139,6 +164,8 @@ class _State:
 
     total: int | None = None
     validator: str | None = None  # ETag forte ou Last-Modified (If-Range)
+    # Bytes recebidos da rede em todas as tentativas (nunca zerado por reset()).
+    received: int = 0
 
     def reset(self) -> None:
         self.total = None
@@ -246,6 +273,9 @@ def _create_compatible_client(client_class: Any, kwargs: dict[str, Any]) -> Any:
         return client_class(**fallback_filtered)
 
 
+_MARCA_HTTP2 = "_qdl_http2"
+
+
 def make_client(
     *,
     http2: bool | None = None,
@@ -277,7 +307,7 @@ def make_client(
         max_keepalive_connections=max_keepalive_connections,
         keepalive_expiry=keepalive_expiry,
     )
-    return _create_compatible_client(
+    client = _create_compatible_client(
         httpx.AsyncClient,
         {
             "http2": http2,
@@ -287,6 +317,20 @@ def make_client(
             "follow_redirects": follow_redirects,
         },
     )
+    # Marca pública do que foi pedido: o httpx não expõe se o HTTP/2 está ativo.
+    try:
+        setattr(client, _MARCA_HTTP2, bool(http2))  # noqa: B010
+    except Exception:  # pragma: no cover - cliente que não aceita atributos
+        pass
+    return client
+
+
+def http2_ativo(client: Any) -> bool:
+    """True se ``client`` foi criado por ``make_client`` com HTTP/2 ligado.
+
+    Qualquer outro cliente (ou um de teste) conta como HTTP/1.1.
+    """
+    return getattr(client, _MARCA_HTTP2, False) is True
 
 
 def make_sync_client(
@@ -419,6 +463,8 @@ async def download_file(
     on_progress: Optional[Callable[[int, Optional[int]], None]] = None,
     should_abort: Optional[Callable[[], bool]] = None,
     sleep: Callable[[float], Awaitable[Any]] = asyncio.sleep,
+    parts: int = 1,
+    parts_min_size: int = PARTS_MIN_SIZE,
 ) -> DownloadResult:
     """Baixa ``url`` para ``dest`` (escrita atômica via ``dest + ".part"``).
 
@@ -432,6 +478,10 @@ async def download_file(
     - Em qualquer falha final o ``.part`` é apagado; ``dest`` só passa a
       existir com o conteúdo completo.
     - Erros de disco (ENOSPC, permissão) NÃO são retentados: sobem direto.
+    - ``parts`` > 1 (máx. ``MAX_PARTS``) tenta baixar arquivos grandes em
+      faixas de bytes por conexões separadas. Qualquer problema (servidor sem
+      Range, arquivo pequeno, falha de rede numa parte) volta ao fluxo único
+      de sempre; o motivo vai em ``DownloadResult.parts_note``.
 
     Levanta ``PermanentDownloadError``, ``SizeMismatchError``,
     ``ChecksumMismatchError``, ``DownloadAborted`` ou ``DownloadError``
@@ -450,7 +500,37 @@ async def download_file(
 
     state = _State()
     last_reason = ""
+    parts_note: str | None = None
     try:
+        n_parts = max(1, min(int(parts or 1), MAX_PARTS))
+        if n_parts > 1:
+            try:
+                parted = await _download_em_partes(
+                    client,
+                    url,
+                    dest,
+                    part,
+                    n_parts,
+                    state,
+                    expected_size=expected_size,
+                    expected_sha256=expected_sha256,
+                    compute_sha256=compute_sha256,
+                    headers=headers,
+                    timeout=timeout,
+                    on_progress=on_progress,
+                    should_abort=should_abort,
+                    min_size=parts_min_size,
+                )
+                return replace(parted, transferred=state.received)
+            except _PartsIndisponivel as exc:
+                parts_note = exc.reason if exc.avisar else None
+                logger.debug("download em partes dispensado (%s): %s", dest, exc)
+            except (_Retry, httpx.HTTPError, PermanentDownloadError) as exc:
+                parts_note = "falha nas conexões em partes"
+                logger.debug("download em partes falhou (%s): %r", dest, exc)
+            # Recomeça do zero pelo caminho de sempre (o parcial é descartado).
+            _remove_partial_or_raise(part)
+            state.reset()
         for attempt in range(1, max_attempts + 1):
             _check_abort(should_abort)
             retry_after: float | None = None
@@ -470,7 +550,12 @@ async def download_file(
                     on_progress=on_progress,
                     should_abort=should_abort,
                 )
-                return replace(result, attempts=attempt)
+                return replace(
+                    result,
+                    attempts=attempt,
+                    transferred=state.received,
+                    parts_note=parts_note,
+                )
             except _Retry as exc:
                 last_reason, retry_after = str(exc), exc.retry_after
             except httpx.TransportError as exc:
@@ -632,6 +717,7 @@ async def _attempt(
                         await loop.run_in_executor(None, fh.write, chunk)
                         await rede.consumir(len(chunk))  # --limit-rate
                         written += len(chunk)
+                        state.received += len(chunk)
                         if target is not None and written > target:
                             overrun = True
                             break
@@ -662,6 +748,215 @@ async def _attempt(
         on_progress(written, target)
     return DownloadResult(
         path=dest, size=written, attempts=0, size_verified=verified, sha256=digest
+    )
+
+
+def _iter_chunks(response: Any) -> Any:
+    """Chunks brutos da resposta, na mesma ordem de preferência do fluxo único."""
+    stream = getattr(response, "stream", None)
+    if stream is not None and hasattr(stream, "__aiter__"):
+        return stream
+    if hasattr(response, "aiter_raw"):
+        return response.aiter_raw(DEFAULT_CHUNK_SIZE)
+    return response.aiter_bytes(DEFAULT_CHUNK_SIZE)
+
+
+def _divide_em_faixas(total: int, n_parts: int) -> list[tuple[int, int]]:
+    """Divide ``total`` bytes em até ``n_parts`` faixas contíguas ``(ini, fim)``."""
+    if total <= 0:
+        return []
+    tamanho = -(-total // max(1, n_parts))  # teto da divisão
+    faixas = []
+    inicio = 0
+    while inicio < total:
+        fim = min(total - 1, inicio + tamanho - 1)
+        faixas.append((inicio, fim))
+        inicio = fim + 1
+    return faixas
+
+
+async def _download_em_partes(
+    client: httpx.AsyncClient,
+    url_source: UrlSource,
+    dest: str,
+    part: str,
+    n_parts: int,
+    state: _State,
+    *,
+    expected_size: int | None,
+    expected_sha256: str | None,
+    compute_sha256: bool,
+    headers: Mapping[str, str] | None,
+    timeout: httpx.Timeout | None,
+    on_progress: Optional[Callable[[int, Optional[int]], None]],
+    should_abort: Optional[Callable[[], bool]],
+    min_size: int,
+) -> DownloadResult:
+    """Baixa ``dest`` em faixas de bytes, uma conexão por faixa.
+
+    Levanta ``_PartsIndisponivel`` quando o servidor ou o arquivo não servem
+    (sem Range, tamanho desconhecido, arquivo pequeno, arquivo mudou no meio).
+    Os erros de rede sobem como ``httpx``/``_Retry`` para o chamador voltar ao
+    fluxo único. Erros de disco e ``DownloadAborted`` sobem direto.
+    """
+    loop = asyncio.get_running_loop()
+    url = url_source() if callable(url_source) else url_source
+    if inspect.isawaitable(url):
+        url = await url
+
+    base_headers = dict(headers or {})
+    base_headers.setdefault("Accept-Encoding", "identity")
+    limite = timeout or DEFAULT_TIMEOUT
+
+    # Sonda: 1 byte pedindo Range. Só 206 com Content-Range e total conhecido
+    # garante que o servidor entende faixas de bytes.
+    _check_abort(should_abort)
+    async with client.stream(
+        "GET", url, headers={**base_headers, "Range": "bytes=0-0"}, timeout=limite
+    ) as resp:
+        status = resp.status_code
+        if status == 200:
+            raise _PartsIndisponivel("o servidor não aceita pedir partes do arquivo")
+        if status != 206:
+            _check_status(resp)
+            raise _PartsIndisponivel(f"HTTP {status} ao testar partes")
+        crange = _parse_content_range(resp.headers.get("content-range"))
+        encoding = resp.headers.get("content-encoding", "identity").lower()
+        etag = resp.headers.get("etag", "")
+        last_modified = resp.headers.get("last-modified", "")
+        await resp.aread()
+
+    if crange is None or crange[0] != 0 or crange[2] is None:
+        raise _PartsIndisponivel("o servidor não informou o tamanho total")
+    if encoding not in ("", "identity"):
+        raise _PartsIndisponivel("resposta comprimida; sem partes")
+    total = crange[2]
+    if expected_size is not None and expected_size != total:
+        raise SizeMismatchError(
+            f"Servidor informa {total} bytes, esperado {expected_size}."
+        )
+    if total < max(min_size, 2):
+        raise _PartsIndisponivel("arquivo pequeno demais para partes", avisar=False)
+
+    validator = etag if etag and not etag.startswith("W/") else last_modified
+    state.total = total
+    state.validator = validator or None
+    faixas = _divide_em_faixas(total, n_parts)
+
+    def _prealoca() -> None:
+        with open(part, "wb") as fh:
+            fh.truncate(total)
+
+    await loop.run_in_executor(None, _prealoca)
+
+    # HTTP/2 junta tudo numa só conexão TCP: para ter conexões de verdade,
+    # as partes usam um cliente HTTP/1.1 próprio (fechado ao fim).
+    cliente_proprio: httpx.AsyncClient | None = None
+    pclient = client
+    if http2_ativo(client):
+        cliente_proprio = make_client(
+            http2=False,
+            max_connections=len(faixas),
+            max_keepalive_connections=len(faixas),
+            headers=client.headers,
+            timeout=limite,
+            follow_redirects=True,
+        )
+        pclient = cliente_proprio
+
+    baixados = 0
+
+    async def _baixa_faixa(inicio: int, fim: int) -> None:
+        nonlocal baixados
+        pos = inicio
+        sem_progresso = 0
+        while pos <= fim:
+            _check_abort(should_abort)
+            req = {**base_headers, "Range": f"bytes={pos}-{fim}"}
+            if validator:
+                req["If-Range"] = validator
+            antes = pos
+            try:
+                async with pclient.stream("GET", url, headers=req, timeout=limite) as r:
+                    if r.status_code != 206:
+                        if r.status_code in (408, 425, 429) or r.status_code >= 500:
+                            raise _Retry(
+                                f"HTTP {r.status_code}",
+                                retry_after=_retry_after(r.headers),
+                            )
+                        raise _PartsIndisponivel(
+                            f"HTTP {r.status_code} ao baixar uma parte"
+                        )
+                    cr = _parse_content_range(r.headers.get("content-range"))
+                    if cr is None or cr[0] != pos or cr[1] != fim or cr[2] != total:
+                        raise _PartsIndisponivel("Content-Range inesperado numa parte")
+                    with open(part, "r+b", buffering=0) as fh:
+                        fh.seek(pos)
+                        async for chunk in _iter_chunks(r):
+                            _check_abort(should_abort)
+                            if not chunk:
+                                continue
+                            chunk = chunk[: fim - pos + 1]  # nunca passa da faixa
+                            await loop.run_in_executor(None, fh.write, chunk)
+                            await rede.consumir(len(chunk))  # --limit-rate
+                            pos += len(chunk)
+                            baixados += len(chunk)
+                            state.received += len(chunk)
+                            if on_progress is not None:
+                                on_progress(baixados, total)
+                            if pos > fim:
+                                break
+            except (_Retry, httpx.TransportError) as exc:
+                sem_progresso = 0 if pos > antes else sem_progresso + 1
+                if sem_progresso >= PARTS_TENTATIVAS:
+                    raise
+                espera = (
+                    exc.retry_after
+                    if isinstance(exc, _Retry) and exc.retry_after is not None
+                    else _backoff(sem_progresso or 1, 1.0, 8.0)
+                )
+                await asyncio.sleep(espera)
+                continue
+            if pos <= fim:
+                # Resposta terminou antes da faixa: tenta a parte que falta.
+                sem_progresso = 0 if pos > antes else sem_progresso + 1
+                if sem_progresso >= PARTS_TENTATIVAS:
+                    raise _Retry("parte incompleta")
+
+    tarefas = [asyncio.ensure_future(_baixa_faixa(i, f)) for i, f in faixas]
+    try:
+        try:
+            await asyncio.gather(*tarefas)
+        except BaseException:
+            for tarefa in tarefas:
+                tarefa.cancel()
+            await asyncio.gather(*tarefas, return_exceptions=True)
+            raise
+        if baixados != total:
+            raise _Retry(f"download incompleto ({baixados}/{total} bytes)")
+
+        def _sincroniza() -> None:
+            with open(part, "r+b") as fh:
+                _flush_and_fsync(fh)
+
+        await loop.run_in_executor(None, _sincroniza)
+    finally:
+        if cliente_proprio is not None:
+            try:
+                await cliente_proprio.aclose()
+            except Exception as exc:  # pragma: no cover - só diagnóstico
+                logger.debug("Falha ao fechar o cliente das partes: %s", exc)
+
+    digest = await loop.run_in_executor(
+        None, _finalize, part, dest, expected_sha256, compute_sha256
+    )
+    return DownloadResult(
+        path=dest,
+        size=total,
+        attempts=1,
+        size_verified=True,
+        sha256=digest,
+        parts=len(faixas),
     )
 
 

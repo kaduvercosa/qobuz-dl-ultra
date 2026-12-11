@@ -78,6 +78,12 @@ _ALIASES = {
     "track_id": ("qobuztrackid", "qobuz track id", "qobuz_track_id", "track_id"),
     "album_id": ("qobuzalbumid", "qobuz album id", "album_id"),
     "album_url": ("qobuz album url", "qobuz_album_url", "qobuzalbumurl"),
+    # Links em tags próprias (`link_tags`): campo do FLAC e descrição do WXXX.
+    "link_qobuz_faixa": ("qobuz_app_track_url", "qobuz app (faixa)"),
+    "link_qobuz_album": ("qobuz_app_album_url", "qobuz app (álbum)"),
+    "link_qobuz_artista": ("qobuz_app_artist_url", "qobuz app (artista)"),
+    "link_apple_faixa": ("apple_music_track_url", "apple music (faixa)"),
+    "link_apple_album": ("apple_music_album_url", "apple music (álbum)"),
     "rg_faixa_ganho": ("replaygain_track_gain",),
     "rg_faixa_pico": ("replaygain_track_peak",),
     "rg_album_ganho": ("replaygain_album_gain",),
@@ -121,6 +127,16 @@ GRUPOS = [
             ("track_id", "ID da faixa"),
             ("album_id", "ID do álbum"),
             ("album_url", "URL do álbum"),
+        ],
+    ),
+    (
+        "🔗 LINKS",
+        [
+            ("link_qobuz_faixa", "Faixa no Qobuz"),
+            ("link_qobuz_album", "Álbum no Qobuz"),
+            ("link_qobuz_artista", "Artista no Qobuz"),
+            ("link_apple_faixa", "Faixa na Apple Music"),
+            ("link_apple_album", "Álbum na Apple Music"),
         ],
     ),
     (
@@ -175,6 +191,8 @@ def _chave_canonica(chave) -> Optional[str]:
     """'TITLE' / 'TIT2' / 'TXXX:ISRC' / '----:com.apple.iTunes:ISRC' -> 'titulo'..."""
     baixa = str(chave).strip().lower()
     if baixa.startswith("txxx:"):
+        baixa = baixa[5:]
+    elif baixa.startswith("wxxx:"):
         baixa = baixa[5:]
     elif baixa.startswith("----:"):
         baixa = baixa.rsplit(":", 1)[-1]
@@ -544,6 +562,33 @@ def resumo_curto(dados: dict) -> dict:
         "capa": f"{maior['largura']}x{maior['altura']}" if maior else "",
         "problemas": [p["codigo"] for p in dados["problemas"]],
     }
+
+
+# Destino de `inspect ARQUIVO --abrir DESTINO` -> (campo canônico, campo `link_tags`)
+DESTINOS_LINK = {
+    "qobuz": ("link_qobuz_faixa", "QOBUZ_APP_TRACK_URL"),
+    "album": ("link_qobuz_album", "QOBUZ_APP_ALBUM_URL"),
+    "artista": ("link_qobuz_artista", "QOBUZ_APP_ARTIST_URL"),
+    "apple": ("link_apple_faixa", "APPLE_MUSIC_TRACK_URL"),
+    "apple-album": ("link_apple_album", "APPLE_MUSIC_ALBUM_URL"),
+}
+
+
+def link_do_arquivo(campos: dict, destino: str) -> str:
+    """URL do `destino` (chave de DESTINOS_LINK) ou "" se o arquivo não tem.
+
+    Procura primeiro na tag própria; arquivo antigo, que só tem o link no
+    COMMENT, também funciona (`link_tags.urls_do_comentario`).
+    """
+    from qobuz_dl import link_tags
+
+    if destino not in DESTINOS_LINK:
+        return ""
+    canonico, campo = DESTINOS_LINK[destino]
+    url = str(campos.get(canonico) or "").strip()
+    if url.startswith(("http://", "https://")):
+        return url.split(" / ")[0]
+    return link_tags.urls_do_comentario(campos.get("comentario")).get(campo, "")
 
 
 def listar_audios(pasta: str) -> list:

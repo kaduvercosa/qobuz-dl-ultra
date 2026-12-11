@@ -326,6 +326,7 @@ qobuz-dl inspect ~/Music/faixa.flac --sem-espectro  # sem a análise espectral (
 qobuz-dl inspect ~/Music/Album --resumo       # uma entrada por faixa + totais da pasta
 qobuz-dl inspect ~/Music/faixa.flac --json    # só JSON, para scripts
 qobuz-dl inspect ~/Music/faixa.flac --comparar  # o que o `tags` mudaria (simulação; precisa de login)
+qobuz-dl inspect ~/Music/faixa.flac --abrir qobuz   # abre o link da faixa no app (album, artista, apple, apple-album)
 ```
 
 

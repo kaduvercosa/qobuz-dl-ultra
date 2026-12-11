@@ -748,6 +748,8 @@ class _TrackView(TypedDict):
     audio: str
     lyrics: list[str]
     existing: bool
+    aberto: bool  # sequencial: há ramo ├─ impresso e ainda sem o └─ de fechamento
+    erro: bool  # alguma mensagem de letra desta faixa foi erro (não pode sumir)
 
 
 _track_view: contextvars.ContextVar[_TrackView | None] = contextvars.ContextVar(
@@ -759,7 +761,14 @@ def begin_track_view(
     parallel: bool = False,
 ) -> contextvars.Token[_TrackView | None]:
     return _track_view.set(
-        {"parallel": bool(parallel), "audio": "", "lyrics": [], "existing": False}
+        {
+            "parallel": bool(parallel),
+            "audio": "",
+            "lyrics": [],
+            "existing": False,
+            "aberto": False,
+            "erro": False,
+        }
     )
 
 
@@ -767,13 +776,132 @@ def end_track_view(token: contextvars.Token[_TrackView | None]) -> None:
     _track_view.reset(token)
 
 
+# Faixa que não concluiu mas já imprimiu ramos ├─ (ou, em paralelo, juntou notas de
+# letra): sem fechamento a árvore ficaria aberta. Ponha False para voltar a não
+# imprimir nada nesse caso.
+FECHAR_ARVORE_SEM_CONCLUSAO = True
+
+
 def finish_track_view(title: Any, success: bool) -> None:
+    """Fecha a árvore da faixa: UM só ``└─`` por faixa, sempre na última linha.
+
+    Sequencial: as linhas saem ao vivo com ``├─`` e este é o ``└─`` (``Concluído``);
+    sem conclusão, só fecha se houver ramo aberto. Paralelo: o bloco inteiro sai
+    numa escrita só, com o último ramo calculado aqui.
+    """
     state = _track_view.get()
-    if not state or not success or state["existing"]:
+    if not state or state["existing"]:
         return
-    details = join_meta(state["audio"], *state["lyrics"]) if state["parallel"] else ""
-    label = "Concluído:" if state["parallel"] else f"{tree_last()} Concluído:"
-    _emit_kind("done", tail(f"{label} {title}", details))
+    if state["parallel"]:
+        if success:
+            _emit_bloco_concluido(title, state)
+        elif FECHAR_ARVORE_SEM_CONCLUSAO and state["lyrics"]:
+            _emit_bloco_concluido(title, state, concluida=False)
+        return
+    if success:
+        _emit_kind("done", tail(f"{tree_last()} Concluído: {title}", ""))
+        state["aberto"] = False
+    elif FECHAR_ARVORE_SEM_CONCLUSAO and state.get("aberto"):
+        _emit_kind("warn", tail(f"{tree_last()} Não concluída: {title}", ""))
+        state["aberto"] = False
+
+
+# Telas com menos colunas que isso (a-Shell no iPhone) mostram a árvore sem rótulos.
+_LARGURA_ARVORE_ROTULADA = 60
+_RE_CONEXOES = re.compile(r"\d+ conex(?:ão|ões)")
+
+
+def _dividir_meta(texto: Any) -> list[str]:
+    """Separa métricas montadas por ``join_meta`` (``a · b · c``) em partes."""
+    separador = _glyph(" \u00b7 ", ", ")
+    return [p.strip() for p in str(texto).split(separador) if p.strip()]
+
+
+def _quebrar_meta(partes: list[str], limite: int) -> list[str]:
+    """Junta métricas em linhas de até ``limite`` colunas, sem partir uma métrica."""
+    separador = _glyph(" \u00b7 ", ", ")
+    linhas: list[str] = []
+    atual = ""
+    for parte in partes:
+        candidata = f"{atual}{separador}{parte}" if atual else parte
+        if not atual or _cell_width(candidata) <= limite:
+            atual = candidata
+            continue
+        linhas.append(atual)
+        atual = parte
+    if atual:
+        linhas.append(atual)
+    # Uma métrica sozinha mais larga que a linha ainda precisa caber.
+    return [pedaco for linha in linhas for pedaco in _wrap_lines(linha, limite)]
+
+
+def _ramos_do_bloco(state: _TrackView) -> list[tuple[str, list[str]]]:
+    """(rótulo, métricas) de cada ramo do bloco ``Concluído``: Arquivo, Origem, Letras."""
+    arquivo: list[str] = []
+    conexoes: list[str] = []
+    for parte in _dividir_meta(state["audio"]):
+        (conexoes if _RE_CONEXOES.fullmatch(parte) else arquivo).append(parte)
+    letras: list[str] = []
+    origem: list[str] = []
+    for entrada in state["lyrics"]:
+        texto = (
+            entrada[len("letras: ") :] if entrada.startswith("letras: ") else entrada
+        )
+        for parte in _dividir_meta(texto):
+            destino = origem if parte.startswith("via ") else letras
+            if parte not in destino:
+                destino.append(parte)
+    ramos = [
+        ("Arquivo", arquivo),
+        ("Origem", [*origem, *conexoes]),
+        ("Letras", letras),
+    ]
+    return [(rotulo, itens) for rotulo, itens in ramos if itens]
+
+
+def _linhas_do_bloco(
+    title: Any, state: _TrackView, concluida: bool = True
+) -> list[str]:
+    """Linhas de uma faixa concluída em modo paralelo, com a árvore de detalhes.
+
+    A primeira linha é a de sempre (``[NN/TT] └─ Concluído: título``); abaixo,
+    um ramo por assunto. Com tela larga cada ramo leva rótulo; em tela estreita
+    só o texto, que quebra alinhado sob si mesmo.
+    """
+    if concluida:
+        linhas = _tagged(SUCCESS, "+", f"Concluído: {title}")
+    else:
+        linhas = _tagged(WARNING, "!", f"Não concluída: {title}")
+    ramos = _ramos_do_bloco(state)
+    if not ramos:
+        return linhas
+    idx = _track_index.get()
+    marca = f"[{idx}]" if idx else "[+]"
+    recuo = " " * (_cell_width(marca) + 1) + "   "  # sob o texto de "Concluído:"
+    rotulado = width() >= _LARGURA_ARVORE_ROTULADA
+    larg_rotulo = max(len(r) for r, _ in ramos) if rotulado else 0
+    for i, (rotulo, itens) in enumerate(ramos):
+        ramo = tree_last() if i == len(ramos) - 1 else tree_mid()
+        prefixo = f"{ramo} "
+        if rotulado:
+            prefixo += f"{rotulo.ljust(larg_rotulo)}  "
+        limite = max(width() - _cell_width(recuo) - _cell_width(prefixo), 12)
+        partes = _quebrar_meta(itens, limite)
+        continuacao = " " * _cell_width(prefixo)
+        linhas.append(f"{recuo}{faint(prefixo + partes[0])}")
+        linhas += [f"{recuo}{faint(continuacao + parte)}" for parte in partes[1:]]
+    return linhas
+
+
+def _emit_bloco_concluido(
+    title: Any, state: _TrackView, concluida: bool = True
+) -> None:
+    """Escreve o bloco numa só chamada: faixas em paralelo não misturam linhas.
+
+    Com erro de letra no bloco, sai mesmo em ``--quiet`` (erro não some).
+    """
+    escrever = emit_always if state.get("erro") else emit
+    escrever("\n".join(_linhas_do_bloco(title, state, concluida)))
 
 
 def _tagged(color: str, tag: str, message: Any) -> list[str]:
@@ -789,6 +917,7 @@ def _tagged(color: str, tag: str, message: Any) -> list[str]:
     result_labels = (
         "Concluído:",
         "Concluída:",
+        "Não concluída:",
         "Áudio transferido",
         "Nenhuma letra encontrada:",
         "Falha ao gravar letras",
@@ -858,14 +987,64 @@ _KINDS = {
 }
 
 
+# Mensagens de resultado de letra (lyrics_engine). Dentro de uma faixa todas seguem a
+# mesma regra, qualquer que seja o tipo (ok/warn/error/lyrics): ver ``tagged_lines``.
+_ROTULOS_DE_LETRA = (
+    "Letras:",
+    "Nenhuma letra encontrada:",
+    "Falha ao gravar letras",
+    "Erro na pesquisa de letras",
+)
+_ROTULOS_DE_ERRO = ("Falha ao gravar letras", "Erro na pesquisa de letras")
+
+
+def _sem_ramo(texto: str) -> str:
+    """Tira os espaços e o glifo de ramo (``├─``/``└─``/ASCII) do começo do texto."""
+    texto = texto.strip()
+    for ramo in (tree_last(), tree_mid()):
+        if texto.startswith(ramo):
+            return texto[len(ramo) :].lstrip()
+    return texto
+
+
+def _rotulo_de_letra(message: Any) -> str | None:
+    """Rótulo de letra no começo da mensagem (sem ramo), ou None."""
+    cabeca = _sem_ramo(str(message).partition(_TAIL_MARK)[0])
+    for rotulo in _ROTULOS_DE_LETRA:
+        if cabeca.startswith(rotulo):
+            return rotulo
+    return None
+
+
+def _anotar_letra(state: _TrackView, rotulo: str, message: Any) -> None:
+    """Modo paralelo: guarda o resultado da letra para o bloco ``Concluído``."""
+    detalhe = str(message).partition(_TAIL_MARK)[2].strip()
+    if rotulo == "Letras:":
+        if detalhe:
+            state["lyrics"].append("letras: " + detalhe)
+        return
+    texto = {
+        "Nenhuma letra encontrada:": "nenhuma letra encontrada",
+        "Falha ao gravar letras": "falha ao gravar letras",
+        "Erro na pesquisa de letras": "erro na pesquisa de letras",
+    }[rotulo]
+    state["lyrics"].append("letras: " + join_meta(texto, detalhe))
+    if rotulo in _ROTULOS_DE_ERRO:
+        state["erro"] = True
+
+
 def tagged_lines(kind: str, message: Any) -> list[str]:
     # Devolve as linhas já formatadas (tag colorida, quebra, métricas em cinza)
     # SEM escrevê-las. Para código que roda dentro do `print_lock` (que não é
     # reentrante) e por isso não pode chamar ok()/step()/... sem travar.
     """Return formatted lines for kind in step/ok/skip/warn/error (no output)."""
     state = _track_view.get()
+    rotulo = _rotulo_de_letra(message) if state else None
     if state and state["parallel"]:
         if kind == "search":
+            return []
+        if rotulo:
+            _anotar_letra(state, rotulo, message)
             return []
         if kind in {"lyrics", "lyrics_note"}:
             head, sep, detail = str(message).partition(_TAIL_MARK)
@@ -873,11 +1052,19 @@ def tagged_lines(kind: str, message: Any) -> list[str]:
                 prefix = "letras: " if kind == "lyrics" else ""
                 state["lyrics"].append(prefix + detail.strip())
             return []
-    if state and not state["parallel"] and kind in {"lyrics", "lyrics_note"}:
+    if (
+        state
+        and not state["parallel"]
+        and (rotulo or kind in {"lyrics", "lyrics_note"})
+    ):
+        # Resultado de letra, de QUALQUER tipo (ok, warn, error, lyrics): é filho da
+        # faixa; quem fecha a árvore é o ``Concluído``, então aqui nunca é └─.
         message = str(message).replace(tree_last(), tree_mid(), 1)
+        state["aberto"] = True
     if state and not state["parallel"] and kind == "search":
         # "Procurando letras" é um filho da faixa, como "Áudio transferido".
         message = f"{tree_mid()} {message}"
+        state["aberto"] = True
     color, tag = _KINDS[kind]
     return _tagged(color, tag, message)
 
@@ -912,6 +1099,7 @@ def search(message: Any) -> None:
     state = _track_view.get()
     if state and not state["parallel"]:
         message = f"{tree_mid()} {message}"
+        state["aberto"] = True
     _emit_kind("search", message)
 
 
@@ -924,6 +1112,7 @@ def done(message: Any) -> None:
     state["audio"] = detail.strip() if sep else ""
     if not state["parallel"]:
         _emit_kind("lyrics", tail(f"{tree_mid()} Áudio transferido", state["audio"]))
+        state["aberto"] = True
 
 
 def lyrics(message: Any) -> None:
@@ -1447,11 +1636,23 @@ def join_meta(*parts: Any) -> str:
     return _glyph(" \u00b7 ", ", ").join(str(p) for p in parts if p)
 
 
-def stats_text(size_bytes: float | None, seconds: float | None) -> str:
-    """Métricas de uma conclusão (``78.3 MB · 6.2 s``); vazio sem dados.
+# Velocidade só aparece com dados que a sustentam: abaixo disso o número
+# oscila demais (capas, arquivos de poucos KB) e não diz nada.
+_VELOCIDADE_MIN_BYTES = 1024 * 1024
+_VELOCIDADE_MIN_S = 0.5
 
-    Só tamanho e tempo (sem velocidade): num download retomado a velocidade
-    calculada com o tamanho total sairia irreal.
+
+def stats_text(
+    size_bytes: float | None,
+    seconds: float | None,
+    transferred: float | None = None,
+) -> str:
+    """Métricas de uma conclusão (``78.3 MB · 6.2 s · 12.6 MB/s``); vazio sem dados.
+
+    A velocidade usa ``transferred`` (bytes que de fato chegaram pela rede), e
+    não o tamanho final: um parcial já completo (0 bytes recebidos) ou um
+    arquivo reaproveitado daria uma velocidade irreal. Sem ``transferred``, ou
+    com poucos bytes/segundos, a velocidade é omitida.
     """
     parts = []
     if size_bytes and size_bytes > 0:
@@ -1459,6 +1660,13 @@ def stats_text(size_bytes: float | None, seconds: float | None) -> str:
         parts.append(f"{mb / 1024:.2f} GB" if mb >= 1024 else f"{mb:.1f} MB")
     if seconds is not None and seconds >= 0:
         parts.append(f"{seconds:.1f} s")
+    if (
+        transferred
+        and seconds
+        and transferred >= _VELOCIDADE_MIN_BYTES
+        and seconds >= _VELOCIDADE_MIN_S
+    ):
+        parts.append(f"{transferred / (1024 * 1024) / seconds:.1f} MB/s")
     return join_meta(*parts)
 
 

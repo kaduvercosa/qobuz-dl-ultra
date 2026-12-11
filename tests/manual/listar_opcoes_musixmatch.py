@@ -40,22 +40,40 @@ _APP_ID = "mac-ios-v2.0"
 _PAUSA = 0.4  # segundos entre opções (evita bloqueio por excesso de consultas)
 
 
+_TOKEN_CACHE: dict[str, str] = {}  # um token por execução, mesmo com várias músicas
+
+
 def _token(eng: Any) -> str | None:
-    """Token anônimo do Musixmatch (o mesmo que o programa usa)."""
+    """Token anônimo do Musixmatch (o mesmo que o programa usa).
+
+    O Musixmatch limita pedidos de token: por isso um token só é reaproveitado
+    entre as músicas da mesma execução, e um pedido recusado é repetido com pausa.
+    """
     if eng._mxm_token:
         return eng._mxm_token
-    r = request_sync(
-        eng.session,
-        "GET",
-        f"{_BASE}token.get?app_id={_APP_ID}",
-        headers=_HEADERS,
-        timeout=8,
-    )
-    if r.status_code == 200:
-        msg = r.json().get("message", {})
-        if (msg.get("header") or {}).get("status_code") == 200:
-            eng._mxm_token = msg["body"]["user_token"]
-    return eng._mxm_token
+    if _TOKEN_CACHE.get("token"):
+        eng._mxm_token = _TOKEN_CACHE["token"]
+        return eng._mxm_token
+    for espera in (0, 4, 10):
+        if espera:
+            time.sleep(espera)
+        r = request_sync(
+            eng.session,
+            "GET",
+            f"{_BASE}token.get?app_id={_APP_ID}",
+            headers=_HEADERS,
+            timeout=8,
+        )
+        motivo = f"HTTP {r.status_code}"
+        if r.status_code == 200:
+            cab = (r.json().get("message") or {}).get("header") or {}
+            if cab.get("status_code") == 200:
+                token = r.json()["message"]["body"]["user_token"]
+                eng._mxm_token = _TOKEN_CACHE["token"] = token
+                return token
+            motivo = f"status {cab.get('status_code')} ({cab.get('hint')})"
+        print(f"  (Musixmatch recusou o token: {motivo})")
+    return None
 
 
 def _chamar(eng: Any, metodo: str, **params: Any) -> dict | None:
@@ -187,7 +205,7 @@ def linha_da_opcao(n: int, o: dict, duracao: float | None) -> str:
         dif = f" ({int(o['duracao']) - int(round(duracao)):+d}s)"
     marcas = " ".join(f"<{m}>" for m in o.get("marcas", []))
     return (
-        f"[{n}] id={o['track_id']} {o['artista']} — {o['titulo']} | {o['album']} | "
+        f"[{n}] id={o['track_id']} {o['artista']} -- {o['titulo']} | {o['album']} | "
         f"{_mmss(o.get('duracao'))}{dif} | ISRC {o['isrc'] or '-'} {marcas}".rstrip()
     )
 
@@ -312,7 +330,7 @@ def mostrar_opcao(o: dict) -> None:
         if not ln.texto:
             continue
         chave = mxm_traducao.normalize_line(ln.texto)
-        tr = mapa.get(chave, "—")
+        tr = mapa.get(chave, "--")
         m = autoria.get(chave)
         quem = (
             f"   ‹{m['autor'][-6:]} {'mod ' if m['moderador'] else ''}"
@@ -346,7 +364,7 @@ def main() -> int:
             print("O Musixmatch não devolveu nenhuma opção (use --debug).")
             return 1
         opcoes = opcoes[: max(a.max, 1)]
-        print(f"{len(opcoes)} opção(ões) para {a.artista} — {a.titulo}:\n")
+        print(f"{len(opcoes)} opção(ões) para {a.artista} -- {a.titulo}:\n")
         for n, o in enumerate(opcoes, 1):
             verificar(eng, o, a.idioma)
             print(linha_da_opcao(n, o, a.duracao))

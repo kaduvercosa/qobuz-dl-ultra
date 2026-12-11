@@ -25,6 +25,28 @@ MAX_SEGMENT_WORKERS = 16
 # Conexões de segmento que o programa pode manter abertas AO MESMO TEMPO, somando
 # todas as faixas em paralelo (o cliente HTTP aceita 32 no total).
 SEGMENT_CONNECTION_BUDGET = 16
+# Conexões por arquivo no download em partes (opcional; 1 = fluxo único).
+MAX_DOWNLOAD_PARTS = 4
+
+
+def download_parts_efetivo(parts, max_workers) -> int:
+    """Partes por arquivo, respeitando o orçamento de conexões entre as faixas.
+
+    Com várias faixas ao mesmo tempo, cada uma usa no máximo
+    ``SEGMENT_CONNECTION_BUDGET // max_workers`` conexões (mínimo 1), então o
+    total de conexões não passa do orçamento e o a-Shell não estoura o limite
+    de arquivos abertos.
+    """
+    try:
+        pedido = int(parts)
+    except (TypeError, ValueError):
+        pedido = 1
+    try:
+        paralelas = max(1, int(max_workers))
+    except (TypeError, ValueError):
+        paralelas = 1
+    teto = max(1, SEGMENT_CONNECTION_BUDGET // paralelas)
+    return max(1, min(pedido, MAX_DOWNLOAD_PARTS, teto))
 
 
 def segment_workers_default(max_workers, cpu_count=None) -> int:
@@ -175,6 +197,7 @@ class QobuzDLSettings:
     write_sentinel: bool
     max_workers: int
     segment_workers: int
+    download_parts: int
 
     # Estado de execução do lote/playlist: zerado em ``__init__`` e atualizado
     # por core.py/downloader.py durante o download (não vem do config.ini).
@@ -196,6 +219,7 @@ class QobuzDLSettings:
     no_release_date_tag: bool
     no_media_type_tag: bool
     no_release_type_tag: bool
+    no_link_tags: bool
     no_genre_tag: bool
     no_track_number_tag: bool
     no_track_total_tag: bool
@@ -291,6 +315,7 @@ class QobuzDLSettings:
         self.no_release_date_tag = kwargs.get("no_release_date_tag", False)
         self.no_media_type_tag = kwargs.get("no_media_type_tag", False)
         self.no_release_type_tag = kwargs.get("no_release_type_tag", False)
+        self.no_link_tags = kwargs.get("no_link_tags", False)
         self.no_genre_tag = kwargs.get("no_genre_tag", False)
         self.no_track_number_tag = kwargs.get("no_track_number_tag", False)
         self.no_track_total_tag = kwargs.get("no_track_total_tag", False)
@@ -363,6 +388,11 @@ class QobuzDLSettings:
             kwargs.get("segment_workers", 0),
             default_segment_workers,
             MAX_SEGMENT_WORKERS,
+        )
+
+        # # Conexões por arquivo no download em partes (1 = desligado, como sempre foi).
+        self.download_parts = _bounded_workers(
+            kwargs.get("download_parts", 1), 1, MAX_DOWNLOAD_PARTS
         )
 
         self.user_auth_token = kwargs.get("user_auth_token", "")
@@ -494,6 +524,7 @@ class QobuzDLSettings:
             "no_release_type_tag": _flag_ou_config(
                 arguments, config, section, "no_release_type_tag"
             ),
+            "no_link_tags": _flag_ou_config(arguments, config, section, "no_link_tags"),
             "no_genre_tag": getattr(arguments, "no_genre_tag", False)
             or config.getboolean(section, "no_genre_tag", fallback=False),
             "no_track_number_tag": getattr(arguments, "no_track_number_tag", False)
@@ -534,6 +565,8 @@ class QobuzDLSettings:
             or config.get(section, "max_workers", fallback="1"),
             "segment_workers": getattr(arguments, "segment_workers", None)
             or config.get(section, "segment_workers", fallback="0"),
+            "download_parts": getattr(arguments, "download_parts", None)
+            or config.get(section, "download_parts", fallback="1"),
             "pipeline": not getattr(arguments, "no_pipeline", False)
             and config.getboolean(section, "pipeline", fallback=True),
             "adaptive_workers": getattr(arguments, "adaptive_workers", False)

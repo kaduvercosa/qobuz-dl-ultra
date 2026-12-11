@@ -979,6 +979,94 @@ class TestFormatTagDiff:
         assert self._diff(entrada, entrada) == []
 
 
+class TestDiffSemMudancaDeVerdade:
+    """Regressão: o `tags` dizia que o COMMENT foi atualizado, mas o texto era o
+    mesmo. Acontecia quando só a ORDEM das linhas mudava (o COMMENT é remontado
+    sempre na mesma ordem), com espaço no fim da linha, ou com linhas longas
+    cortadas no mesmo ponto."""
+
+    ANTES = {
+        "COMMENT": [
+            "Fonte: Qobuz\nTrk ID: 1\nLetra: Qobuz (sync)\n"
+            "Faixa Qobuz: https://open.qobuz.com/track/1\nCapa: Qobuz"
+        ]
+    }
+    DEPOIS = {
+        "COMMENT": [
+            "Fonte: Qobuz\nTrk ID: 1\nFaixa Qobuz: https://open.qobuz.com/track/1"
+            "\nCapa: Qobuz\nLetra: Qobuz (sync)"
+        ]
+    }
+
+    def test_so_reordenar_as_linhas_do_comentario_nao_e_alteracao(self):
+        assert retro_tags.changed_tag_keys(self.ANTES, self.DEPOIS) == []
+        assert retro_tags.count_changed_tags(self.ANTES, self.DEPOIS) == 0
+        assert retro_tags.format_tag_diff(self.ANTES, self.DEPOIS) == []
+
+    def test_espaco_no_fim_da_linha_do_comentario_nao_e_alteracao(self):
+        antes = {"COMMENT": ["A\nB "]}
+        depois = {"COMMENT": ["A\nB"]}
+        assert retro_tags.changed_tag_keys(antes, depois) == []
+        assert retro_tags.format_tag_diff(antes, depois) == []
+
+    def test_comentario_mp3_de_uma_linha_tambem_ignora_a_ordem(self):
+        antes = {"COMM::eng": ["Fonte: Qobuz | Capa: Qobuz | Trk ID: 1"]}
+        depois = {"COMM::eng": ["Fonte: Qobuz | Trk ID: 1 | Capa: Qobuz"]}
+        assert retro_tags.changed_tag_keys(antes, depois) == []
+
+    def test_mudanca_real_no_comentario_mostra_so_o_que_mudou(self):
+        depois = {"COMMENT": [self.DEPOIS["COMMENT"][0].replace("track/1", "track/2")]}
+        linhas = retro_tags.format_tag_diff(self.ANTES, depois)
+        assert retro_tags.changed_tag_keys(self.ANTES, depois) == ["COMMENT"]
+        assert sum("- Faixa Qobuz" in ln for ln in linhas) == 1
+        assert sum("+ Faixa Qobuz" in ln for ln in linhas) == 1
+        # as linhas que só trocaram de lugar não aparecem
+        assert not any("Letra:" in ln or "Fonte:" in ln for ln in linhas)
+
+    def test_ordem_continua_importando_nas_outras_tags(self):
+        # o 1º artista é o principal: A, B é diferente de B, A
+        antes = {"ARTIST": ["A", "B"]}
+        depois = {"ARTIST": ["B", "A"]}
+        assert retro_tags.changed_tag_keys(antes, depois) == ["ARTIST"]
+
+    def test_linhas_longas_so_diferentes_no_fim_nao_parecem_iguais(self):
+        base = "Faixa Apple Music: https://music.apple.com/br/album/" + "x" * 80
+        antes = {"COMMENT": [f"A\n{base}?i=111"]}
+        depois = {"COMMENT": [f"A\n{base}?i=222"]}
+        linhas = retro_tags.format_tag_diff(antes, depois, max_value=60)
+        velha = next(ln for ln in linhas if "- " in ln)
+        nova = next(ln for ln in linhas if "+ " in ln)
+        assert velha.split("- ", 1)[1] != nova.split("+ ", 1)[1]
+        assert "111" in velha and "222" in nova
+
+    def test_valor_simples_longo_so_diferente_no_fim_tambem_aparece(self):
+        base = "y" * 120
+        (linha,) = retro_tags.format_tag_diff(
+            {"K": [base + "1"]}, {"K": [base + "2"]}, max_value=40
+        )
+        antigo, novo = linha.split(" → ")
+        assert antigo.rsplit(" ", 1)[-1] != novo
+        assert "1" in antigo and "2" in novo
+
+
+class TestSoFormatoNoLaco:
+    def test_so_reordenar_conta_como_ja_correto_e_nao_mostra_diff(
+        self, amb, monkeypatch
+    ):
+        antes = {"COMMENT": ["A\nB\nC"]}
+        depois = {"COMMENT": ["C\nA\nB"]}
+        estados = iter([{"text": antes, "art": []}, {"text": depois, "art": []}])
+        monkeypatch.setattr(retro_tags, "snapshot_tags", lambda _p: next(estados))
+        amb.apple = (None, None, "sem candidato")
+        amb.arquivo("a.flac")
+        stats = _rodar(amb)
+        emit = amb.de("emit")
+        assert stats["updated"] == 0 and stats["unchanged"] == 1
+        assert any("já estavam corretas (só a ordem" in t for t in emit)
+        assert not any(t.startswith("   Tags   alteradas") for t in emit)
+        assert not any("~ COMMENT" in t for t in emit)
+
+
 class TestDiffNoLaco:
     def test_mostra_o_diff_logo_abaixo_de_tags_alteradas(self, amb):
         amb.arquivo("a.flac")

@@ -94,6 +94,15 @@ def _engine():
     return eng
 
 
+import pytest  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def _sem_cache_de_token(monkeypatch):
+    lo._TOKEN_CACHE.clear()
+    monkeypatch.setattr(lo.time, "sleep", lambda *_: None)
+
+
 def _args(**kw):
     base = dict(
         artista="Art",
@@ -174,3 +183,26 @@ def test_metadados_e_resumo_de_origem():
     linha = lo.resumo_origem(meta)
     assert "2 autor(es)" in linha and "moderador em 1/2" in linha and "0.76" in linha
     assert lo.metadados_traducoes(None) == [] and lo.resumo_origem([]) == ""
+
+
+def test_token_repete_quando_recusado_e_e_reaproveitado():
+    respostas = [
+        MagicMock(status_code=401),
+        MagicMock(
+            status_code=200, **{"json.return_value": _ok({"user_token": "novo"})}
+        ),
+    ]
+    session = MagicMock()
+    session.get.side_effect = respostas
+    eng = LyricsEngine(session=session, settings=QobuzDLSettings())
+    assert lo._token(eng) == "novo" and session.get.call_count == 2
+    # outra execução da mesma sessão (outra música): não pede token de novo
+    outro = LyricsEngine(session=MagicMock(), settings=QobuzDLSettings())
+    assert lo._token(outro) == "novo" and outro.session.get.call_count == 0
+
+
+def test_token_desiste_depois_de_tres_recusas():
+    session = MagicMock()
+    session.get.return_value = MagicMock(status_code=429)
+    eng = LyricsEngine(session=session, settings=QobuzDLSettings())
+    assert lo._token(eng) is None

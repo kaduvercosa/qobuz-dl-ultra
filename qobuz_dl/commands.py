@@ -432,6 +432,33 @@ def _provedor_de_letra(texto: str) -> tuple[str, ...]:
         raise argparse.ArgumentTypeError(str(exc)) from None
 
 
+def _add_rede_args(group: Any) -> None:
+    """Opções de rede do download: o `dl` e o `fila baixar` usam as mesmas."""
+    group.add_argument(
+        "--max-workers",
+        type=int,
+        metavar="N",
+        help="número máximo de downloads paralelos (padrão: 1 -- sequencial)",
+    )
+    group.add_argument(
+        "--segment-workers",
+        type=int,
+        metavar="N",
+        help="threads usadas internamente no fallback de download segmentado",
+    )
+    group.add_argument(
+        "--download-parts",
+        type=int,
+        metavar="N",
+        help=(
+            "conexões por arquivo de áudio inteiro (1 a 4; padrão: 1 -- uma só). "
+            "Divide o arquivo em faixas de bytes; se o servidor não aceitar, "
+            "volta sozinho para uma conexão. Com --max-workers > 1 o total de "
+            "conexões é limitado"
+        ),
+    )
+
+
 def _add_provedor_arg(parser: Any) -> None:
     """--provedor NOME[,NOME]: restringe a busca de letras (lyrics e downloads)."""
     parser.add_argument(
@@ -1209,6 +1236,14 @@ def add_common_arg(
         help="não adiciona a tag RELEASETYPE (album, single, ep, compilation, live)",
     )
     tag_group.add_argument(
+        "--no-link-tags",
+        action="store_true",
+        help=(
+            "não grava os links (Qobuz e Apple Music) em tags próprias, só no "
+            "COMMENT (padrão: tags QOBUZ_APP_*_URL / APPLE_MUSIC_*_URL e WXXX no MP3)"
+        ),
+    )
+    tag_group.add_argument(
         "--no-explicit-tag",
         action="store_true",
         help="não adiciona a tag de conteúdo explícito",
@@ -1294,18 +1329,7 @@ def add_common_arg(
     )
 
     parallel_group = custom_parser.add_argument_group("opções de download paralelo")
-    parallel_group.add_argument(
-        "--max-workers",
-        type=int,
-        metavar="N",
-        help="número máximo de downloads paralelos (padrão: 1 -- sequencial)",
-    )
-    parallel_group.add_argument(
-        "--segment-workers",
-        type=int,
-        metavar="N",
-        help="threads usadas internamente no fallback de download segmentado",
-    )
+    _add_rede_args(parallel_group)
     parallel_group.add_argument(
         "--no-pipeline",
         dest="no_pipeline",
@@ -1423,6 +1447,16 @@ def inspect_args(subparsers: Any) -> Any:
         "--comparar",
         action="store_true",
         help="compara o ARQUIVO com o Qobuz e mostra o que o `tags` mudaria (simulação; precisa de login)",
+    )
+    inspect.add_argument(
+        "--abrir",
+        choices=["qobuz", "album", "artista", "apple", "apple-album"],
+        metavar="DESTINO",
+        default=None,
+        help=(
+            "abre no app o link gravado no ARQUIVO: qobuz (faixa), album, artista, "
+            "apple (faixa) ou apple-album; no a-Shell usa o comando `open`"
+        ),
     )
     return inspect
 
@@ -2044,8 +2078,9 @@ def fila_args(subparsers: Any) -> Any:
             "por vez, com a saída normal do terminal (o mesmo que dl @fila; links "
             "dados depois de 'baixar' vão primeiro). Só o 'baixar' entra na conta; "
             "as demais ações não pedem login. Com --perfil NOME a fila é a do perfil. "
-            "O 'baixar' usa as opções do config.ini; para qualidade, pasta e outras "
-            "opções de download, use: qobuz-dl dl [opções] @fila."
+            "O 'baixar' usa as opções do config.ini e aceita as de rede "
+            "(--max-workers, --segment-workers, --download-parts); para qualidade, "
+            "pasta e outras opções de download, use: qobuz-dl dl [opções] @fila."
         ),
         help="fila de links do Atalho: adicionar, listar, repetir, limpar e baixar",
     )
@@ -2062,6 +2097,7 @@ def fila_args(subparsers: Any) -> Any:
         metavar="LINK",
         help="links do Qobuz (adicionar, nome, baixar) ou o que limpar (tudo, pendentes ou falhos)",
     )
+    _add_rede_args(fl.add_argument_group("opções de rede (valem só para 'baixar')"))
     return fl
 
 

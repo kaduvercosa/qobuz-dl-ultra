@@ -60,6 +60,7 @@ CONFIG_PADROES: dict[str, str] = {
     # ---- Desempenho e rede ---------------------------------------------------
     "max_workers": "1",
     "segment_workers": "0",
+    "download_parts": "1",
     "adaptive_workers": "false",
     "pipeline": "true",
     "limit_rate": "",
@@ -93,6 +94,7 @@ CONFIG_PADROES: dict[str, str] = {
     "no_release_date_tag": "false",
     "no_media_type_tag": "false",
     "no_release_type_tag": "false",
+    "no_link_tags": "false",
     "no_genre_tag": "false",
     "no_track_number_tag": "false",
     "no_track_total_tag": "false",

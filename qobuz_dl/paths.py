@@ -11,6 +11,7 @@ apagando um arquivo de prova, não só lido dos bits de permissão do SO
 from __future__ import annotations
 
 import os
+import re
 from pathlib import Path
 
 
@@ -19,6 +20,94 @@ class DirectoryNotUsable(ValueError):
     legível/gravável pelo usuário atual. Subclasse de ValueError de
     propósito: qobuz_dl/cli.py já sabe converter ValueError numa mensagem
     curta pro usuário, sem precisar de mais um bloco except."""
+
+
+# --------------------------------------------------------------------------
+# Atalho `icloud:` -- a pasta do iCloud do a-Shell sem digitar o caminho inteiro
+# --------------------------------------------------------------------------
+ENV_ICLOUD = "QOBUZ_DL_ICLOUD"
+CONTAINER_ICLOUD = "iCloud~AsheKube~app~a-Shell"
+# `icloud:Qobuz Downloads`, `icloud:/Qobuz Downloads` ou `~iCloud/Qobuz Downloads`
+# (o nome do atalho do a-Shell). `~icloudx` NÃO casa: só o nome inteiro.
+_ATALHO_ICLOUD = re.compile(
+    r"^(?:icloud:|~icloud(?=$|[/\\]))[/\\]*(.*)$", re.IGNORECASE
+)
+
+
+def _candidatos_icloud() -> list[str]:
+    """Onde o iCloud do a-Shell costuma estar (iOS/iPadOS e, na ordem, macOS)."""
+    return [
+        os.path.join(
+            "/private/var/mobile/Library/Mobile Documents",
+            CONTAINER_ICLOUD,
+            "Documents",
+        ),
+        os.path.join(
+            "/var/mobile/Library/Mobile Documents", CONTAINER_ICLOUD, "Documents"
+        ),
+        os.path.join(
+            os.path.expanduser("~"),
+            "Library",
+            "Mobile Documents",
+            CONTAINER_ICLOUD,
+            "Documents",
+        ),
+    ]
+
+
+def pasta_icloud() -> str:
+    """Pasta do iCloud do a-Shell NESTE aparelho (ou levanta ``DirectoryNotUsable``).
+
+    Ordem: variável ``QOBUZ_DL_ICLOUD`` (vence tudo; serve para outro nome de
+    atalho ou outro contêiner); o atalho ``~iCloud`` do a-Shell, se o Python o
+    expandir; os caminhos usuais. O caminho do iCloud do a-Shell não tem o UUID do
+    app e é o mesmo em iPhone e iPad, mas a busca evita depender disso.
+    """
+    env = os.environ.get(ENV_ICLOUD, "").strip()
+    if env:
+        env = os.path.expanduser(env)
+        if os.path.isdir(env):
+            return env
+        raise DirectoryNotUsable(f"{ENV_ICLOUD} aponta para '{env}', que não existe.")
+    marca = os.path.expanduser("~iCloud")
+    if marca != "~iCloud" and os.path.isdir(marca):
+        return marca
+    for candidato in _candidatos_icloud():
+        if os.path.isdir(candidato):
+            return candidato
+    raise DirectoryNotUsable(
+        "o atalho 'icloud:' não achou o iCloud do a-Shell neste aparelho. "
+        "Ligue o iCloud Drive para o a-Shell ou defina "
+        f"{ENV_ICLOUD}=/caminho/da/pasta."
+    )
+
+
+def expandir(raw: str | os.PathLike[str]) -> str:
+    """``~`` e o atalho ``icloud:`` (ou ``~iCloud/``) viram caminho de verdade.
+
+    Qualquer outro texto passa só por ``os.path.expanduser``. Sem iCloud no
+    aparelho, o atalho levanta ``DirectoryNotUsable`` (nunca cai em outra pasta
+    em silêncio).
+    """
+    texto = os.fspath(raw).strip()
+    achou = _ATALHO_ICLOUD.match(texto)
+    if achou:
+        resto = achou.group(1).strip().replace("\\", "/")
+        base = pasta_icloud()
+        return os.path.join(base, resto) if resto else base
+    return os.path.expanduser(texto)
+
+
+def expandir_se_possivel(raw: str | os.PathLike[str]) -> str:
+    """Como ``expandir``, mas devolve o texto como veio se o iCloud não existe.
+
+    Para ler o ``config.ini`` no início (antes de saber se o comando usa a pasta):
+    o erro claro só aparece no comando que de fato precisa dela.
+    """
+    try:
+        return expandir(raw)
+    except DirectoryNotUsable:
+        return os.fspath(raw)
 
 
 def resolve_library_directory(
@@ -34,14 +123,15 @@ def resolve_library_directory(
     Precedence is explicit CLI path, then ``directory`` from config.ini, then
     the application default.  The iOS sandbox handling intentionally matches
     the historical ``lyrics`` behavior: relative paths are based on
-    ``QOBUZ_DL_IOS_HOME`` when available, and paths outside the app's
+    ``QOBUZ_DL_IOS_HOME`` when available, and relative paths outside the app's
     Documents directory are mapped by basename into that Documents directory.
+    Absolute paths are never remapped (see ``caminho_externo_usavel``).
 
     The function does not create or validate the directory; callers decide
     whether a missing directory should be created or reported.
     """
     raw = explicit_directory or configured_directory or "Qobuz Downloads"
-    target = os.path.expanduser(os.fspath(raw).strip())
+    target = expandir(raw)
     if not target:
         target = "Qobuz Downloads"
 
@@ -82,6 +172,28 @@ def resolve_library_directory(
     return target
 
 
+def caminho_externo_usavel(target: str | os.PathLike[str]) -> bool:
+    """True se ``target`` é um caminho ABSOLUTO que dá para usar onde está.
+
+    Vale quando a pasta já existe ou quando a pasta-mãe existe (assim a pasta
+    pode ser criada ali). É o caso de pastas externas ao app no iOS/a-Shell, como
+    o iCloud do a-Shell (``.../Mobile Documents/iCloud~AsheKube~app~a-Shell/...``)
+    ou uma pasta escolhida com ``pickFolder``: elas NÃO devem ser trocadas por
+    ``Documents/<nome>``. Um caminho absoluto cuja pasta-mãe não existe (por
+    exemplo, o do container antigo do app, que muda a cada reinstalação) e todo
+    caminho relativo devolvem False e seguem a regra antiga de ``Documents``.
+    """
+    texto = os.path.expanduser(os.fspath(target).strip())
+    if not texto or not os.path.isabs(texto):
+        return False
+    pasta = os.path.abspath(texto)
+    if os.path.dirname(pasta) == pasta:
+        # A raiz ("/" no iOS, "C:\\" no Windows) não é pasta de música: sem
+        # nome, o caminho continua indo para `Documents/Qobuz Downloads`.
+        return False
+    return os.path.isdir(pasta) or os.path.isdir(os.path.dirname(pasta))
+
+
 def ensure_directory_ready(raw_path: str) -> Path:
     """Resolve `raw_path` e garante que dá pra ler e escrever nela.
 
@@ -101,7 +213,7 @@ def ensure_directory_ready(raw_path: str) -> Path:
     sucesso, pra quem chamou usar exatamente o mesmo valor que foi
     validado.
     """
-    resolved = Path(os.path.expanduser(raw_path)).resolve()
+    resolved = Path(expandir(raw_path)).resolve()
 
     if resolved.exists() and not resolved.is_dir():
         raise DirectoryNotUsable(f"'{resolved}' já existe e não é uma pasta.")

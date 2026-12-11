@@ -33,7 +33,7 @@ import httpx
 import mutagen.id3 as id3
 from mutagen.flac import FLAC
 
-from qobuz_dl import metadata, ui
+from qobuz_dl import lyrics_comment, metadata, ui
 from qobuz_dl.color import GRAY, GREEN, OFF, RED, RESET
 from qobuz_dl.color import INFO as CYAN
 from qobuz_dl.color import WARNING as YELLOW
@@ -57,15 +57,22 @@ AUDIO_EXTENSIONS = (".flac", ".mp3")
 def resolve_library_dir(target_dir: str) -> str:
     """Resolve a pasta usada pelo comando tags, preservando a regra legada do iOS.
 
-    No sandbox do iOS, caminhos externos (inclusive absolutos) são
-    redirecionados para Documents usando somente o nome da pasta. Caminhos
-    que já estão em Documents permanecem no local. Essa compatibilidade é
-    específica do comando tags; os demais comandos usam o helper central.
+    No sandbox do iOS, caminhos relativos e caminhos absolutos sem acesso (por
+    exemplo, o de um container antigo do app) são redirecionados para Documents
+    usando somente o nome da pasta. Ficam onde estão: caminhos que já estão em
+    Documents e pastas externas ABSOLUTAS que existem (ou cuja pasta-mãe existe),
+    como o iCloud do a-Shell (``caminho_externo_usavel``).
     """
+    from qobuz_dl.paths import (
+        caminho_externo_usavel,
+        expandir,
+        resolve_library_directory,
+    )
+
     home = os.path.expanduser(os.environ.get("HOME", ""))
     if "Containers/Data/Application" in home:
         documents = os.path.join(home, "Documents")
-        target = os.path.expanduser(os.fspath(target_dir).strip()) or "Qobuz Downloads"
+        target = expandir(target_dir) or "Qobuz Downloads"
 
         try:
             already_in_documents = os.path.commonpath(
@@ -74,13 +81,11 @@ def resolve_library_dir(target_dir: str) -> str:
         except ValueError:
             already_in_documents = False
 
-        if already_in_documents:
+        if already_in_documents or caminho_externo_usavel(target):
             return target
 
         basename = os.path.basename(target.rstrip("\\/"))
         return os.path.join(documents, basename or "Qobuz Downloads")
-
-    from qobuz_dl.paths import resolve_library_directory
 
     return resolve_library_directory(target_dir)
 
@@ -172,11 +177,13 @@ def snapshot_tags(file_path: str) -> dict:
                     continue
 
                 text = getattr(frame, "text", None)
-                snapshot["text"][key] = (
-                    [str(value) for value in text]
-                    if text is not None
-                    else [repr(frame)]
-                )
+                url = getattr(frame, "url", None)  # WXXX: link só com a URL
+                if text is not None:
+                    snapshot["text"][key] = [str(value) for value in text]
+                elif isinstance(url, str) and url:
+                    snapshot["text"][key] = [url]
+                else:
+                    snapshot["text"][key] = [repr(frame)]
 
             snapshot["art"] = [
                 (
@@ -212,6 +219,86 @@ def _short(text: str, limit: int) -> str:
     return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
 
 
+def _short_vs(text: str, outros, limit: int) -> str:
+    """Como `_short`, mas sem esconder a diferença entre duas linhas parecidas.
+
+    Duas linhas longas que só divergem depois do corte (um link com `?i=111` e
+    `?i=222`, por exemplo) ficariam IGUAIS na tela, como se nada tivesse mudado.
+    Quando isso acontece, o trecho em comum do começo é abreviado com "…" para
+    a parte que difere aparecer.
+    """
+    text = str(text)
+    curto = _short(text, limit)
+    if curto == text:
+        return curto
+    for outro in (str(o) for o in outros):
+        if outro != text and _short(outro, limit) == curto:
+            comum = len(os.path.commonprefix([text, outro]))
+            inicio = max(0, comum - 15)
+            if inicio:
+                return _short("…" + text[inicio:], limit)
+    return curto
+
+
+def _chave_de_comentario(key) -> bool:
+    """True para o COMMENT do FLAC e para os COMM do MP3 (`COMM::eng`...)."""
+    return str(key).upper().startswith("COMM")
+
+
+def _linhas_do_comentario(value) -> list:
+    """Linhas de um comentário, sem espaços nas pontas e sem linhas vazias.
+
+    Comentário de uma linha só (MP3 e formato antigo) é separado em trechos por
+    " | ", como o resto do projeto faz (`lyrics_comment.split_segments`).
+    """
+    linhas = [linha.strip() for linha in _tag_lines(value)]
+    linhas = [linha for linha in linhas if linha]
+    if len(linhas) == 1:
+        return lyrics_comment.split_segments(linhas[0])
+    return linhas
+
+
+def _linhas_da_tag(key, value) -> list:
+    """Linhas de uma tag para comparar e mostrar no diff."""
+    if _chave_de_comentario(key):
+        return _linhas_do_comentario(value)
+    return _tag_lines(value)
+
+
+def _tags_diferem(key, antes, depois) -> bool:
+    """True se o valor da tag mudou DE VERDADE.
+
+    O COMMENT é remontado sempre na mesma ordem a cada retag. Por isso, nele a
+    ordem das linhas e espaços nas pontas não contam: reordenar as mesmas linhas
+    não é uma atualização. Nas outras tags a ordem importa (o 1º artista é o
+    principal) e o texto é comparado como está.
+    """
+    if _chave_de_comentario(key):
+        return sorted(_linhas_do_comentario(antes)) != sorted(
+            _linhas_do_comentario(depois)
+        )
+    return _tag_lines(antes) != _tag_lines(depois)
+
+
+def _sem_ordem(antigas: list, novas: list):
+    """(saíram, entraram): linhas que só existem de um lado, ignorando a ordem."""
+    restantes = collections.Counter(novas)
+    saiu = []
+    for linha in antigas:
+        if restantes[linha] > 0:
+            restantes[linha] -= 1
+        else:
+            saiu.append(linha)
+    sobras = collections.Counter(antigas)
+    entrou = []
+    for linha in novas:
+        if sobras[linha] > 0:
+            sobras[linha] -= 1
+        else:
+            entrou.append(linha)
+    return saiu, entrou
+
+
 def format_tag_diff(
     before_text,
     after_text,
@@ -232,9 +319,15 @@ def format_tag_diff(
 
     for key in sorted(set(before_text) | set(after_text), key=str):
         in_before, in_after = key in before_text, key in after_text
-        old = _tag_lines(before_text[key]) if in_before else []
-        new = _tag_lines(after_text[key]) if in_after else []
-        if old == new:
+        old = _linhas_da_tag(key, before_text[key]) if in_before else []
+        new = _linhas_da_tag(key, after_text[key]) if in_after else []
+        # Mesma regra de `changed_tag_keys`: o que não mudou de verdade (no
+        # COMMENT, só a ordem das linhas ou espaços nas pontas) não aparece.
+        if (
+            in_before
+            and in_after
+            and not _tags_diferem(key, before_text[key], after_text[key])
+        ):
             continue
 
         if not in_before:
@@ -243,23 +336,28 @@ def format_tag_diff(
             out.append(f"{YELLOW}- {key}:{OFF} {_short(' | '.join(old), max_value)}")
         elif len(old) == 1 and len(new) == 1:
             out.append(
-                f"{GREEN}~ {key}:{OFF} {_short(old[0], max_value)!r}"
-                f" → {_short(new[0], max_value)!r}"
+                f"{GREEN}~ {key}:{OFF} {_short_vs(old[0], new, max_value)!r}"
+                f" → {_short_vs(new[0], old, max_value)!r}"
             )
         else:
             out.append(f"{GREEN}~ {key}:{OFF}")
-            matcher = difflib.SequenceMatcher(None, old, new, autojunk=False)
-            for op, a0, a1, b0, b1 in matcher.get_opcodes():
-                if op in ("replace", "delete"):
-                    out.extend(
-                        f"    {YELLOW}- {_short(line, max_value)}{OFF}"
-                        for line in old[a0:a1]
-                    )
-                if op in ("replace", "insert"):
-                    out.extend(
-                        f"    {GREEN}+ {_short(line, max_value)}{OFF}"
-                        for line in new[b0:b1]
-                    )
+            if _chave_de_comentario(key):
+                saiu, entrou = _sem_ordem(old, new)
+                blocos = [("-", YELLOW, saiu, entrou), ("+", GREEN, entrou, saiu)]
+            else:
+                saiu, entrou = [], []
+                matcher = difflib.SequenceMatcher(None, old, new, autojunk=False)
+                blocos = []
+                for op, a0, a1, b0, b1 in matcher.get_opcodes():
+                    if op in ("replace", "delete"):
+                        blocos.append(("-", YELLOW, old[a0:a1], new[b0:b1]))
+                    if op in ("replace", "insert"):
+                        blocos.append(("+", GREEN, new[b0:b1], old[a0:a1]))
+            for sinal, cor, linhas, outras in blocos:
+                out.extend(
+                    f"    {cor}{sinal} {_short_vs(linha, outras, max_value)}{OFF}"
+                    for linha in linhas
+                )
 
     if len(out) > max_lines:
         extra = len(out) - max_lines
@@ -680,21 +778,21 @@ def count_changed_tags(before_text, after_text) -> int:
     """Quantas tags (chaves) têm valor diferente entre os dois mapas."""
     before_text = before_text if isinstance(before_text, dict) else {}
     after_text = after_text if isinstance(after_text, dict) else {}
-    return sum(
-        1
-        for key in set(before_text) | set(after_text)
-        if _tag_lines(before_text.get(key, [])) != _tag_lines(after_text.get(key, []))
-    )
+    return len(changed_tag_keys(before_text, after_text))
 
 
 def changed_tag_keys(before_text, after_text) -> list:
-    """Chaves de tags cujo valor mudou (nova, removida ou alterada), em ordem."""
+    """Chaves de tags cujo valor mudou (nova, removida ou alterada), em ordem.
+
+    Mudança só de formato (no COMMENT: ordem das linhas e espaços nas pontas;
+    em qualquer tag: lista x texto com quebras de linha) não conta.
+    """
     before_text = before_text if isinstance(before_text, dict) else {}
     after_text = after_text if isinstance(after_text, dict) else {}
     return [
         key
         for key in sorted(set(before_text) | set(after_text), key=str)
-        if _tag_lines(before_text.get(key, [])) != _tag_lines(after_text.get(key, []))
+        if _tags_diferem(key, before_text.get(key, []), after_text.get(key, []))
     ]
 
 
@@ -1292,6 +1390,7 @@ async def retag_directory(
                                 work_path,
                                 album,
                                 item,
+                                settings=settings,
                             ),
                         )
                     except Exception:
@@ -1367,16 +1466,25 @@ async def retag_directory(
             after_text = after.get("text", after)
             # No modo "so capas" as tags nao sao tocadas: a unica diferenca
             # possivel no COMMENT e a origem/tamanho da capa nova.
-            tags_changed = False if covers_only else before_text != after_text
+            # Só conta mudança de VERDADE (`changed_tag_keys`): o COMMENT é
+            # remontado em ordem fixa, e reordenar as mesmas linhas ou mudar
+            # espaços nas pontas não é atualizar nada (antes a tela dizia
+            # "alteradas" e mostrava duas linhas idênticas).
+            changed_keys = (
+                [] if covers_only else changed_tag_keys(before_text, after_text)
+            )
+            tags_changed = bool(changed_keys)
+            only_format = (
+                not covers_only and not tags_changed and (before_text != after_text)
+            )
             cover_changed = before.get("art", []) != after.get("art", [])
 
             if tags_changed or cover_changed:
                 stats["updated"] += 1
             else:
                 stats["unchanged"] += 1
-            if tags_changed:
-                for changed_key in changed_tag_keys(before_text, after_text):
-                    stats["field_changes"][changed_key] += 1
+            for changed_key in changed_keys:
+                stats["field_changes"][changed_key] += 1
             if not tags_only:
                 stats["cover_outcomes"][cover_outcome] += 1
 
@@ -1407,13 +1515,16 @@ async def retag_directory(
             if covers_only:
                 tags_color, tags_text = MUTED, "não tocadas (modo só capas)"
             elif tags_changed:
-                changed = count_changed_tags(before_text, after_text)
+                changed = len(changed_keys)
                 tags_color = GREEN
                 tags_text = (
                     f"alteradas ({changed} campo{'s' if changed != 1 else ''})"
                     if changed
                     else "alteradas"
                 )
+            elif only_format:
+                tags_color = MUTED
+                tags_text = "já estavam corretas (só a ordem das linhas foi ajustada)"
             else:
                 tags_color, tags_text = MUTED, "já estavam corretas"
             for line in ui.labeled_lines("Tags", tags_text, columns):

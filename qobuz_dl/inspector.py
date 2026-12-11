@@ -23,7 +23,8 @@ from collections import Counter
 from collections.abc import Iterator, Mapping
 from typing import Any, Protocol, TypedDict, cast
 
-from qobuz_dl import inspect_data, quality_audit, ui
+from qobuz_dl import inspect_data, link_tags, quality_audit, ui
+from qobuz_dl.color import GRAY, HIGHLIGHT, RESET
 from qobuz_dl.utils import encontrar_binario, format_duration
 
 logger = logging.getLogger(__name__)
@@ -1234,6 +1235,30 @@ def _mostrar_ffmpeg(detalhes: Any) -> None:
     painel.emit(lead=False)
 
 
+def _eh_url(valor: Any) -> bool:
+    texto = str(valor).strip()
+    return texto.startswith(("http://", "https://")) and not any(
+        c.isspace() for c in texto
+    )
+
+
+def _mostrar_links(links: list) -> None:
+    """Links FORA de caixa, cada URL inteira numa linha só.
+
+    Dentro de um painel a URL seria quebrada na largura da caixa (e cortada no
+    meio ao copiar). Aqui ela sai sem quebra forçada: quem quebra a linha é o
+    próprio terminal, e a URL continua um texto só para selecionar e copiar.
+    """
+    if not links:
+        return
+    ui.emit("")
+    ui.emit(f"{ui.c(HIGHLIGHT)}🔗 LINKS{ui.c(RESET)}")
+    for rotulo, url in links:
+        ui.emit(f"{ui.c(GRAY)}{rotulo}{ui.c(RESET)}")
+        ui.emit(str(url).strip())
+    ui.emit("")
+
+
 def _mostrar_detalhes(detalhes: Any) -> None:
     """Relatório completo organizado em painéis (tags por assunto, capas, letras...)."""
     arquivo = ui.Painel("🔍 INSPETOR DE ÁUDIO")
@@ -1241,11 +1266,25 @@ def _mostrar_detalhes(detalhes: Any) -> None:
         arquivo.kv(chave, valor)
     arquivo.kv("Campos de tag", len(detalhes["tags"]))
     arquivo.emit(lead=True)
+    # Links (o grupo "Links" e qualquer URL solta em outro grupo, como a URL do
+    # álbum) saem sem caixa para não serem quebrados no meio.
+    links: list = []
     for titulo, itens in detalhes["grupos"]:
+        if titulo.startswith("🔗"):
+            links.extend(itens)
+            _mostrar_links(links)
+            links = []
+            continue
         grupo = ui.Painel(titulo)
         for rotulo, valor in itens:
-            grupo.kv(str(rotulo), valor)
-        grupo.emit(lead=False)
+            if _eh_url(valor):
+                links.append((rotulo, valor))
+            else:
+                grupo.kv(str(rotulo), valor)
+        if grupo:
+            grupo.emit(lead=False)
+    if links:
+        _mostrar_links(links)
     if not detalhes["tags"]:
         ui.Painel("🏷️  TAGS").detail("(nenhuma tag encontrada no arquivo)").emit(
             lead=False
@@ -1487,6 +1526,36 @@ def _mostrar_auditoria(pasta: Any, auditoria: Any) -> None:
     detalhes.emit(lead=False)
 
 
+def abrir_link_do_arquivo(caminho: str, destino: str, abridor: Any = None) -> int:
+    """`inspect ARQUIVO --abrir DESTINO`: abre o link gravado no arquivo.
+
+    Usa a tag de link (ou, em arquivo antigo, a linha do COMMENT). Devolve 0 se
+    abriu e 1 se faltou o arquivo, o link ou o app/navegador.
+    """
+    if not os.path.isfile(caminho):
+        ui.error(
+            "--abrir precisa de um ARQUIVO: qobuz-dl inspect ARQUIVO --abrir qobuz"
+        )
+        return 1
+    try:
+        campos = inspect_data.ler_arquivo(caminho)["campos"]
+    except Exception as e:  # noqa: BLE001 -- arquivo ilegível: avisa e sai
+        ui.error(f"Não foi possível ler esse arquivo: {e}")
+        return 1
+    url = inspect_data.link_do_arquivo(campos, destino)
+    if not url:
+        ui.warn(
+            f"Este arquivo não tem o link '{destino}'. Rode `qobuz-dl tags` nele "
+            "para gravar os links."
+        )
+        return 1
+    if (abridor or link_tags.abrir_url)(url):
+        ui.info(f"Aberto: {url}")
+        return 0
+    ui.error(f"Não consegui abrir: {url}")
+    return 1
+
+
 async def run_inspector(
     diretorio_inicial: Any = None,
     json_saida: bool = False,
@@ -1494,6 +1563,7 @@ async def run_inspector(
     completo: bool = False,
     espectro: bool = True,
     auditar: bool = False,
+    abrir: Any = None,
 ) -> int:
     """
     Ponto de entrada do `qobuz-dl inspect`.
@@ -1509,6 +1579,9 @@ async def run_inspector(
     if not diretorio_inicial:
         diretorio_inicial = _detectar_pasta_padrao()
     diretorio_inicial = os.path.expanduser(str(diretorio_inicial))
+
+    if abrir:
+        return abrir_link_do_arquivo(diretorio_inicial, str(abrir))
 
     if os.path.isfile(diretorio_inicial):
         caminho = diretorio_inicial

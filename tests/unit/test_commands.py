@@ -173,6 +173,7 @@ class TestParserPrincipal:
             "no_work_tag",
             "no_credits_tag",
             "no_release_type_tag",
+            "no_link_tags",
         ]
         padrao = parser.parse_args(["dl", "https://play.qobuz.com/album/1"])
         assert all(getattr(padrao, f) is False for f in flags)

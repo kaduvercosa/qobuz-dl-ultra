@@ -96,6 +96,7 @@ Busca interativa: procura faixas/álbuns e escolhe o que baixar na hora.
 | `--no-work-tag` |  | não adiciona a tag da obra (música clássica) |  |
 | `--no-credits-tag` |  | não adiciona as tags de créditos (produtor, mixagem, letrista...) |  |
 | `--no-release-type-tag` |  | não adiciona a tag RELEASETYPE (album, single, ep, compilation, live) |  |
+| `--no-link-tags` |  | não grava os links (Qobuz e Apple Music) em tags próprias, só no COMMENT (padrão: tags QOBUZ_APP_*_URL / APPLE_MUSIC_*_URL e WXXX no MP3) |  |
 | `--no-explicit-tag` |  | não adiciona a tag de conteúdo explícito |  |
 | `--musicbrainz` |  | grava os IDs do MusicBrainz (faixa, álbum, artista) quando título, versão, álbum e artista conferem; adiciona cerca de 1 s por faixa |  |
 | `--no-copyright-tag` |  | não adiciona a tag de copyright |  |
@@ -113,6 +114,7 @@ Busca interativa: procura faixas/álbuns e escolhe o que baixar na hora.
 | `--multiple-disc-track-format` | `FORMATO` | formato da faixa para lançamentos com múltiplos discos |  |
 | `--max-workers` | `N` | número máximo de downloads paralelos (padrão: 1 -- sequencial) |  |
 | `--segment-workers` | `N` | threads usadas internamente no fallback de download segmentado |  |
+| `--download-parts` | `N` | conexões por arquivo de áudio inteiro (1 a 4; padrão: 1 -- uma só). Divide o arquivo em faixas de bytes; se o servidor não aceitar, volta sozinho para uma conexão. Com --max-workers > 1 o total de conexões é limitado |  |
 | `--no-pipeline` |  | desliga o pipeline de download (por padrão, com --max-workers > 1, a vaga de rede é liberada assim que o arquivo baixa e as tags, letras e verificação rodam em paralelo com os próximos downloads) |  |
 | `--adaptive-workers` |  | ajusta o número de downloads simultâneos: corta pela metade quando há falha de rede ou bloqueio e sobe 1 a cada 4 downloads bons (nunca passa de --max-workers) |  |
 | `--events` | `ARQUIVO` | grava um evento JSON por linha (progresso de faixas e álbuns) em ARQUIVO; use - para o stderr |  |
@@ -195,6 +197,7 @@ Baixa por URL de álbum, faixa, artista, gravadora ou playlist do Qobuz, ou um a
 | `--no-work-tag` |  | não adiciona a tag da obra (música clássica) |  |
 | `--no-credits-tag` |  | não adiciona as tags de créditos (produtor, mixagem, letrista...) |  |
 | `--no-release-type-tag` |  | não adiciona a tag RELEASETYPE (album, single, ep, compilation, live) |  |
+| `--no-link-tags` |  | não grava os links (Qobuz e Apple Music) em tags próprias, só no COMMENT (padrão: tags QOBUZ_APP_*_URL / APPLE_MUSIC_*_URL e WXXX no MP3) |  |
 | `--no-explicit-tag` |  | não adiciona a tag de conteúdo explícito |  |
 | `--musicbrainz` |  | grava os IDs do MusicBrainz (faixa, álbum, artista) quando título, versão, álbum e artista conferem; adiciona cerca de 1 s por faixa |  |
 | `--no-copyright-tag` |  | não adiciona a tag de copyright |  |
@@ -212,6 +215,7 @@ Baixa por URL de álbum, faixa, artista, gravadora ou playlist do Qobuz, ou um a
 | `--multiple-disc-track-format` | `FORMATO` | formato da faixa para lançamentos com múltiplos discos |  |
 | `--max-workers` | `N` | número máximo de downloads paralelos (padrão: 1 -- sequencial) |  |
 | `--segment-workers` | `N` | threads usadas internamente no fallback de download segmentado |  |
+| `--download-parts` | `N` | conexões por arquivo de áudio inteiro (1 a 4; padrão: 1 -- uma só). Divide o arquivo em faixas de bytes; se o servidor não aceitar, volta sozinho para uma conexão. Com --max-workers > 1 o total de conexões é limitado |  |
 | `--no-pipeline` |  | desliga o pipeline de download (por padrão, com --max-workers > 1, a vaga de rede é liberada assim que o arquivo baixa e as tags, letras e verificação rodam em paralelo com os próximos downloads) |  |
 | `--adaptive-workers` |  | ajusta o número de downloads simultâneos: corta pela metade quando há falha de rede ou bloqueio e sobe 1 a cada 4 downloads bons (nunca passa de --max-workers) |  |
 | `--events` | `ARQUIVO` | grava um evento JSON por linha (progresso de faixas e álbuns) em ARQUIVO; use - para o stderr |  |
@@ -310,6 +314,7 @@ Baixa os N primeiros resultados de uma busca no Qobuz, sem passar URL.
 | `--no-work-tag` |  | não adiciona a tag da obra (música clássica) |  |
 | `--no-credits-tag` |  | não adiciona as tags de créditos (produtor, mixagem, letrista...) |  |
 | `--no-release-type-tag` |  | não adiciona a tag RELEASETYPE (album, single, ep, compilation, live) |  |
+| `--no-link-tags` |  | não grava os links (Qobuz e Apple Music) em tags próprias, só no COMMENT (padrão: tags QOBUZ_APP_*_URL / APPLE_MUSIC_*_URL e WXXX no MP3) |  |
 | `--no-explicit-tag` |  | não adiciona a tag de conteúdo explícito |  |
 | `--musicbrainz` |  | grava os IDs do MusicBrainz (faixa, álbum, artista) quando título, versão, álbum e artista conferem; adiciona cerca de 1 s por faixa |  |
 | `--no-copyright-tag` |  | não adiciona a tag de copyright |  |
@@ -327,6 +332,7 @@ Baixa os N primeiros resultados de uma busca no Qobuz, sem passar URL.
 | `--multiple-disc-track-format` | `FORMATO` | formato da faixa para lançamentos com múltiplos discos |  |
 | `--max-workers` | `N` | número máximo de downloads paralelos (padrão: 1 -- sequencial) |  |
 | `--segment-workers` | `N` | threads usadas internamente no fallback de download segmentado |  |
+| `--download-parts` | `N` | conexões por arquivo de áudio inteiro (1 a 4; padrão: 1 -- uma só). Divide o arquivo em faixas de bytes; se o servidor não aceitar, volta sozinho para uma conexão. Com --max-workers > 1 o total de conexões é limitado |  |
 | `--no-pipeline` |  | desliga o pipeline de download (por padrão, com --max-workers > 1, a vaga de rede é liberada assim que o arquivo baixa e as tags, letras e verificação rodam em paralelo com os próximos downloads) |  |
 | `--adaptive-workers` |  | ajusta o número de downloads simultâneos: corta pela metade quando há falha de rede ou bloqueio e sobe 1 a cada 4 downloads bons (nunca passa de --max-workers) |  |
 | `--events` | `ARQUIVO` | grava um evento JSON por linha (progresso de faixas e álbuns) em ARQUIVO; use - para o stderr |  |
@@ -466,6 +472,7 @@ Sincroniza uma pasta local com uma playlist do Qobuz (baixa o que falta, remove 
 | `--no-work-tag` |  | não adiciona a tag da obra (música clássica) |  |
 | `--no-credits-tag` |  | não adiciona as tags de créditos (produtor, mixagem, letrista...) |  |
 | `--no-release-type-tag` |  | não adiciona a tag RELEASETYPE (album, single, ep, compilation, live) |  |
+| `--no-link-tags` |  | não grava os links (Qobuz e Apple Music) em tags próprias, só no COMMENT (padrão: tags QOBUZ_APP_*_URL / APPLE_MUSIC_*_URL e WXXX no MP3) |  |
 | `--no-explicit-tag` |  | não adiciona a tag de conteúdo explícito |  |
 | `--musicbrainz` |  | grava os IDs do MusicBrainz (faixa, álbum, artista) quando título, versão, álbum e artista conferem; adiciona cerca de 1 s por faixa |  |
 | `--no-copyright-tag` |  | não adiciona a tag de copyright |  |
@@ -483,6 +490,7 @@ Sincroniza uma pasta local com uma playlist do Qobuz (baixa o que falta, remove 
 | `--multiple-disc-track-format` | `FORMATO` | formato da faixa para lançamentos com múltiplos discos |  |
 | `--max-workers` | `N` | número máximo de downloads paralelos (padrão: 1 -- sequencial) |  |
 | `--segment-workers` | `N` | threads usadas internamente no fallback de download segmentado |  |
+| `--download-parts` | `N` | conexões por arquivo de áudio inteiro (1 a 4; padrão: 1 -- uma só). Divide o arquivo em faixas de bytes; se o servidor não aceitar, volta sozinho para uma conexão. Com --max-workers > 1 o total de conexões é limitado |  |
 | `--no-pipeline` |  | desliga o pipeline de download (por padrão, com --max-workers > 1, a vaga de rede é liberada assim que o arquivo baixa e as tags, letras e verificação rodam em paralelo com os próximos downloads) |  |
 | `--adaptive-workers` |  | ajusta o número de downloads simultâneos: corta pela metade quando há falha de rede ou bloqueio e sobe 1 a cada 4 downloads bons (nunca passa de --max-workers) |  |
 | `--events` | `ARQUIVO` | grava um evento JSON por linha (progresso de faixas e álbuns) em ARQUIVO; use - para o stderr |  |
@@ -535,6 +543,7 @@ Mostra tudo de uma faixa local: dados técnicos, tags por assunto, capas, letras
 | `--completo` |  | também decodifica o áudio inteiro (integridade) e mede volume e pico com o ffmpeg |  |
 | `--sem-espectro` |  | pula a análise espectral de autenticidade (bem mais rápido, ideal no celular) |  |
 | `--comparar` |  | compara o ARQUIVO com o Qobuz e mostra o que o `tags` mudaria (simulação; precisa de login) |  |
+| `--abrir` | `DESTINO` | abre no app o link gravado no ARQUIVO: qobuz (faixa), album, artista, apple (faixa) ou apple-album; no a-Shell usa o comando `open` |  |
 | `-v`, `--verbose` |  | mostra mensagens de diagnóstico (nível DEBUG) |  |
 | `--quiet` |  | mostra apenas avisos e erros (bom para cron/scripts) |  |
 | `--no-color` |  | desliga as cores ANSI (respeita também a variável NO_COLOR) |  |
@@ -648,6 +657,7 @@ Sincroniza os favoritos da conta com o catálogo local (novos/removidos) e baixa
 | `--no-work-tag` |  | não adiciona a tag da obra (música clássica) |  |
 | `--no-credits-tag` |  | não adiciona as tags de créditos (produtor, mixagem, letrista...) |  |
 | `--no-release-type-tag` |  | não adiciona a tag RELEASETYPE (album, single, ep, compilation, live) |  |
+| `--no-link-tags` |  | não grava os links (Qobuz e Apple Music) em tags próprias, só no COMMENT (padrão: tags QOBUZ_APP_*_URL / APPLE_MUSIC_*_URL e WXXX no MP3) |  |
 | `--no-explicit-tag` |  | não adiciona a tag de conteúdo explícito |  |
 | `--musicbrainz` |  | grava os IDs do MusicBrainz (faixa, álbum, artista) quando título, versão, álbum e artista conferem; adiciona cerca de 1 s por faixa |  |
 | `--no-copyright-tag` |  | não adiciona a tag de copyright |  |
@@ -665,6 +675,7 @@ Sincroniza os favoritos da conta com o catálogo local (novos/removidos) e baixa
 | `--multiple-disc-track-format` | `FORMATO` | formato da faixa para lançamentos com múltiplos discos |  |
 | `--max-workers` | `N` | número máximo de downloads paralelos (padrão: 1 -- sequencial) |  |
 | `--segment-workers` | `N` | threads usadas internamente no fallback de download segmentado |  |
+| `--download-parts` | `N` | conexões por arquivo de áudio inteiro (1 a 4; padrão: 1 -- uma só). Divide o arquivo em faixas de bytes; se o servidor não aceitar, volta sozinho para uma conexão. Com --max-workers > 1 o total de conexões é limitado |  |
 | `--no-pipeline` |  | desliga o pipeline de download (por padrão, com --max-workers > 1, a vaga de rede é liberada assim que o arquivo baixa e as tags, letras e verificação rodam em paralelo com os próximos downloads) |  |
 | `--adaptive-workers` |  | ajusta o número de downloads simultâneos: corta pela metade quando há falha de rede ou bloqueio e sobe 1 a cada 4 downloads bons (nunca passa de --max-workers) |  |
 | `--events` | `ARQUIVO` | grava um evento JSON por linha (progresso de faixas e álbuns) em ARQUIVO; use - para o stderr |  |
@@ -905,6 +916,9 @@ Fila de links do Atalho do iOS: adicionar, listar, nome, repetir, limpar e baixa
 | :--- | :--- | :--- | :--- |
 | `action` | `adicionar|listar|nome|repetir|limpar|baixar` | o que fazer (padrão: listar) | `listar` |
 | `LINK` | `LINK` | links do Qobuz (adicionar, nome, baixar) ou o que limpar (tudo, pendentes ou falhos) |  |
+| `--max-workers` | `N` | número máximo de downloads paralelos (padrão: 1 -- sequencial) |  |
+| `--segment-workers` | `N` | threads usadas internamente no fallback de download segmentado |  |
+| `--download-parts` | `N` | conexões por arquivo de áudio inteiro (1 a 4; padrão: 1 -- uma só). Divide o arquivo em faixas de bytes; se o servidor não aceitar, volta sozinho para uma conexão. Com --max-workers > 1 o total de conexões é limitado |  |
 | `-v`, `--verbose` |  | mostra mensagens de diagnóstico (nível DEBUG) |  |
 | `--quiet` |  | mostra apenas avisos e erros (bom para cron/scripts) |  |
 | `--no-color` |  | desliga as cores ANSI (respeita também a variável NO_COLOR) |  |

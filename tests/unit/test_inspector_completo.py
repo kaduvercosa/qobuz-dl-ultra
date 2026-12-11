@@ -344,6 +344,7 @@ def test_cli_repassa_as_flags_ao_inspetor(monkeypatch, tmp_path):
         "auditar": False,
         "completo": True,
         "espectro": False,
+        "abrir": None,
     }
 
 
@@ -356,6 +357,7 @@ def test_cli_padrao_do_inspetor(monkeypatch, tmp_path):
         "auditar": False,
         "completo": False,
         "espectro": True,
+        "abrir": None,
     }
 
 

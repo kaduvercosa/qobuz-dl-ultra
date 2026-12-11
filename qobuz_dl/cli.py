@@ -51,7 +51,13 @@ from qobuz_dl.color import WARNING as YELLOW
 from qobuz_dl.commands import qobuz_dl_args
 from qobuz_dl.core import QobuzDL
 from qobuz_dl.downloader import DEFAULT_FOLDER, DEFAULT_TRACK
-from qobuz_dl.paths import DirectoryNotUsable, ensure_directory_ready
+from qobuz_dl.paths import (
+    DirectoryNotUsable,
+    caminho_externo_usavel,
+    ensure_directory_ready,
+    expandir,
+    expandir_se_possivel,
+)
 from qobuz_dl.settings import QobuzDLSettings, _provedores_de_letra_da_config
 from qobuz_dl.utils import checar_binarios_externos, get_config_paths
 
@@ -1130,6 +1136,7 @@ async def _reset_config(config_file: str) -> None:
     config["qobuz"]["no_release_date_tag"] = "false"
     config["qobuz"]["no_media_type_tag"] = "false"
     config["qobuz"]["no_release_type_tag"] = "false"
+    config["qobuz"]["no_link_tags"] = "false"
     config["qobuz"]["no_genre_tag"] = "false"
     config["qobuz"]["no_track_number_tag"] = "false"
     config["qobuz"]["no_track_total_tag"] = "false"
@@ -2339,7 +2346,7 @@ def _config_directory_if_exists() -> Optional[str]:
     configured = doctor.resolve_directory(CONFIG_FILE)
     if not configured:
         return None
-    path = os.path.expanduser(configured)
+    path = expandir_se_possivel(configured)
     if IOS_HOME and not os.path.isabs(path):
         path = os.path.join(IOS_HOME, path)
     return path if os.path.isdir(path) else None
@@ -2466,6 +2473,7 @@ def _load_cli_config(config: configparser.ConfigParser, started: float) -> CliCo
         else:
             cfg.default_folder = "Qobuz Downloads"
 
+    cfg.default_folder = expandir_se_possivel(cfg.default_folder)
     if IOS_HOME and not os.path.isabs(cfg.default_folder):
         cfg.default_folder = os.path.join(IOS_HOME, cfg.default_folder)
 
@@ -2654,6 +2662,7 @@ async def async_main() -> None:
                 auditar=bool(getattr(offline_args, "auditar", False)),
                 completo=bool(getattr(offline_args, "completo", False)),
                 espectro=not getattr(offline_args, "sem_espectro", False),
+                abrir=getattr(offline_args, "abrir", None),
             )
         )
 
@@ -2695,7 +2704,7 @@ async def async_main() -> None:
         from qobuz_dl import doctor
         from qobuz_dl.library_cmd import cmd_library, cmd_scan, library_db_path
 
-        cfg_dir = os.path.expanduser(
+        cfg_dir = expandir_se_possivel(
             doctor.resolve_directory(CONFIG_FILE) or "Qobuz Downloads"
         )
         if IOS_HOME and not os.path.isabs(cfg_dir):
@@ -2773,6 +2782,7 @@ async def async_main() -> None:
                 configured_dir = _cfg.get(
                     _sec, "default_folder", fallback="Qobuz Downloads"
                 )
+            configured_dir = expandir_se_possivel(configured_dir)
             if IOS_HOME and not os.path.isabs(configured_dir):
                 configured_dir = os.path.join(IOS_HOME, configured_dir)
             target_dir = resolve_library_dir(offline_args.DIR or configured_dir)
@@ -3339,11 +3349,13 @@ async def async_main() -> None:
         if hasattr(arguments, "directory") and arguments.directory
         else default_folder
     )
-    directory_to_use = os.path.expanduser(directory_to_use)
+    directory_to_use = expandir(directory_to_use)
     home_dir = os.environ.get("HOME", "")
     if "Containers/Data/Application" in home_dir:
         docs_dir = os.path.join(home_dir, "Documents")
-        if not directory_to_use.startswith(docs_dir):
+        if not directory_to_use.startswith(docs_dir) and not caminho_externo_usavel(
+            directory_to_use
+        ):
             base_name = os.path.basename(directory_to_use.rstrip("/\\"))
             directory_to_use = os.path.join(
                 docs_dir, base_name if base_name else "Qobuz Downloads"

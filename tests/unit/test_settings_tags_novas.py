@@ -15,6 +15,7 @@ OPCOES = [
     "no_work_tag",
     "no_credits_tag",
     "no_release_type_tag",
+    "no_link_tags",
 ]
 
 
