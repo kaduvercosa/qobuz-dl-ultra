@@ -51,23 +51,23 @@ Este arquivo é a **memória do projeto**. Ele só serve se estiver sempre igual
 
 ```
 qobuz-dl-ultra/
-├── qobuz_dl/            # o pacote (ver §3)
+├── .github/             # workflows de CI e automações
+├── docker/              # arquivos auxiliares da imagem
+├── docs/                # documentação; exemplos em examples/
+├── qobuz_dl/            # pacote (ver §3)
 ├── tests/               # pytest: unit/ ui/ lyrics/ network/ regression/ manual/
-├── docs/                # COMANDOS.md (gerado), FUNCIONALIDADES.md, MODO_INTERATIVO.md, BIBLIOTECA.md, IOS_ATALHO.md, DESENVOLVIMENTO.md (README dividido), AUTH_OAUTH.md, TEMPLATES.md, EVENTOS_E_HOOKS.md, config.example.ini
-├── tools/               # scripts auxiliares (changelog, requirements, canário, diagnóstico Apple, `empacotar.py` = zip limpo, `ajustes_icloud.py` = ajustes/login entre aparelhos pelo iCloud)
-├── .github/workflows/   # CI (ver §9)
-├── README.md            # documentação do usuário final (visão geral + seção de perfis/proxy; o resto vive em docs/, ~40 KB)
-├── README.en.md         # visão geral em inglês (resumo; a documentação completa é em pt-BR)
-├── SKILL.md             # ESTE arquivo
-├── pyproject.toml       # fonte única de dependências, extras, pytest, ruff, mypy, coverage
-├── setup.py             # shim mínimo (não duplicar dependências — há teste que garante)
-├── requirements.txt     # ESPELHO gerado do pyproject (tools/gerar_requirements.py)
-├── Dockerfile           # python:3.12-slim + ffmpeg; entrypoint `python -m qobuz_dl`
-├── MERGE_NOTES.md · README-SINCRONIZACAO.md · aplicar_patch.py · corrigir_teste_banda.py · cascata-letras.patch   # soltos na raiz (ver §11)
-├── MANIFEST.in          # inclui README (pt e en), LICENSE, requirements.txt
-├── todo.md              # pendências abertas (reescrito em 2026-10-13; antes falava da GUI removida)
-├── codecov.yml · .pre-commit-config.yaml · .dockerignore · .gitignore
-└── blacklist_example.txt
+├── tools/               # scripts auxiliares; patches de manutenção em patches/
+├── Dockerfile
+├── docker-compose.yml
+├── README.md · README.en.md · CHANGELOG.md · LICENSE
+├── pyproject.toml       # fonte única de dependências, extras, pytest, ruff, mypy e coverage
+├── setup.py · MANIFEST.in
+├── requirements*.txt    # requirements.txt é espelho gerado de pyproject.toml
+├── constraints-ashell.txt  # restrições exclusivas do a-Shell
+├── mypy-baseline.txt · codecov.yml · .pre-commit-config.yaml
+├── .dockerignore · .gitattributes · .gitignore
+├── SKILL.md             # memória do projeto; mantida na raiz por convenção interna
+└── todo.md              # pendências abertas; mantido junto do SKILL.md
 ```
 
 ---
@@ -392,6 +392,7 @@ Mais recente primeiro. Uma linha por alteração pedida.
 
 | Data | Alteração | Arquivos principais |
 | :--- |:--- |:--- |
+| 2026-12-12 | Raiz reorganizada: exemplo de blacklist em `docs/examples/` e patch de configuração em `tools/patches/`; mapa da estrutura corrigido | `docs/examples/blacklist_example.txt`, `tools/patches/dependency-config.patch`, `SKILL.md` |
 | 2026-12-11 | **Atalho `icloud:`**: `directory`/`-d` aceitam `icloud:SUBPASTA` (ou `~iCloud/SUBPASTA`) em vez do caminho inteiro; `paths.expandir`/`pasta_icloud`/`expandir_se_possivel` substituem o `os.path.expanduser` nos pontos de pasta (`dl`, config, `tags`, `lyrics`, `organize`, `duplicates`, `cleanup`). Variável `QOBUZ_DL_ICLOUD` | `paths.py`, `cli.py`, `retro_tags.py`, `tests/unit/test_atalho_icloud.py` |
 | 2026-12-11 | **Pasta externa no iOS (iCloud)**: `dl -d`/`directory` com caminho absoluto fora de `Documents` era trocado por `Documents/<nome>` e o download ia para o aparelho. Novo `paths.caminho_externo_usavel`, usado no `dl` (`cli.py`) e em `retro_tags.resolve_library_dir` (`tags`, `lyrics`, `tags` offline). Teste novo | `paths.py`, `cli.py`, `retro_tags.py`, `tests/unit/test_pasta_externa_ios.py` |
 | 2026-12-11 | **Árvore da faixa**: `Nenhuma letra encontrada` e o `Concluído` fechavam os dois com `└─` (só mensagens do tipo `lyrics` viravam `├─`). `tagged_lines` reconhece toda mensagem de letra; paralelo coleta tudo no bloco; faixa sem conclusão fecha o ramo; erro sai em `--quiet`. `_TrackView` ganha `aberto` e `erro` | `ui.py`, `tests/unit/test_ui_arvore_faixa.py`, `tests/unit/test_arvore_concluido.py` |

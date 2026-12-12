@@ -59,6 +59,7 @@ publicar, renomeie a seção para a nova versão e a data.
 
 
 ### Alterado
+- Organização da raiz: exemplo de blacklist movido para `docs/examples/` e patch de configuração para `tools/patches/`; arquivos de configuração e empacotamento que dependem de caminhos convencionais continuam na raiz.
 - **`tags` não decide mais a capa do álbum por maioria de faixas** (modo estrito, o padrão): maioria não é certeza, e a faixa que a Apple não achou herdava uma capa que ninguém confirmou para ela. Sem a busca por álbum (UPC com a lista de faixas igual), cada faixa é avaliada sozinha. O consenso continua no modo `normal`.
 - **`faixas_equivalentes` exige números iguais:** `Interlude 1` e `Interlude 2` (95% de semelhança) contavam como a mesma faixa ao comparar listas de faixas de edições.
 - **Dicionário de gêneros francês → inglês ampliado de 26 para 61 entradas**, com a árvore de gêneros da loja do Qobuz em francês: jazz (`Jazz vocal`, `Jazz manouche`...), clássica (`Musique symphonique`, `Musique vocale sacrée`, `Opérette`...), trilhas (`Bandes originales de films`, `Jeux vidéo`, `Séries TV`...), chanson e pop/rock francófonos, e subgêneros de música do mundo. A consulta agora passa por `metadata.translate_genre()`, que ignora caixa, acento e pontuação ("jazz Vocal", "Electronique", apóstrofo reto ou tipográfico); antes a chave tinha de ser idêntica. Gênero sem entrada continua como veio. Testes em `test_generos_traducao.py`.
