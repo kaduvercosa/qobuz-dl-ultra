@@ -1,51 +1,42 @@
-"""Código de idioma do frame USLT (ID3v2).
+"""Shim de compatibilidade: idioma ISO 639-2 para o frame USLT.
 
-O campo de idioma do USLT é ISO 639-2 em minúsculas (3 letras); ``xxx`` quando
-o idioma é desconhecido. O ``language`` interno do projeto é livre (``en``,
-``pt-br``, ``en+pt``, ``unknown``), então aqui ele vira esse código.
-Usamos os códigos de terminologia (``deu``, ``fra``, ``zho``); a especificação
-aceita tanto estes quanto os bibliográficos (``ger``, ``fre``, ``chi``).
+A implementação vive no pacote `ultra-core` (núcleo compartilhado com o
+tidal-dl-ultra, Fase 1). Este módulo reexporta tudo do módulo do núcleo
+— inclusive os objetos de estado (cooldowns e orçamento do HTTP
+resiliente são os mesmos que o núcleo usa por dentro) — e propaga
+atribuições para lá, para mocks e ajustes via nome antigo continuarem
+valendo. Remover numa versão futura, quando os imports apontarem direto
+para `ultra_core`.
 """
 
 from __future__ import annotations
 
-DESCONHECIDO = "xxx"
+import sys as _sys
+import types as _types
+from typing import Any
 
-_ISO_639_1_PARA_2 = {
-    "af": "afr", "ar": "ara", "bg": "bul", "bn": "ben", "ca": "cat",
-    "cs": "ces", "cy": "cym", "da": "dan", "de": "deu", "el": "ell",
-    "en": "eng", "es": "spa", "eu": "eus", "fa": "fas", "fi": "fin",
-    "fr": "fra", "ga": "gle", "gl": "glg", "he": "heb", "hi": "hin",
-    "hr": "hrv", "hu": "hun", "hy": "hye", "id": "ind", "is": "isl",
-    "it": "ita", "iw": "heb", "ja": "jpn", "ka": "kat", "ko": "kor",
-    "la": "lat", "ms": "msa", "nb": "nob", "nl": "nld", "no": "nor",
-    "pl": "pol", "pt": "por", "ro": "ron", "ru": "rus", "sk": "slk",
-    "sr": "srp", "sv": "swe", "sw": "swa", "ta": "tam", "th": "tha",
-    "tl": "tgl", "tr": "tur", "uk": "ukr", "ur": "urd", "vi": "vie",
-    "zh": "zho",
-}  # fmt: skip
+from ultra_core.letras import idiomas as _nucleo
+from ultra_core.letras.idiomas import (
+    DESCONHECIDO as DESCONHECIDO,
+    _ISO_639_1_PARA_2 as _ISO_639_1_PARA_2,
+    _INDEFINIDOS as _INDEFINIDOS,
+    uslt_lang as uslt_lang,
+)
 
-# Valores que dizem "não sei": viram ``xxx`` em vez de serem copiados.
-_INDEFINIDOS = {"und", "unk", "zxx"}
+# Nomes privados e módulos importados que o `import *` não traz, mas que
+# código e testes acessam via este módulo (ex.: `resilient_http.time`).
+globals().update(
+    {nome: valor for nome, valor in vars(_nucleo).items() if not nome.startswith("__")}
+)
 
 
-def uslt_lang(language: object = None, bilingual: bool = False) -> str:
-    """Idioma do USLT para ``language`` (``None``/``unknown`` -> ``xxx``).
+class _ModuloShim(_types.ModuleType):
+    """Propaga atribuições ao módulo do núcleo (ex.: mocks em testes)."""
 
-    Letra bilíngue (original + tradução no mesmo texto) não pertence a um só
-    idioma: usa ``xxx``, o valor "neutro" da especificação.
-    """
-    texto = str(language or "").strip().lower().replace("_", "-")
-    if bilingual or "+" in texto:
-        return DESCONHECIDO
-    base = texto.split("-")[0]
-    if base in _ISO_639_1_PARA_2:
-        return _ISO_639_1_PARA_2[base]
-    if (
-        len(base) == 3
-        and base.isascii()
-        and base.isalpha()
-        and base not in _INDEFINIDOS
-    ):
-        return base
-    return DESCONHECIDO
+    def __setattr__(self, nome: str, valor: Any) -> None:
+        super().__setattr__(nome, valor)
+        if hasattr(_nucleo, nome):
+            setattr(_nucleo, nome, valor)
+
+
+_sys.modules[__name__].__class__ = _ModuloShim
