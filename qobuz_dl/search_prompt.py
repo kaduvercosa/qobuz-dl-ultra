@@ -89,8 +89,20 @@ def _get_history():
     global _history
     if _history is None:
         from prompt_toolkit.history import InMemoryHistory
+        from ultra_core.ui.seletor import HistoricoBusca
 
-        _history = InMemoryHistory()
+        class _Historico(InMemoryHistory):
+            """Histórico ↑↓: modelo do núcleo, tela prompt_toolkit daqui."""
+
+            def __init__(self) -> None:
+                super().__init__()
+                self._modelo = HistoricoBusca(limite=50)
+
+            def store_string(self, string: str) -> None:
+                self._modelo.registrar(string)
+                self._storage = list(self._modelo._itens)
+
+        _history = _Historico()
     return _history
 
 

@@ -77,7 +77,6 @@ from qobuz_dl.interactive_ui import (
     _hex_accent,
     _quality_tier,
     _shade,  # noqa: F401 -- usado só em testes
-    _short_duration,
     _short_quality,
     compact_detail_lines,
     compact_fragments,
@@ -1679,6 +1678,7 @@ class QobuzDL:
         # Raiz dos downloads: o downloader usa pra achar <raiz>/Playlist/ e
         # tirar das playlists as faixas que acabaram de entrar num álbum.
         self.settings.library_root = self.directory
+        self.delay = getattr(self.settings, "delay", 0)
         self.booklet_only = booklet_only
         self.playlist_as_albums = playlist_as_albums
 

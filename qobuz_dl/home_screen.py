@@ -1,23 +1,42 @@
 # ============================================================================
-# home_screen.py
-# Tela inicial do qobuz-dl-ultra (estilo "tiddl": painéis arredondados) que
-# mostra, para CADA comando, o que ele faz, como usar e um exemplo pronto.
+# home_screen.py -- tela inicial, ajuda de comando e doctor (shim, Fase 4)
 #
-# - Os comandos e as flags globais vêm do parser real (commands.py): um
-#   comando novo aparece sozinho. O que é escrito à mão aqui é só o USO e o
-#   EXEMPLO de cada comando (dicionário EXEMPLOS); sem entrada, usa o `usage`
-#   do próprio subparser.
-# - Linhas horizontais separam cada comando/passo/flag, e há uma linha em
-#   branco entre os painéis, para nada ficar colado.
-# - Adapta-se à largura do terminal (a mesma do resto do programa):
-#     >= 96 colunas : tabela de 3 colunas (comando | o que faz | como usar)
-#     <  96 colunas : cartões empilhados (celular, tablet, janela estreita)
-#     >  110 colunas: painéis limitados a 110 e centralizados
-# Sem dependências externas (só ANSI + caixas Unicode).
+# O desenho dos painéis vive no núcleo (`ultra_core.ui.paineis`:
+# render_home/render_ajuda_comando/render_doctor/render_aviso_update, o
+# mesmo desenho do tidal-dl-ultra). Aqui ficam só os dados deste programa:
+# USO/EXEMPLO de cada comando (EXEMPLOS), início rápido, dicas e os grupos
+# de opções da ajuda de download -- comandos e flags continuam vindo do
+# parser real, então comando novo aparece sozinho.
+#
+# As assinaturas históricas (cor/destaque/mudo/reset/negrito) são mantidas
+# e traduzidas para um TerminalUI do núcleo; o ANSI dos painéis pode
+# diferir do desenho antigo (borda/título), o texto sem cor é o mesmo.
 # ============================================================================
+from __future__ import annotations
 
 import re
 import unicodedata
+from typing import Any
+
+from ultra_core.ui.cor import (
+    AMARELO,
+    CINZA,
+    ESMAECIDO,
+    NEGRITO,
+    VERDE,
+    VERMELHO,
+    Accent,
+)
+from ultra_core.ui.paineis import (
+    ComandoInfo,
+    render_ajuda_comando as _render_ajuda_nucleo,
+    render_aviso_update as _render_aviso_nucleo,
+    render_doctor as _render_doctor_nucleo,
+    render_home as _render_home_nucleo,
+)
+from ultra_core.ui.terminal import TerminalUI
+from ultra_core.ui.terminal import BOX_RULE
+from ultra_core.ui.texto import largura_celulas, quebrar_linhas
 
 from qobuz_dl import ui
 
@@ -103,19 +122,13 @@ DICAS = [
     (f"{PROG} doctor", "se algo der errado, diagnostica config, banco e ambiente"),
 ]
 
-SEP = None  # marcador de linha horizontal dentro de um painel
+SEP = None  # marcador de linha horizontal dentro de um painel (histórico)
 
 _ANSI = re.compile(r"\x1b\[[0-9;]*m")
 
 
 def _largura_visivel(texto: str) -> int:
-    texto = _ANSI.sub("", texto)
-    total = 0
-    for ch in texto:
-        if unicodedata.combining(ch):
-            continue
-        total += 2 if unicodedata.east_asian_width(ch) in ("W", "F") else 1
-    return total
+    return largura_celulas(texto)
 
 
 def _cortar(texto: str, largura: int) -> str:
@@ -123,7 +136,7 @@ def _cortar(texto: str, largura: int) -> str:
         return texto
     saida, usado = "", 0
     for ch in texto:
-        w = _largura_visivel(ch)
+        w = 0 if unicodedata.combining(ch) else _largura_visivel(ch)
         if usado + w > largura - 1:
             break
         saida, usado = saida + ch, usado + w
@@ -153,56 +166,111 @@ def _quebrar(texto: str, largura: int) -> list:
     return linhas or [""]
 
 
-class _Estilo:
-    def __init__(self, cor, destaque, mudo, reset, negrito):
-        self.cor = cor
-        self.d = destaque if cor else ""
-        self.m = mudo if cor else ""
-        self.b = negrito if cor else ""
-        self.r = reset if cor else ""
+class _AccentFixo(Accent):
+    """Accent cujo escape é o `destaque` histórico recebido por parâmetro."""
 
-    def _f(self, ini, t):
-        return f"{ini}{t}{self.r}" if ini else t
+    _escape_fixo: str = ""
 
-    def dest(self, t):
-        return self._f(self.d, t)
-
-    def mudo(self, t):
-        return self._f(self.m, t)
-
-    def neg(self, t):
-        return self._f(self.b, t)
+    @property
+    def escape(self) -> str:
+        return self._escape_fixo if self.cor else ""
 
 
-def _com_separadores(blocos: list) -> list:
-    """Junta blocos de linhas colocando uma linha horizontal entre eles."""
-    saida: list = []
-    for i, bloco in enumerate(blocos):
-        if i:
-            saida.append(SEP)
-        saida += bloco
-    return saida
+class _TerminalPainel(TerminalUI):
+    """Terminal do núcleo com as cores históricas dos painéis daqui.
+
+    Bordas sempre arredondadas (unicode ligado), como o desenho antigo,
+    mesmo quando o resto do programa está em ASCII.
+    """
+
+    def __init__(
+        self,
+        cor: bool,
+        destaque: str,
+        mudo: str,
+        reset: str,
+        negrito: str,
+        verde: str = "",
+        amarelo: str = "",
+        vermelho: str = "",
+    ) -> None:
+        super().__init__(cor=cor, unicode=True)
+        self._destaque = destaque
+        self._mapa = {
+            CINZA: mudo,
+            ESMAECIDO: mudo,
+            NEGRITO: negrito,
+            "\033[0m": reset,
+            VERDE: verde,
+            AMARELO: amarelo,
+            VERMELHO: vermelho,
+        }
+
+    @property
+    def accent(self) -> Accent:
+        accent = _AccentFixo(cor=self.cor_ligada)
+        accent._escape_fixo = self._destaque
+        return accent
+
+    def c(self, codigo: str) -> str:
+        return self._mapa.get(codigo, codigo) if self.cor_ligada else ""
+
+    def caixa(
+        self,
+        titulo: Any,
+        linhas: Any,
+        cols: Any = None,
+        cor_borda: Any = None,
+        largura_exata: Any = None,
+    ) -> list:
+        # A caixa do núcleo tem piso de 31 colunas (BOX_MIN dos headers);
+        # os painéis daqui sempre couberam em 24 (celular estreito). Este
+        # adaptador mantém o piso e o ANSI históricos (borda muda, título
+        # no destaque sem negrito); o conteúdo vem dos render_* do núcleo.
+        total = (
+            int(largura_exata)
+            if largura_exata is not None
+            else self.largura_caixa(cols)
+        )
+        interno = total - 4
+        mudo = self.c(CINZA)
+        reset = self.c("\033[0m")
+        dest = self.accent.escape
+
+        def envolver(codigo: str, texto: str) -> str:
+            return f"{codigo}{texto}{reset}" if codigo else texto
+
+        topo_txt = f" {_cortar(str(titulo), max(1, total - 6))} "
+        falta = max(0, total - 3 - _largura_visivel(topo_txt))
+        saida = [
+            envolver(mudo, "╭─")
+            + envolver(dest, topo_txt)
+            + envolver(mudo, "─" * falta + "╮")
+        ]
+        for linha in linhas:
+            if linha is BOX_RULE:
+                saida.append(envolver(mudo, "├" + "─" * (total - 2) + "┤"))
+                continue
+            texto = str(linha)
+            partes = (
+                quebrar_linhas(texto, interno)
+                if _largura_visivel(texto) > interno
+                else [texto]
+            )
+            for parte in partes:
+                pad = " " * max(0, interno - _largura_visivel(parte))
+                saida.append(envolver(mudo, "│ ") + parte + pad + envolver(mudo, " │"))
+        saida.append(envolver(mudo, "╰" + "─" * (total - 2) + "╯"))
+        return saida
 
 
-def _painel(titulo: str, linhas: list, largura: int, st: _Estilo) -> list:
-    """Caixa arredondada; um item None em `linhas` vira linha horizontal."""
-    interno = largura - 4
-    topo_txt = f" {_cortar(titulo, max(1, largura - 6))} "
-    falta = max(0, largura - 3 - _largura_visivel(topo_txt))
-    topo = st.mudo("╭─") + st.dest(topo_txt) + st.mudo("─" * falta + "╮")
-    base = st.mudo("╰" + "─" * (largura - 2) + "╯")
-    saida = [topo]
-    for linha in linhas:
-        if linha is SEP:
-            saida.append(st.mudo("├" + "─" * (largura - 2) + "┤"))
-            continue
-        pad = max(0, interno - _largura_visivel(linha))
-        saida.append(st.mudo("│ ") + linha + " " * pad + st.mudo(" │"))
-    saida.append(base)
-    return saida
+def _terminal(
+    cor: bool, destaque: str, mudo: str, reset: str, negrito: str, **cores: str
+) -> _TerminalPainel:
+    return _TerminalPainel(cor, destaque, mudo, reset, negrito, **cores)
 
 
-def _normalizar(comandos) -> list:
+def _normalizar(comandos: Any) -> list:
     """Aceita dicts ou tuplas (nome, aliases, descrição[, uso[, exemplo]])."""
     saida = []
     for c in comandos:
@@ -226,122 +294,6 @@ def _normalizar(comandos) -> list:
     return saida
 
 
-def _painel_comandos_largo(cmds: list, largura: int, st: _Estilo) -> list:
-    interno = largura - 4
-    w_cmd = max(_largura_visivel(c["nome"]) for c in cmds + [{"nome": "COMANDO"}]) + 1
-    w_desc = max(30, (interno - w_cmd) * 40 // 100)
-    w_dir = interno - w_cmd - w_desc - 4
-
-    cab = (
-        st.neg("COMANDO".ljust(w_cmd))
-        + "  "
-        + st.neg("O QUE FAZ".ljust(w_desc))
-        + "  "
-        + st.neg("COMO USAR")
-    )
-    blocos = []
-    for c in cmds:
-        esq = _quebrar(c["desc"], w_desc)
-        n_desc = len(esq)
-        if c["aliases"]:
-            esq += _quebrar(f"(alias: {c['aliases']})", w_desc)
-        dir_ = [st.mudo(x) for x in _quebrar(f"{PROG} {c['uso']}", w_dir)]
-        if c["exemplo"]:
-            ex = _quebrar(f"{PROG} {c['exemplo']}", w_dir - 4)
-            dir_ += [
-                (st.neg("ex: ") if i == 0 else "    ") + x for i, x in enumerate(ex)
-            ]
-        bloco = []
-        for i in range(max(len(esq), len(dir_))):
-            col1 = st.dest(c["nome"].ljust(w_cmd)) if i == 0 else " " * w_cmd
-            e = esq[i] if i < len(esq) else ""
-            pad = " " * max(0, w_desc - _largura_visivel(e))
-            if i >= n_desc:
-                e = st.mudo(e)
-            col3 = dir_[i] if i < len(dir_) else ""
-            bloco.append(f"{col1}  {e}{pad}  {col3}")
-        blocos.append(bloco)
-    return _painel("Comandos", [cab, SEP] + _com_separadores(blocos), largura, st)
-
-
-def _painel_comandos_estreito(cmds: list, largura: int, st: _Estilo) -> list:
-    interno = largura - 4
-    recuo = 2 if interno >= 30 else 1
-    pre = 4
-    blocos = []
-    for c in cmds:
-        bloco = [st.dest(_cortar(c["nome"], interno))]
-        if c["aliases"]:
-            alias = f"({c['aliases']})"
-            if _largura_visivel(c["nome"]) + 2 + len(alias) <= interno:
-                bloco[0] += st.mudo("  " + alias)
-            else:
-                bloco += [st.mudo(l) for l in _quebrar(alias, interno)]
-        bloco += [" " * recuo + l for l in _quebrar(c["desc"], interno - recuo)]
-        for i, l in enumerate(_quebrar(f"{PROG} {c['uso']}", interno - recuo - pre)):
-            marca = st.mudo("uso ".ljust(pre)) if i == 0 else " " * pre
-            bloco.append(" " * recuo + marca + l)
-        if c["exemplo"]:
-            ex = _quebrar(f"{PROG} {c['exemplo']}", interno - recuo - pre)
-            for i, l in enumerate(ex):
-                marca = st.neg("ex  ".ljust(pre)) if i == 0 else " " * pre
-                bloco.append(" " * recuo + marca + l)
-        blocos.append(bloco)
-    return _painel("Comandos", _com_separadores(blocos), largura, st)
-
-
-def _painel_inicio(largura: int, st: _Estilo) -> list:
-    interno = largura - 4
-    blocos = []
-    for n, cmd, nota in INICIO_RAPIDO:
-        bloco = []
-        for i, l in enumerate(_quebrar(cmd, interno - 3)):
-            bloco.append((st.dest(n) + "  " if i == 0 else "   ") + l)
-        bloco += ["   " + st.mudo(l) for l in _quebrar(nota, interno - 3)]
-        blocos.append(bloco)
-    return _painel("Início rápido", _com_separadores(blocos), largura, st)
-
-
-def _painel_flags(
-    flags: list,
-    largura: int,
-    st: _Estilo,
-    titulo: str = "Flags globais",
-    separadores: bool = False,
-) -> list:
-    """Painel de flags/opções. separadores=True: uma linha horizontal entre cada item."""
-    interno = largura - 4
-    w_op = max((_largura_visivel(f) for f, _ in flags), default=0) + 2
-    lado_a_lado = w_op <= interno // 2
-    if lado_a_lado:
-        blocos = []
-        for flag, desc in flags:
-            bloco = []
-            for i, p in enumerate(_quebrar(desc, interno - w_op)):
-                esq = st.dest(flag.ljust(w_op)) if i == 0 else " " * w_op
-                bloco.append(esq + p)
-            blocos.append(bloco)
-        if separadores:
-            return _painel(titulo, _com_separadores(blocos), largura, st)
-        return _painel(titulo, [l for bloco in blocos for l in bloco], largura, st)
-    blocos = []
-    for flag, desc in flags:
-        bloco = [st.dest(l) for l in _quebrar(flag, interno)]
-        bloco += ["  " + st.mudo(l) for l in _quebrar(desc, interno - 2)]
-        blocos.append(bloco)
-    return _painel(titulo, _com_separadores(blocos), largura, st)
-
-
-def _painel_dicas(largura: int, st: _Estilo) -> list:
-    interno = largura - 4
-    blocos = []
-    for cmd, nota in DICAS:
-        bloco = [st.dest(l) for l in _quebrar(cmd, interno)]
-        bloco += ["  " + st.mudo(l) for l in _quebrar(nota, interno - 2)]
-        blocos.append(bloco)
-    return _painel("Dicas", _com_separadores(blocos), largura, st)
-
-
 def render_aviso_update(
     atual: str,
     nova: str,
@@ -353,31 +305,21 @@ def render_aviso_update(
     negrito: str = "\033[1m",
     comando: str = "pip install -U qobuz-dl-ultra",
 ) -> str:
-    """Uma linha centralizada avisando que há versão nova (para a tela inicial).
-
-    Discreta de propósito: sem caixa, sem linha em branco extra. Escolhe a
-    versão do texto que cabe na largura (completa > média > curta).
-    """
+    """Uma linha centralizada avisando que há versão nova (tela inicial)."""
     if largura is None:
         largura = ui.raw_width(fallback=(100, 24))
-    st = _Estilo(cor, destaque, mudo, reset, negrito)
-    marca = st.dest("▲")
-    versoes = f"{st.mudo('v' + atual)} → {st.neg(st.dest('v' + nova))}"
-    candidatas = [
-        f"{marca} Atualização disponível: {versoes}  {st.mudo('·')}  {st.mudo(comando)}",
-        f"{marca} {st.neg(st.dest('v' + nova))} disponível  {st.mudo('·')}  {st.mudo(comando)}",
-        f"{marca} {st.neg(st.dest('v' + nova))} disponível",
-    ]
-    linha = next(
-        (c for c in candidatas if _largura_visivel(c) <= largura), candidatas[-1]
+    return _render_aviso_nucleo(
+        atual,
+        nova,
+        comando=comando,
+        largura=largura,
+        terminal=_terminal(cor, destaque, mudo, reset, negrito),
     )
-    margem = " " * max((largura - _largura_visivel(linha)) // 2, 0)
-    return margem + linha
 
 
 def render_home(
-    comandos,
-    flags=(),
+    comandos: Any,
+    flags: Any = (),
     largura: int | None = None,
     cor: bool = True,
     destaque: str = "\033[36m",
@@ -385,44 +327,34 @@ def render_home(
     reset: str = "\033[0m",
     negrito: str = "\033[1m",
 ) -> str:
-    """Devolve os painéis da tela inicial (sem logo) como string.
-
-    comandos: lista de dicts/tuplas (nome, aliases, descrição[, uso[, exemplo]])
-    flags:    lista de (flag, descrição)
-    largura:  largura do terminal (padrão: detecta); nenhuma linha passa dela.
-    """
+    """Painéis da tela inicial (sem logo) como string, pelo núcleo."""
     if largura is None:
         largura = ui.raw_width(fallback=(100, 24))
-    largura = max(LARGURA_MIN, largura)
-    caixa = min(largura, LARGURA_MAX)
-    margem = " " * ((largura - caixa) // 2)
-    st = _Estilo(cor, destaque, mudo, reset, negrito)
-    cmds = _normalizar(comandos)
-
-    uso = f"{st.neg('Uso:')} {PROG} [FLAGS] COMANDO [ARGUMENTOS]..."
-    if _largura_visivel(uso) > caixa - 1:
-        uso = f"{st.neg('Uso:')} {PROG} <comando>"
-    paineis = [[" " + uso], _painel_inicio(caixa, st)]
-    if caixa >= LARGURA_TABELA:
-        paineis.append(_painel_comandos_largo(cmds, caixa, st))
-    else:
-        paineis.append(_painel_comandos_estreito(cmds, caixa, st))
-    todas = list(flags) + [("-h, --help", "mostra a ajuda geral (ou de um comando)")]
-    paineis.append(_painel_flags(todas, caixa, st))
-    paineis.append(_painel_dicas(caixa, st))
-
-    linhas = []
-    for i, p in enumerate(paineis):
-        if i:
-            linhas.append("")
-        linhas += p
-    return "\n".join(margem + l if l else l for l in linhas)
+    cmds = [
+        ComandoInfo(
+            nome=d["nome"],
+            descricao=d["desc"],
+            aliases=d["aliases"],
+            uso=d["uso"],
+            exemplo=d["exemplo"] or "",
+        )
+        for d in _normalizar(comandos)
+    ]
+    return _render_home_nucleo(
+        PROG,
+        cmds,
+        flags=list(flags),
+        inicio_rapido=INICIO_RAPIDO,
+        dicas=DICAS,
+        largura=largura,
+        terminal=_terminal(cor, destaque, mudo, reset, negrito),
+    )
 
 
 def render_checks(
     titulo: str,
-    itens,
-    acoes=(),
+    itens: Any,
+    acoes: Any = (),
     resumo: str = "",
     largura: int | None = None,
     cor: bool = True,
@@ -434,62 +366,26 @@ def render_checks(
     amarelo: str = "\033[33m",
     vermelho: str = "\033[31m",
 ) -> str:
-    """Painéis de um diagnóstico (usado pelo `doctor`), no mesmo estilo da tela inicial.
-
-    itens: lista de (nivel, nome, detalhe) com nivel "PASS", "WARN" ou "FAIL".
-    acoes: lista de (nome, o que fazer): vira o painel "Próximos passos".
-    resumo: linha final dentro do painel de resumo.
-    """
+    """Painéis de um diagnóstico (doctor), pelo núcleo."""
     if largura is None:
         largura = ui.raw_width(fallback=(100, 24))
-    largura = max(LARGURA_MIN, largura)
-    caixa = min(largura, LARGURA_MAX)
-    margem = " " * ((largura - caixa) // 2)
-    st = _Estilo(cor, destaque, mudo, reset, negrito)
-    interno = caixa - 4
-    cores = {"PASS": verde, "WARN": amarelo, "FAIL": vermelho}
-    marcas = {"PASS": "ok  ", "WARN": "aviso", "FAIL": "FALHA"}
-    pre = 7
-
-    def colorir(nivel: str, texto: str) -> str:
-        ini = cores.get(nivel, "") if cor else ""
-        return f"{ini}{texto}{reset}" if ini else texto
-
-    linhas_itens = []
-    for nivel, nome, detalhe in itens:
-        marca = colorir(nivel, marcas.get(nivel, nivel).ljust(pre - 1)) + " "
-        cabeca = st.neg(nome)
-        if (
-            detalhe
-            and _largura_visivel(nome) + 2 + _largura_visivel(detalhe) <= interno - pre
-        ):
-            # cabe numa linha só: "nome  detalhe"
-            linhas_itens.append(marca + cabeca + "  " + st.mudo(detalhe))
-            continue
-        for i, l in enumerate(_quebrar(nome, interno - pre)):
-            linhas_itens.append((marca if i == 0 else " " * pre) + st.neg(l))
-        if detalhe:
-            linhas_itens += [
-                " " * pre + st.mudo(l) for l in _quebrar(detalhe, interno - pre)
-            ]
-    paineis = [_painel(titulo, linhas_itens, caixa, st)]
-
-    if acoes:
-        blocos = []
-        for nome, fazer in acoes:
-            bloco = [st.dest(l) for l in _quebrar(nome, interno)]
-            bloco += ["  " + l for l in _quebrar(fazer, interno - 2)]
-            blocos.append(bloco)
-        paineis.append(_painel("Próximos passos", _com_separadores(blocos), caixa, st))
-    if resumo:
-        paineis.append(_painel("Resumo", _quebrar(resumo, interno), caixa, st))
-
-    linhas = []
-    for i, p in enumerate(paineis):
-        if i:
-            linhas.append("")
-        linhas += p
-    return "\n".join(margem + l if l else l for l in linhas)
+    return _render_doctor_nucleo(
+        titulo,
+        list(itens),
+        acoes=list(acoes),
+        resumo=resumo,
+        largura=largura,
+        terminal=_terminal(
+            cor,
+            destaque,
+            mudo,
+            reset,
+            negrito,
+            verde=verde,
+            amarelo=amarelo,
+            vermelho=vermelho,
+        ),
+    )
 
 
 # Comandos que baixam (dl, interactive, lucky...) compartilham dezenas de opções.
@@ -627,7 +523,7 @@ def _ajuda_por_ultimo(itens: list) -> list:
 def render_ajuda_comando(
     uso: str,
     descricao: str,
-    grupos,
+    grupos: Any,
     exemplo: str = "",
     largura: int | None = None,
     cor: bool = True,
@@ -636,41 +532,15 @@ def render_ajuda_comando(
     reset: str = "\033[0m",
     negrito: str = "\033[1m",
 ) -> str:
-    """Ajuda de UM comando (`qobuz-dl <comando> -h`) nos mesmos painéis da tela inicial.
+    """Ajuda de UM comando (`qobuz-dl <comando> -h`) nos painéis do núcleo.
 
-    uso:      linha de uso completa, ex.: "qobuz-dl dl [opções] <URL_OU_ARQUIVO>".
-    grupos:   [(título, [(rótulo, descrição), ...]), ...] lidos do parser real,
-              na ordem do parser. Cada grupo vira um painel; "Chaves de formato"
-              e outros painéis extras do comando ficam no fim.
-    exemplo:  comando de exemplo (sem o prefixo "qobuz-dl "); vazio = sem exemplo.
-
-    O grupo genérico "Opções" dos comandos de download (`dl`, `interactive`,
-    `lucky`) tem dezenas de flags misturadas: ele é repartido por assunto, na
-    ordem em que se usa (busca → qualidade → pastas → letras → tags → créditos),
-    e o que não estiver na tabela cai em "Outras opções" (nada some). Os grupos
-    que o próprio parser define (capa, tags, discos...) mantêm o título dele.
+    O grupo genérico "Opções" dos comandos de download é repartido por
+    assunto aqui (a tabela nomeia as flags deste programa); o desenho é
+    do núcleo.
     """
     if largura is None:
         largura = ui.raw_width(fallback=(100, 24))
-    largura = max(LARGURA_MIN, largura)
-    caixa = min(largura, LARGURA_MAX)
-    margem = " " * ((largura - caixa) // 2)
-    st = _Estilo(cor, destaque, mudo, reset, negrito)
-    interno = caixa - 4
-
-    corpo = _quebrar(descricao, interno) if descricao else []
-    corpo_uso = [
-        (st.mudo("uso ".ljust(4)) if i == 0 else " " * 4) + l
-        for i, l in enumerate(_quebrar(uso, interno - 4))
-    ]
-    if exemplo:
-        corpo_uso += [
-            (st.neg("ex  ") if i == 0 else " " * 4) + l
-            for i, l in enumerate(_quebrar(f"{PROG} {exemplo}", interno - 4))
-        ]
-    linhas_uso = corpo + ([SEP] if corpo and corpo_uso else []) + corpo_uso
-    paineis = [_painel("Uso", linhas_uso, caixa, st)]
-
+    finais: list = []
     for titulo, itens in grupos:
         itens = list(itens)
         if not itens:
@@ -679,17 +549,15 @@ def render_ajuda_comando(
             itens = _ajuda_por_ultimo(itens)
             if any(_chave_opcao(f) == "--folder-format" for f, _ in itens):
                 for sub, parte in agrupar_opcoes(itens):
-                    paineis.append(
-                        _painel_flags(
-                            parte, caixa, st, f"{titulo} · {sub}", separadores=True
-                        )
-                    )
+                    finais.append((f"{titulo} · {sub}", parte))
                 continue
-        paineis.append(_painel_flags(itens, caixa, st, titulo, separadores=True))
-
-    linhas = []
-    for i, p in enumerate(paineis):
-        if i:
-            linhas.append("")
-        linhas += p
-    return "\n".join(margem + l if l else l for l in linhas)
+        finais.append((titulo, itens))
+    return _render_ajuda_nucleo(
+        PROG,
+        uso,
+        descricao,
+        finais,
+        exemplo=exemplo,
+        largura=largura,
+        terminal=_terminal(cor, destaque, mudo, reset, negrito),
+    )

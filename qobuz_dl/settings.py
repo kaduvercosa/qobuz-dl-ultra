@@ -17,6 +17,7 @@ from qobuz_dl.provedores_letra import (  # noqa: F401  (reexporta para quem já 
     PROVEDORES_ROTULOS,
     normalizar_provedores_de_letra,
 )
+from qobuz_dl.config_padroes import valor_bool, valor_texto, valor_tipado
 from qobuz_dl.utils import normalize_label_filter
 
 _MISSING = object()
@@ -99,6 +100,17 @@ def _parse_various_artists_aliases(value) -> frozenset:
     return frozenset(
         str(item).strip().casefold() for item in itens if str(item).strip()
     )
+
+
+def _embed_lyrics_config(arguments, config, section) -> bool:
+    """--no-embed-lyrics força False; `lyrics` canônico manda sobre
+    `embed_lyrics` antigo; sem nenhum dos dois, o padrão histórico é True
+    (fetch_lyrics sozinho não desliga embutir)."""
+    if getattr(arguments, "no_embed_lyrics", False):
+        return False
+    if config.has_option(section, "lyrics"):
+        return valor_bool(config, section, "lyrics", True)
+    return config.getboolean(section, "embed_lyrics", fallback=True)
 
 
 def _merge_bool_opt_out(arguments, dest, config_value):
@@ -399,6 +411,7 @@ class QobuzDLSettings:
 
         # # Sentinela .streamrip.json por álbum (dedup pelo disco; ver sentinel.py).
         self.write_sentinel = kwargs.get("write_sentinel", True)
+        self.delay = float(kwargs.get("delay", 0) or 0)
 
     @property
     def lyrics_translation_lang(self) -> str:
@@ -426,17 +439,21 @@ class QobuzDLSettings:
         kwargs = {
             "email": config.get(section, "email", fallback=""),
             "password": config.get(section, "password", fallback=""),
+            # Chaves canônicas (directory/quality) com migração das antigas
+            # (default_folder/default_quality): a nova manda quando existe.
             "default_folder": getattr(arguments, "directory", None)
-            or config.get(section, "default_folder", fallback="QobuzDownloads"),
+            or valor_texto(config, section, "directory")
+            or "QobuzDownloads",
             "default_quality": getattr(arguments, "quality", None)
-            or config.get(section, "default_quality", fallback="27"),
+            or valor_texto(config, section, "quality")
+            or "27",
             "default_limit": config.get(section, "default_limit", fallback="500"),
             "no_m3u": getattr(arguments, "no_m3u", False)
             or config.getboolean(section, "no_m3u", fallback=False),
             "albums_only": getattr(arguments, "albums_only", False)
             or config.getboolean(section, "albums_only", fallback=False),
             "no_fallback": getattr(arguments, "no_fallback", False)
-            or config.getboolean(section, "no_fallback", fallback=False),
+            or not valor_bool(config, section, "allow_quality_fallback", True),
             "no_database": getattr(arguments, "no_db", False)
             or config.getboolean(section, "no_database", fallback=False),
             "app_id": config.get(section, "app_id", fallback=""),
@@ -491,12 +508,16 @@ class QobuzDLSettings:
             or config.getboolean(section, "embed_art", fallback=True),
             "og_cover": getattr(arguments, "og_cover", None)
             or config.getboolean(section, "og_cover", fallback=True),
+            # no_cover = não salvar cover.jpg (= save_cover_file invertido);
+            # embed_art continua chave separada, como sempre foi aqui.
             "no_cover": getattr(arguments, "no_cover", False)
-            or config.getboolean(section, "no_cover", fallback=False),
+            or not valor_bool(config, section, "save_cover_file", True),
             "embedded_art_size": getattr(arguments, "embedded_art_size", None)
-            or config.get(section, "embedded_art_size", fallback="org"),
+            or valor_texto(config, section, "embedded_art_size")
+            or "org",
             "saved_art_size": getattr(arguments, "saved_art_size", None)
-            or config.get(section, "saved_art_size", fallback="org"),
+            or valor_texto(config, section, "saved_art_size")
+            or "org",
             "multiple_disc_prefix": getattr(arguments, "multiple_disc_prefix", None)
             or config.get(section, "multiple_disc_prefix", fallback="CD"),
             "multiple_disc_one_dir": getattr(arguments, "multiple_disc_one_dir", False)
@@ -582,14 +603,10 @@ class QobuzDLSettings:
             "lrc_files": _merge_bool_opt_out(
                 arguments,
                 "lrc_files",
-                config.getboolean(section, "no_lrc_files", fallback=False) is False,
+                valor_bool(config, section, "save_lrc", True),
             ),
             # # --no-embed-lyrics força False; caso contrário, usa o valor do config.ini.
-            "embed_lyrics": (
-                False
-                if getattr(arguments, "no_embed_lyrics", False)
-                else config.getboolean(section, "embed_lyrics", fallback=True)
-            ),
+            "embed_lyrics": _embed_lyrics_config(arguments, config, section),
             # Prioridade: idioma da conta > preferência antiga > pt
             "lyrics_translation_lang": (
                 config.get(section, "account_language", fallback="").strip().lower()
@@ -625,6 +642,9 @@ class QobuzDLSettings:
                 config.getboolean(section, "continuous_track_numbers", fallback=False),
             ),
             # # --no-multi-tags força False; caso contrário, CLI tem precedência sobre config.ini.
+            # delay (segundos entre faixas): --delay manda; senão o config.
+            "delay": getattr(arguments, "delay", 0)
+            or valor_tipado(config, section, "delay", 0),
             "multi_value_tags": (
                 False
                 if getattr(arguments, "no_multi_tags", False)

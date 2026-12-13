@@ -32,6 +32,7 @@ import send2trash
 
 # Módulos internos do ecossistema QOBUZ-DL
 from qobuz_dl import fuzzy, perfil, rede, ui, update_check
+from qobuz_dl.config_padroes import valor_bool, valor_texto
 from qobuz_dl.bundle import Bundle
 from qobuz_dl.color import (
     ACCENT_PRESETS,
@@ -43,7 +44,6 @@ from qobuz_dl.color import (
     OFF,
     RED,
     RESET,
-    accent_preview,
 )
 from qobuz_dl.color import HIGHLIGHT as ACCENT
 from qobuz_dl.color import INFO as CYAN
@@ -370,68 +370,60 @@ def _titulo(texto: str, cor: str = "") -> str:
 
 
 def _pick_accent_color() -> str:
-    """Interactive accent color picker for the config wizard. Returns RGB string."""
-    ui.emit(f"\n{_titulo('Cor de destaque do programa', ACCENT)}")
-    ui.wrapped("Aparece em nomes de faixas, cabeçalhos, barras e progresso.", indent=4)
-    ui.blank()
+    """Seletor de accent do assistente: base do núcleo (`escolher_accent`),
+    com a apresentação histórica deste programa interceptada na borda --
+    título em negrito/accent, descrição quebrada na largura, lista sem
+    preview quando a cor está desligada, "não" na confirmação aceito
+    (como sempre foi) e a linha final "Cor salva: ━━ nome" em verde."""
+    from ultra_core.ui.cor import escolher_accent
 
-    for idx, (name, _rgb, escape) in enumerate(ACCENT_PRESETS, 1):
-        if escape:
-            preview = accent_preview(escape, "━━ [FAIXA] ARTISTA The Weeknd")
-            ui.emit(f" {idx:2}. {name:<22} {preview}")
+    from qobuz_dl import color as _color
+
+    escolha: dict[str, Any] = {}
+
+    def escrever(texto: str) -> None:
+        if texto.startswith("\n[ COR DE DESTAQUE"):
+            ui.emit(f"\n{_titulo('Cor de destaque do programa', ACCENT)}")
+        elif texto.startswith("    Aparece em nomes"):
+            ui.wrapped(
+                "Aparece em nomes de faixas, cabeçalhos, barras e progresso.",
+                indent=4,
+            )
+        elif not _color.COLOR_ON and texto[:1] == " " and texto[1:4].strip().isdigit():
+            idx = int(texto[1:4])
+            ui.emit(f" {idx:2}. {ACCENT_PRESETS[idx - 1][0]}")
+        elif texto.startswith("\n Cor salva:"):
+            nome, _rgb, escape = ACCENT_PRESETS[escolha.get("idx", 1) - 1]
+            if _rgb is None:  # personalizada: escape do RGB digitado
+                r, g, b = escolha["rgb"].split(";")
+                escape = ui.c(f"\033[38;2;{r};{g};{b}m")
+            ui.emit(f"\n {GREEN}Cor salva: {escape}━━ {nome.strip()}{OFF}")
         else:
-            ui.emit(f" {idx:2}. {name}")
+            ui.emit(texto)
 
-    ui.blank()
-    rgb: str | None = None
-    while True:
-        _n = len(ACCENT_PRESETS)
-        prompt = f"Escolha (1-{_n}) [Enter = 1 padrão]: "
-        if len(prompt) > ui.width():
-            prompt = f"Escolha 1-{_n}: "
-        choice = input(prompt).strip()
-        if not choice:
-            choice = "1"
-        try:
-            idx = int(choice)
-            if 1 <= idx <= len(ACCENT_PRESETS):
-                name, rgb, escape = ACCENT_PRESETS[idx - 1]
-                break
-        except ValueError:
-            # Entrada inválida: tratada como ausente.
-            pass
-        ui.emit(f" Por favor escolha entre 1 e {len(ACCENT_PRESETS)}.")
+    def ler(prompt: str) -> str:
+        resposta = input(prompt)
+        if prompt.startswith("Escolha"):
+            texto = resposta.strip() or "1"
+            if texto.isdigit() and 1 <= int(texto) <= len(ACCENT_PRESETS):
+                escolha["idx"] = int(texto)
+        elif prompt.startswith(" Código RGB"):
+            bruto = resposta.strip().replace(",", ";").replace(" ", ";")
+            partes = [x for x in bruto.split(";") if x]
+            if len(partes) == 3 and all(
+                x.isdigit() and 0 <= int(x) <= 255 for x in partes
+            ):
+                escolha["rgb"] = ";".join(str(int(x)) for x in partes)
+        elif prompt.startswith(" Confirmar") and resposta.strip().lower() == "não":
+            return ""  # histórico: só n/nao/no recomeçam
+        return resposta
 
-    if rgb is None:
-        ui.emit("\n Digite os valores RGB separados por ponto e vírgula.")
-        ui.emit(" Exemplo: 255;100;50 (vermelho), 0;200;150 (teal)\n")
-        while True:
-            raw = input(" Código RGB (R;G;B): ").strip()
-            raw = raw.replace(",", ";").replace(" ", ";")
-            parts_str = [x.strip() for x in raw.split(";") if x.strip()]
-            try:
-                parts = [int(x) for x in parts_str]
-                if len(parts) == 3 and all(0 <= p <= 255 for p in parts):
-                    rgb = ";".join(str(p) for p in parts)
-                    escape = ui.c(f"\033[38;2;{parts[0]};{parts[1]};{parts[2]}m")
-                    break
-            except ValueError:
-                # Entrada inválida: tratada como ausente.
-                pass
-            ui.emit(" Formato inválido. Use três números de 0 a 255, ex: 150;80;220")
-
-    ui.emit("\n Preview da sua cor:")
-    ui.emit(accent_preview(escape or "", "━━ [FAIXA] ARTISTA The Weeknd\n"))
-    confirm = (
-        input(" Confirmar esta cor? (Enter = sim, n = escolher outra): ")
-        .strip()
-        .lower()
+    return escolher_accent(
+        ler,
+        escrever,
+        cor=_color.COLOR_ON,
+        largura=ui.raw_width(),
     )
-    if confirm in ("n", "nao", "no"):
-        return _pick_accent_color()
-
-    ui.emit(f"\n {GREEN}Cor salva: {escape}━━ {name.strip()}{OFF}")
-    return rgb
 
 
 _UNDO_STATUS_TEXT = {
@@ -2457,7 +2449,12 @@ def _load_cli_config(config: configparser.ConfigParser, started: float) -> CliCo
             )
 
     _startup_timing("leitura de config/keyring/migração", started)
-    cfg.fetch_lyrics = config.getboolean(section, "fetch_lyrics", fallback=False)
+    # `lyrics` canônico manda; sem ele, o fetch_lyrics antigo (padrão False).
+    cfg.fetch_lyrics = (
+        valor_bool(config, section, "lyrics", False)
+        if config.has_option(section, "lyrics")
+        else config.getboolean(section, "fetch_lyrics", fallback=False)
+    )
 
     directory_val = config.get(section, "directory", fallback=None)
     if directory_val is not None:
@@ -2486,13 +2483,15 @@ def _load_cli_config(config: configparser.ConfigParser, started: float) -> CliCo
         )
         layout = "auto"
     cfg.interactive_layout = layout
-    cfg.default_quality = config.get(section, "default_quality")
+    cfg.default_quality = valor_texto(config, section, "quality") or config.get(
+        section, "default_quality"
+    )
     cfg.no_m3u = config.getboolean(section, "no_m3u", fallback=False)
     cfg.albums_only = config.getboolean(section, "albums_only", fallback=False)
-    cfg.no_fallback = config.getboolean(section, "no_fallback", fallback=False)
+    cfg.no_fallback = not valor_bool(config, section, "allow_quality_fallback", True)
     cfg.og_cover = config.getboolean(section, "og_cover", fallback=True)
     cfg.embed_art = config.getboolean(section, "embed_art", fallback=True)
-    cfg.no_cover = config.getboolean(section, "no_cover", fallback=False)
+    cfg.no_cover = not valor_bool(config, section, "save_cover_file", True)
     cfg.no_database = config.getboolean(section, "no_database", fallback=False)
     cfg.legacy_charmap = config.getboolean(section, "legacy_charmap", fallback=False)
     cfg.no_credits_config = config.getboolean(section, "no_credits", fallback=False)
