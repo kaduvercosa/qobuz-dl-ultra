@@ -16,6 +16,8 @@
 
 ## Concluído recentemente
 
+- [x] `.github/workflows/qualidade.yml` criado em 2026-12-13 (commit `b509f87`, adicionado manualmente pelo dono porque o app do GitHub usado para abrir o PR #22 não tem permissão de Workflows): `vulture --min-confidence 80` em push/PR, toda segunda e manualmente; não bloqueia. A primeira execução passou. O `pip-audit` continua sendo o job `auditoria-dependencias` do `tests.yml`.
+
 - [x] Limpeza apontada pelo Vulture (2026-12-13, PR #22): saíram o parâmetro vestigial `inject_intro` de `lyrics_engine._qobuz_lines_to_lrc`, o `max_length` sem uso de `sync._compute_fingerprint` e os nomes de parâmetros de protocolo/callback sem uso; `tools/vulture_whitelist.py` guarda o falso positivo de `AnyFormattedText`. `vulture` local limpo na confiança 80.
 
 - [x] Layout **compacto** do modo interativo (`interactive_layout`; ver `SKILL.md`). **Falta confirmar no aparelho/CI** a rolagem, as teclas e o desenho real: `tests/unit/test_core_tui_40_colunas.py` (agora também com `compacto`, incluindo "o cursor nunca sai da tela") só roda com prompt_toolkit real.
@@ -24,7 +26,6 @@
 - [x] 40 colunas: o relatório do `tags` e o do `lyrics` cabem na tela (`ui.wrap_ansi_line`, `ui.emit_wrapped`, `ui.resumo_linhas`; uma palavra maior que a linha, como um caminho, não é partida: vai inteira para uma linha só dela; piso de `ui.report_width()` baixou de 60 para 32 e a coluna de rótulos do resumo passou de 26 para 28 no `tags`, porque "Capas Apple não encontradas" tem 27 caracteres e deslocava o `:`). Testes em `tests/unit/test_largura_40_colunas.py`. **Falta rodar** no seu ambiente `tests/unit/test_core_tui_40_colunas.py` (lista interativa com prompt_toolkit real; é pulado onde ele não existe e no iOS, `QOBUZ_TUI_REAL=1` força).
 - [x] `report.html`: já é gerado só na finalização do álbum (`finalize_report`), uma vez por álbum, não por faixa (por faixa só o `.report.json`). Nada a agrupar.
 - [x] `except Exception` revisados (212 handlers): nenhum `except:` puro, todo `except BaseException` repropaga (`tests/unit/test_guarda_excecoes.py`), os 5 que só ignoram têm comentário (guarda já existente) e os ~40 restantes são fallbacks de leitura/formatação.
-- [ ] **Criar `.github/workflows/qualidade.yml`:** ele é citado na documentação desde 2026-11-02, mas o arquivo nunca existiu. O conteúdo está pronto e validado no corpo do PR #22 (`vulture --min-confidence 80` em push/PR, toda segunda e manualmente; não bloqueia), porém o app do GitHub usado para abrir o PR não tem permissão de Workflows e o GitHub recusou a gravação (403). Adicionar o arquivo manualmente (web ou push local) e só então marcar como concluído. O `pip-audit` já é o job `auditoria-dependencias` do `tests.yml`.
 
 - [x] Estado do terminal em `ui.estado` (`EstadoUI`) em vez de 7 globais em `ui.py`; `ui.redefinir_estado()` e `ui.estado_temporario()` para testes.
 - [x] `--json` uniforme (`ui.emit_json`), `doctor --fix`, `docs/COMANDOS.md` gerado do parser (`tools/gerar_referencia.py`) e códigos de saída documentados.
