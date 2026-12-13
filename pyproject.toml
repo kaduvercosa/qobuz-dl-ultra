@@ -38,9 +38,7 @@ dependencies = [
     # Núcleo compartilhado com o tidal-dl-ultra (letras, tags/metadados,
     # biblioteca e, desde a 0.4.0, UI/config unificadas); Python puro,
     # instala no a-Shell. Faixa estreita: minor novo pode mudar a API
-    # interna que os shims em qobuz_dl/ reexportam. ATENÇÃO: enquanto o
-    # ultra-core 0.4.0 não for publicado no PyPI, o CI que instala do
-    # índice falha nesta linha -- validar com o clone local no venv.
+    # interna que os shims em qobuz_dl/ reexportam.
     "ultra-core>=0.4.0,<0.5",
     "pathvalidate",
     "httpx[http2]",
