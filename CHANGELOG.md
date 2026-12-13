@@ -15,12 +15,17 @@ publicar, renomeie a seção para a nova versão e a data.
 
 ## [Não lançado]
 
+## [2.6.9.7] - 2026-12-13
+
+> A 2.6.9.6 foi preparada e mergeada, mas **não foi publicada**; o conteúdo dela
+> está incorporado nesta versão, junto com as Fases 1 e 2 do núcleo compartilhado
+> (letras e tags pelo `ultra-core`).
+
 ### Alterado
 - **Tags agora são gravadas pelo `ultra-core` (Fase 2 do núcleo compartilhado):** dependência `ultra-core>=0.2.0,<0.3`. A escrita final de `tag_flac`/`tag_mp3` (campos, tags multivaloradas, tags de link derivadas do COMMENT, IDs do MusicBrainz) passa pelo `ultra_core.tags.gravar_tags` com o vocabulário Qobuz+Apple, preservando tags que já estavam no arquivo e não foram mencionadas (inclusive de outro serviço) e a capa existente. Montagem das tags/COMMENT, capa embutida e os modos `--covers-only` continuam locais. Sem mudança de comportamento.
-- **Pilha de letras agora vem do `ultra-core` (Fase 1 do núcleo compartilhado):** nova dependência `ultra-core>=0.1.1,<0.2` (Python puro, instala no a-Shell). Os módulos `lyrics_engine`, `lyrics_providers_extra`, `binilyrics`, `mxm_traducao`, `idiomas`, `provedores_letra`, `lyrics_comment` e `resilient_http` viraram shims de compatibilidade que reexportam a implementação do núcleo, preservando os padrões do qobuz-dl-ultra (user-agent, terminal e sessão HTTP). Sem mudança de comportamento.
+- **Pilha de letras agora vem do `ultra-core` (Fase 1 do núcleo compartilhado):** nova dependência do `ultra-core` (Python puro, instala no a-Shell; faixa atual `>=0.2.0,<0.3`). Os módulos `lyrics_engine`, `lyrics_providers_extra`, `binilyrics`, `mxm_traducao`, `idiomas`, `provedores_letra`, `lyrics_comment` e `resilient_http` viraram shims de compatibilidade que reexportam a implementação do núcleo, preservando os padrões do qobuz-dl-ultra (user-agent, terminal e sessão HTTP). Sem mudança de comportamento.
 - **Pilha de letras desacoplada (Fase 1 do núcleo compartilhado com o tidal-dl-ultra):** `LyricsEngine` e `ExtraLyricsProviders` aceitam `user_agent` injetável (o padrão continua `qobuz-dl-ultra/<versão>`), o terminal vira dependência injetável (`terminal=`, padrão o `ui` atual) e as opções de letras viram contrato duck-typed documentado em `provedores_letra.OpcoesLetra` (`lyrics_providers`, `lyrics_word_sync`, `lyrics_translation_lang`), sem depender do `QobuzDLSettings`. Sem mudança de comportamento; testes em `test_lyrics_desacoplado.py`.
 
-## [2.6.9.6] - 2026-12-13
 
 ### Adicionado
 - **Novos provedores de letras sincronizadas:** a cascata passa a ser Qobuz, LrcRed, BetterLyrics, BiniLyrics, Musixmatch, Unison, LyricsPlus, SimpMusic, LRCLIB, KuGou e Megalobiz, todos selecionáveis com `--provedor`/`lyrics_providers`. Fontes TTML podem trazer traduções associadas às linhas; com tradução pedida, a busca continua procurando uma versão bilíngue compatível antes de gravar. Código em `qobuz_dl/lyrics_providers_extra.py`; testes em `test_lyrics_providers_extra.py`.
@@ -28,8 +33,6 @@ publicar, renomeie a seção para a nova versão e a data.
 - **Idioma correto no frame USLT do MP3:** em vez de `eng` fixo, o frame leva o idioma da letra em ISO 639-2 minúsculo (`por`, `jpn`, `spa`...); letra bilíngue ou de idioma desconhecido leva `xxx`, o valor neutro da especificação ID3. Evita que players que escolhem a letra pelo idioma do frame se confundam com uma letra em português marcada como inglesa. Código em `qobuz_dl/idiomas.py`; testes em `test_idiomas.py` e `test_lyrics_engine_origem.py`.
 - **BiniLyrics: tradução embutida na linha (TTML):** o parser agora entende `<span ttm:role="x-translation" xml:lang>` dentro do `<p>` (além do `<head>`, que continua valendo e tem prioridade no mesmo idioma). Esses spans e os de romanização (`x-roman`) saem do texto da linha e dos fragmentos por palavra, então a tradução não se mistura mais ao original; vocais de apoio (`x-bg`) continuam como letra.
 - **BiniLyrics: `type` e `automaticallyCreated`:** só traduções `type="subtitle"` (ou sem tipo) são usadas; `replacement` troca o texto da linha e é ignorada. A marca `automaticallyCreated="true"` é lida (`TTMLDocument.translation_meta`, `translation_is_automatic`): uma tradução não automática vence a automática, mesmo de uma variante menos específica (`pt` humana antes de `pt-BR` automática); se só houver automática, ela ainda é usada e o motivo fica no log de depuração.
-
-### Alterado
 - Organização da raiz: exemplo de blacklist movido para `docs/examples/` e patch de configuração para `tools/patches/`; arquivos de configuração e empacotamento que dependem de caminhos convencionais continuam na raiz.
 
 ### Corrigido
