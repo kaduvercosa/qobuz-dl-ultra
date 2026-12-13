@@ -59,14 +59,10 @@ def test_qobuz_lines_to_lrc(engine):
         {"start": 1000, "line": "Primeira linha"},
         {"start": 5000, "line": "Segunda linha"},
     ]
-    lrc_intro = engine._qobuz_lines_to_lrc(lines, inject_intro=True)
-    assert "[00:00.000]" not in lrc_intro
-    assert "[00:01.000]Primeira linha" in lrc_intro
-    assert "[00:05.000]Segunda linha" in lrc_intro
-
-    lrc_no_intro = engine._qobuz_lines_to_lrc(lines, inject_intro=False)
-    assert "[00:00.000]" not in lrc_no_intro
-    assert "[00:05.000]Segunda linha" in lrc_no_intro
+    lrc = engine._qobuz_lines_to_lrc(lines)
+    assert "[00:00.000]" not in lrc
+    assert "[00:01.000]Primeira linha" in lrc
+    assert "[00:05.000]Segunda linha" in lrc
 
 
 @pytest.mark.parametrize("gap_ms", [0, 249, 500, 1500, 2999])

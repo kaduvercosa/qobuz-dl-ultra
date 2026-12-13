@@ -313,7 +313,7 @@ disallow_incomplete_defs = true
 # Codigo sem uso (workflow qualidade.yml). 80% = so o que e quase certo
 # (import, variavel e retorno inalcancaveis); funcoes "sem chamador" ficam de
 # fora de proposito porque o projeto as expoe por nome (comandos, ui.__all__).
-paths = ["qobuz_dl"]
+paths = ["qobuz_dl", "tools/vulture_whitelist.py"]
 min_confidence = 80
 
 [tool.ruff]

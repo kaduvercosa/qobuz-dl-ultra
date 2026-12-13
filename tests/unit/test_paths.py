@@ -106,6 +106,10 @@ def test_levanta_quando_escrita_falha(tmp_path):
 
 
 @pytest.mark.skipif(os.name != "posix", reason="permissões POSIX necessárias")
+@pytest.mark.skipif(
+    hasattr(os, "geteuid") and os.geteuid() == 0,
+    reason="root ignora a permissão de somente leitura da pasta",
+)
 def test_pasta_readonly_levanta_directory_not_usable(tmp_path):
     readonly = tmp_path / "readonly"
     readonly.mkdir()

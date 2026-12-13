@@ -11,8 +11,7 @@ def test_qobuz_lrc_has_no_intro_marker_or_space_after_timestamp():
         [
             {"start": 12500, "line": "Primeiro verso"},
             {"start": 16200, "line": "Segundo verso"},
-        ],
-        inject_intro=True,
+        ]
     )
 
     assert result == "[00:12.500]Primeiro verso\n[00:16.200]Segundo verso"

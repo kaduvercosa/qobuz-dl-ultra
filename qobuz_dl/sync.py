@@ -254,7 +254,7 @@ async def sync_database(directory, db_path, client):
 
 
 # # Prioriza MD5 de áudio, depois ID/ISRC, depois metadados.
-def _compute_fingerprint(filepath, max_length=120):
+def _compute_fingerprint(filepath):
     """
     Usa um sistema de 3 níveis de precisão nativo do Python:
     1. FLAC Native Audio MD5 (Perfeito para FLACs, ignora tags e analisa o áudio real)
