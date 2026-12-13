@@ -26,14 +26,21 @@ from mutagen.flac import FLAC
 from mutagen.id3 import COMM, ID3, TXXX, USLT, ID3NoHeaderError
 from tqdm import tqdm
 
-from qobuz_dl import __version__, binilyrics, lyrics_comment, mxm_traducao, ui
+from qobuz_dl import __version__, binilyrics, lyrics_comment, mxm_traducao
+from qobuz_dl import ui as _ui_padrao
 from qobuz_dl.http_download import make_sync_client
 from qobuz_dl.idiomas import uslt_lang
 from qobuz_dl.lyrics_providers_extra import ExtraLyricsProviders
 from qobuz_dl.resilient_http import HttpBudgetExceeded, http_budget, request_sync
-from qobuz_dl.settings import QobuzDLSettings
+from qobuz_dl.provedores_letra import OpcoesLetra
 
 logger = logging.getLogger(__name__)
+
+# Identificação HTTP padrão da pilha de letras. Quem chama pode injetar a
+# sua (user_agent=...) para se apresentar com o próprio nome e versão.
+USER_AGENT_PADRAO = (
+    f"qobuz-dl-ultra/{__version__} (https://github.com/kaduvercosa/qobuz-dl-ultra)"
+)
 
 # Orcamento de espera por fonte de letra durante o DOWNLOAD (ver `network_budget`
 # em fetch_and_inject): ate' quanto uma fonte pode esperar cooldown/retries antes
@@ -374,12 +381,27 @@ class LyricsEngine:
     }
 
     def __init__(
-        self, genius_token: Any = None, session: Any = None, settings: Any = None
+        self,
+        genius_token: Any = None,
+        session: Any = None,
+        settings: Any = None,
+        user_agent: Any = None,
+        terminal: Any = None,
     ) -> None:
-        """Initialize lyrics engine with optional Genius token and HTTP session."""
+        """Motor de letras com dependências injetáveis.
+
+        `settings` é duck-typed: basta ter `lyrics_providers`,
+        `lyrics_word_sync` e `lyrics_translation_lang` (ver
+        `provedores_letra.OpcoesLetra`); sem ele, valem os padrões de
+        `OpcoesLetra`. `user_agent` troca a identificação HTTP e
+        `terminal` troca o módulo de UI (precisa de `tree_last`,
+        `tree_mid`, `tail`, `join_meta`, `tagged_lines` e `print_lock`).
+        """
         self.genius_token = genius_token
         self.genius = None
-        self.settings = settings or QobuzDLSettings()
+        self.settings = settings or OpcoesLetra()
+        self.user_agent = user_agent or USER_AGENT_PADRAO
+        self.terminal = terminal or _ui_padrao
         self._mxm_token: Any = None
 
         if self.genius_token and lyricsgenius:
@@ -396,7 +418,11 @@ class LyricsEngine:
             self.session = session
             self._owns_session = False
         self._extra_providers = ExtraLyricsProviders(
-            self.session, self.settings, LyricsCandidate, self._build_bilingual_lrc
+            self.session,
+            self.settings,
+            LyricsCandidate,
+            self._build_bilingual_lrc,
+            user_agent=self.user_agent,
         )
 
     def close(self) -> None:
@@ -928,12 +954,7 @@ class LyricsEngine:
         if duration <= 0:
             return None
 
-        headers = {
-            "User-Agent": (
-                f"qobuz-dl-ultra/{__version__} "
-                "(https://github.com/kaduvercosa/qobuz-dl-ultra)"
-            )
-        }
+        headers = {"User-Agent": self.user_agent}
         params = {
             "track": query.track,
             "artist": query.artist,
@@ -1071,12 +1092,7 @@ class LyricsEngine:
         rejeitado se a duracao dele destoar (outra versao).
         """
         url = "https://lrclib.net/api/get"
-        headers = {
-            "User-Agent": (
-                f"qobuz-dl-ultra/{__version__} "
-                "(https://github.com/kaduvercosa/qobuz-dl-ultra)"
-            )
-        }
+        headers = {"User-Agent": self.user_agent}
         try:
             duration = int(round(float(query.duration)))
         except (TypeError, ValueError):
@@ -1153,19 +1169,25 @@ class LyricsEngine:
     # ------------------------------------------------------------------
     @staticmethod
     def _delivery_message(
-        candidate: Any, embed_lyrics: Any, save_lrc: Any, ok: Any, ident: str = ""
+        candidate: Any,
+        embed_lyrics: Any,
+        save_lrc: Any,
+        ok: Any,
+        ident: str = "",
+        terminal: Any = None,
     ) -> Any:
         """(tipo, mensagem) do resultado da gravação, no estilo da árvore.
 
         ``ident`` é o "[NN] título" da faixa: em modo paralelo a linha pode
         aparecer longe da que anunciou a busca, então ela se identifica.
         """
+        terminal = terminal or _ui_padrao
         nome = f" {ident}" if ident else ""
-        ramo = f" {ui.tree_last()} "
+        ramo = f" {terminal.tree_last()} "
         if not ok:
-            return "error", ui.tail(
+            return "error", terminal.tail(
                 f"{ramo}Falha ao gravar letras:{nome}",
-                ui.join_meta("sincronizadas", f"via {candidate.source}"),
+                terminal.join_meta("sincronizadas", f"via {candidate.source}"),
             )
         # O padrão (metadata + .lrc) não precisa ser repetido em toda linha:
         # só avisa quando a gravação foi parcial.
@@ -1175,9 +1197,9 @@ class LyricsEngine:
             destino = "só em .lrc"
         else:
             destino = "só no metadata"
-        return ("ok" if embed_lyrics and save_lrc else "lyrics"), ui.tail(
+        return ("ok" if embed_lyrics and save_lrc else "lyrics"), terminal.tail(
             f"{ramo}Letras:{nome}",
-            ui.join_meta(
+            terminal.join_meta(
                 "BILINGUAL" if candidate.bilingual else "",
                 "sincronizadas",
                 destino,
@@ -1321,7 +1343,7 @@ class LyricsEngine:
             if saida:
                 # Um bloco so' por faixa: o lock e' tomado por um instante, so'
                 # para as linhas nao se misturarem com as de outras faixas.
-                with ui.print_lock:
+                with self.terminal.print_lock:
                     for linha in saida:
                         tqdm.write(linha)
 
@@ -1386,9 +1408,9 @@ class LyricsEngine:
         if limitadas:
             _tw(
                 "warn",
-                ui.tail(
-                    f" {ui.tree_mid()} Letras: {_ident}",
-                    ui.join_meta(
+                self.terminal.tail(
+                    f" {self.terminal.tree_mid()} Letras: {_ident}",
+                    self.terminal.join_meta(
                         f"limite de requisições em {', '.join(limitadas)}",
                         "usando outra fonte",
                     ),
@@ -1398,12 +1420,16 @@ class LyricsEngine:
             ok = self._deliver(
                 file_path, candidate, result, embed_lyrics, save_lrc, dry_run
             )
-            _tw(*self._delivery_message(candidate, embed_lyrics, save_lrc, ok, _ident))
+            _tw(
+                *self._delivery_message(
+                    candidate, embed_lyrics, save_lrc, ok, _ident, self.terminal
+                )
+            )
         except Exception as e:
             _tw(
                 "error",
-                ui.tail(
-                    f" {ui.tree_last()} Erro na pesquisa de letras: {_ident}",
+                self.terminal.tail(
+                    f" {self.terminal.tree_last()} Erro na pesquisa de letras: {_ident}",
                     str(e),
                 ),
             )
@@ -1441,8 +1467,8 @@ class LyricsEngine:
         if last_error is not None:
             _tw(
                 "error",
-                ui.tail(
-                    f" {ui.tree_last()} Erro na pesquisa de letras: {_ident}",
+                self.terminal.tail(
+                    f" {self.terminal.tree_last()} Erro na pesquisa de letras: {_ident}",
                     str(last_error),
                 ),
             )
@@ -1452,8 +1478,8 @@ class LyricsEngine:
             # rodar de novo depois (o comando `lyrics` refaz so' as faltantes).
             _tw(
                 "warn",
-                ui.tail(
-                    f" {ui.tree_last()} Nenhuma letra encontrada: {_ident}",
+                self.terminal.tail(
+                    f" {self.terminal.tree_last()} Nenhuma letra encontrada: {_ident}",
                     f"limite de requisições em {', '.join(limitadas)}",
                 ),
             )
@@ -1461,12 +1487,12 @@ class LyricsEngine:
             restrita = self._rotulo_restricao()
             _tw(
                 "warn",
-                ui.tail(
-                    f" {ui.tree_last()} Nenhuma letra encontrada: {_ident}",
+                self.terminal.tail(
+                    f" {self.terminal.tree_last()} Nenhuma letra encontrada: {_ident}",
                     f"buscado só em {restrita} (--provedor)",
                 )
                 if restrita
-                else f" {ui.tree_last()} Nenhuma letra encontrada: {_ident}",
+                else f" {self.terminal.tree_last()} Nenhuma letra encontrada: {_ident}",
             )
 
     def _fetch_and_inject(
@@ -1497,14 +1523,14 @@ class LyricsEngine:
         def _tw(kind: Any, msg: Any) -> None:
             """Escreve a mensagem no estilo unificado (tag + árvore + cinza).
 
-            Formata com `ui.tagged_lines` (sem escrever) e entrega ao destino:
+            Formata com `self.terminal.tagged_lines` (sem escrever) e entrega ao destino:
             direto no `tqdm.write` ou guardada até o fim (`buffer_output`).
             Nunca toma o `print_lock` aqui (não reentrante), então também não
-            pode chamar `ui.ok()`/`ui.step()`.
+            pode chamar `self.terminal.ok()`/`self.terminal.step()`.
             """
             if quiet and kind != "error":
                 return
-            _escrever(ui.tagged_lines(kind, msg))
+            _escrever(self.terminal.tagged_lines(kind, msg))
 
         result: LyricsResult = {
             "success": False,
@@ -1725,10 +1751,10 @@ class LyricsEngine:
                 return False
             return True
         except Exception as e:
-            for linha in ui.tagged_lines(
+            for linha in self.terminal.tagged_lines(
                 "error",
-                ui.tail(
-                    f" {ui.tree_last()} Falha ao gravar a letra no metadata de "
+                self.terminal.tail(
+                    f" {self.terminal.tree_last()} Falha ao gravar a letra no metadata de "
                     f"{os.path.basename(file_path)}",
                     str(e),
                 ),

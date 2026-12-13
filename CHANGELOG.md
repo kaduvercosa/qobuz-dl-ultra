@@ -15,6 +15,9 @@ publicar, renomeie a seção para a nova versão e a data.
 
 ## [Não lançado]
 
+### Alterado
+- **Pilha de letras desacoplada (Fase 1 do núcleo compartilhado com o tidal-dl-ultra):** `LyricsEngine` e `ExtraLyricsProviders` aceitam `user_agent` injetável (o padrão continua `qobuz-dl-ultra/<versão>`), o terminal vira dependência injetável (`terminal=`, padrão o `ui` atual) e as opções de letras viram contrato duck-typed documentado em `provedores_letra.OpcoesLetra` (`lyrics_providers`, `lyrics_word_sync`, `lyrics_translation_lang`), sem depender do `QobuzDLSettings`. Sem mudança de comportamento; testes em `test_lyrics_desacoplado.py`.
+
 ## [2.6.9.6] - 2026-12-13
 
 ### Adicionado
