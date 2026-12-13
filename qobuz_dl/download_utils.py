@@ -21,12 +21,18 @@ import re
 import threading
 from typing import Any
 
-from pathvalidate import sanitize_filepath
+from ultra_core.biblioteca.nomes import (
+    format_release_type as format_release_type,
+    limpar_nome,
+    renderizar_template,
+    truncar_componente_pasta,
+    validar_template,
+)
 
 from qobuz_dl import ui
 from qobuz_dl.color import OFF
 from qobuz_dl.color import WARNING as YELLOW
-from qobuz_dl.utils import classify_release_type, clean_filename, get_album_artist
+from qobuz_dl.utils import get_album_artist
 
 logger = logging.getLogger(__name__)
 
@@ -203,35 +209,11 @@ class _PositionPool:
                 self._free.sort()
 
 
-def format_release_type(
-    api_release_type: str,
-    track_count: Any = 0,
-    title: Any = None,
-    version: Any = None,
-    duration_seconds: Any = 0,
-) -> str:
-    """
-    Decide o texto final de {release_type} usado no nome da pasta
-    (DEFAULT_FOLDER). Usa a MESMA classificacao unificada usada na busca/TUI
-    (`classify_release_type`, em utils.py) -- antes esta funcao so confiava
-    cegamente na tag "release_type" da API da Qobuz, que vem errada com
-    frequencia (ex.: um lancamento de 5 faixas marcado "Single" pela
-    gravadora ia pra pasta "Single/" em vez de "EP/"). Agora a contagem real
-    de faixas manda (regra: <=3 Single, 4-7 EP, >7 Album), com prioridade
-    pra palavras-chave explicitas no titulo/versao (live, compilation etc.).
-    """
-    tipo = classify_release_type(
-        title=title,
-        version=version,
-        track_count=track_count,
-        duration_seconds=duration_seconds,
-        api_release_type=api_release_type,
-    )
-    if not tipo or tipo == "unknown":
-        return "Desconhecido"
-    if tipo == "ep":
-        return "EP"
-    return tipo.title()
+# `format_release_type` (texto final de {release_type} na pasta:
+# Album/EP/Single/Live/Compilation/Desconhecido) vem do núcleo
+# (`ultra_core.biblioteca.nomes`, Fase 3), sobre a mesma classificação
+# unificada da busca/TUI -- a contagem real de faixas manda (<=3 Single,
+# 4-7 EP, >7 Album), não a tag da API, que vem errada com frequência.
 
 
 def process_folder_format_with_subdirs(
@@ -240,44 +222,38 @@ def process_folder_format_with_subdirs(
     path: str | os.PathLike[str] | None = None,
     legacy_charmap: bool = False,
 ) -> str:
-    """Process folder format string and handle subdirectories."""
-    path_parts = folder_format.split("/")
+    """Template de pasta -> caminho (subpastas por ``/`` no template).
+
+    Renderização, sanitização e truncamento pelo núcleo
+    (``ultra_core.biblioteca.nomes``), parte a parte para preservar o
+    comportamento histórico: placeholder desconhecido numa parte avisa
+    e usa o texto original daquela parte (sanitizado/truncado), sem
+    derrubar o resto; parte que sanitiza para vazio some.
+    """
     cleaned_parts = []
-    for part in path_parts:
+    for part in folder_format.split("/"):
         if not part:
             continue
-        try:
-            formatted_part = part.format(**attr_dict)
-            cleaned_part = sanitize_filepath(
-                clean_filename(formatted_part, legacy_charmap=legacy_charmap),
-                replacement_text="_",
-            )
-            if cleaned_part and len(cleaned_part) > 120:
-                start_f = cleaned_part[:60].rstrip(" .\"-_'")
-                end_f = cleaned_part[-50:].lstrip(" .\"-_'")
-                cleaned_part = f"{start_f}...{end_f}"
-            if cleaned_part:
-                cleaned_parts.append(cleaned_part)
-        except KeyError as e:
+        desconhecidos = validar_template(part, attr_dict.keys())
+        if desconhecidos:
             logger.warning(
-                f"{YELLOW}Erro de formato ({e}), usando texto original.{OFF}"
+                f"{YELLOW}Erro de formato ({desconhecidos[0]!r}), "
+                f"usando texto original.{OFF}"
             )
-            cleaned_part = sanitize_filepath(
-                clean_filename(part, legacy_charmap=legacy_charmap),
-                replacement_text="_",
+            # Fallback literal: chaves escapadas para o núcleo não tentar
+            # formatar o texto original de novo.
+            bruto = renderizar_template(
+                part,
+                attr_dict,
+                fallback=part.replace("{", "{{").replace("}", "}}"),
             )
-            if cleaned_part and len(cleaned_part) > 120:
-                start_f = cleaned_part[:60].rstrip(" .\"-_'")
-                end_f = cleaned_part[-50:].lstrip(" .\"-_'")
-                cleaned_part = f"{start_f}...{end_f}"
-            if cleaned_part:  # pragma: no branch -- qualquer `part` que
-                # dispare KeyError sempre sobra com texto (o nome do
-                # campo entre chaves nunca é removido por clean_filename,
-                # que só apaga separadores/pontuação e pares de colchetes
-                # SEM conteúdo -- um nome de campo válido em .format()
-                # sempre tem ao menos um caractere alfanumérico). O ramo
-                # "cleaned_part vazio" aqui parece código morto defensivo.
-                cleaned_parts.append(cleaned_part)
+        else:
+            bruto = renderizar_template(part, attr_dict)
+        cleaned_part = truncar_componente_pasta(
+            limpar_nome(bruto, legacy_charmap=legacy_charmap)
+        )
+        if cleaned_part:
+            cleaned_parts.append(cleaned_part)
 
     final_path = os.path.join(*cleaned_parts) if cleaned_parts else ""
     if path is not None:

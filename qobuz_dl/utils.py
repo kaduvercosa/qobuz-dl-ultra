@@ -10,7 +10,6 @@ import shutil
 import string
 import subprocess
 import time
-import unicodedata
 import urllib.parse
 from typing import Any, Optional
 
@@ -697,196 +696,20 @@ def get_album_artist(qobuz_album: dict) -> list:
 
 
 # ------------------------------------------------------------------------
-# Classificação unificada de tipo de release (Single/EP/Album, alem de
-# Live/Compilation). Mora aqui (utils.py) -- e nao em core.py ou
-# downloader.py -- justamente pra poder ser importada pelos dois sem criar
-# import circular (core.py importa downloader.py; se isso morasse num dos
-# dois, o outro nao conseguiria importar).
-#
-# Usada em TODOS os lugares que decidem "que tipo de release e esse":
-#   - a busca/TUI (pra exibir Album/EP/Single/Live/Compilation)
-#   - o filtro de tipo ao explorar um artista por URL
-#   - o nome da pasta de download (downloader.py, placeholder
-#     {release_type} em DEFAULT_FOLDER) -- ANTES esse caminho usava uma
-#     logica separada, mais simples, que so confiava cegamente na tag
-#     "release_type" da API da Qobuz. Isso causava divergencia: a busca
-#     podia classificar certo (ex.: "EP" pra um release de 5 faixas
-#     marcado erroneamente como "Single" pela gravadora/distribuidora),
-#     mas o download ia pra pasta "Single/" mesmo assim, porque usava
-#     outra funcao. Unificar aqui garante que os dois caminhos SEMPRE
-#     concordam.
-#
-# Regra oficial do projeto pra contagem de faixas (usada quando nao ha
-# sinal mais forte -- ver prioridade abaixo):
-#   <=3 faixas  -> Single
-#   4-7 faixas  -> EP
-#   >7 faixas   -> Album
-# ------------------------------------------------------------------------
-def classify_release_type(
-    title: Any = None,
-    version: Any = None,
-    track_count: int | None = 0,
-    duration_seconds: int | None = 0,
-    api_release_type: Any = None,
-    item_type: str = "unknown",
-) -> str:
-    """
-    Classifica o tipo de release. Prioridade (do mais confiavel pro menos):
-
-      1) Palavras-chave explicitas no titulo/versao ("live", "best of",
-         "greatest hits", "... EP" etc.) -- sinal de intencao humana
-         (artista/gravadora rotulou explicitamente), tem prioridade sobre
-         qualquer contagem ou tag da API.
-      2) Contagem real de faixas, pela regra oficial do projeto (<=3
-         single, 4-7 EP, >7 album) -- vale MESMO que a API tenha marcado
-         como outra coisa dentro do proprio trio single/ep/album, porque a
-         tag da API vem errada com frequencia.
-      3) Se a contagem de faixas for desconhecida/zero: cai pra duracao
-         total (album se for longo) ou, na falta disso, pra tag da propria
-         API / tipo do item.
-    """
-    base_title = (title or "").lower()
-    version_tag = (version or "").lower()
-    r_type = (api_release_type or "unknown").lower()
-    track_count = int(track_count or 0)
-    duration_seconds = int(duration_seconds or 0)
-
-    if "live" in version_tag or "(live" in base_title or "- live" in base_title:
-        return "live"
-
-    if any(
-        kw in base_title or kw in version_tag
-        for kw in ["best of", "greatest hits", "anthology", "collection", "compilation"]
-    ):
-        return "compilation"
-
-    if " ep" in base_title or version_tag == "ep":
-        return "ep"
-
-    if track_count > 0:
-        if track_count <= 3:
-            return "single"
-        if track_count <= 7:
-            return "ep"
-        return "album"
-
-    # Contagem de faixas desconhecida: ultimo recurso.
-    if duration_seconds >= 1740:
-        return "album"
-    if r_type != "unknown":
-        return r_type
-    return item_type
-
-
-def apply_legacy_charmap(filename: str) -> str:
-    # Aplica regras de substituição de caracteres "legado" para
-    # compatibilidade com caminhos do Windows, usando ASCII simples em vez
-    # dos caracteres unicode full-width (para quem prefere ASCII puro).
-    # Regras específicas pedidas pela comunidade (JosiahDanger):
-    """Apply legacy character mapping for compatibility."""
-    filename = filename.replace(":", "-")
-    filename = filename.replace("?", "")
-
-    # Substituições padrão para os demais caracteres inválidos no Windows.
-    filename = filename.replace("/", "-")
-    filename = filename.replace("\\", "-")
-    filename = filename.replace("*", "-")
-    filename = filename.replace('"', "'")
-    filename = filename.replace("<", "[")
-    filename = filename.replace(">", "]")
-    filename = filename.replace("|", "-")
-
-    # Remove traços duplos que as substituições acima podem gerar
-    # (ex.: "A / B" -> "A - B").
-    filename = re.sub(r"\s*-\s*-+", " -", filename)
-
-    return filename
-
-
-def clean_filename(filename: str, legacy_charmap: bool = False) -> str:
-    # Limpa caracteres especiais, espaços e separadores redundantes em
-    # nomes de arquivo, normalizando unicode para a forma NFC (garante
-    # compatibilidade entre sistemas operacionais diferentes).
-
-    # Normaliza a string unicode para a forma NFC primeiro.
-    """Clean a filename by removing/replacing invalid characters."""
-    filename = unicodedata.normalize("NFC", filename)
-
-    # Funde múltiplos separadores consecutivos (espaços, vírgulas, pontos,
-    # vírgula chinesa, dois-pontos, ponto-e-vírgula, barra vertical,
-    # barras, underscore -- não inclui o símbolo "-") em um único.
-    filename = re.sub(r"(?:\s*([,\.\:\;\|/\\_])\s*){2,}", r"\1 ", filename)
-
-    # Padrões de pares de colchetes/parênteses a limpar.
-    patterns = [
-        # Remove pares de colchetes/parênteses que contêm só caracteres
-        # especiais (sem texto útil dentro).
-        (r"\(\s*\W*\s*\)", ""),  # (...)
-        (r"\[\s*\W*\s*\]", ""),  # [...]
-        (r"\{\s*\W*\s*\}", ""),  # {...}
-        (r"<\s*\W*\s*>", ""),  # <...>
-        (r"《\s*\W*\s*》", ""),  # 《...》
-        (r"〈\s*\W*\s*〉", ""),  # 〈...〉
-        (r"「\s*\W*\s*」", ""),  # 「...」
-        (r"『\s*\W*\s*』", ""),  # 『...』
-        (r"（\s*\W*\s*）", ""),  # （...）
-        (r"［\s*\W*\s*］", ""),  # ［...］
-        (r"【\s*\W*\s*】", ""),  # 【...】
-        # Casos de borda: remove separador logo após um colchete de
-        # abertura, ou logo antes de um colchete de fechamento.
-        (r"(?<=[\(\[\{<《〈「『（［【])(\s*[,\.\:\;\|/\\_]\s*)\b", ""),
-        (r"\b(\s*[,\.\:\;\|/\\_]\s*)(?=[】］）』」〉》>\}\]\)])", ""),
-    ]
-
-    # Aplica cada padrão em sequência.
-    for pattern, replacement in patterns:
-        filename = re.sub(pattern, replacement, filename)
-
-    # Funde múltiplos espaços em um só.
-    filename = re.sub(r"\s+", " ", filename)
-
-    # Remove pontos e espaços nas extremidades.
-    filename = filename.strip().strip(".").strip()
-
-    # Escolhe entre o charmap ASCII legado e os caracteres unicode
-    # full-width, conforme o parâmetro legacy_charmap.
-    if legacy_charmap:
-        filename = apply_legacy_charmap(filename)
-    else:
-        filename = invalid_chars_to_fullwidth(filename)
-    # Reservados do Windows (CON, PRN, AUX, NUL, COM1-9, LPT1-9), igual ao tidal.
-    if filename.split(".")[0].upper() in {
-        "CON",
-        "PRN",
-        "AUX",
-        "NUL",
-        *(f"COM{i}" for i in range(1, 10)),
-        *(f"LPT{i}" for i in range(1, 10)),
-    }:
-        filename = "_" + filename
-    return filename
-
-
-def invalid_chars_to_fullwidth(filename: Any) -> Any:
-    # Converte caracteres ilegais em nomes de arquivo do Windows para os
-    # equivalentes unicode "full-width" visualmente parecidos, em vez de
-    # simplesmente removê-los ou trocar por "-".
-    """Convert invalid filename characters to fullwidth equivalents."""
-    invalid_to_fullwidth = {
-        "/": "／",
-        "\\": "＼",
-        ":": "：",
-        "*": "＊",
-        "?": "？",
-        '"': "＂",
-        "<": "＜",
-        ">": "＞",
-        "|": "｜",
-    }
-
-    for invalid_char, fullwidth_char in invalid_to_fullwidth.items():
-        filename = filename.replace(invalid_char, fullwidth_char)
-    return filename
+# Classificação de release type e limpeza de nomes moram no núcleo
+# compartilhado (`ultra_core.biblioteca.nomes`, Fase 3): mesma regra no
+# qobuz-dl-ultra e no tidal-dl-ultra (heurística daqui: palavras-chave >
+# contagem <=3 Single, 4-7 EP, >7 Album > duração/API; sanitização
+# fullwidth + reservados do Windows; charmap legado opcional). Os nomes
+# históricos são reexportados para quem já importa daqui -- busca/TUI,
+# filtro de artista, nome da pasta ({release_type}) e tags usam a MESMA
+# classificação, como antes.
+from ultra_core.biblioteca.nomes import (  # noqa: E402,F401  (reexporta)
+    apply_legacy_charmap,
+    classify_release_type,
+    clean_filename,
+    invalid_chars_to_fullwidth,
+)
 
 
 def qobuz_release_kind(album: dict) -> Optional[str]:
