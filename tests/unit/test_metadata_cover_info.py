@@ -12,15 +12,21 @@ Dois comportamentos do comando `tags` que apareciam no log como
    descreve a capa); os links Apple podem ser atualizados isoladamente no
    COMMENT, sem regravar as demais tags.
 
-Tudo roda com fakes (nada abre áudio de verdade).
+`replace_cover_only`/`update_service_links_only` rodam com fakes (caminhos
+locais); `tag_flac`/`tag_mp3` usam arquivos reais mínimos, como em
+test_metadata_tagging.py, porque a escrita final é do núcleo de tags.
 """
 
 from types import SimpleNamespace
 
+import mutagen.id3 as id3
 import pytest
+from mutagen.flac import FLAC
 
 from qobuz_dl import metadata
 from qobuz_dl.settings import QobuzDLSettings
+
+from .test_metadata_tagging import _flac_minimo, _mp3_minimo
 
 pytestmark = pytest.mark.unit
 
@@ -189,16 +195,15 @@ class TestComentarioId3:
 # tag_flac(preserve_cover_info=...)
 # ---------------------------------------------------------------------------
 class TestTagFlacPreservaInfoDeCapa:
-    def _gravar(self, monkeypatch, tmp_path, **kw):
-        fake = FakeFLAC()
-        fake["COMMENT"] = list(CAPA_FLAC)
-        monkeypatch.setattr(metadata, "FLAC", lambda path: fake)
-        origem = tmp_path / "a.flac"
-        origem.write_bytes(b"x")
+    def _gravar(self, tmp_path, **kw):
+        origem = _flac_minimo(tmp_path / "a.flac")
+        audio = FLAC(origem)
+        audio["COMMENT"] = list(CAPA_FLAC)
+        audio.save()
         metadata.tag_flac(
-            str(origem),
+            origem,
             str(tmp_path),
-            str(origem),
+            origem,
             _item(),
             _album(),
             istrack=False,
@@ -206,10 +211,10 @@ class TestTagFlacPreservaInfoDeCapa:
             settings=QobuzDLSettings(),
             **kw,
         )
-        return fake["COMMENT"]
+        return FLAC(origem)["COMMENT"][0]
 
-    def test_mantem_as_linhas_de_capa_existentes(self, monkeypatch, tmp_path):
-        comentario = self._gravar(monkeypatch, tmp_path, preserve_cover_info=True)
+    def test_mantem_as_linhas_de_capa_existentes(self, tmp_path):
+        comentario = self._gravar(tmp_path, preserve_cover_info=True)
         assert "Fonte: Qobuz" in comentario  # o resto e' regerado
         assert "Capa: Apple/iTunes" in comentario.splitlines()
         assert (
@@ -217,29 +222,24 @@ class TestTagFlacPreservaInfoDeCapa:
             in comentario.splitlines()
         )
 
-    def test_sem_o_parametro_o_comportamento_antigo_e_mantido(
-        self, monkeypatch, tmp_path
-    ):
+    def test_sem_o_parametro_o_comportamento_antigo_e_mantido(self, tmp_path):
         # Downloads novos nao tem capa antiga para preservar.
-        comentario = self._gravar(monkeypatch, tmp_path)
+        comentario = self._gravar(tmp_path)
         assert "Capa: Apple/iTunes" not in comentario
 
-    def test_sem_linhas_antigas_nao_inventa_nenhuma(self, monkeypatch, tmp_path):
-        fake = FakeFLAC()
-        monkeypatch.setattr(metadata, "FLAC", lambda path: fake)
-        origem = tmp_path / "a.flac"
-        origem.write_bytes(b"x")
+    def test_sem_linhas_antigas_nao_inventa_nenhuma(self, tmp_path):
+        origem = _flac_minimo(tmp_path / "a.flac")
         metadata.tag_flac(
-            str(origem),
+            origem,
             str(tmp_path),
-            str(origem),
+            origem,
             _item(),
             _album(),
             istrack=False,
             settings=QobuzDLSettings(),
             preserve_cover_info=True,
         )
-        assert "Capa:" not in fake["COMMENT"]
+        assert "Capa:" not in FLAC(origem)["COMMENT"][0]
 
 
 # ---------------------------------------------------------------------------
@@ -385,8 +385,7 @@ class TestReplaceCoverOnlyMp3:
 
 
 # ---------------------------------------------------------------------------
-# tag_mp3(preserve_cover_info=...) -- usa os frames reais do mutagen (só
-# contêineres de dado, sem I/O), como test_metadata_tagging.py
+# tag_mp3(preserve_cover_info=...) -- arquivo real mínimo
 # ---------------------------------------------------------------------------
 class TestTagMp3PreservaInfoDeCapa:
     ANTIGO = (
@@ -394,18 +393,15 @@ class TestTagMp3PreservaInfoDeCapa:
         " | Cover: 10 KiB (Req: org, Org: YES) | Capa: Apple/iTunes"
     )
 
-    def _gravar(self, monkeypatch, tmp_path, **kw):
-        import mutagen.id3 as id3_real
-
-        audio_id3 = FakeID3()
-        audio_id3["COMM::eng"] = SimpleNamespace(text=[self.ANTIGO])
-        monkeypatch.setattr(metadata.id3, "ID3", lambda path: audio_id3)
-        origem = tmp_path / "a.mp3"
-        origem.write_bytes(b"x")
+    def _gravar(self, tmp_path, **kw):
+        origem = _mp3_minimo(tmp_path / "a.mp3")
+        audio = id3.ID3(origem)
+        audio.add(id3.COMM(encoding=3, lang="eng", desc="", text=[self.ANTIGO]))
+        audio.save(origem)
         metadata.tag_mp3(
-            str(origem),
+            origem,
             str(tmp_path),
-            str(origem),
+            origem,
             _item(),
             _album(),
             istrack=False,
@@ -413,19 +409,16 @@ class TestTagMp3PreservaInfoDeCapa:
             settings=QobuzDLSettings(),
             **kw,
         )
-        novos = [f for f in audio_id3.values() if isinstance(f, id3_real.COMM)]
-        return novos[-1].text[0]
+        return id3.ID3(origem).getall("COMM")[0].text[0]
 
-    def test_mantem_os_trechos_de_capa_existentes(self, monkeypatch, tmp_path):
-        comentario = self._gravar(monkeypatch, tmp_path, preserve_cover_info=True)
+    def test_mantem_os_trechos_de_capa_existentes(self, tmp_path):
+        comentario = self._gravar(tmp_path, preserve_cover_info=True)
         assert comentario.startswith("Fonte: Qobuz\n")
         assert "\nCover: 10 KiB (Req: org, Org: YES)" in comentario
         assert comentario.endswith("\nCapa: Apple/iTunes")
 
-    def test_sem_o_parametro_o_comportamento_antigo_e_mantido(
-        self, monkeypatch, tmp_path
-    ):
-        assert "Capa:" not in self._gravar(monkeypatch, tmp_path)
+    def test_sem_o_parametro_o_comportamento_antigo_e_mantido(self, tmp_path):
+        assert "Capa:" not in self._gravar(tmp_path)
 
 
 # ---------------------------------------------------------------------------
@@ -436,66 +429,58 @@ class TestTagFlacPreservaOrigemDaLetra:
     LINHA = "Letra: Qobuz (sincronizada, bilíngue EN+PT)"
 
     @pytest.mark.parametrize("preservar", [False, True])
-    def test_mantem_a_linha_da_letra(self, monkeypatch, tmp_path, preservar):
-        fake = FakeFLAC()
-        fake["COMMENT"] = ["Fonte: Qobuz\n" + self.LINHA]
-        monkeypatch.setattr(metadata, "FLAC", lambda path: fake)
-        origem = tmp_path / "a.flac"
-        origem.write_bytes(b"x")
+    def test_mantem_a_linha_da_letra(self, tmp_path, preservar):
+        origem = _flac_minimo(tmp_path / "a.flac")
+        audio = FLAC(origem)
+        audio["COMMENT"] = ["Fonte: Qobuz\n" + self.LINHA]
+        audio.save()
         metadata.tag_flac(
-            str(origem),
+            origem,
             str(tmp_path),
-            str(origem),
+            origem,
             _item(),
             _album(),
             istrack=False,
             settings=QobuzDLSettings(),
             preserve_cover_info=preservar,
         )
-        assert fake["COMMENT"].splitlines().count(self.LINHA) == 1
+        comentario = FLAC(origem)["COMMENT"][0]
+        assert comentario.splitlines().count(self.LINHA) == 1
 
-    def test_nao_inventa_linha_quando_nao_havia(self, monkeypatch, tmp_path):
-        fake = FakeFLAC()
-        monkeypatch.setattr(metadata, "FLAC", lambda path: fake)
-        origem = tmp_path / "a.flac"
-        origem.write_bytes(b"x")
+    def test_nao_inventa_linha_quando_nao_havia(self, tmp_path):
+        origem = _flac_minimo(tmp_path / "a.flac")
         metadata.tag_flac(
-            str(origem),
+            origem,
             str(tmp_path),
-            str(origem),
+            origem,
             _item(),
             _album(),
             istrack=False,
             settings=QobuzDLSettings(),
         )
-        assert "Letra:" not in fake["COMMENT"]
+        assert "Letra:" not in FLAC(origem)["COMMENT"][0]
 
 
 class TestTagMp3PreservaOrigemDaLetra:
     ANTIGO = "Qobuz | 24b/96kHz | Trk ID: 1 | Letra: BiniLyrics (sincronizada, EN)"
 
-    def test_mantem_o_trecho_da_letra_sem_preserve_cover_info(
-        self, monkeypatch, tmp_path
-    ):
-        import mutagen.id3 as id3_real
-
-        audio_id3 = FakeID3()
-        audio_id3["COMM::eng"] = SimpleNamespace(text=[self.ANTIGO])
-        monkeypatch.setattr(metadata.id3, "ID3", lambda path: audio_id3)
-        origem = tmp_path / "a.mp3"
-        origem.write_bytes(b"x")
+    def test_mantem_o_trecho_da_letra_sem_preserve_cover_info(self, tmp_path):
+        origem = _mp3_minimo(tmp_path / "a.mp3")
+        audio = id3.ID3(origem)
+        audio.add(id3.COMM(encoding=3, lang="eng", desc="", text=[self.ANTIGO]))
+        audio.save(origem)
         metadata.tag_mp3(
-            str(origem),
+            origem,
             str(tmp_path),
-            str(origem),
+            origem,
             _item(),
             _album(),
             istrack=False,
             em_image=False,
             settings=QobuzDLSettings(),
         )
-        novos = [f for f in audio_id3.values() if isinstance(f, id3_real.COMM)]
-        assert novos[-1].text[0].endswith("\nLetra: BiniLyrics (sincronizada, EN)")
+        comentario = id3.ID3(origem).getall("COMM")[0].text[0]
+        assert comentario.endswith("\nLetra: BiniLyrics (sincronizada, EN)")
 
 
 class TestUpdateAppleLinksOnly:

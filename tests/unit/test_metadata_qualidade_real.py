@@ -2,52 +2,22 @@
 
 `maximum_bit_depth`/`maximum_sampling_rate` são o máximo que a faixa tem no
 catálogo do Qobuz. Baixando em qualidade 5 (MP3) ou 6 (FLAC 16/44.1), o
-comentário não pode dizer 24/96. Sem fakes de áudio de verdade: mesmo padrão
-de test_metadata_tagging.py.
+comentário não pode dizer 24/96. Arquivos reais mínimos, como em
+test_metadata_tagging.py (bits/taxa vão no STREAMINFO do FLAC).
 """
 
 from types import SimpleNamespace
 
 import mutagen.id3 as id3
 import pytest
+from mutagen.flac import FLAC
 
 import qobuz_dl.metadata as metadata
 from qobuz_dl.settings import QobuzDLSettings
 
+from .test_metadata_tagging import _flac_minimo, _mp3_minimo
+
 pytestmark = pytest.mark.unit
-
-
-class FakeFLAC(dict):
-    def __init__(self, bits=None, rate=None):
-        super().__init__()
-        self.tags = SimpleNamespace(vendor="libFLAC algumaversao")
-        self.pictures = []
-        if bits is not None:
-            self.info = SimpleNamespace(bits_per_sample=bits, sample_rate=rate)
-
-    def save(self, **kwargs):
-        pass
-
-    def add_picture(self, picture):
-        self.pictures.append(picture)
-
-    def clear_pictures(self):
-        self.pictures.clear()
-
-
-class FakeID3(dict):
-    def __init__(self, filename=None):
-        super().__init__()
-        self.added = []
-
-    def add(self, frame):
-        self.added.append(frame)
-
-    def pop(self, key, default=None):
-        return super().pop(key, default)
-
-    def save(self, filename=None, **kwargs):
-        pass
 
 
 def _album():
@@ -84,12 +54,14 @@ def _item(**overrides):
     return base
 
 
-def _comentario_flac(monkeypatch, tmp_path, fake):
-    monkeypatch.setattr(metadata, "FLAC", lambda path: fake)
-    origem = tmp_path / "tmp.flac"
-    origem.write_bytes(b"dummy")
+def _comentario_flac(tmp_path, bits=16, rate=44100, comentario_antigo=None):
+    origem = _flac_minimo(tmp_path / "tmp.flac", bits=bits, rate=rate)
+    if comentario_antigo:
+        audio = FLAC(origem)
+        audio["COMMENT"] = [comentario_antigo]
+        audio.save()
     metadata.tag_flac(
-        str(origem),
+        origem,
         str(tmp_path),
         str(tmp_path / "final.flac"),
         _item(),
@@ -98,24 +70,14 @@ def _comentario_flac(monkeypatch, tmp_path, fake):
         em_image=False,
         settings=QobuzDLSettings(),
     )
-    return str(fake["COMMENT"])
+    return FLAC(str(tmp_path / "final.flac"))["COMMENT"][0]
 
 
 def _comentario_mp3(monkeypatch, tmp_path, kbps):
-    monkeypatch.setattr(metadata.id3, "ID3", FakeID3)
     monkeypatch.setattr(metadata, "_mp3_real_bitrate_kbps", lambda filename: kbps)
-    fake_frames = []
-    original_init = FakeID3.__init__
-
-    def _init_e_registra(self, filename=None):
-        original_init(self, filename)
-        fake_frames.append(self)
-
-    monkeypatch.setattr(FakeID3, "__init__", _init_e_registra)
-    origem = tmp_path / "tmp.mp3"
-    origem.write_bytes(b"dummy")
+    origem = _mp3_minimo(tmp_path / "tmp.mp3")
     metadata.tag_mp3(
-        str(origem),
+        origem,
         str(tmp_path),
         str(tmp_path / "final.mp3"),
         _item(),
@@ -123,33 +85,28 @@ def _comentario_mp3(monkeypatch, tmp_path, kbps):
         istrack=False,
         settings=QobuzDLSettings(),
     )
-    frames = [f for fake in fake_frames for f in fake.added]
-    comm = [f for f in frames if isinstance(f, id3.COMM)]
+    comm = id3.ID3(str(tmp_path / "final.mp3")).getall("COMM")
     return "\n".join("\n".join(str(parte) for parte in f.text) for f in comm)
 
 
 class TestFlacQualidadeReal:
-    def test_baixado_abaixo_do_maximo_mostra_real_e_maximo(self, monkeypatch, tmp_path):
-        comentario = _comentario_flac(
-            monkeypatch, tmp_path, FakeFLAC(bits=16, rate=44100)
-        )
+    def test_baixado_abaixo_do_maximo_mostra_real_e_maximo(self, tmp_path):
+        comentario = _comentario_flac(tmp_path, bits=16, rate=44100)
         assert "Qualidade: FLAC 16-bit / 44.1 kHz / Estéreo" in comentario
         assert "Máx. no Qobuz: 24-bit / 96 kHz" in comentario
         assert "Qualidade: FLAC 24-bit" not in comentario
 
-    def test_baixado_no_maximo_nao_repete_a_linha_de_maximo(
-        self, monkeypatch, tmp_path
-    ):
-        comentario = _comentario_flac(
-            monkeypatch, tmp_path, FakeFLAC(bits=24, rate=96000)
-        )
+    def test_baixado_no_maximo_nao_repete_a_linha_de_maximo(self, tmp_path):
+        comentario = _comentario_flac(tmp_path, bits=24, rate=96000)
         assert "Qualidade: FLAC 24-bit / 96 kHz / Estéreo" in comentario
         assert "Máx. no Qobuz" not in comentario
 
     def test_sem_leitura_do_arquivo_cai_no_valor_do_catalogo(
         self, monkeypatch, tmp_path
     ):
-        comentario = _comentario_flac(monkeypatch, tmp_path, FakeFLAC())
+        # Sem leitura confiável do arquivo: cai no máximo do catálogo.
+        monkeypatch.setattr(metadata, "_flac_real_quality", lambda audio: (None, None))
+        comentario = _comentario_flac(tmp_path)
         assert "Qualidade: FLAC 24-bit / 96 kHz / Estéreo" in comentario
         assert "Máx. no Qobuz" not in comentario
 
@@ -195,8 +152,8 @@ class TestHelpers:
 
 
 class TestLinksQobuzNoComentario:
-    def test_flac_tem_link_da_faixa_e_do_album(self, monkeypatch, tmp_path):
-        comentario = _comentario_flac(monkeypatch, tmp_path, FakeFLAC())
+    def test_flac_tem_link_da_faixa_e_do_album(self, tmp_path):
+        comentario = _comentario_flac(tmp_path)
         linhas = comentario.splitlines()
         assert "Trk ID: 555" in linhas
         assert "Faixa Qobuz: https://open.qobuz.com/track/555" in linhas
@@ -251,29 +208,24 @@ class TestLinksAppleMusicNoComentario:
         assert linhas[i + 1] == f"Faixa Apple Music: {self.FAIXA}"
         assert linhas[i + 2] == f"Álbum Apple Music: {self.ALBUM}"
 
-    def test_flac_tem_os_links_da_apple_abaixo_dos_do_qobuz(
-        self, monkeypatch, tmp_path
-    ):
+    def test_flac_tem_os_links_da_apple_abaixo_dos_do_qobuz(self, tmp_path):
         self._registrar()
-        self._confere(_comentario_flac(monkeypatch, tmp_path, FakeFLAC()))
+        self._confere(_comentario_flac(tmp_path))
 
     def test_mp3_tem_os_links_da_apple_abaixo_dos_do_qobuz(self, monkeypatch, tmp_path):
         self._registrar()
         self._confere(_comentario_mp3(monkeypatch, tmp_path, 320))
 
-    def test_sem_busca_na_apple_nao_ha_linhas(self, monkeypatch, tmp_path):
-        comentario = _comentario_flac(monkeypatch, tmp_path, FakeFLAC())
+    def test_sem_busca_na_apple_nao_ha_linhas(self, tmp_path):
+        comentario = _comentario_flac(tmp_path)
         assert "Apple Music" not in comentario
 
-    def test_sem_busca_na_apple_mantem_as_linhas_que_o_arquivo_ja_tinha(
-        self, monkeypatch, tmp_path
-    ):
-        fake = FakeFLAC()
-        fake["COMMENT"] = [
+    def test_sem_busca_na_apple_mantem_as_linhas_que_o_arquivo_ja_tinha(self, tmp_path):
+        antigo = (
             "Fonte: Qobuz\n"
             f"Faixa Apple Music: {self.FAIXA}\n"
             f"Álbum Apple Music: {self.ALBUM}"
-        ]
-        linhas = _comentario_flac(monkeypatch, tmp_path, fake).splitlines()
+        )
+        linhas = _comentario_flac(tmp_path, comentario_antigo=antigo).splitlines()
         assert f"Faixa Apple Music: {self.FAIXA}" in linhas
         assert f"Álbum Apple Music: {self.ALBUM}" in linhas

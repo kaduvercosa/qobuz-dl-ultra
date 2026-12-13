@@ -6,13 +6,15 @@ TRCK de 1 a N e TRACKTOTAL = N; as tags de disco continuam gravadas.
 O nome do arquivo é sempre por disco (CD 02/01 - Temporal).
 """
 
+import mutagen.id3 as id3
 import pytest
+from mutagen.flac import FLAC
 
 import qobuz_dl.metadata as metadata
 from qobuz_dl.metadata import _numeracao_continua
 from qobuz_dl.settings import QobuzDLSettings
 
-from .test_metadata_tagging import FakeFLAC, FakeID3, _album, _item
+from .test_metadata_tagging import _album, _flac_minimo, _item, _mp3_minimo
 
 pytestmark = pytest.mark.unit
 
@@ -50,14 +52,11 @@ def test_sem_numeracao_continua_nesses_casos(album):
     assert _numeracao_continua(album, {"id": 201}) is None
 
 
-def test_flac_padrao_numera_por_disco(monkeypatch, tmp_path):
-    fake = FakeFLAC()
-    monkeypatch.setattr(metadata, "FLAC", lambda path: fake)
-    origem = tmp_path / "tmp.flac"
-    origem.write_bytes(b"dummy")
+def test_flac_padrao_numera_por_disco(tmp_path):
+    origem = _flac_minimo(tmp_path / "tmp.flac")
 
     metadata.tag_flac(
-        str(origem),
+        origem,
         str(tmp_path),
         str(tmp_path / "final.flac"),
         _item(id=201, track_number=1, media_number=2),
@@ -66,20 +65,18 @@ def test_flac_padrao_numera_por_disco(monkeypatch, tmp_path):
         settings=QobuzDLSettings(),
     )
 
-    assert fake["TRACKNUMBER"] == "1"
-    assert fake["TRACKTOTAL"] == "6"
-    assert fake["DISCNUMBER"] == "2"
-    assert fake["DISCTOTAL"] == "2"
+    audio = FLAC(str(tmp_path / "final.flac"))
+    assert audio["TRACKNUMBER"] == ["1"]
+    assert audio["TRACKTOTAL"] == ["6"]
+    assert audio["DISCNUMBER"] == ["2"]
+    assert audio["DISCTOTAL"] == ["2"]
 
 
-def test_flac_1_a_n_mantem_tags_de_disco(monkeypatch, tmp_path):
-    fake = FakeFLAC()
-    monkeypatch.setattr(metadata, "FLAC", lambda path: fake)
-    origem = tmp_path / "tmp.flac"
-    origem.write_bytes(b"dummy")
+def test_flac_1_a_n_mantem_tags_de_disco(tmp_path):
+    origem = _flac_minimo(tmp_path / "tmp.flac")
 
     metadata.tag_flac(
-        str(origem),
+        origem,
         str(tmp_path),
         str(tmp_path / "final.flac"),
         _item(id=201, track_number=1, media_number=2),
@@ -88,20 +85,18 @@ def test_flac_1_a_n_mantem_tags_de_disco(monkeypatch, tmp_path):
         settings=QobuzDLSettings(continuous_track_numbers=True),
     )
 
-    assert fake["TRACKNUMBER"] == "6"
-    assert fake["TRACKTOTAL"] == "11"
-    assert fake["DISCNUMBER"] == "2"
-    assert fake["DISCTOTAL"] == "2"
+    audio = FLAC(str(tmp_path / "final.flac"))
+    assert audio["TRACKNUMBER"] == ["6"]
+    assert audio["TRACKTOTAL"] == ["11"]
+    assert audio["DISCNUMBER"] == ["2"]
+    assert audio["DISCTOTAL"] == ["2"]
 
 
-def test_flac_disco_unico_continua_como_antes(monkeypatch, tmp_path):
-    fake = FakeFLAC()
-    monkeypatch.setattr(metadata, "FLAC", lambda path: fake)
-    origem = tmp_path / "tmp.flac"
-    origem.write_bytes(b"dummy")
+def test_flac_disco_unico_continua_como_antes(tmp_path):
+    origem = _flac_minimo(tmp_path / "tmp.flac")
 
     metadata.tag_flac(
-        str(origem),
+        origem,
         str(tmp_path),
         str(tmp_path / "final.flac"),
         _item(),
@@ -110,26 +105,17 @@ def test_flac_disco_unico_continua_como_antes(monkeypatch, tmp_path):
         settings=QobuzDLSettings(),
     )
 
-    assert fake["TRACKNUMBER"] == "3"
-    assert fake["DISCNUMBER"] == "1"
-    assert fake["DISCTOTAL"] == "1"
+    audio = FLAC(str(tmp_path / "final.flac"))
+    assert audio["TRACKNUMBER"] == ["3"]
+    assert audio["DISCNUMBER"] == ["1"]
+    assert audio["DISCTOTAL"] == ["1"]
 
 
-def test_mp3_padrao_trck_por_disco(monkeypatch, tmp_path):
-    monkeypatch.setattr(metadata.id3, "ID3", FakeID3)
-    audios = []
-    original_init = FakeID3.__init__
-
-    def _init(self, filename=None):
-        original_init(self, filename)
-        audios.append(self)
-
-    monkeypatch.setattr(FakeID3, "__init__", _init)
-    origem = tmp_path / "tmp.mp3"
-    origem.write_bytes(b"dummy")
+def test_mp3_padrao_trck_por_disco(tmp_path):
+    origem = _mp3_minimo(tmp_path / "tmp.mp3")
 
     metadata.tag_mp3(
-        str(origem),
+        origem,
         str(tmp_path),
         str(tmp_path / "final.mp3"),
         _item(id=201, track_number=1, media_number=2),
@@ -138,25 +124,16 @@ def test_mp3_padrao_trck_por_disco(monkeypatch, tmp_path):
         settings=QobuzDLSettings(),
     )
 
-    assert audios[0]["TRCK"].text == ["1/6"]
-    assert audios[0]["TPOS"].text == ["2/2"]
+    audio = id3.ID3(str(tmp_path / "final.mp3"))
+    assert audio["TRCK"].text == ["1/6"]
+    assert audio["TPOS"].text == ["2/2"]
 
 
-def test_mp3_trck_1_a_n_e_tpos_mantido(monkeypatch, tmp_path):
-    monkeypatch.setattr(metadata.id3, "ID3", FakeID3)
-    audios = []
-    original_init = FakeID3.__init__
-
-    def _init(self, filename=None):
-        original_init(self, filename)
-        audios.append(self)
-
-    monkeypatch.setattr(FakeID3, "__init__", _init)
-    origem = tmp_path / "tmp.mp3"
-    origem.write_bytes(b"dummy")
+def test_mp3_trck_1_a_n_e_tpos_mantido(tmp_path):
+    origem = _mp3_minimo(tmp_path / "tmp.mp3")
 
     metadata.tag_mp3(
-        str(origem),
+        origem,
         str(tmp_path),
         str(tmp_path / "final.mp3"),
         _item(id=201, track_number=1, media_number=2),
@@ -165,8 +142,9 @@ def test_mp3_trck_1_a_n_e_tpos_mantido(monkeypatch, tmp_path):
         settings=QobuzDLSettings(continuous_track_numbers=True),
     )
 
-    assert audios[0]["TRCK"].text == ["6/11"]
-    assert audios[0]["TPOS"].text == ["2/2"]
+    audio = id3.ID3(str(tmp_path / "final.mp3"))
+    assert audio["TRCK"].text == ["6/11"]
+    assert audio["TPOS"].text == ["2/2"]
 
 
 # --------------------------------------------------------------------
