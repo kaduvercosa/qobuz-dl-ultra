@@ -41,17 +41,17 @@ Busca interativa: procura faixas/álbuns e escolhe o que baixar na hora.
 
 **Uso:** `qobuz-dl interactive [opções]`
 
-**Apelidos:** `i`, `fun`
+**Apelidos:** `i`, `fun`, `search`
 
 | Opção | Valor | O que faz | Padrão |
 | :--- | :--- | :--- | :--- |
-| `-l`, `--limit` | `N` | limite de resultados da pesquisa (padrão: 20) | `20` |
+| `-l`, `--limit` | `N` | limite de resultados da pesquisa (padrão: 500) | `500` |
 | `-sd`, `--sort-date` |  | ordena os resultados da busca por data de lançamento, do mais novo ao mais antigo |  |
 | `-sq`, `--skip-quality` |  | não pergunta a qualidade no fim da seleção: usa a de -q ou do default_quality (também interactive_skip_quality no config.ini) |  |
 | `--filter-label` | `GRAVADORA` | Baixa só lançamentos desta gravadora (nome, ID numérico ou URL da gravadora no Qobuz) |  |
 | `-d`, `--directory` | `PASTA` | diretório para os downloads (padrão: "~/Qobuz Downloads") | `~/Qobuz Downloads` |
 | `--no-lrc-files` |  | não salva letras sincronizadas em arquivos .lrc externos |  |
-| `-q`, `--quality` | `QUALIDADE` | "qualidade" do áudio (5, 6, 7, 27) [320, LOSSLESS, 24B<=96KHZ, 24B>96KHZ] (padrão: 6) | `6` |
+| `-q`, `--quality` | `QUALIDADE` | "qualidade" do áudio (5, 6, 7, 27) [320, LOSSLESS, 24B<=96KHZ, 24B>96KHZ] (padrão: 27) | `27` |
 | `--albums-only` |  | não baixa singles, EPs ou lançamentos de vários artistas (VA) |  |
 | `--no-m3u` |  | não cria arquivos .m3u ao baixar playlists |  |
 | `--no-fallback` |  | desativa o downgrade automático de qualidade (pula itens indisponíveis na qualidade definida) |  |
@@ -65,7 +65,7 @@ Busca interativa: procura faixas/álbuns e escolhe o que baixar na hora.
 | `--check-storage` |  | verifica o espaço livre antes de iniciar cada álbum (padrão) |  |
 | `--no-check-storage` |  | desativa a verificação automática de espaço livre antes do álbum |  |
 | `--limit-rate` | `TAXA` | limita a velocidade total de download (ex.: 500k, 2M, 1.5MiB/s; número sozinho = bytes por segundo; 0 desliga). Também limit_rate no config.ini ou QOBUZ_DL_LIMIT_RATE |  |
-| `--delay` | `SEGUNDOS` | Aguarda uma quantidade específica de segundos entre o download das faixas. |  |
+| `--delay` | `SEGUNDOS` | Aguarda uma quantidade específica de segundos entre o download das faixas (aceita frações, ex.: 0.5). |  |
 | `--playlist-as-albums` |  | Baixa itens de playlist usando a estrutura de pastas do álbum de origem. |  |
 | `--no-lyrics` |  | desativa a busca e injeção automática de letras para esta sessão. |  |
 | `--no-embed-lyrics` |  | não embute letras nas tags do arquivo de áudio (salva apenas como .lrc/.txt) |  |
@@ -152,7 +152,7 @@ Baixa por URL de álbum, faixa, artista, gravadora ou playlist do Qobuz, ou um a
 | `--no-sentinel` |  | não grava o arquivo .streamrip.json (sentinela de dedup) nas pastas dos álbuns |  |
 | `-d`, `--directory` | `PASTA` | diretório para os downloads (padrão: "~/Qobuz Downloads") | `~/Qobuz Downloads` |
 | `--no-lrc-files` |  | não salva letras sincronizadas em arquivos .lrc externos |  |
-| `-q`, `--quality` | `QUALIDADE` | "qualidade" do áudio (5, 6, 7, 27) [320, LOSSLESS, 24B<=96KHZ, 24B>96KHZ] (padrão: 6) | `6` |
+| `-q`, `--quality` | `QUALIDADE` | "qualidade" do áudio (5, 6, 7, 27) [320, LOSSLESS, 24B<=96KHZ, 24B>96KHZ] (padrão: 27) | `27` |
 | `--albums-only` |  | não baixa singles, EPs ou lançamentos de vários artistas (VA) |  |
 | `--no-m3u` |  | não cria arquivos .m3u ao baixar playlists |  |
 | `--no-fallback` |  | desativa o downgrade automático de qualidade (pula itens indisponíveis na qualidade definida) |  |
@@ -166,7 +166,7 @@ Baixa por URL de álbum, faixa, artista, gravadora ou playlist do Qobuz, ou um a
 | `--check-storage` |  | verifica o espaço livre antes de iniciar cada álbum (padrão) |  |
 | `--no-check-storage` |  | desativa a verificação automática de espaço livre antes do álbum |  |
 | `--limit-rate` | `TAXA` | limita a velocidade total de download (ex.: 500k, 2M, 1.5MiB/s; número sozinho = bytes por segundo; 0 desliga). Também limit_rate no config.ini ou QOBUZ_DL_LIMIT_RATE |  |
-| `--delay` | `SEGUNDOS` | Aguarda uma quantidade específica de segundos entre o download das faixas. |  |
+| `--delay` | `SEGUNDOS` | Aguarda uma quantidade específica de segundos entre o download das faixas (aceita frações, ex.: 0.5). |  |
 | `--playlist-as-albums` |  | Baixa itens de playlist usando a estrutura de pastas do álbum de origem. |  |
 | `--no-lyrics` |  | desativa a busca e injeção automática de letras para esta sessão. |  |
 | `--no-embed-lyrics` |  | não embute letras nas tags do arquivo de áudio (salva apenas como .lrc/.txt) |  |
@@ -269,7 +269,7 @@ Baixa os N primeiros resultados de uma busca no Qobuz, sem passar URL.
 | `BUSCA` | `BUSCA` | termo de busca |  |
 | `-d`, `--directory` | `PASTA` | diretório para os downloads (padrão: "~/Qobuz Downloads") | `~/Qobuz Downloads` |
 | `--no-lrc-files` |  | não salva letras sincronizadas em arquivos .lrc externos |  |
-| `-q`, `--quality` | `QUALIDADE` | "qualidade" do áudio (5, 6, 7, 27) [320, LOSSLESS, 24B<=96KHZ, 24B>96KHZ] (padrão: 6) | `6` |
+| `-q`, `--quality` | `QUALIDADE` | "qualidade" do áudio (5, 6, 7, 27) [320, LOSSLESS, 24B<=96KHZ, 24B>96KHZ] (padrão: 27) | `27` |
 | `--albums-only` |  | não baixa singles, EPs ou lançamentos de vários artistas (VA) |  |
 | `--no-m3u` |  | não cria arquivos .m3u ao baixar playlists |  |
 | `--no-fallback` |  | desativa o downgrade automático de qualidade (pula itens indisponíveis na qualidade definida) |  |
@@ -283,7 +283,7 @@ Baixa os N primeiros resultados de uma busca no Qobuz, sem passar URL.
 | `--check-storage` |  | verifica o espaço livre antes de iniciar cada álbum (padrão) |  |
 | `--no-check-storage` |  | desativa a verificação automática de espaço livre antes do álbum |  |
 | `--limit-rate` | `TAXA` | limita a velocidade total de download (ex.: 500k, 2M, 1.5MiB/s; número sozinho = bytes por segundo; 0 desliga). Também limit_rate no config.ini ou QOBUZ_DL_LIMIT_RATE |  |
-| `--delay` | `SEGUNDOS` | Aguarda uma quantidade específica de segundos entre o download das faixas. |  |
+| `--delay` | `SEGUNDOS` | Aguarda uma quantidade específica de segundos entre o download das faixas (aceita frações, ex.: 0.5). |  |
 | `--playlist-as-albums` |  | Baixa itens de playlist usando a estrutura de pastas do álbum de origem. |  |
 | `--no-lyrics` |  | desativa a busca e injeção automática de letras para esta sessão. |  |
 | `--no-embed-lyrics` |  | não embute letras nas tags do arquivo de áudio (salva apenas como .lrc/.txt) |  |
@@ -428,7 +428,7 @@ Sincroniza uma pasta local com uma playlist do Qobuz (baixa o que falta, remove 
 | `--yes`, `-y` |  | Pula o aviso de confirmação antes de deletar/baixar |  |
 | `-d`, `--directory` | `PASTA` | diretório para os downloads (padrão: "~/Qobuz Downloads") | `~/Qobuz Downloads` |
 | `--no-lrc-files` |  | não salva letras sincronizadas em arquivos .lrc externos |  |
-| `-q`, `--quality` | `QUALIDADE` | "qualidade" do áudio (5, 6, 7, 27) [320, LOSSLESS, 24B<=96KHZ, 24B>96KHZ] (padrão: 6) | `6` |
+| `-q`, `--quality` | `QUALIDADE` | "qualidade" do áudio (5, 6, 7, 27) [320, LOSSLESS, 24B<=96KHZ, 24B>96KHZ] (padrão: 27) | `27` |
 | `--albums-only` |  | não baixa singles, EPs ou lançamentos de vários artistas (VA) |  |
 | `--no-m3u` |  | não cria arquivos .m3u ao baixar playlists |  |
 | `--no-fallback` |  | desativa o downgrade automático de qualidade (pula itens indisponíveis na qualidade definida) |  |
@@ -442,7 +442,7 @@ Sincroniza uma pasta local com uma playlist do Qobuz (baixa o que falta, remove 
 | `--check-storage` |  | verifica o espaço livre antes de iniciar cada álbum (padrão) |  |
 | `--no-check-storage` |  | desativa a verificação automática de espaço livre antes do álbum |  |
 | `--limit-rate` | `TAXA` | limita a velocidade total de download (ex.: 500k, 2M, 1.5MiB/s; número sozinho = bytes por segundo; 0 desliga). Também limit_rate no config.ini ou QOBUZ_DL_LIMIT_RATE |  |
-| `--delay` | `SEGUNDOS` | Aguarda uma quantidade específica de segundos entre o download das faixas. |  |
+| `--delay` | `SEGUNDOS` | Aguarda uma quantidade específica de segundos entre o download das faixas (aceita frações, ex.: 0.5). |  |
 | `--playlist-as-albums` |  | Baixa itens de playlist usando a estrutura de pastas do álbum de origem. |  |
 | `--no-lyrics` |  | desativa a busca e injeção automática de letras para esta sessão. |  |
 | `--no-embed-lyrics` |  | não embute letras nas tags do arquivo de áudio (salva apenas como .lrc/.txt) |  |
@@ -613,7 +613,7 @@ Sincroniza os favoritos da conta com o catálogo local (novos/removidos) e baixa
 | `--no-sentinel` |  | não grava o arquivo .streamrip.json nas pastas dos álbuns |  |
 | `-d`, `--directory` | `PASTA` | diretório para os downloads (padrão: "~/Qobuz Downloads") | `~/Qobuz Downloads` |
 | `--no-lrc-files` |  | não salva letras sincronizadas em arquivos .lrc externos |  |
-| `-q`, `--quality` | `QUALIDADE` | "qualidade" do áudio (5, 6, 7, 27) [320, LOSSLESS, 24B<=96KHZ, 24B>96KHZ] (padrão: 6) | `6` |
+| `-q`, `--quality` | `QUALIDADE` | "qualidade" do áudio (5, 6, 7, 27) [320, LOSSLESS, 24B<=96KHZ, 24B>96KHZ] (padrão: 27) | `27` |
 | `--albums-only` |  | não baixa singles, EPs ou lançamentos de vários artistas (VA) |  |
 | `--no-m3u` |  | não cria arquivos .m3u ao baixar playlists |  |
 | `--no-fallback` |  | desativa o downgrade automático de qualidade (pula itens indisponíveis na qualidade definida) |  |
@@ -627,7 +627,7 @@ Sincroniza os favoritos da conta com o catálogo local (novos/removidos) e baixa
 | `--check-storage` |  | verifica o espaço livre antes de iniciar cada álbum (padrão) |  |
 | `--no-check-storage` |  | desativa a verificação automática de espaço livre antes do álbum |  |
 | `--limit-rate` | `TAXA` | limita a velocidade total de download (ex.: 500k, 2M, 1.5MiB/s; número sozinho = bytes por segundo; 0 desliga). Também limit_rate no config.ini ou QOBUZ_DL_LIMIT_RATE |  |
-| `--delay` | `SEGUNDOS` | Aguarda uma quantidade específica de segundos entre o download das faixas. |  |
+| `--delay` | `SEGUNDOS` | Aguarda uma quantidade específica de segundos entre o download das faixas (aceita frações, ex.: 0.5). |  |
 | `--playlist-as-albums` |  | Baixa itens de playlist usando a estrutura de pastas do álbum de origem. |  |
 | `--no-lyrics` |  | desativa a busca e injeção automática de letras para esta sessão. |  |
 | `--no-embed-lyrics` |  | não embute letras nas tags do arquivo de áudio (salva apenas como .lrc/.txt) |  |
@@ -1008,6 +1008,7 @@ Valem antes do comando (`qobuz-dl -v stats`) e, as de saída, também depois del
 
 | Opção | Valor | O que faz | Padrão |
 | :--- | :--- | :--- | :--- |
+| `--version` |  | mostra a versão e sai |  |
 | `-r`, `--reset` |  | cria/reseta o arquivo de configuração |  |
 | `-p`, `--purge` |  | apaga o banco de dados de IDs baixados |  |
 | `--sync-db` | `PASTA` | escaneia um diretório local para restaurar IDs ausentes do Qobuz no banco de dados |  |

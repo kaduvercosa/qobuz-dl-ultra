@@ -1502,7 +1502,7 @@ def tag_mp3(
     _ch_map = {1: "Mono", 2: "Estéreo", 4: "4.0", 6: "5.1", 8: "7.1"}
     _channels = _ch_map.get(_ch, f"{_ch}ch")
 
-    _hires = "sim" if qobuz_item.get("hires_streamable") else "nao"
+    _hires = "Sim" if qobuz_item.get("hires_streamable") else "Não"
 
     _dur_s = int(qobuz_item.get("duration") or 0)
     _duration = f"{_dur_s // 60}:{_dur_s % 60:02d}" if _dur_s else "?"
