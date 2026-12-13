@@ -250,6 +250,8 @@ Depois, no `docker-compose.yml`, troque `ghcr.io/kaduvercosa/qobuz-dl-ultra:late
 ### ⚙️ Configuração e Caminhos Personalizados
 Se você deseja definir uma pasta de download personalizada, pode editar seu arquivo `config.ini` e usar a chave `directory`. Caminhos absolutos e o operador `~` (para macOS/Linux) são totalmente suportados!
 
+> **Chaves de configuração unificadas:** valem também os nomes canônicos compartilhados com o tidal-dl-ultra (`quality`, `directory`, `allow_quality_fallback`, `save_lrc`, `lyrics`, `save_cover_file`); os nomes antigos (`default_quality`, `no_fallback`, `no_lrc_files`, `no_cover`...) continuam sendo lidos, então nenhum `config.ini` precisa mudar. `qobuz-dl config get quality` devolve o valor mesmo se o arquivo só tiver `default_quality`, e `delay` no config.ini define a espera entre faixas (a flag `--delay` manda).
+
 > **💡 Dica para usuários que estão atualizando:** Para acessar as opções de configuração mais recentes (como `embed_lyrics` e `multi_value_tags`), basta executar `qobuz-dl -r` para redefinir e gerar um novo arquivo `config.ini`, ou adicioná-las manualmente na seção `[qobuz]`.
 
 ```ini

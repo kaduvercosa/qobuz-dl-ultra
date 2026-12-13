@@ -11,8 +11,9 @@
 #   reset  recria o arquivo (feito em cli.py, que tem o assistente de login)
 #   completar  acrescenta as opções que faltam (com o padrão), sem mexer nas que já existem
 #
-# A edição é feita LINHA A LINHA, não com `configparser.write`, para não perder
-# os comentários do arquivo. Credenciais (e-mail, senha, tokens, secrets) nunca
+# A edição é feita LINHA A LINHA (base: ultra_core.configuracao), não com
+# `configparser.write`, para não perder os comentários do arquivo. Chaves
+# canônicas leem as antigas migradas; a tabela é config_padroes.TABELA. Credenciais (e-mail, senha, tokens, secrets) nunca
 # são impressas nem aceitas em `set`: use `qobuz-dl auth -l`.
 #
 # ONDE PROCURAR quando precisar mexer em algo:
@@ -27,10 +28,21 @@ from __future__ import annotations
 import configparser
 import os
 import re
-import tempfile
 from typing import Any, Container, Optional
 
+from ultra_core.configuracao import (
+    ErroConfig,
+    completar as _completar_nucleo,
+    dados_visiveis as _dados_visiveis_nucleo,
+    definir_no_texto,
+    gravar_texto,
+    ler_config as _ler_config_nucleo,
+    secao_padrao as _secao_padrao_nucleo,
+    validar_valor as _validar_tabela,
+)
+
 from qobuz_dl import perfil, ui
+from qobuz_dl.config_padroes import CONFIG_PADROES, EXTRAS_QOBUZ, TABELA, valor_texto
 
 ACOES = ("show", "path", "get", "set", "reset", "completar", "perfis")
 OCULTO = "<redacted>"
@@ -46,26 +58,20 @@ _BOOLEANOS = {"true", "false", "1", "0", "yes", "no", "on", "off"}
 # `0` e `1` são ambíguos: tanto booleano quanto número (ex.: max_workers = 1).
 _BOOLEANOS_NUMERICOS = {"0", "1"}
 _BOOLEANOS_EM_TEXTO = _BOOLEANOS - _BOOLEANOS_NUMERICOS
-_SECAO = re.compile(r"^\s*\[(?P<nome>[^\]]+)\]\s*$")
-_CHAVE = re.compile(
-    r"^(?P<recuo>[ \t]*)(?P<chave>[^\s=:#;][^=:]*?)(?P<sep>\s*[=:]\s*)(?P<valor>.*)$"
-)
 
 
-class ConfigErro(Exception):
+class ConfigErro(ErroConfig):
     """Pedido inválido (chave desconhecida, valor do tipo errado...)."""
 
 
 def ler_config(caminho: str) -> configparser.ConfigParser:
     """Lê o INI sem interpolação (formatos de pasta usam chaves e `%`)."""
-    cfg = configparser.ConfigParser(interpolation=None)
-    cfg.read(caminho, encoding="utf-8")
-    return cfg
+    return _ler_config_nucleo(caminho)
 
 
 def secao_padrao(cfg: configparser.ConfigParser) -> str:
     """Seção usada pelo programa: `[qobuz]` quando existe, senão `[DEFAULT]`."""
-    return "qobuz" if cfg.has_section("qobuz") else "DEFAULT"
+    return _secao_padrao_nucleo(cfg, "qobuz")
 
 
 def _valor_visivel(chave: str, valor: str, sensiveis: Container[str]) -> str:
@@ -120,95 +126,22 @@ def definir_chave(
     Levanta ``ConfigErro`` se a seção não existe ou, sem ``criar``, se a chave
     não existe.
     """
-    linhas = texto.splitlines()
-    alvo = secao.lower()
-    dentro = False
-    achou_secao = False
-    ultima_da_secao = None  # índice da última linha com conteúdo da seção
-    for i, linha in enumerate(linhas):
-        m = _SECAO.match(linha)
-        if m:
-            dentro = m.group("nome").strip().lower() == alvo
-            achou_secao = achou_secao or dentro
-            if dentro:
-                ultima_da_secao = i
-            continue
-        if not dentro:
-            continue
-        if linha.strip():
-            ultima_da_secao = i
-        c = _CHAVE.match(linha)
-        if c and c.group("chave").strip().lower() == chave.lower():
-            antigo = c.group("valor").rstrip()
-            fim = i + 1
-            while (
-                fim < len(linhas)
-                and linhas[fim][:1] in (" ", "\t")
-                and linhas[fim].strip()
-            ):
-                fim += 1  # continuação do valor antigo
-            linhas[i:fim] = [
-                f"{c.group('recuo')}{c.group('chave')}{c.group('sep')}{valor}"
-            ]
-            return _juntar(linhas, texto), antigo
-    if not achou_secao:
-        raise ConfigErro(f"a seção [{secao}] não existe no config.ini.")
-    if not criar:
-        raise ConfigErro(
-            f"a opção '{chave}' não existe na seção [{secao}]. Use --nova para criá-la."
-        )
-    if ultima_da_secao is None:
-        raise ConfigErro(
-            f"não foi possível localizar a posicão da seção [{secao}] no config.ini."
-        )
-    linhas.insert(ultima_da_secao + 1, f"{chave} = {valor}")
-    return _juntar(linhas, texto), None
-
-
-def _juntar(linhas: list[str], original: str) -> str:
-    fim = "\n" if original.endswith("\n") else ""
-    return "\n".join(linhas) + fim
+    try:
+        return definir_no_texto(texto, secao, chave, valor, criar=criar)
+    except ErroConfig as erro:
+        raise ConfigErro(str(erro)) from erro
 
 
 def _gravar_texto(caminho: str, texto: str) -> None:
     """Grava atomicamente e deixa o arquivo legível só pelo dono (0600)."""
-    pasta = os.path.dirname(os.path.abspath(caminho))
-    fd, temporario = tempfile.mkstemp(prefix=".config.", dir=pasta, text=True)
-    try:
-        if os.name == "posix":
-            os.fchmod(fd, 0o600)
-        with os.fdopen(fd, "w", encoding="utf-8") as saida:
-            saida.write(texto)
-            saida.flush()
-            os.fsync(saida.fileno())
-        os.replace(temporario, caminho)
-        if os.name == "posix":
-            os.chmod(caminho, 0o600)
-    except BaseException:
-        try:
-            os.unlink(temporario)
-        except FileNotFoundError:
-            # Limpeza best-effort: o temporário pode já ter sumido.
-            pass
-        raise
+    gravar_texto(caminho, texto)
 
 
 def dados_visiveis(
     cfg: configparser.ConfigParser, sensiveis: Container[str]
 ) -> dict[str, dict[str, str]]:
     """``{seção: {chave: valor}}`` com as credenciais trocadas por ``<redacted>``."""
-    saida: dict[str, dict[str, str]] = {}
-    if cfg.defaults():
-        saida["DEFAULT"] = {
-            k: _valor_visivel(k, v, sensiveis) for k, v in cfg.defaults().items()
-        }
-    for secao in cfg.sections():
-        saida[secao] = {
-            k: _valor_visivel(k, v, sensiveis)
-            for k, v in cfg.items(secao)
-            if k not in cfg.defaults() or cfg.has_option(secao, k)
-        }
-    return saida
+    return _dados_visiveis_nucleo(cfg, sensiveis)
 
 
 def estado_do_arquivo(config_file: str, cfg: configparser.ConfigParser) -> str:
@@ -278,10 +211,26 @@ def _completar(
     Só ACRESCENTA, com o valor que o programa já usava quando a opção faltava;
     nenhuma linha existente é alterada e os comentários ficam como estão.
     """
-    from qobuz_dl.config_padroes import faltando
-
     secao = secao_padrao(cfg)
-    novas = faltando(cfg, secao)
+    try:
+        with open(config_file, encoding="utf-8"):
+            pass
+    except OSError as erro:
+        ui.error(f"Não consegui ler o config.ini: {erro}")
+        return 1
+    try:
+        acrescentadas = _completar_nucleo(config_file, secao, extras=EXTRAS_QOBUZ)
+    except ErroConfig as erro:
+        ui.error(f"Não alterei nada: {erro}")
+        return 1
+    except OSError as erro:
+        ui.error(f"Não consegui gravar o config.ini: {erro}")
+        return 1
+    novas = {
+        chave: CONFIG_PADROES[chave]
+        for chave in CONFIG_PADROES
+        if chave in acrescentadas
+    }
     if not novas:
         if como_json:
             ui.emit_json({"arquivo": config_file, "secao": secao, "acrescentadas": {}})
@@ -290,22 +239,6 @@ def _completar(
                 "Todas as opções já estão no config.ini. Nada foi alterado."
             ).emit()
         return 0
-    try:
-        with open(config_file, encoding="utf-8") as arquivo:
-            texto = arquivo.read()
-        for chave, valor in novas.items():
-            texto, _ = definir_chave(texto, secao, chave, valor, criar=True)
-    except ConfigErro as erro:
-        ui.error(f"Não alterei nada: {erro}")
-        return 1
-    except OSError as erro:
-        ui.error(f"Não consegui ler o config.ini: {erro}")
-        return 1
-    try:
-        _gravar_texto(config_file, texto)
-    except OSError as erro:
-        ui.error(f"Não consegui gravar o config.ini: {erro}")
-        return 1
     if como_json:
         ui.emit_json({"arquivo": config_file, "secao": secao, "acrescentadas": novas})
         return 0
@@ -392,10 +325,13 @@ def cmd_config(
     secao = secao_padrao(cfg)
 
     if acao == "get":
-        if not cfg.has_option(secao, chave):
+        # Chave canônica lê a antiga migrada (quality <- default_quality,
+        # allow_quality_fallback <- no_fallback invertido etc.).
+        valor = valor_texto(cfg, secao, chave)
+        if valor is None:
             ui.error(f"A opção '{chave}' não existe na seção [{secao}].")
             return 1
-        ui.emit_always(_valor_visivel(chave, cfg.get(secao, chave), sensiveis))
+        ui.emit_always(_valor_visivel(chave, valor, sensiveis))
         return 0
 
     if acao == "set":
@@ -413,6 +349,12 @@ def cmd_config(
             antigo_ini = cfg.get(secao, chave) if cfg.has_option(secao, chave) else None
             validar_valor(antigo_ini, valor)
             validar_opcao(chave, valor)
+            conhecida = TABELA.get(chave.lower())
+            if conhecida is not None:
+                try:
+                    _validar_tabela(conhecida, valor)
+                except ErroConfig as erro:
+                    raise ConfigErro(str(erro)) from erro
             with open(config_file, encoding="utf-8") as arquivo:
                 texto = arquivo.read()
             novo_texto, antigo = definir_chave(
@@ -420,7 +362,10 @@ def cmd_config(
                 secao,
                 chave,
                 valor,
+                # Opção conhecida (tabela unificada) nasce sozinha em
+                # arquivo antigo; --nova é só para chave inventada.
                 criar=bool(getattr(args, "nova", False))
+                or chave.lower() in TABELA
                 or chave.lower() in OPCOES_COM_LISTA,
             )
         except ConfigErro as erro:

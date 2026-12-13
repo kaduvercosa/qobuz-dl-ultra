@@ -1,32 +1,44 @@
 # ==============================================================================
-# config_padroes.py
+# config_padroes.py -- tabela de configuração do qobuz-dl-ultra (Fase 4)
 # ------------------------------------------------------------------------------
-# Tabela ÚNICA com todas as opções do config.ini e o valor que o programa já usa
-# quando a opção não está no arquivo. Duas coisas leem esta tabela:
+# A base é a tabela unificada do núcleo (`ultra_core.configuracao`:
+# CHAVES_COMUNS com nome/polaridade/default únicos + migração das chaves
+# antigas). Aqui ficam só as chaves deste programa (tags, hooks, desempenho)
+# como "extras" e os overrides onde o padrão histórico daqui manda:
 #
-#   - o assistente (`qobuz-dl -r` / `config reset`): grava TODAS as opções,
-#     inclusive as desligadas (false), em vez de depender de uma lista escrita
-#     à mão dentro do assistente;
-#   - `qobuz-dl config completar`: acrescenta ao config.ini já existente só as
-#     opções que faltam, sem mexer em nenhum valor que o arquivo já tenha.
+# - `multiple_disc_track_format`: padrão histórico (prefixa o disco), NÃO o
+#   do núcleo -- trocar renomearia arquivos de quem usa o padrão;
+# - `embed_art` NÃO migra de `no_cover`: aqui no_cover é "não salvar o
+#   cover.jpg" (= `save_cover_file` do núcleo, invertido), e embutir a capa
+#   é outra chave. A migração do núcleo (embed_art <- no_cover) mudaria o
+#   comportamento de quem tem só no_cover=true;
+# - chaves canônicas sem efeito aqui ainda (`progress_bar`, `retries`,
+#   `requests_per_minute`, `playlist_folder`) e as que o assistente pergunta
+#   (`accent_color`, `folder_format`, `lyrics_translation_lang`,
+#   `disable_keyring`) são aceitas/validadas no `config get/set`, mas NÃO
+#   completáveis: `config completar` continua acrescentando exatamente as
+#   mesmas opções de antes (CONFIG_PADROES), com os mesmos valores.
+#   `delay` é lido do config (flag --delay manda), mas também não completa.
 #
-# Por isso cada valor aqui é o mesmo "fallback" que o código usa ao ler a opção:
-# completar o arquivo nunca muda o comportamento do programa.
-#
-# QUANDO CRIAR UMA OPÇÃO NOVA no config.ini: acrescente a linha em CONFIG_PADROES
-# (com o mesmo fallback do `config.get(...)` do código). O teste
-# `tests/unit/test_config_padroes.py` falha se uma opção lida no código não
-# estiver aqui nem em FORA_DA_TABELA.
-#
-# FORA_DA_TABELA: o que o assistente pergunta (pasta, qualidade, letras...), as
-# credenciais e o que é obsoleto. Nada disso é completado automaticamente: pasta
-# e credenciais dependem de você, e `default_folder` é o nome antigo de
-# `directory` (criar `directory` sozinho passaria a mandar mais que ele).
+# Leitura com migração: a chave nova manda quando existe; a antiga continua
+# sendo lida (invertida quando a polaridade mudou) quando é a única
+# presente. Nenhum config.ini existente precisa mudar.
 # ==============================================================================
-
 from __future__ import annotations
 
 import configparser
+from dataclasses import replace
+from typing import Any
+
+from ultra_core.configuracao import (
+    CHAVES_COMUNS,
+    ChaveConfig,
+    ErroConfig,
+    faltando as _faltando_nucleo,
+    tabela_completa,
+    validar_valor as _validar_nucleo,
+    valor_bruto,
+)
 
 from qobuz_dl.constants import (
     DEFAULT_FOLDER,
@@ -35,9 +47,11 @@ from qobuz_dl.constants import (
     DEFAULT_VARIOUS_ARTISTS_ALIASES,
 )
 
-# Ordem = ordem em que as linhas aparecem no arquivo gerado.
-CONFIG_PADROES: dict[str, str] = {
-    # ---- Download e comportamento -------------------------------------------
+# Ordem histórica = ordem das linhas no arquivo gerado/completado, com o
+# valor que o programa já usa quando a opção falta (completar nunca muda
+# comportamento). As chaves comuns ao núcleo herdam tipo/default dele;
+# este dict fixa ordem e os valores deste programa.
+_PADROES_QOBUZ: dict[str, str] = {
     "default_limit": "500",
     "interactive_layout": "auto",
     "interactive_sort_date": "false",
@@ -57,14 +71,12 @@ CONFIG_PADROES: dict[str, str] = {
     "before_date": "",
     "blacklist": "blacklist.txt",
     "native_lang": "false",
-    # ---- Desempenho e rede ---------------------------------------------------
     "max_workers": "3",
     "segment_workers": "0",
     "download_parts": "1",
     "adaptive_workers": "false",
     "pipeline": "true",
     "limit_rate": "",
-    # ---- Nomes de pasta e arquivo -------------------------------------------
     "track_format": DEFAULT_TRACK,
     "fallback_folder_format": DEFAULT_FOLDER,
     "multiple_disc_prefix": "CD",
@@ -72,17 +84,14 @@ CONFIG_PADROES: dict[str, str] = {
     "multiple_disc_track_format": DEFAULT_MULTIPLE_DISC_TRACK,
     "continuous_track_numbers": "false",
     "legacy_charmap": "false",
-    # ---- Capas ----------------------------------------------------------------
     "og_cover": "true",
     "embed_art": "true",
     "no_cover": "false",
     "embedded_art_size": "org",
     "saved_art_size": "org",
-    # ---- Letras ---------------------------------------------------------------
     "only_synced_lyrics": "false",
     "lyrics_word_sync": "false",
     "lyrics_providers": "",
-    # ---- Tags -----------------------------------------------------------------
     "musicbrainz": "false",
     "multi_value_tags": "false",
     "artists_with_comma": "",
@@ -113,7 +122,6 @@ CONFIG_PADROES: dict[str, str] = {
     "no_credits_tag": "false",
     "no_upc_tag": "false",
     "no_isrc_tag": "false",
-    # ---- Hooks (sem segredos; segredos ficam fora da tabela) ----------------
     "events_file": "",
     "on_complete": "",
     "on_error": "",
@@ -130,11 +138,74 @@ CONFIG_PADROES: dict[str, str] = {
     "jellyfin_url": "",
 }
 
-# Opções que o assistente pergunta, credenciais e nomes obsoletos: ficam fora da
-# tabela de propósito (ver o cabeçalho deste arquivo).
+_COMUNS = {chave.nome: chave for chave in CHAVES_COMUNS}
+
+
+def _tipo_de(valor: str) -> str:
+    if valor in ("true", "false"):
+        return "bool"
+    if valor.isdigit():
+        return "int"
+    return "texto"
+
+
+# Chaves só deste programa (completáveis) + nomes antigos/fora da tabela
+# (aceitos no get/set e na migração, nunca completados sozinhos).
+_EXTRAS_QOBUZ: tuple[ChaveConfig, ...] = tuple(
+    ChaveConfig(
+        nome, _tipo_de(valor), valor, minimo=0 if _tipo_de(valor) == "int" else None
+    )
+    for nome, valor in _PADROES_QOBUZ.items()
+    if nome not in _COMUNS
+) + (
+    # Overrides de chaves comuns (ver cabeçalho): herdam tipo/validação
+    # do núcleo, mudando só default/completável/migração onde anotado.
+    replace(_COMUNS["accent_color"], completavel=False),
+    replace(_COMUNS["folder_format"], completavel=False),
+    replace(
+        _COMUNS["multiple_disc_track_format"],
+        padrao=DEFAULT_MULTIPLE_DISC_TRACK,
+    ),
+    replace(_COMUNS["embed_art"], antigas=()),
+    replace(
+        _COMUNS["save_cover_file"],
+        antigas=(("no_cover", True),),
+        completavel=False,
+    ),
+    replace(_COMUNS["allow_quality_fallback"], completavel=False),
+    replace(_COMUNS["lyrics"], completavel=False),
+    replace(_COMUNS["save_lrc"], completavel=False),
+    replace(_COMUNS["lyrics_translation_lang"], completavel=False),
+    replace(_COMUNS["disable_keyring"], completavel=False),
+    # Sem efeito neste programa ainda: validadas, não completáveis.
+    replace(_COMUNS["progress_bar"], completavel=False),
+    replace(_COMUNS["delay"], completavel=False),
+    replace(_COMUNS["retries"], completavel=False),
+    replace(_COMUNS["requests_per_minute"], completavel=False),
+    replace(_COMUNS["playlist_folder"], completavel=False),
+    # Nomes antigos e opções do assistente (fora da tabela de completar).
+    ChaveConfig("fetch_lyrics", "bool", "false", completavel=False),
+    ChaveConfig("embed_lyrics", "bool", "true", completavel=False),
+    ChaveConfig("no_lrc_files", "bool", "false", completavel=False),
+    # fetch_translation/account_language não têm equivalente no núcleo:
+    # tradução continua decisão deste programa (idioma da conta manda).
+    ChaveConfig("fetch_translation", "bool", "true", completavel=False),
+    ChaveConfig("account_language", "texto", "", completavel=False),
+    ChaveConfig("default_quality", "int", None, minimo=0, completavel=False),
+    ChaveConfig("default_folder", "texto", None, completavel=False),
+    ChaveConfig("cover_size", "texto", "org", completavel=False),
+)
+
+# Tabela completa (comuns do núcleo + extras daqui), p/ get/set/completar.
+EXTRAS_QOBUZ = _EXTRAS_QOBUZ
+TABELA: dict[str, ChaveConfig] = tabela_completa(_EXTRAS_QOBUZ)
+
+# O que `config completar`/o assistente gravam: exatamente o de antes.
+CONFIG_PADROES: dict[str, str] = dict(_PADROES_QOBUZ)
+
+# Opções que o assistente pergunta, credenciais e nomes obsoletos.
 FORA_DA_TABELA: frozenset[str] = frozenset(
     {
-        # perguntadas pelo assistente
         "accent_color",
         "account_language",
         "directory",
@@ -146,7 +217,6 @@ FORA_DA_TABELA: frozenset[str] = frozenset(
         "fetch_translation",
         "lyrics_translation_lang",
         "disable_keyring",
-        # credenciais
         "email",
         "password",
         "user_token",
@@ -156,7 +226,6 @@ FORA_DA_TABELA: frozenset[str] = frozenset(
         "app_id",
         "secrets",
         "auth_method",
-        # segredos de hooks (nunca completar automaticamente)
         "webhook_url",
         "webhook_secret",
         "ntfy",
@@ -164,30 +233,80 @@ FORA_DA_TABELA: frozenset[str] = frozenset(
         "subsonic_password",
         "plex_token",
         "jellyfin_api_key",
-        # obsoleto (nome antigo de `directory`)
         "default_folder",
     }
 )
 
 
 def faltando(cfg: configparser.ConfigParser, secao: str) -> dict[str, str]:
-    """Opções da tabela que ainda não existem em ``secao`` (já com o padrão)."""
+    """Opções completáveis ausentes (chave antiga presente conta como presente
+    só nas migrações do núcleo, ex.: cover_size cobre os tamanhos de capa)."""
+    do_nucleo = _faltando_nucleo(cfg, secao, extras=_EXTRAS_QOBUZ)
     return {
-        chave: valor
-        for chave, valor in CONFIG_PADROES.items()
-        if not cfg.has_option(secao, chave)
+        chave: CONFIG_PADROES[chave] for chave in CONFIG_PADROES if chave in do_nucleo
     }
 
 
 def preencher(secao_cfg: configparser.SectionProxy) -> list[str]:
-    """Grava na seção as opções que faltam; devolve as chaves acrescentadas.
-
-    Nunca troca um valor que já esteja na seção (o assistente grava as respostas
-    do usuário antes de chamar isto).
-    """
+    """Grava na seção as opções que faltam; devolve as chaves acrescentadas."""
     acrescentadas: list[str] = []
     for chave, valor in CONFIG_PADROES.items():
         if chave not in secao_cfg:
             secao_cfg[chave] = valor
             acrescentadas.append(chave)
     return acrescentadas
+
+
+def valor_texto(cfg: configparser.ConfigParser, secao: str, nome: str) -> str | None:
+    """Valor em texto da chave, com migração da antiga; None se ausente."""
+    chave = TABELA.get(nome.lower())
+    if chave is None:
+        return cfg.get(secao, nome) if cfg.has_option(secao, nome) else None
+    achado = valor_bruto(cfg, secao, chave)
+    return achado[0] if achado is not None else None
+
+
+def tem_chave(cfg: configparser.ConfigParser, secao: str, nome: str) -> bool:
+    """A chave (nova ou antiga migrável) está presente no arquivo?"""
+    return valor_texto(cfg, secao, nome) is not None
+
+
+def valor_bool(
+    cfg: configparser.ConfigParser, secao: str, nome: str, fallback: bool
+) -> bool:
+    """Booleano da chave com migração; inválido é ErroConfig claro."""
+    texto = valor_texto(cfg, secao, nome)
+    if texto is None:
+        return fallback
+    chave = TABELA.get(nome.lower())
+    if chave is not None and chave.tipo == "bool":
+        return bool(_validar_nucleo(chave, texto))
+    return cfg.getboolean(secao, nome, fallback=fallback)
+
+
+def valor_tipado(
+    cfg: configparser.ConfigParser, secao: str, nome: str, fallback: Any = None
+) -> Any:
+    """Valor tipado (bool/int/float/texto) com migração, ou `fallback`."""
+    texto = valor_texto(cfg, secao, nome)
+    if texto is None:
+        return fallback
+    chave = TABELA.get(nome.lower())
+    if chave is None:
+        return texto
+    return _validar_nucleo(chave, texto)
+
+
+__all__ = [
+    "CONFIG_PADROES",
+    "EXTRAS_QOBUZ",
+    "FORA_DA_TABELA",
+    "TABELA",
+    "ErroConfig",
+    "faltando",
+    "preencher",
+    "tem_chave",
+    "valor_bool",
+    "valor_texto",
+    "valor_tipado",
+]
