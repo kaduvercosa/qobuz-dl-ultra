@@ -1,0 +1,77 @@
+"""Contrato de desacoplamento da pilha de letras (Fase 1 do núcleo comum).
+
+`LyricsEngine`/`ExtraLyricsProviders` aceitam user-agent e terminal
+injetáveis e leem as opções de qualquer objeto com os três atributos de
+`OpcoesLetra` — sem depender do `QobuzDLSettings` nem da UI do programa.
+"""
+
+import threading
+from types import SimpleNamespace
+from unittest.mock import MagicMock
+
+from qobuz_dl import __version__
+from qobuz_dl.lyrics_engine import USER_AGENT_PADRAO, LyricsEngine
+from qobuz_dl.lyrics_providers_extra import USER_AGENT, ExtraLyricsProviders
+from qobuz_dl.provedores_letra import OpcoesLetra
+
+
+def test_user_agent_padrao_continua_o_do_qobuz():
+    eng = LyricsEngine(session=MagicMock())
+    assert eng.user_agent == USER_AGENT_PADRAO
+    assert eng.user_agent.startswith(f"qobuz-dl-ultra/{__version__} ")
+    assert eng._extra_providers.headers == {"User-Agent": USER_AGENT}
+
+
+def test_user_agent_injetavel_chega_aos_provedores():
+    eng = LyricsEngine(session=MagicMock(), user_agent="tidal-dl-ultra/0.2.2")
+    assert eng.user_agent == "tidal-dl-ultra/0.2.2"
+    assert eng._extra_providers.headers == {"User-Agent": "tidal-dl-ultra/0.2.2"}
+
+
+def test_extra_providers_user_agent_direto():
+    extra = ExtraLyricsProviders(
+        MagicMock(),
+        OpcoesLetra(),
+        MagicMock(),
+        MagicMock(),
+        user_agent="outro/1.0",
+    )
+    assert extra.headers == {"User-Agent": "outro/1.0"}
+
+
+def test_settings_padrao_e_opcoes_letra():
+    eng = LyricsEngine(session=MagicMock())
+    assert eng.settings == OpcoesLetra()
+    assert eng.settings.lyrics_providers == ()
+    assert eng.settings.lyrics_word_sync is False
+    assert eng.settings.lyrics_translation_lang == "pt"
+
+
+def test_settings_duck_typed_qualquer_objeto_serve():
+    opcoes = SimpleNamespace(
+        lyrics_providers=("lrclib",),
+        lyrics_word_sync=True,
+        lyrics_translation_lang="",
+    )
+    eng = LyricsEngine(session=MagicMock(), settings=opcoes)
+    assert eng.settings is opcoes
+    assert eng._provedores_ativos() == ("_provider_lrclib",)
+
+
+def test_terminal_injetavel_e_usado_nas_mensagens():
+    terminal = SimpleNamespace(
+        tree_last=lambda: "└─",
+        tree_mid=lambda: "├─",
+        tail=lambda *partes: " ".join(str(p) for p in partes if p),
+        join_meta=lambda *partes: " · ".join(str(p) for p in partes if p),
+        tagged_lines=lambda kind, msg: [f"[{kind}] {msg}"],
+        print_lock=threading.Lock(),
+    )
+    eng = LyricsEngine(session=MagicMock(), terminal=terminal)
+    assert eng.terminal is terminal
+    candidata = SimpleNamespace(source="LRCLIB", bilingual=False)
+    tipo, mensagem = eng._delivery_message(
+        candidata, True, True, True, "Faixa", eng.terminal
+    )
+    assert tipo == "ok"
+    assert mensagem == " └─ Letras: Faixa sincronizadas · via LRCLIB"

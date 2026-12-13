@@ -14,6 +14,7 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import Any
 
 # # Fontes de letra que a busca pode usar, na ordem da cascata
@@ -92,3 +93,23 @@ def normalizar_provedores_de_letra(valor: Any) -> tuple[str, ...]:
                 )
             escolhidos.add(nome)
     return tuple(n for n in PROVEDORES_DE_LETRA if n in escolhidos)
+
+
+@dataclass(frozen=True)
+class OpcoesLetra:
+    """Contrato de opções da pilha de letras (duck-typed).
+
+    É tudo que `LyricsEngine` e `ExtraLyricsProviders` leem de um objeto de
+    configurações: qualquer objeto com estes três atributos serve (o
+    `QobuzDLSettings` do qobuz-dl-ultra já os tem, com os mesmos padrões).
+    Quem chama resolve config.ini/CLI e entrega as opções prontas; a pilha
+    de letras não lê arquivo de configuração. Este é o contrato que o
+    futuro pacote `ultra-core` vai expor para os dois programas.
+    """
+
+    # Fontes permitidas, na ordem da cascata; () = todas.
+    lyrics_providers: tuple[str, ...] = ()
+    # Gravar sincronização por palavra quando a fonte a oferece.
+    lyrics_word_sync: bool = False
+    # Idioma da tradução pedida ("pt", "en"...); "" = sem tradução.
+    lyrics_translation_lang: str = "pt"

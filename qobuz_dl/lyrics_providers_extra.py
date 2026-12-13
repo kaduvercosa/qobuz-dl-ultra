@@ -30,15 +30,25 @@ _ISRC = re.compile(r"^[A-Z]{2}[A-Z0-9]{3}\d{7}$", re.I)
 class ExtraLyricsProviders:
     """Implementações dos provedores extras; dependências são injetadas."""
 
-    def __init__(self, session, settings, candidate_factory, bilingual_builder):
+    def __init__(
+        self,
+        session,
+        settings,
+        candidate_factory,
+        bilingual_builder,
+        user_agent=None,
+    ):
         self.session = session
         self.settings = settings
         self.candidate_factory = candidate_factory
         self.bilingual_builder = bilingual_builder
+        # Quem chama pode se identificar com o próprio nome/versão (ex.:
+        # tidal-dl-ultra); o padrão continua sendo o do qobuz-dl-ultra.
+        self.user_agent = user_agent or USER_AGENT
 
     @property
     def headers(self):
-        return {"User-Agent": USER_AGENT}
+        return {"User-Agent": self.user_agent}
 
     @staticmethod
     def _duration(query):
