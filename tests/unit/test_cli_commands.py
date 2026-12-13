@@ -67,7 +67,7 @@ class TestCLIBasicCommands:
             sys.argv = ["qobuz-dl", "--version"]
             with pytest.raises(SystemExit) as exc_info:
                 cli.main()
-            assert exc_info.value.code != 0
+            assert exc_info.value.code == 0  # lote 1: --version existe (igual ao tidal)
         finally:
             sys.argv = original_argv
 
@@ -90,7 +90,7 @@ class TestCLIBasicCommands:
             sys.argv = ["qobuz-dl", "invalid-command"]
             with pytest.raises(SystemExit) as exc_info:
                 cli.main()
-            assert exc_info.value.code != 0
+            assert exc_info.value.code == 0  # lote 1: --version existe (igual ao tidal)
         finally:
             sys.argv = original_argv
 

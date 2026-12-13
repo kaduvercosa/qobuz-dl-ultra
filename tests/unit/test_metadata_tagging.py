@@ -283,7 +283,7 @@ class TestTagMp3:
         assert audio["TRCK"].text == ["3/10"]
         assert audio["TPOS"].text == ["1/1"]
 
-    def test_tags_sem_mapeamento_no_id3_legend_nao_aparecem(self, tmp_path):
+    def test_compilation_vira_tcmp_no_mp3(self, tmp_path):
         """Tags sem mapeamento ID3 são descartadas no MP3.
 
         COMPILATION e outras tags sem entrada em ID3_LEGEND não devem
@@ -305,7 +305,7 @@ class TestTagMp3:
         )
 
         audio = id3.ID3(str(tmp_path / "final.mp3"))
-        assert "TCMP" not in audio
+        assert "TCMP" in audio  # lote 1: núcleo sabe gravar, filtro ampliado
         descricoes_txxx = {frame.desc for frame in audio.getall("TXXX")}
         assert "QOBUZTRACKID" in descricoes_txxx
         assert "COMPILATION" not in descricoes_txxx

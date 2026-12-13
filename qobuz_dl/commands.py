@@ -8,7 +8,7 @@ import argparse
 import os
 from typing import Any
 
-from qobuz_dl import ui
+from qobuz_dl import __version__, ui
 from qobuz_dl.color import ANSI_BOLD
 from qobuz_dl.color import RESET as OFF
 
@@ -226,7 +226,7 @@ def fun_args(subparsers: Any, default_limit: Any) -> Any:
         usage="qobuz-dl interactive [opções]",
         description="Pesquise interativamente por faixas e álbuns.",
         help="modo de pesquisa interativa",
-        aliases=["i", "fun"],
+        aliases=["i", "fun", "search"],
     )
     interactive.add_argument(
         "-l",
@@ -1087,9 +1087,9 @@ def add_common_arg(
     custom_parser.add_argument(
         "--delay",
         metavar="SEGUNDOS",
-        type=int,
-        default=0,
-        help="Aguarda uma quantidade específica de segundos entre o download das faixas.",
+        type=float,
+        default=0.0,
+        help="Aguarda uma quantidade específica de segundos entre o download das faixas (aceita frações, ex.: 0.5).",
     )
     custom_parser.add_argument(
         "--playlist-as-albums",
@@ -2225,8 +2225,8 @@ def watch_args(subparsers: Any) -> Any:
 # Montagem do parser principal
 # ----------------------------------------------------------------------------
 def qobuz_dl_args(
-    default_quality: int | str = 6,
-    default_limit: int | str = 20,
+    default_quality: int | str = 27,
+    default_limit: int | str = 500,
     default_folder: Any = None,
 ) -> argparse.ArgumentParser:
     """Build and return the main ArgumentParser with all subcommands and global flags."""
@@ -2240,6 +2240,12 @@ def qobuz_dl_args(
             "O baixador definitivo de músicas do Qobuz.\nVeja exemplos de uso "
             "em https://github.com/kaduvercosa/qobuz-dl-ultra"
         ),
+    )
+    parser.add_argument(
+        "--version",
+        action="version",
+        version=f"qobuz-dl-ultra {__version__}",
+        help="mostra a versão e sai",
     )
     parser.add_argument(
         "-r",

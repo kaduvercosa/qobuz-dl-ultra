@@ -851,9 +851,20 @@ def clean_filename(filename: str, legacy_charmap: bool = False) -> str:
     # Escolhe entre o charmap ASCII legado e os caracteres unicode
     # full-width, conforme o parâmetro legacy_charmap.
     if legacy_charmap:
-        return apply_legacy_charmap(filename)
+        filename = apply_legacy_charmap(filename)
     else:
-        return invalid_chars_to_fullwidth(filename)
+        filename = invalid_chars_to_fullwidth(filename)
+    # Reservados do Windows (CON, PRN, AUX, NUL, COM1-9, LPT1-9), igual ao tidal.
+    if filename.split(".")[0].upper() in {
+        "CON",
+        "PRN",
+        "AUX",
+        "NUL",
+        *(f"COM{i}" for i in range(1, 10)),
+        *(f"LPT{i}" for i in range(1, 10)),
+    }:
+        filename = "_" + filename
+    return filename
 
 
 def invalid_chars_to_fullwidth(filename: Any) -> Any:

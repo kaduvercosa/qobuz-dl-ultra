@@ -9,7 +9,7 @@
 # # Qobuz+Apple de `link_tags.VOCABULARIO`. Aqui continuam a montagem do
 # # dicionário/COMMENT a partir da API e os trechos cujo comportamento o núcleo
 # # não reproduz sem parâmetro novo, documentados onde ficam: capa embutida
-# # (mime fixo image/jpeg, encolhimento >16MB no FLAC, falha limpando a capa),
+# # (mime detectado dos bytes, encolhimento >16MB no FLAC, falha limpando a capa),
 # # vendor="" e padding 8192 do FLAC, e os caminhos que precisam saber se algo
 # # mudou sem salvar à toa (`replace_cover_only`/`update_service_links_only`).
 # # ============================================================================
@@ -219,6 +219,14 @@ ID3_LEGEND = {
     "arranger": id3.TXXX,
     "ensemble": id3.TXXX,
     "work": id3.TIT1,
+    "artistsort": id3.TSOP,
+    "albumartistsort": id3.TSO2,
+    "compilation": id3.TCMP,
+    "explicit": id3.TXXX,
+    "rating": id3.TXXX,
+    "cover_source": id3.TXXX,
+    "replaygain_album_gain": id3.TXXX,
+    "replaygain_album_peak": id3.TXXX,
 }
 
 EMB_COVER_NAME = "embed_cover.jpg"
@@ -1057,12 +1065,23 @@ def _embed_flac_img(root_dir: Any, audio: FLAC, cover_override: Any = None) -> N
 
         image = Picture()
         image.type = 3
-        image.mime = "image/jpeg"
+        image.mime = _mime_da_capa(image_data)
         image.desc = "cover"
         image.data = image_data
         audio.add_picture(image)
     except Exception as e:
         logger.error(f"Erro ao substituir capa no FLAC: {e}", exc_info=True)
+
+
+def _mime_da_capa(dados: bytes) -> str:
+    """Mime real da capa pelos magic bytes (igual ao núcleo/tidal)."""
+    if dados.startswith(b"\x89PNG"):
+        return "image/png"
+    if dados.startswith(b"GIF"):
+        return "image/gif"
+    if dados[:4] == b"RIFF" and dados[8:12] == b"WEBP":
+        return "image/webp"
+    return "image/jpeg"
 
 
 # # Adiciona a capa como frame APIC no ID3 do MP3.
@@ -1083,13 +1102,14 @@ def _embed_id3_img(root_dir: Any, audio: id3.ID3, cover_override: Any = None) ->
                 del audio[key]
 
         with open(cover_image, "rb") as cover_file:
+            dados_capa = cover_file.read()
             audio.add(
                 id3.APIC(
                     encoding=3,
-                    mime="image/jpeg",
+                    mime=_mime_da_capa(dados_capa),
                     type=3,
                     desc="cover",
-                    data=cover_file.read(),
+                    data=dados_capa,
                 )
             )
     except OSError as e:
@@ -1418,7 +1438,7 @@ def tag_flac(
         )
 
         # # Passe final local, só com o que o núcleo não reproduz sem parâmetro
-        # # novo: capa embutida (mime fixo image/jpeg, encolhimento acima de
+        # # novo: capa embutida (mime detectado dos bytes, encolhimento acima de
         # # 16MB, falha limpando as pictures), vendor="" e padding de 8192.
         audio_final = FLAC(trabalho)
         if em_image:
@@ -1522,7 +1542,7 @@ def tag_mp3(
     else:
         _quality_lines = [
             f"Qualidade: {_bit}b/{_rate}kHz / {_channels}",
-            f"HiRes: {_hires}",
+            f"Hi-res: {_hires}",
         ]
     comment_lines = [
         "Fonte: Qobuz",
@@ -1552,13 +1572,18 @@ def tag_mp3(
         if cover_path:
             img_size_bytes = os.path.getsize(cover_path)
             req_size = getattr(settings, "embedded_art_size", "unknown")
-            is_org = "YES" if req_size == "org" else "NO"
+            cover_kind = "Original" if req_size == "org" else "Redimensionada"
             comment_lines.append(
-                f"Cover: {humanize.naturalsize(img_size_bytes, binary=True)}"
-                f" (Req: {req_size}, Org: {is_org})"
+                "Capa embutida: "
+                f"{humanize.naturalsize(img_size_bytes, binary=True)}"
+                f" | {cover_kind}"
+                f" | Solicitada: {req_size}"
             )
         if cover_source:
             comment_lines.append(_cover_comment_line(cover_source))
+        for line in lyrics_comment.extract_mp3_segments(_id3_comment_text(audio)):
+            if line not in comment_lines:
+                comment_lines.append(line)
     else:
         existing_comment = _id3_comment_text(audio)
         if preserve_cover_info:
@@ -1639,7 +1664,7 @@ def tag_mp3(
         )
 
         if em_image:
-            # # Capa fica local: mime fixo image/jpeg e, se a leitura falhar, o
+            # # Capa fica local: mime detectado dos bytes e, se a leitura falhar, o
             # # APIC antigo já saiu (o núcleo detectaria o mime e manteria a capa
             # # ao receber None). Mesmo passe final do FLAC.
             audio_final = id3.ID3(trabalho)

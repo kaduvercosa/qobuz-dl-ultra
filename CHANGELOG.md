@@ -15,6 +15,12 @@ publicar, renomeie a seção para a nova versão e a data.
 
 ## [Não lançado]
 
+### Adicionado
+- `--version` e alias `search` para o modo interativo (igual ao tidal-dl-ultra); `--delay` aceita frações de segundo.
+
+### Alterado
+- **Unificação lote 1 com o tidal-dl-ultra:** padrões internos consistentes com o assistente (qualidade 27, limite 500, `max_workers` 3, `og_cover` ligado, templates das constantes); chaves de hooks sem segredo entram na tabela de padrões do `config completar`; MP3 grava também ARTISTSORT/ALBUMARTISTSORT/COMPILATION/EXPLICIT/RATING/COVER_SOURCE/ReplayGain de álbum; COMMENT do MP3 no mesmo formato do FLAC (incl. preservar a linha `Letra:` ao trocar a capa); mime da capa embutida detectado dos bytes; nomes reservados do Windows ganham prefixo `_`.
+
 ## [2.6.9.7] - 2026-12-13
 
 > A 2.6.9.6 foi preparada e mergeada, mas **não foi publicada**; o conteúdo dela

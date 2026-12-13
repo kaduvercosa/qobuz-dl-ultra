@@ -261,8 +261,8 @@ class QobuzDLSettings:
         self.email = kwargs.get("email")
         self.password = kwargs.get("password")
         self.default_folder = kwargs.get("default_folder", "QobuzDownloads")
-        self.default_quality = kwargs.get("default_quality", 6)
-        self.default_limit = kwargs.get("default_limit", 20)
+        self.default_quality = kwargs.get("default_quality", 27)
+        self.default_limit = kwargs.get("default_limit", 500)
         self.no_m3u = kwargs.get("no_m3u", False)
         # Ao baixar um álbum/faixa, tira das playlists a cópia duplicada e
         # deixa só a do álbum (a playlist aponta pra ela). Ver playlist_links.py.
@@ -364,7 +364,7 @@ class QobuzDLSettings:
         )
 
         self.embed_art = kwargs.get("embed_art", False)
-        self.cover_og_quality = kwargs.get("og_cover", False)
+        self.cover_og_quality = kwargs.get("og_cover", True)
         self.no_cover = kwargs.get("no_cover", False)
         # # Resolução da capa que será embutida no áudio.
         self.embedded_art_size = kwargs.get("embedded_art_size", "org")
@@ -378,7 +378,7 @@ class QobuzDLSettings:
         )
 
         self.max_workers = _bounded_workers(
-            kwargs.get("max_workers", 1), 1, MAX_DOWNLOAD_WORKERS
+            kwargs.get("max_workers", 3), 1, MAX_DOWNLOAD_WORKERS
         )
 
         # # Workers de segmentos por faixa; sem valor explícito, divide o orçamento
@@ -429,8 +429,8 @@ class QobuzDLSettings:
             "default_folder": getattr(arguments, "directory", None)
             or config.get(section, "default_folder", fallback="QobuzDownloads"),
             "default_quality": getattr(arguments, "quality", None)
-            or config.get(section, "default_quality", fallback="6"),
-            "default_limit": config.get(section, "default_limit", fallback="20"),
+            or config.get(section, "default_quality", fallback="27"),
+            "default_limit": config.get(section, "default_limit", fallback="500"),
             "no_m3u": getattr(arguments, "no_m3u", False)
             or config.getboolean(section, "no_m3u", fallback=False),
             "albums_only": getattr(arguments, "albums_only", False)
@@ -490,7 +490,7 @@ class QobuzDLSettings:
             "embed_art": getattr(arguments, "embed_art", None)
             or config.getboolean(section, "embed_art", fallback=True),
             "og_cover": getattr(arguments, "og_cover", None)
-            or config.getboolean(section, "og_cover", fallback=False),
+            or config.getboolean(section, "og_cover", fallback=True),
             "no_cover": getattr(arguments, "no_cover", False)
             or config.getboolean(section, "no_cover", fallback=False),
             "embedded_art_size": getattr(arguments, "embedded_art_size", None)
@@ -562,7 +562,7 @@ class QobuzDLSettings:
             "no_album_url_tag": getattr(arguments, "no_album_url_tag", False)
             or config.getboolean(section, "no_album_url_tag", fallback=False),
             "max_workers": getattr(arguments, "max_workers", None)
-            or config.get(section, "max_workers", fallback="1"),
+            or config.get(section, "max_workers", fallback="3"),
             "segment_workers": getattr(arguments, "segment_workers", None)
             or config.get(section, "segment_workers", fallback="0"),
             "download_parts": getattr(arguments, "download_parts", None)

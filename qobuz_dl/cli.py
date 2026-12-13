@@ -50,6 +50,7 @@ from qobuz_dl.color import INFO as CYAN
 from qobuz_dl.color import WARNING as YELLOW
 from qobuz_dl.commands import qobuz_dl_args
 from qobuz_dl.core import QobuzDL
+from qobuz_dl.constants import DEFAULT_MULTIPLE_DISC_TRACK
 from qobuz_dl.downloader import DEFAULT_FOLDER, DEFAULT_TRACK
 from qobuz_dl.paths import (
     DirectoryNotUsable,
@@ -1126,7 +1127,7 @@ async def _reset_config(config_file: str) -> None:
     config["qobuz"]["continuous_track_numbers"] = "false"
     config["qobuz"]["legacy_charmap"] = "false"
     config["qobuz"]["blacklist"] = "blacklist.txt"
-    config["qobuz"]["track_format"] = "{track_number} - {track_title}"
+    config["qobuz"]["track_format"] = DEFAULT_TRACK
     config["qobuz"]["fallback_folder_format"] = "{album_artist} - {album_title}"
     config["qobuz"]["smart_discography"] = "false"
     config["qobuz"]["no_album_artist_tag"] = "false"
@@ -1155,9 +1156,7 @@ async def _reset_config(config_file: str) -> None:
     config["qobuz"]["saved_art_size"] = "org"
     config["qobuz"]["multiple_disc_prefix"] = "CD"
     config["qobuz"]["multiple_disc_one_dir"] = "false"
-    config["qobuz"]["multiple_disc_track_format"] = (
-        "{disc_number}.{track_number} - {track_title}"
-    )
+    config["qobuz"]["multiple_disc_track_format"] = DEFAULT_MULTIPLE_DISC_TRACK
     config["qobuz"]["max_workers"] = "3"
 
     # Tudo o que o assistente não definiu acima vem da tabela única de padrões:
@@ -2382,8 +2381,8 @@ class CliConfig:
     secrets: list[str] = dataclasses.field(default_factory=list)
     force_english: bool = True
     default_folder: str = "Qobuz Downloads"
-    default_quality: str = "6"
-    default_limit: str = "20"
+    default_quality: str = "27"
+    default_limit: str = "500"
     interactive_layout: str = "auto"
     fetch_lyrics: bool = False
     legacy_charmap: bool = False
@@ -2773,7 +2772,6 @@ async def async_main() -> None:
         _sec = "qobuz" if _cfg.has_section("qobuz") else "DEFAULT"
 
         if offline_command in ("organize", "rename"):
-            from qobuz_dl.constants import DEFAULT_MULTIPLE_DISC_TRACK
             from qobuz_dl.library_organizer import cmd_organize
             from qobuz_dl.retro_tags import resolve_library_dir
 
@@ -3383,7 +3381,7 @@ async def async_main() -> None:
         "multiple_disc_track_format": config.get(
             section,
             "multiple_disc_track_format",
-            fallback="{disc_number}.{track_number} - {track_title}",
+            fallback=DEFAULT_MULTIPLE_DISC_TRACK,
         ),
     }
     validate_config_formats(formats_to_validate)
