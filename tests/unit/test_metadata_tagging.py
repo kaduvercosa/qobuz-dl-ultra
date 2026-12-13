@@ -1,26 +1,22 @@
-"""Testa `tag_flac()`/`tag_mp3()` de qobuz_dl/metadata.py -- SEM abrir
-arquivo de áudio de verdade. `FLAC(filename)`/`id3.ID3(filename)` são
-trocados por fakes tipo-dict (mesmo padrão de test_lyrics_engine_unit.py
-pro LyricsEngine): abrir um FLAC/MP3 de verdade exigiria um arquivo de
-áudio válido só pra testar formatação de tag, que é overhead puro aqui.
+"""Testa `tag_flac()`/`tag_mp3()` de qobuz_dl/metadata.py com arquivos reais
+mínimos (FLAC só com STREAMINFO escrito à mão e MP3 só com cabeçalho ID3,
+como em test_link_tags.py), sem depender do ffmpeg.
 
-Frames de ID3 (TIT2, TPE1, TXXX, COMM, etc.) continuam sendo os de
-verdade do mutagen -- são só contêineres de dado, sem I/O, não precisam
-de fake.
+Desde a Fase 2 do núcleo compartilhado, a escrita final é do
+`ultra_core.tags.gravar_tags`; estes testes travam o comportamento que o
+qobuz sempre teve (tags, multi-value, numeração, vendor, frames que NÃO
+aparecem no MP3) lendo o arquivo gravado de volta com o mutagen.
 
 FORA DE ESCOPO de propósito: o caminho de recompactação de capa grande
-demais (`_shrink_image_to_fit`, precisa do Pillow processando uma
-imagem de verdade) e o embed de capa em si (`_embed_flac_img`/
-`_embed_id3_img` como um todo) -- ver só um teste básico confirmando que
-`add_picture`/`add(APIC)` é chamado quando `em_image=True`, sem entrar
-no conteúdo da imagem.
+demais (`_shrink_image_to_fit`, precisa do Pillow processando uma imagem de
+verdade) -- aqui só se confirma que a capa embutida é a entregue.
 """
 
-from types import SimpleNamespace
+import struct
 
 import mutagen.id3 as id3
 import pytest
-from mutagen.id3 import ID3NoHeaderError
+from mutagen.flac import FLAC
 
 import qobuz_dl.metadata as metadata
 from qobuz_dl.settings import QobuzDLSettings
@@ -28,45 +24,22 @@ from qobuz_dl.settings import QobuzDLSettings
 pytestmark = pytest.mark.unit
 
 
-# --------------------------------------------------------------------
-# Fakes
-# --------------------------------------------------------------------
-class FakeFLAC(dict):
-    """Fica no lugar de mutagen.flac.FLAC -- dict basta pra
-    __contains__/__setitem__/__delitem__ que tag_flac() usa."""
-
-    def __init__(self, *args, **kwargs):
-        super().__init__()
-        self.tags = SimpleNamespace(vendor="libFLAC algumaversao")
-        self.saved_kwargs = None
-        self.pictures = []
-
-    def save(self, **kwargs):
-        self.saved_kwargs = kwargs
-
-    def add_picture(self, picture):
-        self.pictures.append(picture)
-
-    def clear_pictures(self):
-        self.pictures.clear()
+def _flac_minimo(caminho, bits=16, rate=44100):
+    """FLAC válido só com o bloco STREAMINFO (o mutagen abre e grava tags nele)."""
+    info = (
+        struct.pack(">HH", 4096, 4096)
+        + (0).to_bytes(3, "big")
+        + (0).to_bytes(3, "big")
+        + ((rate << 44) | (1 << 41) | ((bits - 1) << 36)).to_bytes(8, "big")
+        + bytes(16)
+    )
+    caminho.write_bytes(b"fLaC" + bytes([0x80, 0, 0, 34]) + info)
+    return str(caminho)
 
 
-class FakeID3(dict):
-    def __init__(self, filename=None):
-        super().__init__()
-        self.added = []
-        self.saved_args = None
-        self.popped = []
-
-    def add(self, frame):
-        self.added.append(frame)
-
-    def pop(self, key, default=None):
-        self.popped.append(key)
-        return super().pop(key, default)
-
-    def save(self, filename=None, **kwargs):
-        self.saved_args = (filename, kwargs)
+def _mp3_minimo(caminho):
+    id3.ID3().save(str(caminho))
+    return str(caminho)
 
 
 def _album(**overrides):
@@ -117,16 +90,12 @@ def _item(**overrides):
 # tag_flac
 # --------------------------------------------------------------------
 class TestTagFlac:
-    def test_grava_tags_vorbis_basicas_e_renomeia(self, monkeypatch, tmp_path):
-        fake = FakeFLAC()
-        monkeypatch.setattr(metadata, "FLAC", lambda path: fake)
-
-        origem = tmp_path / "tmp.flac"
-        origem.write_bytes(b"dummy")
+    def test_grava_tags_vorbis_basicas_e_renomeia(self, tmp_path):
+        origem = _flac_minimo(tmp_path / "tmp.flac")
         destino = tmp_path / "final.flac"
 
         metadata.tag_flac(
-            str(origem),
+            origem,
             str(tmp_path),
             str(destino),
             _item(),
@@ -136,28 +105,26 @@ class TestTagFlac:
             settings=QobuzDLSettings(),
         )
 
-        assert fake["ALBUM"] == "Album Teste"
-        assert fake["TITLE"] == "Faixa Teste"
-        assert fake["TRACKNUMBER"] == "3"
-        assert fake["TRACKTOTAL"] == "10"
-        assert fake["DISCNUMBER"] == "1"
-        assert fake["DISCTOTAL"] == "1"
-        assert "COMMENT" in fake
-        assert fake.saved_kwargs is not None
-        assert not origem.exists()
+        audio = FLAC(str(destino))
+        assert audio["ALBUM"] == ["Album Teste"]
+        assert audio["TITLE"] == ["Faixa Teste"]
+        assert audio["TRACKNUMBER"] == ["3"]
+        assert audio["TRACKTOTAL"] == ["10"]
+        assert audio["DISCNUMBER"] == ["1"]
+        assert audio["DISCTOTAL"] == ["1"]
+        assert "COMMENT" in audio
+        assert not (tmp_path / "tmp.flac").exists()
         assert destino.exists()
 
-    def test_remove_tags_de_encoder_residuais(self, monkeypatch, tmp_path):
-        fake = FakeFLAC()
-        fake["ENCODER"] = "algum encoder velho"
-        fake["ENCODED-BY"] = "outro"
-        monkeypatch.setattr(metadata, "FLAC", lambda path: fake)
-
-        origem = tmp_path / "tmp.flac"
-        origem.write_bytes(b"dummy")
+    def test_remove_tags_de_encoder_residuais(self, tmp_path):
+        origem = _flac_minimo(tmp_path / "tmp.flac")
+        audio = FLAC(origem)
+        audio["ENCODER"] = ["algum encoder velho"]
+        audio["ENCODED-BY"] = ["outro"]
+        audio.save()
 
         metadata.tag_flac(
-            str(origem),
+            origem,
             str(tmp_path),
             str(tmp_path / "final.flac"),
             _item(),
@@ -166,19 +133,19 @@ class TestTagFlac:
             settings=QobuzDLSettings(),
         )
 
-        assert "ENCODER" not in fake
-        assert "ENCODED-BY" not in fake
+        audio = FLAC(str(tmp_path / "final.flac"))
+        assert "ENCODER" not in audio
+        assert "ENCODED-BY" not in audio
 
-    def test_zera_vendor_string(self, monkeypatch, tmp_path):
-        fake = FakeFLAC()
-        assert fake.tags.vendor != ""
-        monkeypatch.setattr(metadata, "FLAC", lambda path: fake)
-
-        origem = tmp_path / "tmp.flac"
-        origem.write_bytes(b"dummy")
+    def test_zera_vendor_string(self, tmp_path):
+        origem = _flac_minimo(tmp_path / "tmp.flac")
+        audio = FLAC(origem)
+        audio["TITLE"] = ["antes"]  # cria o bloco Vorbis com vendor do mutagen
+        audio.save()
+        assert FLAC(origem).tags.vendor != ""
 
         metadata.tag_flac(
-            str(origem),
+            origem,
             str(tmp_path),
             str(tmp_path / "final.flac"),
             _item(),
@@ -187,16 +154,12 @@ class TestTagFlac:
             settings=QobuzDLSettings(),
         )
 
-        assert fake.tags.vendor == ""
+        assert FLAC(str(tmp_path / "final.flac")).tags.vendor == ""
 
-    def test_multi_value_tags_grava_lista_de_artistas(self, monkeypatch, tmp_path):
+    def test_multi_value_tags_grava_lista_de_artistas(self, tmp_path):
         """Com multi_value_tags=True, ARTIST recebe VÁRIOS valores no próprio
         campo (uma lista); não existe um campo plural ARTISTS separado."""
-        fake = FakeFLAC()
-        monkeypatch.setattr(metadata, "FLAC", lambda path: fake)
-
-        origem = tmp_path / "tmp.flac"
-        origem.write_bytes(b"dummy")
+        origem = _flac_minimo(tmp_path / "tmp.flac")
         item = _item(
             performer={},  # sem isso, "Artista" (default) entra como
             # 3o artista via main_artist_raw antes da string performers
@@ -204,7 +167,7 @@ class TestTagFlac:
         )
 
         metadata.tag_flac(
-            str(origem),
+            origem,
             str(tmp_path),
             str(tmp_path / "final.flac"),
             item,
@@ -214,16 +177,13 @@ class TestTagFlac:
             settings=QobuzDLSettings(multi_value_tags=True),
         )
 
+        audio = FLAC(str(tmp_path / "final.flac"))
         # ARTIST vira lista de valores; não há campo ARTISTS separado.
-        assert fake["ARTIST"] == ["Artista Um", "Artista Dois"]
-        assert "ARTISTS" not in fake
+        assert audio["ARTIST"] == ["Artista Um", "Artista Dois"]
+        assert "ARTISTS" not in audio
 
-    def test_sem_multi_value_tags_mantem_virgula(self, monkeypatch, tmp_path):
-        fake = FakeFLAC()
-        monkeypatch.setattr(metadata, "FLAC", lambda path: fake)
-
-        origem = tmp_path / "tmp.flac"
-        origem.write_bytes(b"dummy")
+    def test_sem_multi_value_tags_mantem_virgula(self, tmp_path):
+        origem = _flac_minimo(tmp_path / "tmp.flac")
         item = _item(
             performer={},  # sem isso, "Artista" (default) entra como
             # 3o artista via main_artist_raw antes da string performers
@@ -231,7 +191,7 @@ class TestTagFlac:
         )
 
         metadata.tag_flac(
-            str(origem),
+            origem,
             str(tmp_path),
             str(tmp_path / "final.flac"),
             item,
@@ -241,20 +201,16 @@ class TestTagFlac:
             settings=QobuzDLSettings(),
         )
 
-        assert fake["ARTIST"] == "Artista Um, Artista Dois"
+        assert FLAC(str(tmp_path / "final.flac"))["ARTIST"] == [
+            "Artista Um, Artista Dois"
+        ]
 
-    def test_embed_image_chama_add_picture_quando_capa_existe(
-        self, monkeypatch, tmp_path
-    ):
-        fake = FakeFLAC()
-        monkeypatch.setattr(metadata, "FLAC", lambda path: fake)
+    def test_embed_image_grava_a_capa_quando_capa_existe(self, tmp_path):
         (tmp_path / metadata.EMB_COVER_NAME).write_bytes(b"fake-jpeg-bytes")
-
-        origem = tmp_path / "tmp.flac"
-        origem.write_bytes(b"dummy")
+        origem = _flac_minimo(tmp_path / "tmp.flac")
 
         metadata.tag_flac(
-            str(origem),
+            origem,
             str(tmp_path),
             str(tmp_path / "final.flac"),
             _item(),
@@ -264,18 +220,15 @@ class TestTagFlac:
             settings=QobuzDLSettings(),
         )
 
-        assert len(fake.pictures) == 1
-        assert fake.pictures[0].data == b"fake-jpeg-bytes"
+        pictures = FLAC(str(tmp_path / "final.flac")).pictures
+        assert len(pictures) == 1
+        assert pictures[0].data == b"fake-jpeg-bytes"
 
-    def test_sem_capa_nao_chama_add_picture(self, monkeypatch, tmp_path):
-        fake = FakeFLAC()
-        monkeypatch.setattr(metadata, "FLAC", lambda path: fake)
-
-        origem = tmp_path / "tmp.flac"
-        origem.write_bytes(b"dummy")
+    def test_sem_capa_nao_embute_imagem(self, tmp_path):
+        origem = _flac_minimo(tmp_path / "tmp.flac")
 
         metadata.tag_flac(
-            str(origem),
+            origem,
             str(tmp_path),
             str(tmp_path / "final.flac"),
             _item(),
@@ -285,22 +238,19 @@ class TestTagFlac:
             settings=QobuzDLSettings(),
         )
 
-        assert fake.pictures == []
+        assert FLAC(str(tmp_path / "final.flac")).pictures == []
 
 
 # --------------------------------------------------------------------
 # tag_mp3
 # --------------------------------------------------------------------
 class TestTagMp3:
-    def test_grava_frames_basicos_e_renomeia(self, monkeypatch, tmp_path):
-        monkeypatch.setattr(metadata.id3, "ID3", FakeID3)
-
-        origem = tmp_path / "tmp.mp3"
-        origem.write_bytes(b"dummy")
+    def test_grava_frames_basicos_e_renomeia(self, tmp_path):
+        origem = _mp3_minimo(tmp_path / "tmp.mp3")
         destino = tmp_path / "final.mp3"
 
         metadata.tag_mp3(
-            str(origem),
+            origem,
             str(tmp_path),
             str(destino),
             _item(),
@@ -309,27 +259,15 @@ class TestTagMp3:
             settings=QobuzDLSettings(),
         )
 
-        assert not origem.exists()
+        assert not (tmp_path / "tmp.mp3").exists()
         assert destino.exists()
+        assert id3.ID3(str(destino))["TIT2"].text == ["Faixa Teste"]
 
-    def test_titulo_artista_e_album_vao_via_setitem_pelo_nome_do_frame(
-        self, monkeypatch, tmp_path
-    ):
-        monkeypatch.setattr(metadata.id3, "ID3", FakeID3)
-        audios_criados = []
-        original_init = FakeID3.__init__
-
-        def _init_e_registra(self, filename=None):
-            original_init(self, filename)
-            audios_criados.append(self)
-
-        monkeypatch.setattr(FakeID3, "__init__", _init_e_registra)
-
-        origem = tmp_path / "tmp.mp3"
-        origem.write_bytes(b"dummy")
+    def test_titulo_artista_e_album_nos_frames_certos(self, tmp_path):
+        origem = _mp3_minimo(tmp_path / "tmp.mp3")
 
         metadata.tag_mp3(
-            str(origem),
+            origem,
             str(tmp_path),
             str(tmp_path / "final.mp3"),
             _item(),
@@ -338,39 +276,26 @@ class TestTagMp3:
             settings=QobuzDLSettings(),
         )
 
-        audio = audios_criados[0]
+        audio = id3.ID3(str(tmp_path / "final.mp3"))
         assert audio["TIT2"].text == ["Faixa Teste"]
         assert audio["TALB"].text == ["Album Teste"]
         assert audio["TPE1"].text == ["Artista"]
         assert audio["TRCK"].text == ["3/10"]
         assert audio["TPOS"].text == ["1/1"]
 
-    def test_tags_sem_mapeamento_no_id3_legend_nao_aparecem(
-        self, monkeypatch, tmp_path
-    ):
+    def test_tags_sem_mapeamento_no_id3_legend_nao_aparecem(self, tmp_path):
         """Tags sem mapeamento ID3 são descartadas no MP3.
 
         COMPILATION e outras tags sem entrada em ID3_LEGEND não devem
-        virar frames TXXX. Os identificadores Qobuz, por outro lado,
-        têm mapeamento explícito porque são usados para identificar
+        virar frames TXXX (nem TCMP). Os identificadores Qobuz, por outro
+        lado, têm mapeamento explícito porque são usados para identificar
         faixas e sincronizar playlists.
         """
-        monkeypatch.setattr(metadata.id3, "ID3", FakeID3)
-        audios_criados = []
-        original_init = FakeID3.__init__
-
-        def _init_e_registra(self, filename=None):
-            original_init(self, filename)
-            audios_criados.append(self)
-
-        monkeypatch.setattr(FakeID3, "__init__", _init_e_registra)
-
-        origem = tmp_path / "tmp.mp3"
-        origem.write_bytes(b"dummy")
+        origem = _mp3_minimo(tmp_path / "tmp.mp3")
         album = _album(title="Greatest Hits")  # força COMPILATION="1"
 
         metadata.tag_mp3(
-            str(origem),
+            origem,
             str(tmp_path),
             str(tmp_path / "final.mp3"),
             _item(),
@@ -379,30 +304,17 @@ class TestTagMp3:
             settings=QobuzDLSettings(),
         )
 
-        audio = audios_criados[0]
-        assert "COMPILATION" not in audio
-        chaves_desc_em_txxx = {
-            frame.desc for frame in audio.added if isinstance(frame, id3.TXXX)
-        }
-        assert "QOBUZTRACKID" in chaves_desc_em_txxx
-        assert "COMPILATION" not in chaves_desc_em_txxx
+        audio = id3.ID3(str(tmp_path / "final.mp3"))
+        assert "TCMP" not in audio
+        descricoes_txxx = {frame.desc for frame in audio.getall("TXXX")}
+        assert "QOBUZTRACKID" in descricoes_txxx
+        assert "COMPILATION" not in descricoes_txxx
 
-    def test_txxx_e_comm_vao_via_add_nao_setitem(self, monkeypatch, tmp_path):
-        monkeypatch.setattr(metadata.id3, "ID3", FakeID3)
-        audios_criados = []
-        original_init = FakeID3.__init__
-
-        def _init_e_registra(self, filename=None):
-            original_init(self, filename)
-            audios_criados.append(self)
-
-        monkeypatch.setattr(FakeID3, "__init__", _init_e_registra)
-
-        origem = tmp_path / "tmp.mp3"
-        origem.write_bytes(b"dummy")
+    def test_txxx_e_comm_sao_gravados(self, tmp_path):
+        origem = _mp3_minimo(tmp_path / "tmp.mp3")
 
         metadata.tag_mp3(
-            str(origem),
+            origem,
             str(tmp_path),
             str(tmp_path / "final.mp3"),
             _item(),
@@ -411,28 +323,17 @@ class TestTagMp3:
             settings=QobuzDLSettings(),
         )
 
-        audio = audios_criados[0]
-        descricoes_txxx = {
-            frame.desc for frame in audio.added if isinstance(frame, id3.TXXX)
-        }
+        audio = id3.ID3(str(tmp_path / "final.mp3"))
+        descricoes_txxx = {frame.desc for frame in audio.getall("TXXX")}
         assert "BARCODE" in descricoes_txxx
-        assert any(isinstance(frame, id3.COMM) for frame in audio.added)
+        assert audio.getall("COMM")
 
-    def test_sem_header_id3_existente_cria_um_novo(self, monkeypatch, tmp_path):
-        class FakeID3SemHeader(FakeID3):
-            def __init__(self, filename=None):
-                if filename is not None:
-                    raise ID3NoHeaderError("sem header ID3 existente neste arquivo")
-                super().__init__(filename)
-
-        monkeypatch.setattr(metadata.id3, "ID3", FakeID3SemHeader)
-
+    def test_sem_header_id3_existente_cria_um_novo(self, tmp_path):
         origem = tmp_path / "tmp.mp3"
-        origem.write_bytes(b"dummy")
+        origem.write_bytes(b"dummy-sem-header")
         destino = tmp_path / "final.mp3"
 
-        # Não pode propagar ID3NoHeaderError -- tag_mp3 tem que cair no
-        # except e criar um ID3() vazio pra seguir normalmente.
+        # Não pode propagar ID3NoHeaderError -- tag_mp3 cria um cabeçalho novo.
         metadata.tag_mp3(
             str(origem),
             str(tmp_path),
@@ -444,29 +345,17 @@ class TestTagMp3:
         )
 
         assert destino.exists()
+        assert id3.ID3(str(destino))["TIT2"].text == ["Faixa Teste"]
 
-    def test_remove_tenc_e_tsse_quando_presentes(self, monkeypatch, tmp_path):
-        class FakeID3ComResiduo(FakeID3):
-            def __init__(self, filename=None):
-                super().__init__(filename)
-                self["TENC"] = "residuo antigo"
-                self["TSSE"] = "residuo antigo 2"
-
-        monkeypatch.setattr(metadata.id3, "ID3", FakeID3ComResiduo)
-        audios_criados = []
-        original_init = FakeID3ComResiduo.__init__
-
-        def _init_e_registra(self, filename=None):
-            original_init(self, filename)
-            audios_criados.append(self)
-
-        monkeypatch.setattr(FakeID3ComResiduo, "__init__", _init_e_registra)
-
-        origem = tmp_path / "tmp.mp3"
-        origem.write_bytes(b"dummy")
+    def test_remove_tenc_e_tsse_quando_presentes(self, tmp_path):
+        origem = _mp3_minimo(tmp_path / "tmp.mp3")
+        audio = id3.ID3(origem)
+        audio.add(id3.TENC(encoding=3, text=["residuo antigo"]))
+        audio.add(id3.TSSE(encoding=3, text=["residuo antigo 2"]))
+        audio.save(origem)
 
         metadata.tag_mp3(
-            str(origem),
+            origem,
             str(tmp_path),
             str(tmp_path / "final.mp3"),
             _item(),
@@ -475,27 +364,16 @@ class TestTagMp3:
             settings=QobuzDLSettings(),
         )
 
-        audio = audios_criados[0]
+        audio = id3.ID3(str(tmp_path / "final.mp3"))
         assert "TENC" not in audio
         assert "TSSE" not in audio
 
-    def test_embed_image_chama_add_apic_quando_capa_existe(self, monkeypatch, tmp_path):
-        monkeypatch.setattr(metadata.id3, "ID3", FakeID3)
-        audios_criados = []
-        original_init = FakeID3.__init__
-
-        def _init_e_registra(self, filename=None):
-            original_init(self, filename)
-            audios_criados.append(self)
-
-        monkeypatch.setattr(FakeID3, "__init__", _init_e_registra)
+    def test_embed_image_grava_apic_quando_capa_existe(self, tmp_path):
         (tmp_path / metadata.EMB_COVER_NAME).write_bytes(b"fake-jpeg-bytes")
-
-        origem = tmp_path / "tmp.mp3"
-        origem.write_bytes(b"dummy")
+        origem = _mp3_minimo(tmp_path / "tmp.mp3")
 
         metadata.tag_mp3(
-            str(origem),
+            origem,
             str(tmp_path),
             str(tmp_path / "final.mp3"),
             _item(),
@@ -505,8 +383,7 @@ class TestTagMp3:
             settings=QobuzDLSettings(),
         )
 
-        audio = audios_criados[0]
-        apics = [frame for frame in audio.added if isinstance(frame, id3.APIC)]
+        apics = id3.ID3(str(tmp_path / "final.mp3")).getall("APIC")
         assert len(apics) == 1
         assert apics[0].data == b"fake-jpeg-bytes"
 
@@ -605,14 +482,11 @@ class TestNomesComVirgula:
         )
         assert saida["ARTISTSORT"] == ["Weeknd, The"]
 
-    def test_flac_multi_ligado_mantem_tyler_inteiro(self, monkeypatch, tmp_path):
-        fake = FakeFLAC()
-        monkeypatch.setattr(metadata, "FLAC", lambda path: fake)
-        origem = tmp_path / "tmp.flac"
-        origem.write_bytes(b"dummy")
+    def test_flac_multi_ligado_mantem_tyler_inteiro(self, tmp_path):
+        origem = _flac_minimo(tmp_path / "tmp.flac")
 
         metadata.tag_flac(
-            str(origem),
+            origem,
             str(tmp_path),
             str(tmp_path / "final.flac"),
             _item_tyler(),
@@ -621,19 +495,17 @@ class TestNomesComVirgula:
             settings=QobuzDLSettings(multi_value_tags=True),
         )
 
-        assert fake["ARTIST"] == ["Tyler, The Creator", "Kali Uchis"]
-        # Um artista só: grava texto simples, sem quebrar nada.
-        assert fake["ALBUMARTIST"] == "Tyler, The Creator"
-        assert fake["COMPOSER"] == "Tyler, The Creator"
+        audio = FLAC(str(tmp_path / "final.flac"))
+        assert audio["ARTIST"] == ["Tyler, The Creator", "Kali Uchis"]
+        # Um artista só: um valor só, sem quebrar nada.
+        assert audio["ALBUMARTIST"] == ["Tyler, The Creator"]
+        assert audio["COMPOSER"] == ["Tyler, The Creator"]
 
-    def test_flac_multi_desligado_grava_texto_unico(self, monkeypatch, tmp_path):
-        fake = FakeFLAC()
-        monkeypatch.setattr(metadata, "FLAC", lambda path: fake)
-        origem = tmp_path / "tmp.flac"
-        origem.write_bytes(b"dummy")
+    def test_flac_multi_desligado_grava_texto_unico(self, tmp_path):
+        origem = _flac_minimo(tmp_path / "tmp.flac")
 
         metadata.tag_flac(
-            str(origem),
+            origem,
             str(tmp_path),
             str(tmp_path / "final.flac"),
             _item_tyler(),
@@ -642,20 +514,16 @@ class TestNomesComVirgula:
             settings=QobuzDLSettings(),
         )
 
-        assert fake["ARTIST"] == "Tyler, The Creator, Kali Uchis"
-        assert fake["ALBUMARTIST"] == "Tyler, The Creator"
+        audio = FLAC(str(tmp_path / "final.flac"))
+        assert audio["ARTIST"] == ["Tyler, The Creator, Kali Uchis"]
+        assert audio["ALBUMARTIST"] == ["Tyler, The Creator"]
 
-    def test_flac_solo_tyler_com_multi_ligado_nao_vira_dois(
-        self, monkeypatch, tmp_path
-    ):
-        fake = FakeFLAC()
-        monkeypatch.setattr(metadata, "FLAC", lambda path: fake)
-        origem = tmp_path / "tmp.flac"
-        origem.write_bytes(b"dummy")
+    def test_flac_solo_tyler_com_multi_ligado_nao_vira_dois(self, tmp_path):
+        origem = _flac_minimo(tmp_path / "tmp.flac")
         item = _item_tyler(performers="Tyler, The Creator, MainArtist")
 
         metadata.tag_flac(
-            str(origem),
+            origem,
             str(tmp_path),
             str(tmp_path / "final.flac"),
             item,
@@ -664,23 +532,13 @@ class TestNomesComVirgula:
             settings=QobuzDLSettings(multi_value_tags=True),
         )
 
-        assert fake["ARTIST"] == "Tyler, The Creator"
+        assert FLAC(str(tmp_path / "final.flac"))["ARTIST"] == ["Tyler, The Creator"]
 
-    def test_mp3_multi_ligado_mantem_tyler_inteiro(self, monkeypatch, tmp_path):
-        monkeypatch.setattr(metadata.id3, "ID3", FakeID3)
-        audios_criados = []
-        original_init = FakeID3.__init__
-
-        def _init_e_registra(self, filename=None):
-            original_init(self, filename)
-            audios_criados.append(self)
-
-        monkeypatch.setattr(FakeID3, "__init__", _init_e_registra)
-        origem = tmp_path / "tmp.mp3"
-        origem.write_bytes(b"dummy")
+    def test_mp3_multi_ligado_mantem_tyler_inteiro(self, tmp_path):
+        origem = _mp3_minimo(tmp_path / "tmp.mp3")
 
         metadata.tag_mp3(
-            str(origem),
+            origem,
             str(tmp_path),
             str(tmp_path / "final.mp3"),
             _item_tyler(),
@@ -689,24 +547,15 @@ class TestNomesComVirgula:
             settings=QobuzDLSettings(multi_value_tags=True),
         )
 
-        audio = audios_criados[0]
+        audio = id3.ID3(str(tmp_path / "final.mp3"))
         assert audio["TPE1"].text == ["Tyler, The Creator", "Kali Uchis"]
+        assert audio.version[1] == 4  # multi de verdade exige v2.4
 
-    def test_mp3_multi_desligado_grava_texto_unico(self, monkeypatch, tmp_path):
-        monkeypatch.setattr(metadata.id3, "ID3", FakeID3)
-        audios_criados = []
-        original_init = FakeID3.__init__
-
-        def _init_e_registra(self, filename=None):
-            original_init(self, filename)
-            audios_criados.append(self)
-
-        monkeypatch.setattr(FakeID3, "__init__", _init_e_registra)
-        origem = tmp_path / "tmp.mp3"
-        origem.write_bytes(b"dummy")
+    def test_mp3_multi_desligado_grava_texto_unico(self, tmp_path):
+        origem = _mp3_minimo(tmp_path / "tmp.mp3")
 
         metadata.tag_mp3(
-            str(origem),
+            origem,
             str(tmp_path),
             str(tmp_path / "final.mp3"),
             _item_tyler(),
@@ -715,7 +564,9 @@ class TestNomesComVirgula:
             settings=QobuzDLSettings(),
         )
 
-        assert audios_criados[0]["TPE1"].text == ["Tyler, The Creator, Kali Uchis"]
+        audio = id3.ID3(str(tmp_path / "final.mp3"))
+        assert audio["TPE1"].text == ["Tyler, The Creator, Kali Uchis"]
+        assert audio.version[1] == 3
 
     def test_valores_multi_cai_no_split_legado_sem_lista(self):
         assert metadata._valores_multi("ARTIST", "A, B", {}) == ["A", "B"]
@@ -727,11 +578,8 @@ class TestNomesComVirgula:
 # Numeração ausente: não inventar "1"
 # --------------------------------------------------------------------
 class TestNumeracaoAusente:
-    def test_flac_sem_numeracao_da_api_nao_grava_as_tags(self, monkeypatch, tmp_path):
-        fake = FakeFLAC()
-        monkeypatch.setattr(metadata, "FLAC", lambda path: fake)
-        origem = tmp_path / "tmp.flac"
-        origem.write_bytes(b"dummy")
+    def test_flac_sem_numeracao_da_api_nao_grava_as_tags(self, tmp_path):
+        origem = _flac_minimo(tmp_path / "tmp.flac")
         item = _item()
         album = _album()
         for chave in ("track_number", "media_number"):
@@ -740,7 +588,7 @@ class TestNumeracaoAusente:
             album.pop(chave)
 
         metadata.tag_flac(
-            str(origem),
+            origem,
             str(tmp_path),
             str(tmp_path / "final.flac"),
             item,
@@ -750,23 +598,14 @@ class TestNumeracaoAusente:
             settings=QobuzDLSettings(),
         )
 
+        audio = FLAC(str(tmp_path / "final.flac"))
         for tag in ("TRACKNUMBER", "TRACKTOTAL", "DISCNUMBER", "DISCTOTAL"):
-            assert tag not in fake
+            assert tag not in audio
 
     def test_mp3_sem_total_grava_so_o_numero_e_sem_numero_nao_grava_frame(
-        self, monkeypatch, tmp_path
+        self, tmp_path
     ):
-        monkeypatch.setattr(metadata.id3, "ID3", FakeID3)
-        audios = []
-        original_init = FakeID3.__init__
-
-        def _init_e_registra(self, filename=None):
-            original_init(self, filename)
-            audios.append(self)
-
-        monkeypatch.setattr(FakeID3, "__init__", _init_e_registra)
-        origem = tmp_path / "tmp.mp3"
-        origem.write_bytes(b"dummy")
+        origem = _mp3_minimo(tmp_path / "tmp.mp3")
         item = _item()
         album = _album()
         album.pop("tracks_count")
@@ -774,7 +613,7 @@ class TestNumeracaoAusente:
         album.pop("media_count")
 
         metadata.tag_mp3(
-            str(origem),
+            origem,
             str(tmp_path),
             str(tmp_path / "final.mp3"),
             item,
@@ -783,8 +622,9 @@ class TestNumeracaoAusente:
             settings=QobuzDLSettings(),
         )
 
-        assert audios[0]["TRCK"].text == ["3"]
-        assert "TPOS" not in audios[0]
+        audio = id3.ID3(str(tmp_path / "final.mp3"))
+        assert audio["TRCK"].text == ["3"]
+        assert "TPOS" not in audio
 
 
 # --------------------------------------------------------------------
@@ -793,14 +633,11 @@ class TestNumeracaoAusente:
 class TestIdsMusicBrainzNosArquivos:
     _IDS = {"track": "rec-1", "album": "rel-1", "artists": ["art-1", "art-2"]}
 
-    def test_flac_grava_tags_vorbis_do_musicbrainz(self, monkeypatch, tmp_path):
-        fake = FakeFLAC()
-        monkeypatch.setattr(metadata, "FLAC", lambda path: fake)
-        origem = tmp_path / "tmp.flac"
-        origem.write_bytes(b"dummy")
+    def test_flac_grava_tags_vorbis_do_musicbrainz(self, tmp_path):
+        origem = _flac_minimo(tmp_path / "tmp.flac")
 
         metadata.tag_flac(
-            str(origem),
+            origem,
             str(tmp_path),
             str(tmp_path / "final.flac"),
             _item(),
@@ -811,25 +648,16 @@ class TestIdsMusicBrainzNosArquivos:
             musicbrainz_ids=self._IDS,
         )
 
-        assert fake["MUSICBRAINZ_TRACKID"] == "rec-1"
-        assert fake["MUSICBRAINZ_ALBUMID"] == "rel-1"
-        assert fake["MUSICBRAINZ_ARTISTID"] == ["art-1", "art-2"]
+        audio = FLAC(str(tmp_path / "final.flac"))
+        assert audio["MUSICBRAINZ_TRACKID"] == ["rec-1"]
+        assert audio["MUSICBRAINZ_ALBUMID"] == ["rel-1"]
+        assert audio["MUSICBRAINZ_ARTISTID"] == ["art-1", "art-2"]
 
-    def test_mp3_grava_frames_no_padrao_do_picard(self, monkeypatch, tmp_path):
-        monkeypatch.setattr(metadata.id3, "ID3", FakeID3)
-        audios = []
-        original_init = FakeID3.__init__
-
-        def _init_e_registra(self, filename=None):
-            original_init(self, filename)
-            audios.append(self)
-
-        monkeypatch.setattr(FakeID3, "__init__", _init_e_registra)
-        origem = tmp_path / "tmp.mp3"
-        origem.write_bytes(b"dummy")
+    def test_mp3_grava_frames_no_padrao_do_picard(self, tmp_path):
+        origem = _mp3_minimo(tmp_path / "tmp.mp3")
 
         metadata.tag_mp3(
-            str(origem),
+            origem,
             str(tmp_path),
             str(tmp_path / "final.mp3"),
             _item(),
@@ -839,30 +667,17 @@ class TestIdsMusicBrainzNosArquivos:
             musicbrainz_ids=self._IDS,
         )
 
-        frames = {
-            (type(f).__name__, getattr(f, "desc", getattr(f, "owner", ""))): f
-            for f in audios[0].added
-        }
-        ufid = frames[("UFID", "http://musicbrainz.org")]
-        assert ufid.data == b"rec-1"
-        assert frames[("TXXX", "MusicBrainz Album Id")].text == ["rel-1"]
-        assert frames[("TXXX", "MusicBrainz Artist Id")].text == ["art-1", "art-2"]
+        audio = id3.ID3(str(tmp_path / "final.mp3"))
+        assert audio["UFID:http://musicbrainz.org"].data == b"rec-1"
+        assert audio["TXXX:MusicBrainz Album Id"].text == ["rel-1"]
+        # Sem multi_value_tags o arquivo é v2.3, que junta os dois IDs com "/".
+        assert audio["TXXX:MusicBrainz Artist Id"].text == ["art-1/art-2"]
 
-    def test_mp3_sem_ids_nao_grava_frames_musicbrainz(self, monkeypatch, tmp_path):
-        monkeypatch.setattr(metadata.id3, "ID3", FakeID3)
-        audios = []
-        original_init = FakeID3.__init__
-
-        def _init_e_registra(self, filename=None):
-            original_init(self, filename)
-            audios.append(self)
-
-        monkeypatch.setattr(FakeID3, "__init__", _init_e_registra)
-        origem = tmp_path / "tmp.mp3"
-        origem.write_bytes(b"dummy")
+    def test_mp3_sem_ids_nao_grava_frames_musicbrainz(self, tmp_path):
+        origem = _mp3_minimo(tmp_path / "tmp.mp3")
 
         metadata.tag_mp3(
-            str(origem),
+            origem,
             str(tmp_path),
             str(tmp_path / "final.mp3"),
             _item(),
@@ -871,4 +686,4 @@ class TestIdsMusicBrainzNosArquivos:
             settings=QobuzDLSettings(),
         )
 
-        assert not [f for f in audios[0].added if type(f).__name__ == "UFID"]
+        assert not id3.ID3(str(tmp_path / "final.mp3")).getall("UFID")

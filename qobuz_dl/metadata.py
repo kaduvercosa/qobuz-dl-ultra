@@ -2,12 +2,22 @@
 # # metadata.py -- normalização, tagging, arte e informações de áudio.
 # # Fluxo principal: _get_tags_to_add() cria tags; tag_flac()/tag_mp3() grava-as.
 # # Também cuida de capas embutidas, gêneros, IDs Qobuz, ReplayGain e tags clássicas.
+# #
+# # Fase 2 do núcleo compartilhado (ultra-core 0.2.0): a ESCRITA final das tags
+# # (campos, multi-value, tags de link derivadas do COMMENT, preservação do que
+# # já estava no arquivo) é do `ultra_core.tags.gravar_tags`, com o vocabulário
+# # Qobuz+Apple de `link_tags.VOCABULARIO`. Aqui continuam a montagem do
+# # dicionário/COMMENT a partir da API e os trechos cujo comportamento o núcleo
+# # não reproduz sem parâmetro novo, documentados onde ficam: capa embutida
+# # (mime fixo image/jpeg, encolhimento >16MB no FLAC, falha limpando a capa),
+# # vendor="" e padding 8192 do FLAC, e os caminhos que precisam saber se algo
+# # mudou sem salvar à toa (`replace_cover_only`/`update_service_links_only`).
 # # ============================================================================
+import contextlib
 import io
 import logging
 import os
 import re
-import struct
 import threading
 import unicodedata
 from typing import Any, Optional, cast
@@ -16,6 +26,15 @@ import humanize
 import mutagen.id3 as id3
 from mutagen.flac import FLAC, Picture, VCFLACDict
 from mutagen.id3 import ID3NoHeaderError
+from ultra_core.tags import (
+    CAMPOS_MULTI_VALOR_PADRAO,
+    NOMES_COM_VIRGULA_PADRAO,
+    OpcoesTags,
+    dimensoes_imagem,
+    dividir_multi,
+    gravar_tags,
+    imagem_quadrada,
+)
 
 from qobuz_dl import apple_links, link_tags, lyrics_comment
 from qobuz_dl.settings import QobuzDLSettings
@@ -29,20 +48,11 @@ logger = logging.getLogger(__name__)
 
 # # Campos que podem conter vários créditos (ex.: "A, B") e que, com
 # # multi_value_tags, viram tags DE VERDADE multivaloradas (uma entrada por
-# # valor), em vez de um texto único com separador trocado.
-MULTI_VALUE_FIELDS = {
-    "ARTIST",
-    "ARTISTSORT",
-    "ALBUMARTIST",
-    "ALBUMARTISTSORT",
-    "COMPOSER",
-    "GENRE",
-    "LYRICIST",
-    "PRODUCER",
-    "MIXER",
-    "ENGINEER",
-    "ARRANGER",
-}
+# # valor), em vez de um texto único com separador trocado. A lista é a padrão
+# # do núcleo (`ultra_core.tags.CAMPOS_MULTI_VALOR_PADRAO`, a mesma de antes);
+# # quem decide quebrar continua sendo `_valores_multi` (lista exata do
+# # `_get_tags_to_add`), não o núcleo -- ver `_tags_para_nucleo`.
+MULTI_VALUE_FIELDS = set(CAMPOS_MULTI_VALOR_PADRAO)
 
 
 # # Campos multivalorados: com multi_value_tags, cada campo de
@@ -59,8 +69,12 @@ def _split_multi_value(value: str) -> list:
     de texto no mesmo frame), em vez de apenas trocar o separador dentro de
     uma única string -- que era o bug original (tudo virava "A ; B" num só
     campo, sem nenhuma separação real).
+
+    Delega ao núcleo SEM nomes protegidos: este é o fallback legado de
+    `_valores_multi` (quando não há lista exata), que sempre quebrou sem
+    proteção; proteger aqui mudaria o resultado.
     """
-    return [part.strip() for part in value.split(", ") if part.strip()]
+    return dividir_multi(value, ())
 
 
 # # Nomes que TÊM vírgula no próprio nome. Sem proteção, "Tyler, The Creator"
@@ -68,19 +82,9 @@ def _split_multi_value(value: str) -> list:
 # # entrega créditos como texto separado por vírgula ("Nome, Papel, Papel").
 # # Nomes extras podem ser informados em config.ini (artists_with_comma, separados
 # # por ";"); nomes estruturados vindos da própria API (lista "artists") também
-# # são protegidos automaticamente.
-NOMES_COM_VIRGULA = frozenset(
-    {
-        "Tyler, The Creator",
-        "Earth, Wind & Fire",
-        "Crosby, Stills, Nash & Young",
-        "Crosby, Stills & Nash",
-        "Emerson, Lake & Palmer",
-        "Blood, Sweat & Tears",
-        "Peter, Paul and Mary",
-        "Peter, Paul & Mary",
-    }
-)
+# # são protegidos automaticamente. A lista embutida é a padrão do núcleo
+# # (`ultra_core.tags.NOMES_COM_VIRGULA_PADRAO`, a mesma de antes).
+NOMES_COM_VIRGULA = NOMES_COM_VIRGULA_PADRAO
 
 _PH_ABRE, _PH_FECHA = "", ""
 
@@ -118,6 +122,10 @@ def _split_protegido(texto: Any, sep: str, protegidos: Any) -> list:
     Cada nome protegido (sem diferenciar maiúsculas, só como palavra inteira) é
     trocado por um marcador antes de quebrar e restaurado depois. Devolve as
     partes sem espaços nas pontas e sem vazios.
+
+    Fica local (não delega a `ultra_core.tags.dividir_multi`): aqui o
+    separador é arbitrário (a leitura dos créditos da API quebra em ","),
+    enquanto o núcleo só quebra campos multivalorados em ", ".
     """
     if not texto or not isinstance(texto, str):
         return []
@@ -169,7 +177,13 @@ COPYRIGHT, PHON_COPYRIGHT = "\u00a9", "\u2117"
 # # Limite máximo de um bloco de metadados FLAC: 0xFFFFFF bytes.
 FLAC_MAX_BLOCKSIZE = 16777215
 
-# # Limite máximo de um bloco de metadados FLAC: 0xFFFFFF bytes.
+# # Chaves do dicionário que o MP3 grava (e em qual frame). A escrita é do
+# # núcleo (`gravar_tags`, cujo mapeamento ID3 coincide com este para estas
+# # chaves); esta tabela continua sendo o FILTRO do MP3 em `tag_mp3`: chave
+# # fora dela (COMPILATION, *SORT, EXPLICIT, COVER_SOURCE...) não vira frame,
+# # como sempre foi -- o núcleo gravaria tudo em TXXX/frames próprios, o que
+# # mudaria o arquivo. IDs do MusicBrainz entram à parte (padrão Picard, que
+# # o núcleo também grava).
 ID3_LEGEND = {
     "albumartist": id3.TPE2,
     "album": id3.TALB,
@@ -521,38 +535,9 @@ def track_artist_names(qobuz_album: dict, qobuz_item: dict) -> list:
     return list(multi.get("ARTIST") or [])
 
 
-def _escrever_ids_musicbrainz_id3(audio: Any, mb_tags: dict) -> None:
-    """Frames ID3 no padrão do Picard: UFID da gravação e TXXX de álbum/artista."""
-    faixa = mb_tags.get("MUSICBRAINZ_TRACKID")
-    if faixa:
-        audio.add(
-            id3.UFID(owner="http://musicbrainz.org", data=str(faixa).encode("ascii"))
-        )
-    album = mb_tags.get("MUSICBRAINZ_ALBUMID")
-    if album:
-        audio.add(id3.TXXX(encoding=3, desc="MusicBrainz Album Id", text=str(album)))
-    artistas = mb_tags.get("MUSICBRAINZ_ARTISTID")
-    if artistas:
-        valores = (
-            [str(a) for a in artistas]
-            if isinstance(artistas, (list, tuple))
-            else [str(artistas)]
-        )
-        audio.add(id3.TXXX(encoding=3, desc="MusicBrainz Artist Id", text=valores))
-
-
 def _tem_valor(valor: Any) -> bool:
     """True se a API trouxe um valor utilizável (None e texto vazio não contam)."""
     return valor is not None and str(valor).strip() != ""
-
-
-def _numero_de_total(numero: Any, total: Any) -> Any:
-    """Formata "n/total" para TRCK/TPOS; só "n" sem total; None sem número."""
-    if not _tem_valor(numero):
-        return None
-    if not _tem_valor(total):
-        return str(numero)
-    return f"{numero}/{total}"
 
 
 def _get_cover_path(root_dir: Any, override: Any = None) -> Any:
@@ -787,6 +772,11 @@ def _aplicar_links_flac(audio: Any, comentario: Any, settings: Any = None) -> bo
     As tags seguem o COMMENT: link novo ou trocado atualiza a tag, e link que
     saiu do COMMENT (por exemplo, a faixa Apple de uma edição antiga) remove a
     tag, porque link errado é pior que link ausente. Devolve True se mudou algo.
+
+    Fica local só para `replace_cover_only`/`update_service_links_only`, que
+    precisam do "mudou?" para não salvar à toa (o `gravar_tags` do núcleo
+    sempre salva e não devolve isso). Em `tag_flac`/`tag_mp3` quem aplica os
+    links é o núcleo, com o mesmo vocabulário.
     """
     if getattr(settings, "no_link_tags", False):
         return False
@@ -920,63 +910,10 @@ def _dimensions_from_header(data: Any) -> Any:
     Python puro, sem Pillow: no a-Shell o Pillow é opcional (usa-se o que já vem
     instalado) e o comando `tags` não pode deixar de comparar capas por causa
     dele. Devolve None para dados truncados, corrompidos ou de outro formato.
+    A leitura é a do núcleo (`ultra_core.tags.dimensoes_imagem`, extraída
+    daqui na Fase 2a).
     """
-    largura = altura = 0
-    try:
-        if not data or len(data) < 12:
-            return None
-        if data[:8] == b"\x89PNG\r\n\x1a\n":
-            if len(data) < 24 or data[12:16] != b"IHDR":
-                return None
-            largura, altura = struct.unpack(">II", data[16:24])
-        elif data[:6] in (b"GIF87a", b"GIF89a"):
-            largura, altura = struct.unpack("<HH", data[6:10])
-        elif data[:4] == b"RIFF" and data[8:12] == b"WEBP":
-            tipo = data[12:16]
-            if tipo == b"VP8 " and len(data) >= 30:
-                largura, altura = struct.unpack("<HH", data[26:30])
-                largura, altura = largura & 0x3FFF, altura & 0x3FFF
-            elif tipo == b"VP8L" and len(data) >= 25:
-                b0, b1, b2, b3 = data[21:25]
-                largura = 1 + (((b1 & 0x3F) << 8) | b0)
-                altura = 1 + (((b3 & 0x0F) << 10) | (b2 << 2) | ((b1 & 0xC0) >> 6))
-            elif tipo == b"VP8X" and len(data) >= 30:
-                largura = 1 + int.from_bytes(data[24:27], "little")
-                altura = 1 + int.from_bytes(data[27:30], "little")
-            else:
-                return None
-        elif data[:2] == b"\xff\xd8":
-            i, n = 2, len(data)
-            while i + 4 <= n:
-                if data[i] != 0xFF:
-                    i += 1
-                    continue
-                marcador = data[i + 1]
-                if marcador == 0xFF:
-                    i += 1
-                    continue
-                if marcador in (0x01, 0xD8) or 0xD0 <= marcador <= 0xD7:
-                    i += 2
-                    continue
-                if marcador == 0xD9:
-                    return None
-                tamanho = struct.unpack(">H", data[i + 2 : i + 4])[0]
-                # SOF0..SOF15, exceto DHT (C4), JPG (C8) e DAC (CC).
-                if 0xC0 <= marcador <= 0xCF and marcador not in (0xC4, 0xC8, 0xCC):
-                    if i + 9 > n:
-                        return None
-                    altura, largura = struct.unpack(">HH", data[i + 5 : i + 9])
-                    break
-                i += 2 + tamanho
-            else:
-                return None
-        else:
-            return None
-        if largura > 0 and altura > 0:
-            return (largura, altura)
-    except Exception:
-        return None
-    return None
+    return dimensoes_imagem(data)
 
 
 def _image_dimensions(image_data: Any) -> Any:
@@ -1000,9 +937,8 @@ _SQUARE_TOLERANCE = 0.03  # 3% de diferença entre largura e altura ainda é "qu
 
 
 def _is_square(dimensions: Any) -> bool:
-    """True se (largura, altura) é praticamente quadrada."""
-    largura, altura = dimensions
-    return abs(largura - altura) <= _SQUARE_TOLERANCE * max(largura, altura)
+    """True se (largura, altura) é praticamente quadrada (núcleo de tags)."""
+    return imagem_quadrada(dimensions, _SQUARE_TOLERANCE)
 
 
 def last_cover_compare_reason() -> Optional[str]:
@@ -1211,6 +1147,85 @@ def _same_quality(real_bit: Any, real_rate: Any, max_bit: Any, max_rate: Any) ->
         return True
 
 
+def _tags_para_nucleo(tags: dict, multi_out: Any, settings: Any) -> dict:
+    """Dicionário pronto para `ultra_core.tags.gravar_tags`, sem mudar o resultado.
+
+    - Valor vazio fica FORA: aqui ele sempre significou "não gravar" (o que já
+      estava no arquivo sobrevive); no núcleo, chave com valor vazio significa
+      "remover esta chave". Omitir preserva o comportamento.
+    - Multi-value: com `multi_value_tags`, campo com lista exata de mais de um
+      valor vai como lista (o núcleo grava uma entrada por valor); nos demais
+      casos vai o texto como está. O núcleo recebe `multi_value_fields`
+      vazio (ver `_opcoes_tags`) para nunca quebrar um texto por conta
+      própria -- quem decide quebrar é `_valores_multi`, como antes.
+    """
+    resultado: dict = {}
+    for chave, valor in tags.items():
+        if not valor:
+            continue
+        multi_values = (
+            _valores_multi(chave, valor, multi_out)
+            if getattr(settings, "multi_value_tags", False)
+            else None
+        )
+        if multi_values and len(multi_values) > 1:
+            resultado[chave] = multi_values
+        else:
+            resultado[chave] = valor
+    return resultado
+
+
+def _opcoes_tags(
+    settings: Any,
+    remover_chaves: Any = (),
+    id3_v2_version: Optional[int] = None,
+) -> OpcoesTags:
+    """Opções do núcleo que reproduzem o comportamento deste programa.
+
+    `preservar_desconhecidas=True` é o que já acontecia (nunca se limpou o
+    arquivo: tags fora do dicionário, inclusive de outro vocabulário como
+    TIDALTRACKID, e a capa existente sobrevivem). `aplicar_link_tags` segue
+    o `no_link_tags`. `id3_v2_version` é explícito porque aqui a versão
+    depende da OPÇÃO `multi_value_tags`, não de haver multi de verdade.
+    """
+    return OpcoesTags(
+        multi_value_fields=frozenset(),
+        preservar_desconhecidas=True,
+        remover_chaves=frozenset(remover_chaves),
+        aplicar_link_tags=not getattr(settings, "no_link_tags", False),
+        id3_v2_version=id3_v2_version,
+    )
+
+
+@contextlib.contextmanager
+def _caminho_para_nucleo(filename: Any, extensao: str) -> Any:
+    """Caminho com a extensão do formato, para o núcleo reconhecer o arquivo.
+
+    O download entrega o arquivo como `~tmp_XX.tmp` (só vira `.flac`/`.mp3`
+    no nome final) e o `gravar_tags` do núcleo decide o formato pela
+    extensão. Sem a extensão certa, renomeia para `filename + extensao`
+    durante a escrita; em erro, volta ao nome original (o chamador trata a
+    falha com o arquivo temporário de sempre). Com a extensão certa
+    (retro_tags), não mexe em nada.
+    """
+    caminho = str(filename)
+    if os.path.splitext(caminho)[1].lower() == extensao:
+        yield caminho
+        return
+    trabalho = f"{caminho}{extensao}"
+    contador = 1
+    while os.path.exists(trabalho):
+        trabalho = f"{caminho}.{contador}{extensao}"
+        contador += 1
+    os.rename(caminho, trabalho)
+    try:
+        yield trabalho
+    except BaseException:
+        if os.path.exists(trabalho) and not os.path.exists(caminho):
+            os.rename(trabalho, caminho)
+        raise
+
+
 def tag_flac(
     filename: Any,
     root_dir: Any,
@@ -1388,44 +1403,32 @@ def tag_flac(
                 comment_lines.append(line)
     tags["COMMENT"] = "\n".join(comment_lines)
 
-    # # Só grava valores preenchidos. Com multi_value_tags, ARTIST/COMPOSER/
-    # # GENRE etc. viram tags multivaloradas de verdade -- uma entrada
-    # # VORBIS_COMMENT por valor, e não um texto único "A ; B". A maioria dos
-    # # players que entendem tags multivaloradas junta os valores com ", " ao
-    # # exibir; quem não entende, mostra só o primeiro valor.
-    for k, v in tags.items():
-        if not v:
-            continue
-
-        # # Lista exata (respeita nomes com vírgula, ex.: "Tyler, The Creator").
-        multi_values = (
-            _valores_multi(k, v, multi_out)
-            if getattr(settings, "multi_value_tags", False)
-            else None
+    # # Escrita final no núcleo compartilhado: campos (com multi-value de
+    # # verdade quando a lista exata tem mais de um valor), tags de link
+    # # derivadas do COMMENT recém-montado e remoção dos resíduos de encoder.
+    # # O que já estava no arquivo e não está no dicionário é preservado.
+    with _caminho_para_nucleo(filename, ".flac") as trabalho:
+        gravar_tags(
+            trabalho,
+            _tags_para_nucleo(tags, multi_out, settings),
+            opcoes=_opcoes_tags(
+                settings, remover_chaves=("ENCODER", "ENCODED-BY", "ENCODED_BY")
+            ),
+            vocabulario=link_tags.VOCABULARIO,
         )
-        if multi_values and len(multi_values) > 1:
-            audio[k] = multi_values
-        else:
-            audio[k] = v
 
-    # Links em tags próprias (URL pura), derivados do COMMENT que acabou de ser
-    # montado (links novos + os que o arquivo já tinha).
-    _aplicar_links_flac(audio, tags.get("COMMENT"), settings)
-
-    if em_image:
-        _embed_flac_img(root_dir, audio, cover_override=embed_cover_path)
-
-    for junk_tag in ["ENCODER", "ENCODED-BY", "ENCODED_BY"]:
-        if junk_tag in audio:
-            del audio[junk_tag]
-
-    if audio.tags is not None:
-        cast(VCFLACDict, audio.tags).vendor = ""
-
-    audio.save(padding=lambda info: 8192)
-    # Origem == destino quando o arquivo e' retagueado no lugar (retro_tags).
-    if os.path.abspath(filename) != os.path.abspath(final_name):
-        os.rename(filename, final_name)
+        # # Passe final local, só com o que o núcleo não reproduz sem parâmetro
+        # # novo: capa embutida (mime fixo image/jpeg, encolhimento acima de
+        # # 16MB, falha limpando as pictures), vendor="" e padding de 8192.
+        audio_final = FLAC(trabalho)
+        if em_image:
+            _embed_flac_img(root_dir, audio_final, cover_override=embed_cover_path)
+        if audio_final.tags is not None:
+            cast(VCFLACDict, audio_final.tags).vendor = ""
+        audio_final.save(padding=lambda info: 8192)
+        # Origem == destino quando o arquivo e' retagueado no lugar (retro_tags).
+        if os.path.abspath(trabalho) != os.path.abspath(final_name):
+            os.rename(trabalho, final_name)
 
 
 # # Aplica frames ID3, comentário técnico, capa e salva o MP3 final.
@@ -1571,63 +1574,26 @@ def tag_mp3(
 
     tags["COMMENT"] = "\n".join(comment_lines)
 
-    # IDs do MusicBrainz não passam pelo ID3_LEGEND (descrições do Picard).
-    _escrever_ids_musicbrainz_id3(
-        audio, {k: tags.pop(k) for k in list(tags) if k.startswith("MUSICBRAINZ_")}
-    )
+    # # Escrita final no núcleo compartilhado. O dicionário é filtrado pelo
+    # # ID3_LEGEND (chave fora dele não vira frame, como sempre foi) e os IDs
+    # # do MusicBrainz vão junto: o núcleo os grava no padrão do Picard
+    # # (UFID + TXXX), igual ao caminho local anterior. Tags de link (WXXX)
+    # # são derivadas do COMMENT recém-montado pelo núcleo, e o que já estava
+    # # no arquivo fora do dicionário (inclusive outro vocabulário, ex.
+    # # TIDALTRACKID em TXXX) é preservado.
+    tags_nucleo = {
+        chave: valor
+        for chave, valor in _tags_para_nucleo(tags, multi_out, settings).items()
+        if chave.lower() in ID3_LEGEND
+        or chave in ID3_LEGEND
+        or chave.startswith("MUSICBRAINZ_")
+    }
 
-    # Grava os frames ID3.
-    #
-    # Com multi_value_tags desativado:
-    #   TPE1 = "A, B"
-    #
-    # Com multi_value_tags ativado:
-    #   TPE1 recebe ["A", "B"] em ID3v2.4.
-    #
-    # O campo principal continua sendo TPE1/TPE2/TCO/etc.; não dependemos dos campos personalizados ARTISTS ou ALBUMARTISTS para indexação.
-    for k, v in tags.items():
-        if not v:
-            continue
-
-        # # Lista exata (respeita nomes com vírgula, ex.: "Tyler, The Creator").
-        multi_values = (
-            _valores_multi(k, v, multi_out)
-            if getattr(settings, "multi_value_tags", False)
-            else None
-        )
-        is_multi = bool(multi_values and len(multi_values) > 1)
-
-        write_values = multi_values if is_multi else [v]
-        id3tag = ID3_LEGEND.get(k.lower()) or ID3_LEGEND.get(k)
-
-        if not id3tag:
-            continue
-
-        if id3tag == id3.TXXX:
-            audio.add(
-                id3tag(
-                    encoding=3,
-                    desc=k,
-                    text=write_values if is_multi else v,
-                )
-            )
-        elif id3tag == id3.COMM:
-            audio.add(
-                id3tag(
-                    encoding=3,
-                    lang="eng",
-                    desc="",
-                    text=[v],
-                )
-            )
-        else:
-            audio[id3tag.__name__] = id3tag(
-                encoding=3,
-                text=write_values,
-            )
-
-    # # TRCK/TPOS usam o formato número/total reconhecido por players. Sem o
-    # # número da faixa/disco, o frame não é gravado; sem o total, vai só o número.
+    # # TRCK/TPOS: os pares número/total vão explícitos (total vazio = só o
+    # # número, sem herdar o total antigo do arquivo), reproduzindo as regras
+    # # de antes -- inclusive o total do TRCK só entrar quando há media_count
+    # # (fora da numeração contínua) e o TPOS só existir com media_number
+    # # (sem ele, um TPOS existente fica como está).
     continua = (
         _numeracao_continua(qobuz_album, qobuz_item)
         if getattr(settings, "continuous_track_numbers", False)
@@ -1635,42 +1601,53 @@ def tag_mp3(
     )
     if continua:
         # Multi-disco completo: TRCK 1..N; o TPOS (abaixo) segue dividindo por disco.
-        track = str(continua[0])
-        if not settings.no_track_total_tag:
-            track += f"/{continua[1]}"
+        numero_faixa: Any = continua[0]
+        total_faixas: Any = continua[1] if not settings.no_track_total_tag else None
     else:
-        track = str(qobuz_item.get("track_number", "1"))
-        if not settings.no_track_total_tag and _tem_valor(
-            qobuz_album.get("media_count")
-        ):
-            track += f"/{_tracktotal_do_disco(qobuz_album, qobuz_item)}"
-    audio["TRCK"] = id3.TRCK(encoding=3, text=track)
+        numero_faixa = qobuz_item.get("track_number", "1")
+        total_faixas = (
+            _tracktotal_do_disco(qobuz_album, qobuz_item)
+            if not settings.no_track_total_tag
+            and _tem_valor(qobuz_album.get("media_count"))
+            else None
+        )
+    tags_nucleo["TRACKNUMBER"] = str(numero_faixa)
+    tags_nucleo["TRACKTOTAL"] = str(total_faixas) if total_faixas is not None else ""
+    if _tem_valor(qobuz_item.get("media_number")):
+        tags_nucleo["DISCNUMBER"] = str(qobuz_item["media_number"])
+        tags_nucleo["DISCTOTAL"] = (
+            str(qobuz_album["media_count"])
+            if _tem_valor(qobuz_album.get("media_count"))
+            else ""
+        )
 
-    _tpos = _numero_de_total(
-        qobuz_item.get("media_number"), qobuz_album.get("media_count")
-    )
-    if _tpos:
-        audio["TPOS"] = id3.TPOS(encoding=3, text=_tpos)
+    # # v2.4 só quando multi_value_tags está ativo (precisa dele para frames
+    # # de texto multivalor de verdade). Sem essa opção, mantém v2.3 para não
+    # # mudar a compatibilidade padrão com players antigos. TENC/TSSE saem
+    # # via remover_chaves (ENCODER é o TENC; TSSE é o próprio frame).
+    versao_id3 = 4 if getattr(settings, "multi_value_tags", False) else 3
+    with _caminho_para_nucleo(filename, ".mp3") as trabalho:
+        gravar_tags(
+            trabalho,
+            tags_nucleo,
+            opcoes=_opcoes_tags(
+                settings,
+                remover_chaves=("ENCODER", "TSSE"),
+                id3_v2_version=versao_id3,
+            ),
+            vocabulario=link_tags.VOCABULARIO,
+        )
 
-    # Links em frames WXXX (URL pura), derivados do COMMENT recém-montado.
-    _aplicar_links_id3(audio, tags.get("COMMENT"), settings)
-
-    if em_image:
-        _embed_id3_img(root_dir, audio, cover_override=embed_cover_path)
-
-    audio.pop("TENC", None)
-    audio.pop("TSSE", None)
-
-    # # v2.4 só quando multi_value_tags está ativo (precisa dele para
-    # # frames de texto multivalor de verdade). Sem essa opção, mantém
-    # # v2.3 para não mudar a compatibilidade padrão com players antigos.
-    audio.save(
-        filename,
-        v2_version=4 if getattr(settings, "multi_value_tags", False) else 3,
-    )
-    # Origem == destino quando o arquivo e' retagueado no lugar (retro_tags).
-    if os.path.abspath(filename) != os.path.abspath(final_name):
-        os.rename(filename, final_name)
+        if em_image:
+            # # Capa fica local: mime fixo image/jpeg e, se a leitura falhar, o
+            # # APIC antigo já saiu (o núcleo detectaria o mime e manteria a capa
+            # # ao receber None). Mesmo passe final do FLAC.
+            audio_final = id3.ID3(trabalho)
+            _embed_id3_img(root_dir, audio_final, cover_override=embed_cover_path)
+            audio_final.save(trabalho, v2_version=versao_id3)
+        # Origem == destino quando o arquivo e' retagueado no lugar (retro_tags).
+        if os.path.abspath(trabalho) != os.path.abspath(final_name):
+            os.rename(trabalho, final_name)
 
 
 def replace_cover_only(

@@ -35,10 +35,10 @@ classifiers = [
 ]
 
 dependencies = [
-    # Núcleo compartilhado com o tidal-dl-ultra (pilha de letras);
-    # Python puro, instala no a-Shell. Faixa estreita: minor novo pode
-    # mudar a API interna que os shims em qobuz_dl/ reexportam.
-    "ultra-core>=0.1.1,<0.2",
+    # Núcleo compartilhado com o tidal-dl-ultra (pilha de letras e, desde a
+    # 0.2.0, tags/metadados); Python puro, instala no a-Shell. Faixa estreita:
+    # minor novo pode mudar a API interna que os shims em qobuz_dl/ reexportam.
+    "ultra-core>=0.2.0,<0.3",
     "pathvalidate",
     "httpx[http2]",
     "aiosqlite",

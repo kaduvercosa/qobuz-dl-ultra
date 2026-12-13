@@ -10,22 +10,32 @@
 #
 # As tags SEMPRE são derivadas do COMMENT já montado (que junta o que a busca
 # achou agora com o que o arquivo já tinha), então os dois nunca divergem. O
-# COMMENT continua com os links. Só biblioteca padrão e `apple_links`/
-# `lyrics_comment` (nada de mutagen aqui; quem grava é o `metadata.py`).
+# COMMENT continua com os links.
+#
+# A mecânica (extrair as URLs do COMMENT) vive no núcleo compartilhado
+# `ultra_core.tags.links` (Fase 2 do núcleo, ultra-core 0.2.0); aqui fica só
+# o VOCABULÁRIO deste programa (links Qobuz + Apple Music, IDs do Qobuz) e o
+# `abrir_url` de plataforma. Quem grava no arquivo é
+# `ultra_core.tags.gravar_tags` (via `metadata.tag_flac`/`tag_mp3`, com este
+# vocabulário) e, nos caminhos que precisam saber se algo mudou sem salvar à
+# toa (`replace_cover_only`/`update_service_links_only`),
+# `metadata._aplicar_links_flac`/`_aplicar_links_id3`.
 #
 # ONDE PROCURAR quando precisar mexer em algo:
 #   - novo link (outro serviço): acrescente uma linha em LINKS e gere o rótulo
 #     no COMMENT (`metadata._linhas_links_*`);
 #   - nome da tag (FLAC) ou descrição (MP3): LINKS;
-#   - gravar/atualizar/remover no arquivo: `metadata._aplicar_links_flac` e
-#     `metadata._aplicar_links_id3`;
+#   - extrair URL do COMMENT: `ultra_core.tags.links` (núcleo);
 #   - desligar: opção `no_link_tags` (`--no-link-tags`).
 # ==============================================================================
 from __future__ import annotations
 
 from typing import Any, Optional
 
-from qobuz_dl import apple_links, lyrics_comment
+from ultra_core.tags import VocabularioServico
+from ultra_core.tags import links as _links_nucleo
+
+from qobuz_dl import apple_links
 
 # (rótulo da linha no COMMENT, campo no FLAC, descrição do frame WXXX no MP3)
 # Os nomes dizem "APP" no Qobuz porque são links open.qobuz.com (abrem direto no
@@ -44,6 +54,17 @@ CAMPOS_VORBIS: tuple[str, ...] = tuple(campo for _, campo, _ in LINKS)
 # `apple_links.PREFIXOS`).
 PREFIXOS_QOBUZ: tuple[str, ...] = tuple(
     prefixo for prefixo, campo, _ in LINKS if campo.startswith("QOBUZ_")
+)
+
+# Vocabulário deste programa para o núcleo de tags: nome da fonte, chaves dos
+# IDs do Qobuz e os links do COMMENT. É com ele que `gravar_tags` deriva as
+# tags de link (e só mexe nas deste vocabulário: IDs/links de outro serviço,
+# ex. TIDALTRACKID, são preservados como chave desconhecida).
+VOCABULARIO = VocabularioServico(
+    nome_fonte="Qobuz",
+    chave_id_faixa="QOBUZTRACKID",
+    chave_id_album="QOBUZALBUMID",
+    links=LINKS,
 )
 
 
@@ -68,21 +89,9 @@ def abrir_url(url: str) -> bool:
 
 def url_da_linha(linha: Any, prefixo: str) -> Optional[str]:
     """URL de uma linha "Rótulo: https://..." ou None se não for um link válido."""
-    texto = str(linha).strip()
-    if not texto.startswith(prefixo):
-        return None
-    url = texto[len(prefixo) :].strip()
-    if url.startswith(("http://", "https://")) and not any(c.isspace() for c in url):
-        return url
-    return None
+    return _links_nucleo.url_da_linha(linha, prefixo)
 
 
 def urls_do_comentario(comentario: Any) -> dict[str, str]:
     """{campo: url} dos links que o COMMENT tem (FLAC, MP3 ou formato antigo)."""
-    achadas: dict[str, str] = {}
-    for trecho in lyrics_comment.split_segments(comentario):
-        for prefixo, campo, _ in LINKS:
-            url = url_da_linha(trecho, prefixo)
-            if url:
-                achadas.setdefault(campo, url)
-    return achadas
+    return _links_nucleo.urls_do_comentario(comentario, VOCABULARIO)
