@@ -5,7 +5,7 @@ description: Guia completo do projeto qobuz-dl-ultra (fork em Python do qobuz-dl
 
 # QOBUZ-DL-ULTRA — guia do projeto (SKILL.md)
 
-> **Última revisão:** versão do pacote `2.6.9.5` · atualizado em 2026-12-13.
+> **Última revisão:** versão do pacote `2.6.9.6` · atualizado em 2026-12-13.
 > Idioma do projeto: **português do Brasil** (código-fonte, comentários, mensagens, README, commits e testes).
 
 ---
@@ -392,6 +392,7 @@ Mais recente primeiro. Uma linha por alteração pedida.
 
 | Data | Alteração | Arquivos principais |
 | :--- |:--- |:--- |
+| 2026-12-13 | **Release 2.6.9.6 preparada:** versão subiu de 2.6.9.5 para 2.6.9.6 e o `CHANGELOG.md` foi reorganizado — a seção *Não lançado* acumulava itens desde a 2.6.8.5; cada item foi para a versão da primeira tag que o contém (2.6.9.1 a 2.6.9.5 reconstruídas, 2.6.9.6 com os provedores novos de letras, `tags --max-workers`, idioma do USLT, traduções TTML do BiniLyrics, organização da raiz e a manutenção do PR #22/#23). Faltavam no changelog os provedores novos e a organização da raiz: acrescentados. Publicar (tag/release) continua sendo decisão do dono | `qobuz_dl/__init__.py`, `CHANGELOG.md`, `SKILL.md` |
 | 2026-12-13 | **Correções rápidas de qualidade:** criado o `.github/workflows/qualidade.yml` (`vulture --min-confidence 80`, não bloqueia; o arquivo foi adicionado manualmente pelo dono no commit `b509f87`, porque o app do GitHub usado para abrir o PR #22 não tem permissão de Workflows); removidos o parâmetro vestigial `inject_intro` de `lyrics_engine._qobuz_lines_to_lrc` e o `max_length` sem uso de `sync._compute_fingerprint`; parâmetros de `__aexit__`/handlers de SIGINT renomeados com `_`; `CustomHelpFormatter` passou a respeitar o teto `max_help_position` informado; teste de pasta somente leitura é ignorado como root (root grava mesmo sem permissão); `apple_certeza` usa `get_flattened_data` quando o Pillow oferece (sem quebrar o Pillow antigo do a-Shell); tamanhos e contagem de módulos estritos do `todo.md` atualizados | `.github/workflows/qualidade.yml`, `qobuz_dl/lyrics_engine.py`, `qobuz_dl/sync.py`, `qobuz_dl/commands.py`, `qobuz_dl/cli.py`, `qobuz_dl/downloader.py`, `qobuz_dl/pipeline.py`, `qobuz_dl/postprocess.py`, `qobuz_dl/qopy.py`, `qobuz_dl/apple_certeza.py`, `tests/unit/test_paths.py`, `todo.md`, `CHANGELOG.md`, `SKILL.md` |
 | 2026-12-12 | Raiz reorganizada: exemplo de blacklist em `docs/examples/` e patch de configuração em `tools/patches/`; mapa da estrutura corrigido | `docs/examples/blacklist_example.txt`, `tools/patches/dependency-config.patch`, `SKILL.md` |
 | 2026-12-11 | **Atalho `icloud:`**: `directory`/`-d` aceitam `icloud:SUBPASTA` (ou `~iCloud/SUBPASTA`) em vez do caminho inteiro; `paths.expandir`/`pasta_icloud`/`expandir_se_possivel` substituem o `os.path.expanduser` nos pontos de pasta (`dl`, config, `tags`, `lyrics`, `organize`, `duplicates`, `cleanup`). Variável `QOBUZ_DL_ICLOUD` | `paths.py`, `cli.py`, `retro_tags.py`, `tests/unit/test_atalho_icloud.py` |
