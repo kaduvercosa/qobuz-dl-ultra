@@ -13,15 +13,24 @@ padrão do projeto (`qobuz_dl/__init__.py`).
 Ao mudar algo, acrescente uma linha em **Não lançado** na mesma hora; ao
 publicar, renomeie a seção para a nova versão e a data.
 
-## [Não lançado]
+## [2.6.9.8] - 2026-12-13
+
+> Release da unificação com o tidal-dl-ultra (Lotes 1 a 3): os dois programas
+> passam a ter a mesma organização e complexidade — o que é gravado nos
+> arquivos, a biblioteca em disco, o terminal e a configuração vêm do núcleo
+> compartilhado `ultra-core` 0.4.0, e só diverge o que a plataforma impõe.
+> Nenhum `config.ini` precisa mudar: as chaves antigas continuam lidas
+> (migradas para os nomes canônicos) e a saída do terminal é a mesma de antes.
 
 ### Adicionado
-- `--version` e alias `search` para o modo interativo (igual ao tidal-dl-ultra); `--delay` aceita frações de segundo.
+- `--version` e alias `search` para o modo interativo (igual ao tidal-dl-ultra); `--delay` aceita frações de segundo e o `delay` do `config.ini` agora é lido (a flag manda).
 
 ### Alterado
-- **UI e config agora vêm do `ultra-core` (Fase 4 do núcleo compartilhado):** dependência `ultra-core>=0.4.0,<0.5` (o CI que instala do PyPI só passa depois da publicação do 0.4.0). Terminal/caixas/árvore de downloads, home/ajuda/doctor, base do seletor interativo e da busca, presets/preview/assistente da cor de destaque e a tabela de configuração passam a ser os do núcleo, com a mesma saída (snapshot sem cor idêntico). Config unificada: chaves canônicas (`quality`, `directory`, `allow_quality_fallback`, `save_lrc`, `lyrics`, `save_cover_file`, tamanhos de capa via `cover_size`) leem as antigas migradas — nenhum `config.ini` precisa mudar; `config get` de chave canônica devolve o valor migrado, `config set` valida pela tabela e cria opção conhecida em arquivo antigo, e `config completar` acrescenta exatamente as mesmas opções de antes. `delay` do config.ini agora é lido (a flag `--delay` manda). `progress_bar`/`retries`/`requests_per_minute`/`playlist_folder` são aceitas e validadas, mas ainda sem efeito aqui.
-- **Biblioteca agora vem do `ultra-core` (Fase 3 do núcleo compartilhado):** dependência `ultra-core>=0.3.0,<0.4`. Catálogo `library.db` (schema único v6), banco de dedup `qobuz_dl.db` (esquema único, migração sem perda com backup), sentinela `.streamrip.json` (payload único: `success` real e caminho por faixa, leitura compatível com o tidal e com os payloads antigos), nomes/templates/sanitização/truncamento/release-type e o `scan` passam a ser os do núcleo, com o vocabulário Qobuz. Mesma organização em disco e mesmos nomes de arquivo (exceto nomes reservados do Windows, que ganham prefixo `_`); numa biblioteca mista, o scan não casa pasta do tidal pelo ID.
-- **Unificação lote 1 com o tidal-dl-ultra:** padrões internos consistentes com o assistente (qualidade 27, limite 500, `max_workers` 3, `og_cover` ligado, templates das constantes); chaves de hooks sem segredo entram na tabela de padrões do `config completar`; MP3 grava também ARTISTSORT/ALBUMARTISTSORT/COMPILATION/EXPLICIT/RATING/COVER_SOURCE/ReplayGain de álbum; COMMENT do MP3 no mesmo formato do FLAC (incl. preservar a linha `Letra:` ao trocar a capa); mime da capa embutida detectado dos bytes; nomes reservados do Windows ganham prefixo `_`.
+- **Terminal e configuração pelo `ultra-core`:** árvore de downloads paralelos, caixas/painéis coloridos com `accent_color`, home/ajuda/`doctor`, base do seletor interativo e da busca e o assistente da cor de destaque passam a ser os do núcleo, com a mesma saída (snapshot sem cor idêntico ao anterior).
+- **Configuração unificada com o tidal:** chaves canônicas (`quality`, `directory`, `allow_quality_fallback`, `save_lrc`, `lyrics`, `save_cover_file`, tamanhos de capa via `cover_size`) leem as antigas migradas; `config get` devolve o valor migrado, `config set` valida pela tabela única e `config completar` acrescenta exatamente as mesmas opções de antes. `progress_bar`/`retries`/`requests_per_minute`/`playlist_folder` são aceitas e validadas, mas ainda sem efeito aqui.
+- **Biblioteca pelo `ultra-core`:** catálogo `library.db` no schema único v6, banco de dedup no esquema único (migração sem perda, com backup), sentinela `.streamrip.json` no payload único (`success` real e caminho por faixa; leitura compatível com o tidal e com os payloads antigos), nomes/templates/sanitização/truncamento/release-type e o `scan` pelo núcleo. Mesma organização em disco e mesmos nomes de arquivo (exceto nomes reservados do Windows, que ganham prefixo `_`); numa biblioteca mista, o scan não casa pasta do tidal pelo ID.
+- **Padrões internos consistentes com o assistente** (qualidade 27, limite 500, `max_workers` 3, `og_cover` ligado, templates das constantes); chaves de hooks sem segredo entram na tabela de padrões do `config completar`.
+- **MP3 com o mesmo conjunto de tags do FLAC:** grava também ARTISTSORT/ALBUMARTISTSORT/COMPILATION/EXPLICIT/RATING/COVER_SOURCE e ReplayGain de álbum, e o COMMENT do MP3 segue o mesmo formato do FLAC (incl. preservar a linha `Letra:` ao trocar a capa). O mime da capa embutida é detectado dos bytes.
 
 ## [2.6.9.7] - 2026-12-13
 
