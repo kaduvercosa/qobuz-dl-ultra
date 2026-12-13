@@ -38,7 +38,7 @@ from qobuz_dl.constants import (
 # Ordem = ordem em que as linhas aparecem no arquivo gerado.
 CONFIG_PADROES: dict[str, str] = {
     # ---- Download e comportamento -------------------------------------------
-    "default_limit": "20",
+    "default_limit": "500",
     "interactive_layout": "auto",
     "interactive_sort_date": "false",
     "interactive_skip_quality": "false",
@@ -58,7 +58,7 @@ CONFIG_PADROES: dict[str, str] = {
     "blacklist": "blacklist.txt",
     "native_lang": "false",
     # ---- Desempenho e rede ---------------------------------------------------
-    "max_workers": "1",
+    "max_workers": "3",
     "segment_workers": "0",
     "download_parts": "1",
     "adaptive_workers": "false",
@@ -113,6 +113,21 @@ CONFIG_PADROES: dict[str, str] = {
     "no_credits_tag": "false",
     "no_upc_tag": "false",
     "no_isrc_tag": "false",
+    # ---- Hooks (sem segredos; segredos ficam fora da tabela) ----------------
+    "events_file": "",
+    "on_complete": "",
+    "on_error": "",
+    "on_finish": "",
+    "hook_timeout": "60",
+    "hook_http_timeout": "10",
+    "webhook_events": "",
+    "ntfy_events": "",
+    "rescan": "",
+    "subsonic_url": "",
+    "subsonic_user": "",
+    "plex_url": "",
+    "plex_section": "",
+    "jellyfin_url": "",
 }
 
 # Opções que o assistente pergunta, credenciais e nomes obsoletos: ficam fora da
@@ -141,6 +156,14 @@ FORA_DA_TABELA: frozenset[str] = frozenset(
         "app_id",
         "secrets",
         "auth_method",
+        # segredos de hooks (nunca completar automaticamente)
+        "webhook_url",
+        "webhook_secret",
+        "ntfy",
+        "ntfy_token",
+        "subsonic_password",
+        "plex_token",
+        "jellyfin_api_key",
         # obsoleto (nome antigo de `directory`)
         "default_folder",
     }

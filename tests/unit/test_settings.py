@@ -54,8 +54,8 @@ class TestDefaults:
     def test_sem_kwargs_usa_os_defaults_documentados(self):
         s = QobuzDLSettings()
         assert s.default_folder == "QobuzDownloads"
-        assert s.default_quality == 6
-        assert s.default_limit == 20
+        assert s.default_quality == 27  # padrão do assistente (lote 1)
+        assert s.default_limit == 500  # padrão do assistente (lote 1)
         assert s.no_m3u is False
         assert s.embed_art is False
         assert s.lrc_files is True
@@ -111,8 +111,11 @@ class TestSegmentWorkers:
         import qobuz_dl.settings as settings_mod
 
         monkeypatch.setattr(settings_mod.os, "cpu_count", lambda: 4)
-        # 4 CPUs * 2 = 8, dentro do limite [2, 8] -> fica 8
-        assert QobuzDLSettings(segment_workers=0).segment_workers == 8
+        # 4 CPUs * 2 = 8, dentro do limite [2, 8] -> fica 8 (sem paralelismo,
+        # a faixa recebe o orçamento inteiro; com o padrão max_workers=3,
+        # cada faixa recebe 16 // 3 = 5)
+        assert QobuzDLSettings(segment_workers=0, max_workers=1).segment_workers == 8
+        assert QobuzDLSettings(segment_workers=0).segment_workers == 5
 
     def test_heuristica_tem_piso_de_2(self, monkeypatch):
         import qobuz_dl.settings as settings_mod
@@ -125,7 +128,7 @@ class TestSegmentWorkers:
         import qobuz_dl.settings as settings_mod
 
         monkeypatch.setattr(settings_mod.os, "cpu_count", lambda: 64)
-        assert QobuzDLSettings().segment_workers == 8
+        assert QobuzDLSettings(max_workers=1).segment_workers == 8
 
     def test_cpu_count_none_nao_quebra(self, monkeypatch):
         """os.cpu_count() pode devolver None em ambientes restritos --
@@ -134,7 +137,7 @@ class TestSegmentWorkers:
         import qobuz_dl.settings as settings_mod
 
         monkeypatch.setattr(settings_mod.os, "cpu_count", lambda: None)
-        assert QobuzDLSettings().segment_workers == 8  # 4 (fallback) * 2
+        assert QobuzDLSettings(max_workers=1).segment_workers == 8  # 4 (fallback) * 2
 
 
 # ---------------------------------------------------------------------------

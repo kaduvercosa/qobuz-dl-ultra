@@ -840,7 +840,7 @@ class Download:
         delay_time = getattr(self.settings, "delay", 0)
         if delay_time == 0 and "--delay" in sys.argv:
             try:
-                delay_time = int(sys.argv[sys.argv.index("--delay") + 1])
+                delay_time = float(sys.argv[sys.argv.index("--delay") + 1])
             except (ValueError, IndexError) as e:
                 logger.debug(f"--delay com valor invalido, ignorando: {e}")
 
@@ -2561,7 +2561,7 @@ class Download:
         delay_time = getattr(self.settings, "delay", 0)
         if delay_time == 0 and "--delay" in sys.argv:
             try:
-                delay_time = int(sys.argv[sys.argv.index("--delay") + 1])
+                delay_time = float(sys.argv[sys.argv.index("--delay") + 1])
             except (ValueError, IndexError) as e:
                 logger.debug(f"--delay com valor invalido, ignorando: {e}")
 

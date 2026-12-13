@@ -120,7 +120,8 @@ class TestMp3QualidadeReal:
 
     def test_mp3_sem_leitura_usa_o_valor_do_catalogo(self, monkeypatch, tmp_path):
         comentario = _comentario_mp3(monkeypatch, tmp_path, None)
-        assert "Qualidade: 24b/96kHz / Estéreo\nHiRes:" in comentario
+        # COMMENT do MP3 no mesmo formato do FLAC: "Hi-res: Sim/Não"
+        assert "Qualidade: 24b/96kHz / Estéreo\nHi-res: Não" in comentario
 
     def test_comentario_do_mp3_tem_uma_linha_por_item(self, monkeypatch, tmp_path):
         comentario = _comentario_mp3(monkeypatch, tmp_path, 320)
