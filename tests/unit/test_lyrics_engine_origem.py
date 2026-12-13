@@ -101,3 +101,29 @@ class TestMp3:
         assert _gravar(tmp_path / "a.mp3", source="BiniLyrics", language="en")
         (comm,) = audio.getall("COMM")
         assert comm.text == ["Letra: BiniLyrics (sincronizada, EN)"]
+
+
+class TestIdiomaDoUslt:
+    """O idioma do frame USLT é o da letra (ISO 639-2), não um "eng" fixo."""
+
+    def _lang(self, monkeypatch, tmp_path, **kw):
+        audio = _ID3()
+        monkeypatch.setattr(le, "ID3", lambda path: audio)
+        assert _gravar(tmp_path / "a.mp3", source="Qobuz", **kw)
+        (frame,) = audio.getall("USLT")
+        return frame.lang
+
+    @pytest.mark.parametrize(
+        "language, esperado",
+        [("pt-br", "por"), ("en", "eng"), ("ja", "jpn"), ("es", "spa")],
+    )
+    def test_letra_de_um_idioma(self, monkeypatch, tmp_path, language, esperado):
+        assert self._lang(monkeypatch, tmp_path, language=language) == esperado
+
+    def test_bilingue_usa_xxx(self, monkeypatch, tmp_path):
+        lang = self._lang(monkeypatch, tmp_path, language="ja+pt-br", bilingual=True)
+        assert lang == "xxx"
+
+    @pytest.mark.parametrize("language", [None, "", "unknown", "und"])
+    def test_idioma_desconhecido_usa_xxx(self, monkeypatch, tmp_path, language):
+        assert self._lang(monkeypatch, tmp_path, language=language) == "xxx"

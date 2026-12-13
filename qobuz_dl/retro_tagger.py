@@ -32,8 +32,8 @@ from qobuz_dl.lyrics_engine import (
     lyrics_source_rank,
     pause_marks,
 )
-from qobuz_dl.resilient_http import request_async
 from qobuz_dl.provedores_letra import PROVEDORES_ROTULOS
+from qobuz_dl.resilient_http import request_async
 from qobuz_dl.settings import MAX_DOWNLOAD_WORKERS, QobuzDLSettings
 
 logger = logging.getLogger(__name__)

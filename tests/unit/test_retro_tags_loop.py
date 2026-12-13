@@ -21,6 +21,7 @@ leituras de tag usam classes falsas no lugar de `FLAC`/`id3`.
 import asyncio
 import os
 import re
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -2162,7 +2163,7 @@ class TestResumoPorCampoECapa:
 # ---------------------------------------------------------------------------
 # Retomar (--resume) e só o que mudou (--incremental)
 # ---------------------------------------------------------------------------
-class TestProgressoNoLaco:
+class TestProgressoTags:
     @pytest.fixture
     def prog(self, tmp_path):
         from qobuz_dl.tags_progress import Progress
@@ -2282,3 +2283,101 @@ class TestProgressoNoLaco:
             )
         )
         assert prog(amb, "tags", pular=True).is_done(str(amb.pasta / "a.flac"))
+
+
+class TestTagsEmParalelo:
+    def test_workers_processam_em_paralelo_e_journal_fica_serializado(
+        self, amb, monkeypatch
+    ):
+        amb.arquivo("a.flac", "1")
+        amb.arquivo("b.flac", "2")
+        both_started = asyncio.Event()
+        active_resolvers = 0
+        peak_resolvers = 0
+
+        async def resolver(_client, track_id, _album_id, _cache):
+            nonlocal active_resolvers, peak_resolvers
+            active_resolvers += 1
+            peak_resolvers = max(peak_resolvers, active_resolvers)
+            if active_resolvers >= 2:
+                both_started.set()
+            try:
+                try:
+                    await asyncio.wait_for(both_started.wait(), timeout=0.5)
+                except asyncio.TimeoutError:
+                    pass
+                return (
+                    dict(amb.item, id=track_id),
+                    dict(amb.album),
+                    False,
+                )
+            finally:
+                active_resolvers -= 1
+
+        monkeypatch.setattr(retro_tags, "_resolve_metadata", resolver)
+
+        class JournalFake:
+            run_id = "paralelo"
+            recorded = 0
+            unbacked = 0
+
+            def __init__(self):
+                self.active = 0
+                self.peak_active = 0
+
+            def begin(self, _path):
+                self.active += 1
+                self.peak_active = max(self.peak_active, self.active)
+                return True
+
+            def finish(self, _path):
+                time.sleep(0.02)
+                self.active -= 1
+                self.recorded += 1
+                return True
+
+        journal = JournalFake()
+        tagger = retro_tags.metadata.tag_flac
+
+        def slow_tagger(*args, **kwargs):
+            time.sleep(0.02)
+            return tagger(*args, **kwargs)
+
+        monkeypatch.setattr(retro_tags.metadata, "tag_flac", slow_tagger)
+        stats = asyncio.run(
+            retro_tags.retag_directory(
+                str(amb.pasta),
+                SimpleNamespace(),
+                SimpleNamespace(multi_value_tags=True, max_workers=2),
+                tags_only=True,
+                journal=journal,
+            )
+        )
+
+        assert peak_resolvers == 2
+        assert journal.peak_active == 1
+        assert journal.recorded == 2
+        assert stats["total"] == stats["updated"] == 2
+        assert stats["errors"] == 0
+
+    def test_album_compartilhado_decide_e_baixa_capa_uma_vez(self, amb):
+        amb.arquivo("a.flac", "1")
+        amb.arquivo("b.flac", "2")
+        amb.decisao_de["ALB"] = {
+            "url": "https://img/album.jpg",
+            "source": "Apple/iTunes",
+        }
+        stats = asyncio.run(
+            retro_tags.retag_directory(
+                str(amb.pasta),
+                SimpleNamespace(),
+                SimpleNamespace(multi_value_tags=True, max_workers=2),
+                journal=None,
+            )
+        )
+
+        downloads = [item for item in amb.chamadas if item[0] == "download"]
+        assert amb.decisoes == ["ALB"]
+        assert downloads == [("download", "https://img/album.jpg")]
+        assert stats["total"] == stats["updated"] == 2
+        assert _temporarios(amb.pasta) == []

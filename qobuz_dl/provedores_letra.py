@@ -18,12 +18,31 @@ from typing import Any
 
 # # Fontes de letra que a busca pode usar, na ordem da cascata
 # # (`LyricsEngine.PROVIDERS`). Escolher só algumas não muda essa ordem.
-PROVEDORES_DE_LETRA: tuple[str, ...] = ("qobuz", "binilyrics", "musixmatch", "lrclib")
+PROVEDORES_DE_LETRA: tuple[str, ...] = (
+    "qobuz",
+    "lrcred",
+    "betterlyrics",
+    "binilyrics",
+    "musixmatch",
+    "unison",
+    "lyricsplus",
+    "simpmusic",
+    "lrclib",
+    "kugou",
+    "megalobiz",
+)
 PROVEDORES_ROTULOS: dict[str, str] = {
     "qobuz": "Qobuz",
+    "lrcred": "LrcRed",
+    "betterlyrics": "BetterLyrics",
     "binilyrics": "BiniLyrics",
+    "lyricsplus": "LyricsPlus",
+    "simpmusic": "SimpMusic",
     "musixmatch": "Musixmatch",
     "lrclib": "LRCLIB",
+    "unison": "Unison",
+    "kugou": "KuGou",
+    "megalobiz": "Megalobiz",
 }
 # # Grafias aceitas além do nome certo (inclui erros comuns de digitação).
 _APELIDOS_PROVEDOR = {
@@ -34,6 +53,13 @@ _APELIDOS_PROVEDOR = {
     "binylyrics": "binilyrics",
     "binilyric": "binilyrics",
     "lrc": "lrclib",
+    "lrc.red": "lrcred",
+    "lrc-red": "lrcred",
+    "lrc_red": "lrcred",
+    "better-lyrics": "betterlyrics",
+    "lyrics-plus": "lyricsplus",
+    "simp-music": "simpmusic",
+    "ku-gou": "kugou",
 }
 
 

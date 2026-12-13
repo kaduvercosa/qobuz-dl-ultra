@@ -252,6 +252,8 @@ def test_acao_da_candidata(cand, nome, quer, reserva, esperado):
 
 
 def _cascata(eng, bini=None, mxm=None):
+    for provider in eng.PROVIDERS:
+        setattr(eng, provider, MagicMock(return_value=None))
     eng._provider_qobuz = MagicMock(return_value=None)
     eng._provider_binilyrics = MagicMock(return_value=bini)
     eng._provider_musixmatch = MagicMock(return_value=mxm)
@@ -273,6 +275,17 @@ def test_bini_sem_traducao_cede_a_vez_ao_musixmatch_bilingue():
     assert r["source"] == "Musixmatch" and r["bilingual"] is True
     eng._provider_musixmatch.assert_called_once()
     eng._provider_lrclib.assert_not_called()
+
+
+def test_qobuz_sem_traducao_cede_a_vez_a_fonte_ttml_bilingue():
+    eng = _cascata(
+        _eng("pt"),
+        bini=_cand(source="BiniLyrics", bilingual=True),
+    )
+    eng._provider_qobuz = MagicMock(return_value=_cand(source="Qobuz"))
+    r = _run(eng)
+    assert r["source"] == "BiniLyrics" and r["bilingual"] is True
+    eng._provider_binilyrics.assert_called_once()
 
 
 def test_sem_bilingue_entrega_a_reserva_e_pula_o_lrclib():

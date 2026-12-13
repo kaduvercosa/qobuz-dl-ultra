@@ -44,7 +44,7 @@ import sys
 import textwrap
 import time
 import unicodedata
-from typing import Any
+from typing import Any, TypedDict, Union
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -57,6 +57,16 @@ from qobuz_dl.utils import (  # noqa: E402
     marcadores_versao,
     score_artista,
 )
+
+
+class TagsAudio(TypedDict):
+    artista: str
+    album: str
+    faixa: str
+    isrc: str
+    upc: str
+    total: Union[str, int]
+
 
 # Mesmos limites do get_apple_hq_cover (utils.py). "TITULO_PARECIDO" só serve
 # para diagnosticar (achar a faixa que um humano chamaria de "a mesma").
@@ -504,7 +514,7 @@ async def diagnosticar(
 # --------------------------------------------------------------------------
 # Tags do arquivo (o que o Qobuz gravou)
 # --------------------------------------------------------------------------
-def tipo_do_lancamento(album: str, total):
+def tipo_do_lancamento(album: str, total: str | int | None) -> str | None:
     """'single'/'full'/None, pela mesma regra do `tags` (<=3 faixas = single)."""
     try:
         total = int(total or 0)
@@ -518,7 +528,7 @@ def tipo_do_lancamento(album: str, total):
     return "full" if classe in ("ep", "album", "live", "compilation") else None
 
 
-def ler_tags(caminho: str):
+def ler_tags(caminho: str) -> TagsAudio | None:
     """dict(artista, album, faixa, isrc, upc, total) ou None (sem artista/título)."""
     ext = os.path.splitext(caminho)[1].lower()
     try:
@@ -632,7 +642,7 @@ def _quebrar(texto: str, recuo: int, largura: int = 96) -> list:
     ) or [espaco]
 
 
-def blocos(item: dict, diag: dict, ordem: str, tipo) -> list:
+def blocos(item: TagsAudio, diag: dict, ordem: str, tipo) -> list:
     """Linhas (texto, detalhe?) do bloco de UMA faixa."""
     nome, descricao = VEREDITOS[diag["veredito"]]
     kind = {"single": "single", "full": "álbum/EP"}.get(tipo, "tipo ?")
@@ -684,7 +694,7 @@ async def executar(args) -> int:
     from qobuz_dl.http_download import make_client
 
     alvo = args.alvo
-    itens = []  # (caminho|None, tags)
+    itens: list[tuple[str | None, TagsAudio]] = []  # (caminho|None, tags)
     if len(alvo) == 3:
         artista, album, faixa = (limpar_tag(x) for x in alvo)
         total = {"single": 1, "album": 8}.get(args.tipo)

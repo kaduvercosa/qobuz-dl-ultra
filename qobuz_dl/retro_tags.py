@@ -418,6 +418,8 @@ _RELEASE_LABELS = {
 }
 # Quantas faixas de um álbum entram na votação por consenso.
 _MAX_CONSENSUS_TRACKS = 40
+# Limite conservador para consultas simultâneas de metadados e capas.
+MAX_TAGS_WORKERS = 3
 
 
 def _classify_album(album: dict) -> str:
@@ -1026,6 +1028,11 @@ async def retag_directory(
     """
     mode = resolve_mode(covers_only, tags_only)
     covers_only, tags_only = mode == "covers", mode == "tags"
+    try:
+        requested_workers = int(getattr(settings, "max_workers", 1) or 1)
+    except (TypeError, ValueError):
+        requested_workers = 1
+    worker_count = max(1, min(requested_workers, MAX_TAGS_WORKERS))
 
     if not os.path.isdir(directory_path):
         ui.emit_wrapped(
@@ -1057,6 +1064,10 @@ async def retag_directory(
     else:
         ui.emit_wrapped(
             f"{CYAN} • Capas Apple :{RESET} procurando e substituindo quando validada"
+        )
+    if worker_count > 1:
+        ui.emit_wrapped(
+            f"{CYAN} • Paralelismo :{RESET} {worker_count} arquivos ao mesmo tempo"
         )
     ui.emit("")
     for legend_line in _legend_lines():
@@ -1103,16 +1114,22 @@ async def retag_directory(
 
     loop = asyncio.get_running_loop()
     album_cache: dict[str, Any] = {}
+    metadata_locks: dict[str, asyncio.Lock] = {}
     # Capa decidida UMA vez por álbum Qobuz (chave = ID do álbum): single,
     # álbum, edição Deluxe e coletânea têm IDs diferentes e nunca se misturam.
     album_decisions: dict[str, CoverDecision] = {}
+    album_locks: dict[str, asyncio.Lock] = {}
     track_results: dict[
         str, tuple[Optional[str], Optional[str], Optional[str]]
     ] = {}  # faixa -> (url, fonte, motivo), da votação
-    shared_holder: dict[str, Optional[CoverDecision]] = {
-        "decision": None
-    }  # só a capa do álbum atual fica em disco
-    last_album_key = None  # para imprimir o cabeçalho do álbum uma vez por álbum
+    track_cover_locks: dict[str, asyncio.Lock] = {}
+    shared_holder: dict[str, Optional[CoverDecision]] = {"decision": None}
+    last_album_key = None
+    journal_lock = asyncio.Lock()
+
+    def _lock_for(locks: dict[str, asyncio.Lock], key: Any) -> asyncio.Lock:
+        return locks.setdefault(str(key), asyncio.Lock())
+
     width = len(str(len(files)))
 
     http_session = make_client(
@@ -1126,7 +1143,7 @@ async def retag_directory(
         },
     )
 
-    dry_workdir = tempfile.mkdtemp(prefix="qdl_dry_") if dry_run else None
+    work_dir = tempfile.mkdtemp(prefix="qdl_dry_" if dry_run else "qdl_tags_")
     track_progress = progress if (progress and not dry_run) else None
     if track_progress:
         # Execução completa zera a lista; retomar/incremental mantém o que já foi feito.
@@ -1134,7 +1151,10 @@ async def retag_directory(
     completed = False
 
     try:
-        for index, file_path in enumerate(files, 1):
+        file_iterator = iter(enumerate(files, 1))
+
+        async def process_file(index, file_path):
+            nonlocal last_album_key
             label = f"[{index:0{width}d}/{len(files)}]"
             name = os.path.basename(file_path)
 
@@ -1148,7 +1168,7 @@ async def retag_directory(
                 stats["no_id"] += 1
                 ui.emit("")
                 ui.skip(f"{label} {name} (sem ID Qobuz nas tags)")
-                continue
+                return
 
             album_id = await loop.run_in_executor(
                 None,
@@ -1158,23 +1178,25 @@ async def retag_directory(
             resolved: tuple | None = None
 
             try:
-                resolved = await _resolve_metadata(
-                    client,
-                    track_id,
-                    album_id,
-                    album_cache,
-                )
+                cache_key = album_id or track_id
+                async with _lock_for(metadata_locks, cache_key):
+                    resolved = await _resolve_metadata(
+                        client,
+                        track_id,
+                        album_id,
+                        album_cache,
+                    )
             except Exception as exc:
                 stats["errors"] += 1
                 ui.emit("")
                 ui.error(f"{label} {name} (erro ao consultar o Qobuz: {exc})")
-                continue
+                return
 
             if not resolved:
                 stats["not_found"] += 1
                 ui.emit("")
                 ui.skip(f"{label} {name} (faixa {track_id} não encontrada no Qobuz)")
-                continue
+                return
 
             item, album, istrack = resolved
             name = _display_track_name(item, album, file_path)
@@ -1184,7 +1206,7 @@ async def retag_directory(
             )
             root_dir = os.path.dirname(file_path)
             # Na simulação nem a capa temporária da Apple toca a pasta do usuário.
-            dl_dir = dry_workdir or root_dir
+            dl_dir = work_dir
 
             cover_path = None  # Optional[str]
             cover_source = None  # Optional[str]
@@ -1198,28 +1220,53 @@ async def retag_directory(
             album_key = str(album.get("id") or "")
 
             apple_cover_url = apple_cover_source = apple_diagnostic = None
+            album_cover_reused = False
             try:
                 album_decision: Optional[CoverDecision] = None
                 if album_key and not tags_only:
-                    album_decision = album_decisions.get(album_key)
-                    if album_decision is None:
-                        album_decision = await _decide_album_cover(
-                            album, http_session, track_results
-                        )
-                        album_decisions[album_key] = album_decision
+                    async with _lock_for(album_locks, album_key):
+                        album_decision = album_decisions.get(album_key)
+                        if album_decision is None:
+                            album_decision = await _decide_album_cover(
+                                album, http_session, track_results
+                            )
+                            album_decisions[album_key] = album_decision
+                        cover_url = album_decision.get("url")
+                        if cover_url:
+                            path = album_decision.get("path")
+                            album_cover_reused = bool(path and os.path.isfile(path))
+                            if not album_cover_reused:
+                                if worker_count == 1:
+                                    previous = shared_holder["decision"]
+                                    if (
+                                        previous is not None
+                                        and previous is not album_decision
+                                    ):
+                                        _discard_shared_cover(previous)
+                                path = await _download_apple_cover(
+                                    http_session, cover_url, dl_dir
+                                )
+                                album_decision["path"] = path
+                                if worker_count == 1:
+                                    shared_holder["decision"] = (
+                                        album_decision if path else None
+                                    )
 
                 if album_decision and album_decision.get("url"):
                     apple_cover_url = album_decision["url"]
                     apple_cover_source = album_decision.get("source")
                     apple_diagnostic = None
                 elif not tags_only:
-                    cached = track_results.get(str(item.get("id")))
-                    if cached is None:
-                        cached = await _fetch_apple_cover_for_track(
-                            item,
-                            album,
-                            http_session,
-                        )
+                    track_key = str(item.get("id") or track_id)
+                    async with _lock_for(track_cover_locks, track_key):
+                        cached = track_results.get(track_key)
+                        if cached is None:
+                            cached = await _fetch_apple_cover_for_track(
+                                item,
+                                album,
+                                http_session,
+                            )
+                            track_results[track_key] = cached
                     (
                         apple_cover_url,
                         apple_cover_source,
@@ -1242,18 +1289,9 @@ async def retag_directory(
 
                 elif album_decision:
                     # Capa do álbum: baixada uma vez e reaproveitada pelas
-                    # demais faixas (só a do álbum atual fica em disco).
+                    # demais faixas; será removida ao fim dos workers.
                     path = album_decision.get("path")
-                    reused = bool(path and os.path.isfile(path))
-                    if not reused:
-                        previous = shared_holder["decision"]
-                        if previous is not None and previous is not album_decision:
-                            _discard_shared_cover(previous)
-                        path = await _download_apple_cover(
-                            http_session, apple_cover_url, dl_dir
-                        )
-                        album_decision["path"] = path
-                        shared_holder["decision"] = album_decision if path else None
+                    reused = album_cover_reused
                     if path:
                         cover_path = path
                         shared_cover = True
@@ -1345,12 +1383,23 @@ async def retag_directory(
 
             work_path = file_path  # arquivo que de fato recebe a gravação
             after: dict | None = None
+            journal_locked = False
 
             try:
+                if journal is not None and not dry_run:
+                    # Journal.begin/finish usam um único pending.json e não são
+                    # concorrentes-seguros: proteja a transação do arquivo inteiro.
+                    await journal_lock.acquire()
+                    journal_locked = True
                 if dry_run:
                     # Simulação: grava numa cópia e compara com o original.
-                    assert dry_workdir is not None
-                    work_path = os.path.join(dry_workdir, os.path.basename(file_path))
+                    assert work_dir
+                    descriptor, work_path = tempfile.mkstemp(
+                        prefix=f"qdl_dry_{index:05d}_",
+                        suffix=os.path.splitext(file_path)[1],
+                        dir=work_dir,
+                    )
+                    os.close(descriptor)
                     await loop.run_in_executor(None, shutil.copy2, file_path, work_path)
                 elif journal is not None:
                     try:
@@ -1429,7 +1478,7 @@ async def retag_directory(
                 stats["errors"] += 1
                 ui.error(f"{label} {name} (erro ao gravar tags: {exc})")
                 logger.debug("Falha ao gravar tags", exc_info=True)
-                continue
+                return
 
             finally:
                 if journal is not None and not dry_run:
@@ -1439,6 +1488,8 @@ async def retag_directory(
                         logger.debug(
                             "Falha ao fechar o registro de %s: %s", file_path, exc
                         )
+                if journal_locked:
+                    journal_lock.release()
                 if dry_run and work_path != file_path:
                     try:
                         os.remove(work_path)
@@ -1549,6 +1600,24 @@ async def retag_directory(
             if track_progress:
                 track_progress.mark(file_path, None if tags_only else cover_outcome)
 
+        async def process_worker():
+            while True:
+                next_file = next(file_iterator, None)
+                if next_file is None:
+                    return
+                index, file_path = next_file
+                label = f"[{index:0{width}d}/{len(files)}]"
+                name = os.path.basename(file_path)
+                try:
+                    await process_file(index, file_path)
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:
+                    stats["errors"] += 1
+                    ui.error(f"{label} {name} (erro inesperado ao processar: {exc})")
+                    logger.exception("Falha inesperada ao processar %s", file_path)
+
+        await asyncio.gather(*(process_worker() for _ in range(worker_count)))
         completed = True
         if track_progress:
             track_progress.finish()
@@ -1663,10 +1732,8 @@ async def retag_directory(
     finally:
         if track_progress and not completed:
             track_progress.save()
-        if shared_holder["decision"] is not None:
-            _discard_shared_cover(shared_holder["decision"])
-        if dry_workdir:
-            # Síncrono de propósito: `shutil.rmtree` em thread TRAVA no a-Shell
-            # (iOS; confirmado: copyfile/copy2 em thread funcionam, rmtree não).
-            shutil.rmtree(dry_workdir, ignore_errors=True)
+        for decision in album_decisions.values():
+            _discard_shared_cover(decision)
+        # Síncrono de propósito: `shutil.rmtree` em thread TRAVA no a-Shell.
+        shutil.rmtree(work_dir, ignore_errors=True)
         await http_session.aclose()

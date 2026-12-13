@@ -2464,6 +2464,10 @@ class Download:
                     isrc=track_metadata.get("isrc"),
                     upc=_safe_get(track_metadata, "album", "upc"),
                     duration=track_metadata.get("duration"),
+                    video_id=(
+                        track_metadata.get("youtube_video_id")
+                        or track_metadata.get("video_id")
+                    ),
                     buffer_output=bool(is_parallel),
                     network_budget=LYRICS_NETWORK_BUDGET,
                 )

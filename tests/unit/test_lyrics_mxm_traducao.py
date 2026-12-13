@@ -223,6 +223,8 @@ def _cascata(settings_lang="pt", bini=None, mxm=None, lrclib=None):
     )
     eng._inject_metadata = MagicMock(return_value=True)
     eng._save_lrc_file = MagicMock(return_value=True)
+    for provider in eng.PROVIDERS:
+        setattr(eng, provider, MagicMock(return_value=None))
     eng._provider_qobuz = MagicMock(return_value=None)
     eng._provider_binilyrics = MagicMock(return_value=bini)
     eng._provider_musixmatch = MagicMock(return_value=mxm)
@@ -279,7 +281,9 @@ def test_better_than_continua_valendo_com_a_letra_de_reserva():
 
 
 def test_qobuz_sincronizada_sem_traducao_continua_sendo_a_primeira():
-    eng = _cascata(bini=_cand("BiniLyrics"), mxm=_cand("Musixmatch", True))
+    eng = _cascata(
+        settings_lang="", bini=_cand("BiniLyrics"), mxm=_cand("Musixmatch", True)
+    )
     eng._provider_qobuz = MagicMock(return_value=_cand("Qobuz"))
     assert _rodar(eng)["source"] == "Qobuz"
     assert not eng._provider_binilyrics.called

@@ -1,5 +1,5 @@
 """Testes do fluxo de qobuz_dl/lyrics_engine.py: Musixmatch, orquestracao
-de fetch_and_inject (Qobuz -> BiniLyrics -> Musixmatch -> LRCLIB), Genius no
+de fetch_and_inject, Genius no
 __init__ e close(). Regra central: SO letra sincronizada e' aceita; letra
 plana (sem timestamps) e' sempre descartada. Sem rede e sem tocar em arquivos
 de audio reais.
@@ -277,6 +277,7 @@ def test_lrclib_sincronizada(embed, save):
 
 def test_lrclib_repete_busca_sem_album_quando_primeira_falha():
     eng = _engine()
+    eng.PROVIDERS = ("_provider_lrclib",)
     eng.session.get.side_effect = [_resp(status=404), _resp({"syncedLyrics": SYNC})]
     r = _run(eng)
     primeira, segunda = (c.kwargs["params"] for c in eng.session.get.call_args_list)
@@ -359,12 +360,7 @@ def test_quiet_nao_esconde_erros(monkeypatch):
 
 
 def _fontes_mockadas(eng):
-    nomes = [
-        "_provider_qobuz",
-        "_provider_binilyrics",
-        "_provider_musixmatch",
-        "_provider_lrclib",
-    ]
+    nomes = list(LyricsEngine.PROVIDERS)
     for nome in nomes:
         setattr(eng, nome, MagicMock(return_value=None))
     return {nome: getattr(eng, nome) for nome in nomes}
@@ -382,7 +378,11 @@ def test_better_than_so_consulta_fontes_de_prioridade_melhor():
     fontes = _fontes_mockadas(eng)
     _run(eng, better_than=4)  # melhor que o Musixmatch: Qobuz e BiniLyrics
     assert fontes["_provider_qobuz"].called
+    assert fontes["_provider_lrcred"].called
+    assert fontes["_provider_betterlyrics"].called
     assert fontes["_provider_binilyrics"].called
+    assert fontes["_provider_lyricsplus"].called
+    assert fontes["_provider_simpmusic"].called
     assert not fontes["_provider_musixmatch"].called
     assert not fontes["_provider_lrclib"].called
 
@@ -550,6 +550,7 @@ def test_lrclib_rejeita_resultado_com_duracao_diferente():
 
 def test_lrclib_tenta_variante_do_artista_e_titulo_quando_exata_falha():
     eng = _engine()
+    eng.PROVIDERS = ("_provider_lrclib",)
     eng.session.get.side_effect = lambda url, **kw: (
         _resp({"syncedLyrics": SYNC})
         if kw["params"]["artist_name"] == "Drake"

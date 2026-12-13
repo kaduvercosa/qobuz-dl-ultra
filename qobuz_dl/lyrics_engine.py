@@ -1,7 +1,7 @@
 # ============================================================================
 # lyrics_engine.py -- busca, normalizacao, fallback e gravacao de letras.
 # Fluxo principal: LyricsEngine.fetch_and_inject() percorre as FONTES listadas
-# em LyricsEngine.PROVIDERS (Qobuz -> BiniLyrics -> Musixmatch -> LRCLIB) e grava
+# em LyricsEngine.PROVIDERS e grava
 # a primeira letra SINCRONIZADA encontrada. Letra plana (sem timestamps) e'
 # sempre descartada: nenhuma fonte a devolve e as rotinas de persistencia
 # (_save_lrc_file() e _inject_metadata()) se recusam a grava-la.
@@ -28,6 +28,8 @@ from tqdm import tqdm
 
 from qobuz_dl import __version__, binilyrics, lyrics_comment, mxm_traducao, ui
 from qobuz_dl.http_download import make_sync_client
+from qobuz_dl.idiomas import uslt_lang
+from qobuz_dl.lyrics_providers_extra import ExtraLyricsProviders
 from qobuz_dl.resilient_http import HttpBudgetExceeded, http_budget, request_sync
 from qobuz_dl.settings import QobuzDLSettings
 
@@ -65,9 +67,9 @@ def has_lrc_timestamps(text: Any) -> bool:
 # So letra SINCRONIZADA e' aceita, em qualquer posicao.
 #   1. Qobuz bilingue (original + traducao sincronizadas)
 #   2. Qobuz sincronizada
-#   3. BiniLyrics sincronizada (ou Musixmatch bilingue, com traducao verificada)
+#   3. Provedores TTML sincronizados (ou Musixmatch bilingue, com tradução verificada)
 #   4. Musixmatch sincronizada
-#   5. LRCLIB sincronizada
+#   5. LRCLIB e fontes sincronizadas de reserva
 # ---------------------------------------------------------------------------
 RANK_QOBUZ_BILINGUAL = 1
 RANK_QOBUZ_SYNCED = 2
@@ -89,11 +91,19 @@ def lyrics_source_rank(source: Any, bilingual: bool = False) -> Any:
         return RANK_QOBUZ_BILINGUAL if bilingual else RANK_QOBUZ_SYNCED
     if "binilyrics" in nome:
         return RANK_BINILYRICS
+    if any(provider in nome for provider in ("lrcred", "lrc.red", "betterlyrics")):
+        return RANK_BINILYRICS
+    if "unison" in nome:
+        return RANK_BINILYRICS if bilingual else RANK_LRCLIB
+    if any(provider in nome for provider in ("lyricsplus", "simpmusic")):
+        return RANK_BINILYRICS
     if "musixmatch" in nome or "musicmatch" in nome:
         # Musixmatch COM traducao verificada vale como o BiniLyrics: assim o
         # `lyrics` nao troca uma letra bilingue dele por uma sem traducao.
         return RANK_BINILYRICS if bilingual else RANK_MUSIXMATCH
     if "lrclib" in nome:
+        return RANK_LRCLIB
+    if any(provider in nome for provider in ("kugou", "megalobiz")):
         return RANK_LRCLIB
     return None
 
@@ -251,6 +261,7 @@ class LyricsQuery:
     isrc: str | None = None
     duration: int | None = None  # segundos
     upc: str | None = None  # codigo de barras do album (BiniLyrics: ISRC ou UPC)
+    video_id: str | None = None  # ID do YouTube, apenas para SimpMusic
 
 
 @dataclass
@@ -287,17 +298,33 @@ class LyricsEngine:
     # `_provider_*(query) -> LyricsCandidate | None` desta classe.
     PROVIDERS = (
         "_provider_qobuz",
+        "_provider_lrcred",
+        "_provider_betterlyrics",
         "_provider_binilyrics",
         "_provider_musixmatch",
+        "_provider_unison",
+        "_provider_lyricsplus",
+        "_provider_simpmusic",
         "_provider_lrclib",
+        "_provider_kugou",
+        "_provider_megalobiz",
     )
     # Prioridade de cada fonte (a mesma ordem de PROVIDERS). Fonte nova sem
     # entrada aqui conta como a pior e fica de fora quando `better_than` e' usado.
     PROVIDER_RANKS = {
         "_provider_qobuz": RANK_QOBUZ_SYNCED,
+        "_provider_lrcred": RANK_BINILYRICS,
+        "_provider_betterlyrics": RANK_BINILYRICS,
         "_provider_binilyrics": RANK_BINILYRICS,
+        "_provider_lyricsplus": RANK_BINILYRICS,
+        "_provider_simpmusic": RANK_BINILYRICS,
         "_provider_musixmatch": RANK_MUSIXMATCH,
         "_provider_lrclib": RANK_LRCLIB,
+        # Pode vir bilíngue (TTML) ou apenas sincronizado (LRC); o ranking
+        # definitivo é conferido na candidata, depois da consulta.
+        "_provider_unison": RANK_BINILYRICS,
+        "_provider_kugou": RANK_LRCLIB,
+        "_provider_megalobiz": RANK_LRCLIB,
     }
     # Varias faixas buscam letra ao mesmo tempo (modo paralelo): sem este lock,
     # cada thread pediria o seu proprio token ao Musixmatch de uma so' vez. Fica
@@ -314,15 +341,36 @@ class LyricsEngine:
     # traducao, deixam a busca continuar nelas (so' quando o usuario pediu
     # traducao): a letra sem traducao fica de reserva ate' ver se uma fonte
     # seguinte tem a bilingue. Ver `_fetch_and_inject`.
-    TRANSLATING_PROVIDERS = ("_provider_musixmatch",)
-    TRANSLATION_SEEKERS = ("_provider_binilyrics",)
+    TRANSLATING_PROVIDERS = (
+        "_provider_qobuz",
+        "_provider_lrcred",
+        "_provider_betterlyrics",
+        "_provider_binilyrics",
+        "_provider_musixmatch",
+        "_provider_unison",
+    )
+    TRANSLATION_SEEKERS = (
+        "_provider_qobuz",
+        "_provider_lrcred",
+        "_provider_betterlyrics",
+        "_provider_binilyrics",
+        "_provider_musixmatch",
+        "_provider_unison",
+    )
 
     # Nome mostrado ao usuario quando uma fonte e' pulada por limite de requisicoes.
     PROVIDER_LABELS = {
         "_provider_qobuz": "Qobuz",
+        "_provider_lrcred": "LrcRed",
+        "_provider_betterlyrics": "BetterLyrics",
         "_provider_binilyrics": "BiniLyrics",
+        "_provider_lyricsplus": "LyricsPlus",
+        "_provider_simpmusic": "SimpMusic",
         "_provider_musixmatch": "Musixmatch",
         "_provider_lrclib": "LRCLIB",
+        "_provider_unison": "Unison",
+        "_provider_kugou": "KuGou",
+        "_provider_megalobiz": "Megalobiz",
     }
 
     def __init__(
@@ -347,6 +395,9 @@ class LyricsEngine:
         else:
             self.session = session
             self._owns_session = False
+        self._extra_providers = ExtraLyricsProviders(
+            self.session, self.settings, LyricsCandidate, self._build_bilingual_lrc
+        )
 
     def close(self) -> None:
         """
@@ -925,6 +976,8 @@ class LyricsEngine:
 
         target = getattr(self.settings, "lyrics_translation_lang", "pt")
         trans_lang = binilyrics.pick_translation_lang(doc, target or "")
+        if trans_lang and binilyrics.translation_is_automatic(doc, trans_lang):
+            logger.debug("BiniLyrics: tradução %s marcada como automática", trans_lang)
         language = str(doc.language or "unknown").lower()
         bilingual = False
 
@@ -951,6 +1004,29 @@ class LyricsEngine:
             language=language,
             bilingual=bilingual,
         )
+
+    # Provedores BitChord cuja resposta não depende do token Musixmatch.
+    # O adaptador comum só devolve letras com timestamps válidos.
+    def _provider_lrcred(self, query: Any) -> Any:
+        return self._extra_providers.lrc_red(query)
+
+    def _provider_betterlyrics(self, query: Any) -> Any:
+        return self._extra_providers.betterlyrics(query)
+
+    def _provider_lyricsplus(self, query: Any) -> Any:
+        return self._extra_providers.lyricsplus(query)
+
+    def _provider_simpmusic(self, query: Any) -> Any:
+        return self._extra_providers.simpmusic(query)
+
+    def _provider_unison(self, query: Any) -> Any:
+        return self._extra_providers.unison(query)
+
+    def _provider_kugou(self, query: Any) -> Any:
+        return self._extra_providers.kugou(query)
+
+    def _provider_megalobiz(self, query: Any) -> Any:
+        return self._extra_providers.megalobiz(query)
 
     def _provider_musixmatch(self, query: Any) -> Any:
         """Musixmatch: so letra sincronizada (texto puro e' descartado).
@@ -1174,10 +1250,11 @@ class LyricsEngine:
         network_budget: Any = None,
         dry_run: bool = False,
         upc: Any = None,
+        video_id: Any = None,
     ) -> Any:
         """
-        Percorre as fontes de LyricsEngine.PROVIDERS (Qobuz -> BiniLyrics ->
-        Musixmatch -> LRCLIB) e grava a primeira letra SINCRONIZADA encontrada,
+        Percorre as fontes de LyricsEngine.PROVIDERS e grava a primeira letra
+        SINCRONIZADA encontrada,
         respeitando as opcoes de saida. Letra plana e' sempre descartada. A traducao em portugues e priorizada quando estiver
         disponivel. Se uma fonte falhar (rede, API), segue para a proxima.
         Retorna dict com status da operacao para o chamador conferir.
@@ -1190,8 +1267,8 @@ class LyricsEngine:
         que a precedeu (misturada com outras linhas de progresso de
         download no meio). Mesma numeracao usada em "Em Progresso: [NN] ...".
 
-        `isrc`, `upc` e `duration` (segundos) sao opcionais; sem a duracao a
-        fonte BiniLyrics e' ignorada.
+        `isrc`, `upc`, `duration` (segundos) e `video_id` são opcionais;
+        SimpMusic só é consultado quando há um ID de vídeo do YouTube válido.
 
         `quiet=True` omite as linhas de progresso/sucesso/aviso (quem chama,
         como o comando `lyrics`, monta a propria saida a partir do retorno).
@@ -1238,6 +1315,7 @@ class LyricsEngine:
                 better_than=better_than,
                 dry_run=dry_run,
                 upc=upc,
+                video_id=video_id,
             )
         finally:
             if saida:
@@ -1410,6 +1488,7 @@ class LyricsEngine:
         better_than: Any = None,
         dry_run: bool = False,
         upc: Any = None,
+        video_id: Any = None,
     ) -> Any:
         """Corpo de `fetch_and_inject`; `_escrever(linhas)` e' o destino das linhas."""
         # "[NN] título": identifica a faixa em cada linha (modo paralelo).
@@ -1450,6 +1529,7 @@ class LyricsEngine:
             isrc=isrc,
             duration=duration,
             upc=upc,
+            video_id=video_id,
         )
 
         _tw("search", f"Procurando letras: {_ident}")
@@ -1494,6 +1574,15 @@ class LyricsEngine:
                     f"fonte {provider_name} falhou para {track}: {e}", exc_info=True
                 )
                 continue
+
+            if better_than is not None and candidate is not None:
+                candidate_rank = lyrics_source_rank(
+                    candidate.source, bilingual=candidate.bilingual
+                )
+                if candidate_rank is None:
+                    candidate_rank = self.PROVIDER_RANKS.get(provider_name, RANK_PLAIN)
+                if candidate_rank >= better_than:
+                    continue
 
             acao = self._acao_da_candidata(
                 candidate, provider_name, quer_traducao, reserva is not None
@@ -1598,7 +1687,9 @@ class LyricsEngine:
                 # os antigos, uma letra de outra fonte (descricao diferente) ficava
                 # ao lado da nova e podia ser lida no lugar dela.
                 audio_id3.delall("USLT")
-                audio_id3.add(USLT(encoding=3, lang="eng", desc=desc, text=lyrics))
+                # Idioma do frame = idioma da letra (ISO 639-2); bilíngue/desconhecido = xxx.
+                lang = uslt_lang(language, bilingual)
+                audio_id3.add(USLT(encoding=3, lang=lang, desc=desc, text=lyrics))
                 if language:
                     audio_id3.delall("TXXX:LYRICS_LANG")
                     audio_id3.add(TXXX(encoding=3, desc="LYRICS_LANG", text=language))

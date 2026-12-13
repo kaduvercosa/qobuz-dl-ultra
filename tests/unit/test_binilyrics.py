@@ -392,3 +392,101 @@ def test_select_candidate_casa_pelo_upc_do_album():
         "timing_type": "line",
     }
     assert bl.select_candidate([outro, certo], upc="602445", title="Song") is certo
+
+
+# ------------------------------------- tradução embutida, type e automática
+TTML_INLINE = """<tt xmlns="http://www.w3.org/ns/ttml"
+    xmlns:itunes="http://music.apple.com/lyric-ttml-internal"
+    xmlns:ttm="http://www.w3.org/ns/ttml#metadata" xml:lang="en">
+<body><div>
+<p begin="1.000" end="4.000" itunes:key="L1"><span begin="1.000" end="2.000">Hello</span> <span begin="2.000" end="4.000">world</span><span ttm:role="x-translation" xml:lang="pt-BR">Olá mundo</span><span ttm:role="x-roman" xml:lang="en-Latn">helo wârld</span></p>
+<p begin="5.000" end="8.000" itunes:key="L2"><span begin="5.000" end="8.000">Again</span> <span ttm:role="x-bg"><span begin="6.000" end="7.000">(oh)</span></span><span ttm:role="x-translation" xml:lang="pt-BR">De novo</span></p>
+</div></body></tt>"""
+
+TTML_TIPOS = """<tt xmlns="http://www.w3.org/ns/ttml"
+    xmlns:itunes="http://music.apple.com/lyric-ttml-internal" xml:lang="en">
+<head><metadata><iTunesMetadata xmlns="http://music.apple.com/lyric-ttml-internal"><translations>
+<translation type="replacement" xml:lang="pt-BR"><text for="L1">SUBSTITUI</text></translation>
+<translation type="subtitle" automaticallyCreated="true" xml:lang="pt-BR"><text for="L1">automática br</text></translation>
+<translation type="subtitle" xml:lang="pt"><text for="L1">humana pt</text></translation>
+</translations></iTunesMetadata></metadata></head>
+<body><div><p begin="1.000" end="3.000" itunes:key="L1">Hello</p></div></body></tt>"""
+
+
+@pytest.mark.unit
+def test_traducao_inline_nao_vai_para_o_texto_da_linha():
+    doc = bl.parse_ttml(TTML_INLINE)
+    assert [ln.text for ln in doc.lines] == ["Hello world", "Again (oh)"]
+    assert [s.text for s in doc.lines[0].spans] == ["Hello", "world"]
+    assert bl.to_line_lrc(doc).splitlines() == [
+        "[00:01.000]Hello world",
+        "[00:05.000]Again (oh)",
+    ]
+    assert "Olá" not in bl.to_word_lrc(doc) and "helo" not in bl.to_word_lrc(doc)
+
+
+@pytest.mark.unit
+def test_traducao_inline_vira_traducao_do_idioma_e_romanizacao_e_ignorada():
+    doc = bl.parse_ttml(TTML_INLINE)
+    assert doc.translations == {"pt-BR": {"L1": "Olá mundo", "L2": "De novo"}}
+    assert bl.pick_translation_lang(doc, "pt") == "pt-BR"
+    assert bl.translation_lrc(doc, "pt-BR").splitlines() == [
+        "[00:01.000]Olá mundo",
+        "[00:05.000]De novo",
+    ]
+
+
+@pytest.mark.unit
+def test_vocal_de_apoio_continua_sendo_letra():
+    doc = bl.parse_ttml(TTML_INLINE)
+    assert "(oh)" in doc.lines[1].text
+
+
+@pytest.mark.unit
+def test_head_vence_a_traducao_inline_do_mesmo_idioma():
+    ttml = TTML_INLINE.replace(
+        "<body>",
+        '<head><metadata><iTunesMetadata xmlns="http://music.apple.com/lyric-ttml-internal">'
+        '<translations><translation type="subtitle" xml:lang="pt-BR">'
+        '<text for="L1">do head</text></translation></translations>'
+        "</iTunesMetadata></metadata></head><body>",
+    )
+    doc = bl.parse_ttml(ttml)
+    assert doc.translations["pt-BR"] == {"L1": "do head"}
+
+
+@pytest.mark.unit
+def test_tipo_replacement_nao_e_traducao_de_legenda():
+    doc = bl.parse_ttml(TTML_TIPOS)
+    assert "SUBSTITUI" not in str(doc.translations)
+
+
+@pytest.mark.unit
+def test_marca_de_traducao_automatica_e_lida():
+    doc = bl.parse_ttml(TTML_TIPOS)
+    assert bl.translation_is_automatic(doc, "pt-BR") is True
+    assert bl.translation_is_automatic(doc, "pt") is False
+
+
+@pytest.mark.unit
+def test_traducao_humana_vence_a_automatica_mesmo_de_variante_menos_especifica():
+    doc = bl.parse_ttml(TTML_TIPOS)
+    assert bl.pick_translation_lang(doc, "pt-br") == "pt"
+
+
+@pytest.mark.unit
+def test_so_automatica_ainda_e_usada():
+    doc = bl.parse_ttml(TTML_TIPOS)
+    doc.translations.pop("pt")
+    assert bl.pick_translation_lang(doc, "pt") == "pt-BR"
+
+
+@pytest.mark.unit
+def test_traducao_humana_substitui_a_automatica_do_mesmo_idioma():
+    ttml = TTML_TIPOS.replace(
+        '<translation type="replacement" xml:lang="pt-BR"><text for="L1">SUBSTITUI</text></translation>',
+        '<translation type="subtitle" xml:lang="pt-BR"><text for="L1">humana br</text></translation>',
+    )
+    doc = bl.parse_ttml(ttml)
+    assert doc.translations["pt-BR"] == {"L1": "humana br"}
+    assert bl.translation_is_automatic(doc, "pt-BR") is False

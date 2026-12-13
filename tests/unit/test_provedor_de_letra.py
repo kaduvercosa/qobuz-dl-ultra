@@ -29,6 +29,10 @@ SYNC = "[00:01.00]linha um\n[00:05.00]linha dois"
         ("musixmatch", ("musixmatch",)),
         ("MusicMatch", ("musixmatch",)),  # erro de digitação comum
         ("binylyrics", ("binilyrics",)),
+        ("LRC.RED", ("lrcred",)),
+        ("better-lyrics", ("betterlyrics",)),
+        ("lyrics-plus", ("lyricsplus",)),
+        ("ku-gou", ("kugou",)),
         ("mxm", ("musixmatch",)),
         # sempre na ordem da cascata, sem repetir
         ("lrclib,musixmatch,musixmatch", ("musixmatch", "lrclib")),
@@ -152,7 +156,7 @@ def test_construtor_normaliza_o_valor():
 
 # --- motor: a cascata respeita a escolha ------------------------------------
 def _motor(escolha=(), **dados):
-    """Motor com as 4 fontes trocadas por espiãs; `dados` = fontes que acham letra."""
+    """Motor com todas as fontes trocadas por espiãs; `dados` = fontes com letra."""
     eng = LyricsEngine(
         session=MagicMock(), settings=QobuzDLSettings(lyrics_providers=escolha)
     )
@@ -170,12 +174,9 @@ def _motor(escolha=(), **dados):
 
         return _f
 
-    for nome, rotulo in (
-        ("qobuz", "Qobuz"),
-        ("binilyrics", "BiniLyrics"),
-        ("musixmatch", "Musixmatch"),
-        ("lrclib", "LRCLIB"),
-    ):
+    for provider in LyricsEngine.PROVIDERS:
+        nome = provider.removeprefix("_provider_")
+        rotulo = LyricsEngine.PROVIDER_LABELS[provider]
         setattr(eng, f"_provider_{nome}", fonte(nome, rotulo))
     return eng, consultadas
 
@@ -192,7 +193,9 @@ def _sem_saida(monkeypatch):
 def test_sem_escolha_percorre_a_cascata_inteira():
     eng, consultadas = _motor(lrclib=True)
     assert _buscar(eng)["success"] is True
-    assert consultadas == ["qobuz", "binilyrics", "musixmatch", "lrclib"]
+    assert consultadas == [
+        p.removeprefix("_provider_") for p in LyricsEngine.PROVIDERS[:9]
+    ]
 
 
 def test_so_musixmatch_nao_consulta_as_outras():
@@ -224,6 +227,23 @@ def test_a_escolha_respeita_o_PROVIDERS_da_instancia():
     eng.PROVIDERS = ("_provider_musixmatch",)  # como os testes antigos fazem
     assert _buscar(eng)["success"] is True
     assert consultadas == ["musixmatch"]
+
+
+def test_ranking_de_unison_depende_do_formato_bilingue():
+    assert le.lyrics_source_rank("Unison", bilingual=True) == le.RANK_BINILYRICS
+    assert le.lyrics_source_rank("Unison", bilingual=False) == le.RANK_LRCLIB
+
+
+def test_better_than_confere_se_unison_realmente_trouxe_traducao():
+    eng = LyricsEngine(session=MagicMock(), settings=QobuzDLSettings())
+    eng.PROVIDERS = ("_provider_unison",)
+    eng._provider_unison = lambda _q: LyricsCandidate(SYNC, "Unison", True)
+    eng._inject_metadata = MagicMock(return_value=True)
+    eng._save_lrc_file = MagicMock(return_value=True)
+    eng._inject_instrumental_pauses = lambda text: text
+    result = eng.fetch_and_inject("/m/a.flac", "Art", "Tit", "Alb", better_than=5)
+    assert result["success"] is False
+    eng._inject_metadata.assert_not_called()
 
 
 def test_settings_de_mentira_nao_restringe():

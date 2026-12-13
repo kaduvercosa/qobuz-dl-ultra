@@ -67,6 +67,8 @@ class TTMLDocument:
     agents: dict[str, str]  # xml:id -> type
     translations: dict[str, dict[str, str]]  # idioma -> {id da linha: texto}
     raw: str  # TTML original, intacto (fonte de verdade)
+    # idioma -> {"automatic": True se o TTML marca a tradução como automática}
+    translation_meta: dict[str, dict[str, bool]] = field(default_factory=dict)
 
     @property
     def timing(self) -> str:
@@ -258,22 +260,45 @@ def _collapse(text: str) -> str:
     return re.sub(r"\s+", " ", text).strip()
 
 
+# Spans que NÃO são a letra cantada: tradução e romanização embutidas na linha
+# (ttm:role). Vocais de apoio (x-bg) são letra e continuam.
+_PAPEIS_FORA_DA_LETRA = {"x-translation", "x-roman"}
+
+
+def _fora_da_letra(el) -> bool:
+    return _local(el) == "span" and (_attr(el, "role") or "") in _PAPEIS_FORA_DA_LETRA
+
+
+def _texto_visivel(el) -> str:
+    """Texto de ``el`` sem os spans de tradução/romanização embutidos."""
+    partes = [el.text or ""]
+    for filho in el:
+        if not _fora_da_letra(filho):
+            partes.append(_texto_visivel(filho))
+        partes.append(filho.tail or "")
+    return "".join(partes)
+
+
+def _verdadeiro(valor) -> bool:
+    return str(valor or "").strip().lower() == "true"
+
+
 def _collect_spans(parent, inherited_space: bool = False) -> list[TTMLSpan]:
     """Spans-folha de um <p>, na ordem do documento. Spans que so agrupam
     outros (ex.: vocais de apoio) nao viram fragmento proprio."""
     spans: list[TTMLSpan] = []
-    children = [c for c in parent if _local(c) == "span"]
+    children = [c for c in parent if _local(c) == "span" and not _fora_da_letra(c)]
     for index, child in enumerate(children):
         space = bool(child.tail) and child.tail[0].isspace()
         if not child.tail and index == len(children) - 1:
             space = inherited_space
-        inner = [c for c in child if _local(c) == "span"]
+        inner = [c for c in child if _local(c) == "span" and not _fora_da_letra(c)]
         if inner:
             spans.extend(_collect_spans(child, space))
         else:
             spans.append(
                 TTMLSpan(
-                    text=_collapse("".join(child.itertext())),
+                    text=_collapse(_texto_visivel(child)),
                     begin=parse_time(child.get("begin")),
                     end=parse_time(child.get("end")),
                     space_after=space,
@@ -305,17 +330,31 @@ def parse_ttml(data) -> TTMLDocument:
     }
 
     translations: dict[str, dict[str, str]] = {}
+    meta: dict[str, dict[str, bool]] = {}
     for el in root.iter():
         if _local(el) != "translation":
             continue
         lang = el.get(xml_lang)
         if not lang:
             continue
+        # "subtitle" é a tradução de legenda. Outros tipos (ex.: "replacement")
+        # trocam o texto da linha em vez de acompanhá-lo: não servem aqui.
+        if (el.get("type") or "subtitle").strip().lower() != "subtitle":
+            continue
+        automatica = _verdadeiro(_attr(el, "automaticallyCreated"))
+        atual = meta.get(lang)
+        if atual is not None and atual["automatic"] != automatica:
+            if automatica:
+                continue  # já há uma tradução não automática neste idioma
+            translations[lang] = {}  # a não automática substitui a automática
         bucket = translations.setdefault(lang, {})
+        meta[lang] = {"automatic": automatica}
         for text_el in el:
             key = text_el.get("for")
             if _local(text_el) == "text" and key:
                 bucket[key] = _collapse("".join(text_el.itertext()))
+
+    inline: dict[str, dict[str, str]] = {}
 
     lines: list[TTMLLine] = []
 
@@ -325,12 +364,22 @@ def parse_ttml(data) -> TTMLDocument:
             if kind == "div":
                 walk(child, _attr(child, "song-part", "songPart") or section)
             elif kind == "p":
+                line_id = (
+                    _attr(child, "key") or child.get(xml_id) or f"L{len(lines) + 1}"
+                )
+                for span in child.iter():
+                    if (
+                        _local(span) == "span"
+                        and _attr(span, "role") == "x-translation"
+                    ):
+                        idioma = span.get(xml_lang)
+                        texto = _collapse(_texto_visivel(span))
+                        if idioma and texto:
+                            inline.setdefault(idioma, {}).setdefault(line_id, texto)
                 lines.append(
                     TTMLLine(
-                        id=_attr(child, "key")
-                        or child.get(xml_id)
-                        or f"L{len(lines) + 1}",
-                        text=_collapse("".join(child.itertext())),
+                        id=line_id,
+                        text=_collapse(_texto_visivel(child)),
                         begin=parse_time(child.get("begin")),
                         end=parse_time(child.get("end")),
                         agent=_attr(child, "agent"),
@@ -342,6 +391,13 @@ def parse_ttml(data) -> TTMLDocument:
     for body in (el for el in root if _local(el) == "body"):
         walk(body, None)
 
+    # Tradução embutida na linha: o <head> manda; só entram idiomas que ele
+    # não trouxe (misturar as duas formas poderia casar linhas erradas).
+    for idioma, bucket in inline.items():
+        if idioma not in translations:
+            translations[idioma] = bucket
+            meta[idioma] = {"automatic": False}
+
     return TTMLDocument(
         language=root.get(xml_lang),
         declared_timing=_attr(root, "timing"),
@@ -349,6 +405,7 @@ def parse_ttml(data) -> TTMLDocument:
         agents=agents,
         translations=translations,
         raw=raw,
+        translation_meta=meta,
     )
 
 
@@ -405,13 +462,21 @@ def pick_translation_lang(doc: TTMLDocument, target: str = "pt-br"):
 
     available = {lang.lower(): lang for lang in doc.translations}
     order = ["pt-br", "pt"] if base == "pt" else [target, base]
-    for wanted in order:
-        if wanted in available:
-            return available[wanted]
-    for low, original in sorted(available.items()):
-        if low.startswith(base + "-"):
-            return original
+    # Tradução não automática vence a automática, mesmo de uma variante menos
+    # específica (pt humana antes de pt-BR automática).
+    for aceita_automatica in (False, True):
+        candidatas = [w for w in order if w in available]
+        candidatas += [low for low in sorted(available) if low.startswith(base + "-")]
+        for low in candidatas:
+            lang = available[low]
+            if aceita_automatica or not translation_is_automatic(doc, lang):
+                return lang
     return None
+
+
+def translation_is_automatic(doc: TTMLDocument, lang: str) -> bool:
+    """True se o TTML marca a tradução de ``lang`` como criada automaticamente."""
+    return bool(doc.translation_meta.get(lang, {}).get("automatic"))
 
 
 def translation_lrc(doc: TTMLDocument, lang: str) -> str:

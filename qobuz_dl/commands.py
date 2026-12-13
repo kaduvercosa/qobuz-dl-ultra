@@ -470,10 +470,11 @@ def _add_provedor_arg(parser: Any) -> None:
         metavar="NOME",
         default=argparse.SUPPRESS,
         help=(
-            "busca letras só nesta fonte: qobuz, binilyrics, musixmatch ou lrclib "
-            "(vários: separe por vírgula ou repita a opção; a ordem da cascata "
-            "não muda). Sem a opção, usa todas. Também lê lyrics_providers do "
-            "config.ini"
+            "busca letras só nesta fonte: qobuz, lrcred, betterlyrics, binilyrics, "
+            "lyricsplus, simpmusic, musixmatch, lrclib, unison, kugou ou megalobiz "
+            "(vários: separe por vírgula ou repita a opção; a ordem da cascata não "
+            "muda). Sem a opção, usa todas. SimpMusic requer um YouTube video ID "
+            "disponível nos metadados. Também lê lyrics_providers do config.ini"
         ),
     )
 
@@ -627,6 +628,16 @@ def tags_args(subparsers: Any, default_folder: Any = None) -> Any:
         nargs="?",
         default=None,
         help=f'O diretório local contendo os arquivos a serem corrigidos (padrão: a pasta do config.ini, atualmente "{default_folder}")',
+    )
+    tags.add_argument(
+        "--max-workers",
+        type=int,
+        metavar="N",
+        default=argparse.SUPPRESS,
+        help=(
+            "arquivos processados ao mesmo tempo (padrão: max_workers do config.ini, "
+            "ou 1; máximo efetivo: 3)"
+        ),
     )
     multi = tags.add_mutually_exclusive_group()
     multi.add_argument(
@@ -1105,7 +1116,8 @@ def add_common_arg(
         default=argparse.SUPPRESS,
         help=(
             "grava letras sincronizadas por palavra (LRC estendido) quando a "
-            "fonte oferece (BiniLyrics); a maioria dos players só lê por linha"
+            "fonte oferece (TTML de BiniLyrics, LrcRed/BetterLyrics ou LyricsPlus); "
+            "a maioria dos players só lê por linha"
         ),
     )
     custom_parser.add_argument(
