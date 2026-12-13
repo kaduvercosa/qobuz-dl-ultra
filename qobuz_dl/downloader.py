@@ -904,7 +904,7 @@ class Download:
         try:
             original_sigint = signal.getsignal(signal.SIGINT)
 
-            def custom_sigint_handler(sig: Any, frame: Any) -> None:
+            def custom_sigint_handler(_sig: Any, _frame: Any) -> None:
                 """Handle Ctrl+C during downloads."""
                 abort_event.set()
                 raise KeyboardInterrupt

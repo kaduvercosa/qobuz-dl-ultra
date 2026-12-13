@@ -417,7 +417,7 @@ class LyricsEngine:
         seconds = (ms % 60000) / 1000.0
         return f"[{minutes:02d}:{seconds:06.3f}]"
 
-    def _qobuz_lines_to_lrc(self, lines: Any, inject_intro: bool = False) -> Any:
+    def _qobuz_lines_to_lrc(self, lines: Any) -> Any:
         """Converte linhas sincronizadas do Qobuz para LRC canonico.
 
         Linhas vazias ({"line": ""}) sao marcadores de pausa enviados pela
@@ -528,7 +528,7 @@ class LyricsEngine:
         if not lines:
             return None
 
-        synced = self._qobuz_lines_to_lrc(lines, inject_intro=True)
+        synced = self._qobuz_lines_to_lrc(lines)
         plain = self._qobuz_lines_to_plain(lines)
 
         if not synced and not plain:
@@ -546,7 +546,7 @@ class LyricsEngine:
         if translation_response and isinstance(translation_response, dict):
             t_lines = translation_response.get("lines") or []
             if t_lines:
-                t_synced = self._qobuz_lines_to_lrc(t_lines, inject_intro=False)
+                t_synced = self._qobuz_lines_to_lrc(t_lines)
                 t_plain = self._qobuz_lines_to_plain(t_lines)
                 if t_synced or t_plain:
                     result["translations"].append(

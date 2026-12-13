@@ -1790,7 +1790,7 @@ def _eh_fila_baixar(arguments: Any) -> bool:
 async def _handle_commands(qobuz: QobuzDL, arguments: Any) -> None:
     """Roteia argumentos para o comando apropriado."""
 
-    def sigint_handler(sig: Any, frame: Any) -> None:
+    def sigint_handler(_sig: Any, _frame: Any) -> None:
         ui.error("Download interrompido manualmente pelo usuário.")
         ui.warn("Arquivos parciais foram enviados para a lixeira.")
         try:

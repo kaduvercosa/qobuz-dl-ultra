@@ -152,7 +152,7 @@ class AdaptiveLimiter:
         await self.acquire()
         return self
 
-    async def __aexit__(self, *exc_info: object) -> None:
+    async def __aexit__(self, *_exc_info: object) -> None:
         self.release()
 
     def _set_limit(self, new: int, reason: str) -> None:

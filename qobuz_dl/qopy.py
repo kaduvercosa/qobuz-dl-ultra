@@ -438,7 +438,7 @@ class Client:
     async def __aenter__(self) -> Any:
         return self
 
-    async def __aexit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
+    async def __aexit__(self, _exc_type: Any, _exc: Any, _tb: Any) -> None:
         await self.close()
 
     def _normalize_json_strings(self, obj: Any) -> Any:

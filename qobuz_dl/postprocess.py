@@ -68,7 +68,7 @@ class _ReportLock:
             raise
         return self
 
-    async def __aexit__(self, exc_type: Any, exc: Any, traceback: Any) -> None:
+    async def __aexit__(self, _exc_type: Any, _exc: Any, _traceback: Any) -> None:
         handle = self.process_handle
         self.process_handle = None
         try:

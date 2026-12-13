@@ -57,7 +57,7 @@ class _Engine:
         self.chamadas = []
         _Engine.instancias.append(self)
 
-    def _qobuz_lines_to_lrc(self, lines, inject_intro=False):
+    def _qobuz_lines_to_lrc(self, lines):
         return LyricsEngine._qobuz_lines_to_lrc(
             LyricsEngine.__new__(LyricsEngine), lines
         )

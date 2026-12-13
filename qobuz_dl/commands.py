@@ -59,7 +59,7 @@ class CustomHelpFormatter(argparse.RawTextHelpFormatter):
             width = 100
             term_width = 100
 
-        max_pos = min(50, max(24, int(term_width * 0.4)))
+        max_pos = min(50, max_help_position, max(24, int(term_width * 0.4)))
         super().__init__(prog, indent_increment, max_pos, width)
 
 

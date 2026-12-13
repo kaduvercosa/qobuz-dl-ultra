@@ -5,7 +5,7 @@ description: Guia completo do projeto qobuz-dl-ultra (fork em Python do qobuz-dl
 
 # QOBUZ-DL-ULTRA — guia do projeto (SKILL.md)
 
-> **Última revisão:** versão do pacote `2.6.9.4` · atualizado em 2026-12-11.
+> **Última revisão:** versão do pacote `2.6.9.5` · atualizado em 2026-12-13.
 > Idioma do projeto: **português do Brasil** (código-fonte, comentários, mensagens, README, commits e testes).
 
 ---
@@ -262,7 +262,7 @@ Definidos em `commands.py`, roteados em `cli.py::_handle_commands`. `DOWNLOAD_CO
 - **Escrita de arquivo:** usar `fileio` (atômica) para qualquer arquivo que não possa ficar pela metade.
 - **Dependência opcional:** importar com `try/except ImportError` e degradar (marcar o bloco com `# pragma: no cover`). Não colocar dependência compilada no núcleo (há teste em `tests/unit/test_dependencias.py`).
 - **Funções `cmd_*`** devolvem código de saída; só o roteador chama `sys.exit`.
-- **Lint:** Ruff, `line-length = 88` (E501 ignorado), seleção `E,W,F,B,C,T`. `target-version = py312` mas o código deve rodar em 3.10.
+- **Lint:** Ruff, `line-length = 88` (E501 ignorado), seleção `E,W,F,B,C,T`. `target-version = py310`, igual ao `requires-python`.
 - **Tipos:** mypy permissivo com **baseline** (só reclama de erro novo).
 - **Commits:** mensagens em português, prefixos `update:`, `fix:`, `style:`; commits `style: correções automáticas do Ruff` são do bot.
 
@@ -392,6 +392,7 @@ Mais recente primeiro. Uma linha por alteração pedida.
 
 | Data | Alteração | Arquivos principais |
 | :--- |:--- |:--- |
+| 2026-12-13 | **Correções rápidas de qualidade:** workflow de qualidade preparado, mas ainda **não** criado: o app do GitHub usado para abrir o PR não tem permissão de Workflows (403 ao gravar em `.github/workflows/`), então o conteúdo de `qualidade.yml` ficou no corpo do PR #22 para ser adicionado manualmente; até lá ele só existe na documentação; removidos o parâmetro vestigial `inject_intro` de `lyrics_engine._qobuz_lines_to_lrc` e o `max_length` sem uso de `sync._compute_fingerprint`; parâmetros de `__aexit__`/handlers de SIGINT renomeados com `_`; `CustomHelpFormatter` passou a respeitar o teto `max_help_position` informado; teste de pasta somente leitura é ignorado como root (root grava mesmo sem permissão); `apple_certeza` usa `get_flattened_data` quando o Pillow oferece (sem quebrar o Pillow antigo do a-Shell); tamanhos e contagem de módulos estritos do `todo.md` atualizados | `.github/workflows/qualidade.yml`, `qobuz_dl/lyrics_engine.py`, `qobuz_dl/sync.py`, `qobuz_dl/commands.py`, `qobuz_dl/cli.py`, `qobuz_dl/downloader.py`, `qobuz_dl/pipeline.py`, `qobuz_dl/postprocess.py`, `qobuz_dl/qopy.py`, `qobuz_dl/apple_certeza.py`, `tests/unit/test_paths.py`, `todo.md`, `CHANGELOG.md`, `SKILL.md` |
 | 2026-12-12 | Raiz reorganizada: exemplo de blacklist em `docs/examples/` e patch de configuração em `tools/patches/`; mapa da estrutura corrigido | `docs/examples/blacklist_example.txt`, `tools/patches/dependency-config.patch`, `SKILL.md` |
 | 2026-12-11 | **Atalho `icloud:`**: `directory`/`-d` aceitam `icloud:SUBPASTA` (ou `~iCloud/SUBPASTA`) em vez do caminho inteiro; `paths.expandir`/`pasta_icloud`/`expandir_se_possivel` substituem o `os.path.expanduser` nos pontos de pasta (`dl`, config, `tags`, `lyrics`, `organize`, `duplicates`, `cleanup`). Variável `QOBUZ_DL_ICLOUD` | `paths.py`, `cli.py`, `retro_tags.py`, `tests/unit/test_atalho_icloud.py` |
 | 2026-12-11 | **Pasta externa no iOS (iCloud)**: `dl -d`/`directory` com caminho absoluto fora de `Documents` era trocado por `Documents/<nome>` e o download ia para o aparelho. Novo `paths.caminho_externo_usavel`, usado no `dl` (`cli.py`) e em `retro_tags.resolve_library_dir` (`tags`, `lyrics`, `tags` offline). Teste novo | `paths.py`, `cli.py`, `retro_tags.py`, `tests/unit/test_pasta_externa_ios.py` |

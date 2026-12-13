@@ -286,6 +286,16 @@ def _pillow() -> Any:
         return None
 
 
+def _pixels(imagem):
+    """Pixels da imagem, sem o aviso de depreciação do Pillow novo.
+
+    ``get_flattened_data`` substitui ``getdata`` no Pillow recente; o do
+    a-Shell pode ser antigo e só ter o nome velho.
+    """
+    metodo = getattr(imagem, "get_flattened_data", None) or imagem.getdata
+    return metodo()
+
+
 def assinatura_imagem(dados: bytes) -> Optional[tuple]:
     """(hash de 64 bits, cores 4x4) da imagem; None sem Pillow ou imagem ruim."""
     Image = _pillow()
@@ -295,10 +305,10 @@ def assinatura_imagem(dados: bytes) -> Optional[tuple]:
         filtro = getattr(Image, "Resampling", Image).LANCZOS
         with Image.open(io.BytesIO(dados)) as original:
             rgb = original.convert("RGB")
-            cinza = list(rgb.convert("L").resize((9, 8), filtro).getdata())
+            cinza = list(_pixels(rgb.convert("L").resize((9, 8), filtro)))
             cores = tuple(
                 canal
-                for pixel in rgb.resize((4, 4), filtro).getdata()
+                for pixel in _pixels(rgb.resize((4, 4), filtro))
                 for canal in pixel
             )
     except Exception as exc:
