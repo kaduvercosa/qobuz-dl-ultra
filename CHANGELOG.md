@@ -16,6 +16,7 @@ publicar, renomeie a seção para a nova versão e a data.
 ## [Não lançado]
 
 ### Alterado
+- **Pilha de letras agora vem do `ultra-core` (Fase 1 do núcleo compartilhado):** nova dependência `ultra-core>=0.1.1,<0.2` (Python puro, instala no a-Shell). Os módulos `lyrics_engine`, `lyrics_providers_extra`, `binilyrics`, `mxm_traducao`, `idiomas`, `provedores_letra`, `lyrics_comment` e `resilient_http` viraram shims de compatibilidade que reexportam a implementação do núcleo, preservando os padrões do qobuz-dl-ultra (user-agent, terminal e sessão HTTP). Sem mudança de comportamento.
 - **Pilha de letras desacoplada (Fase 1 do núcleo compartilhado com o tidal-dl-ultra):** `LyricsEngine` e `ExtraLyricsProviders` aceitam `user_agent` injetável (o padrão continua `qobuz-dl-ultra/<versão>`), o terminal vira dependência injetável (`terminal=`, padrão o `ui` atual) e as opções de letras viram contrato duck-typed documentado em `provedores_letra.OpcoesLetra` (`lyrics_providers`, `lyrics_word_sync`, `lyrics_translation_lang`), sem depender do `QobuzDLSettings`. Sem mudança de comportamento; testes em `test_lyrics_desacoplado.py`.
 
 ## [2.6.9.6] - 2026-12-13

@@ -75,3 +75,46 @@ def test_terminal_injetavel_e_usado_nas_mensagens():
     )
     assert tipo == "ok"
     assert mensagem == " └─ Letras: Faixa sincronizadas · via LRCLIB"
+
+
+def test_shims_reexportam_o_nucleo_com_estado_compartilhado():
+    """Os módulos antigos são shims do ultra-core, sem cópia de estado."""
+    import ultra_core.http_resiliente as http_nucleo
+    import ultra_core.letras.binilyrics as bini_nucleo
+    import ultra_core.letras.engine as engine_nucleo
+
+    from qobuz_dl import binilyrics, resilient_http
+    from qobuz_dl.lyrics_engine import LyricsEngine as EngineShim
+
+    assert binilyrics.parse_ttml is bini_nucleo.parse_ttml
+    # Cooldown/orçamento: o mesmo objeto que o núcleo usa por dentro.
+    assert resilient_http._budget is http_nucleo._budget
+    assert resilient_http.request_sync is http_nucleo.request_sync
+    assert issubclass(EngineShim, engine_nucleo.LyricsEngine)
+
+
+def test_terminal_padrao_continua_o_ui_do_qobuz():
+    from qobuz_dl import ui
+
+    eng = LyricsEngine(session=MagicMock())
+    assert eng.terminal is ui
+    assert eng._owns_session is False
+
+
+def test_sessao_padrao_vem_do_http_download_e_fecha_no_close(monkeypatch):
+    """Sem session=, o shim cria a sessão pela fábrica do qobuz (HTTP/2)."""
+    import qobuz_dl.lyrics_engine as shim
+
+    sessao = MagicMock()
+    chamadas = []
+    monkeypatch.setattr(
+        shim,
+        "make_sync_client",
+        lambda **kwargs: chamadas.append(kwargs) or sessao,
+    )
+    eng = LyricsEngine()
+    assert chamadas == [{"follow_redirects": True}]
+    assert eng.session is sessao
+    assert eng._owns_session is True
+    eng.close()
+    sessao.close.assert_called_once_with()
