@@ -28,6 +28,14 @@ from tenacity import (
     wait_exponential,
 )
 from tqdm import tqdm
+from ultra_core.biblioteca.nomes import (
+    TEMPLATE_FAIXA_PLAYLIST,
+    limpar_nome,
+    marcador_explicito,
+    pasta_disco,
+    sufixo_qualidade,
+    truncar_nome_faixa,
+)
 
 import qobuz_dl.metadata as metadata
 import qobuz_dl.postprocess as postprocess
@@ -96,7 +104,6 @@ from qobuz_dl.track_identity import (
 from qobuz_dl.utils import (
     album_titulo_completo,
     classify_release_type,
-    clean_filename,
     get_apple_hq_cover,
     qobuz_provas_de_identidade,
     qobuz_release_kind,
@@ -119,6 +126,18 @@ SEGMENTO_ESPERA_MAX_S = 60  # espera máxima entre uma tentativa e a seguinte
 # Consulta de tamanho (HEAD) dos segmentos: com HTTP/2 todas as consultas viajam
 # multiplexadas na mesma conexão, então lotes maiores não abrem conexões novas.
 HEAD_LOTE_H2 = 16
+
+
+def _quality_tag(file_format: Any, bit_depth: Any) -> Any:
+    """``{quality_tag}`` da pasta pelo núcleo (``FLAC 24``, só ``MP3``).
+
+    Formato fora de FLAC/MP3 (o ``"Unknown"`` quando a consulta de
+    formato falha) mantém o texto histórico, sem o ``upper()`` do
+    núcleo virar ``UNKNOWN`` na pasta.
+    """
+    if str(file_format).upper() in ("FLAC", "MP3"):
+        return sufixo_qualidade(file_format, bit_depth)
+    return f"{file_format} {bit_depth}" if bit_depth else file_format
 
 
 def _flatten_artists(artist_data: Any) -> str:
@@ -542,6 +561,7 @@ class Download:
         report_track: Any,
         cover_source: Any = None,
         pipeline: Any = None,
+        sentinel_tracks: Optional[dict] = None,
     ) -> Any:
         """Processa e baixa UMA faixa do álbum.
 
@@ -559,7 +579,18 @@ class Download:
         `download_release()` agora só tem um `process_track(idx, i)`
         fininho que repassa pra cá (ver mais abaixo).
         """
+
+        def _registrar_sentinela(success: bool, caminho: Any = None) -> None:
+            # Sucesso REAL + caminho p/ a sentinela (payload único do
+            # núcleo); quem monta o payload é o download_release.
+            if sentinel_tracks is not None:
+                entrada: dict[str, Any] = {"success": success}
+                if caminho:
+                    entrada["path"] = os.path.relpath(caminho, dirn)
+                sentinel_tracks[str(i.get("id"))] = entrada
+
         if abort_event.is_set():
+            _registrar_sentinela(False)
             return False
         async with semaphore:
             ui.set_track_index(ui.index_from_meta(i, album_meta))
@@ -574,6 +605,7 @@ class Download:
                 ui.skip(f"Indisponível: {t_title} ({reason})")
                 create_missing_placeholder(i, dirn, reason, _media_count)
                 await report_track(i, t_num, "pulada", reason)
+                _registrar_sentinela(False)
                 return "skipped"
 
             try:
@@ -582,6 +614,7 @@ class Download:
                 ui.error(f"Erro de API na faixa [{t_label}] (ID: {i['id']}): {e}")
                 create_missing_placeholder(i, dirn, f"Erro de API: {e}", _media_count)
                 await report_track(i, t_num, "falha", f"Erro de API: {e}")
+                _registrar_sentinela(False)
                 return False
 
             if not resposta_e_amostra(parse):
@@ -635,6 +668,10 @@ class Download:
                     )
 
                     await report_track(i, t_num, status, motivo, letras=letras_info)
+                    _registrar_sentinela(
+                        outcome in ("downloaded", "existing"),
+                        resultado_info.get("path"),
+                    )
 
                     if outcome == "existing":
                         return "existing"
@@ -657,6 +694,7 @@ class Download:
                     i, dirn, "Apenas amostra/demo (30s)", _media_count
                 )
                 await report_track(i, t_num, "pulada", "Apenas amostra/demo (30s)")
+                _registrar_sentinela(False)
                 return "skipped"
 
     async def _absorb_playlist_copies(
@@ -898,6 +936,8 @@ class Download:
         _bytes_baixados = 0
         cancelled_by_task = False
         results: list[Any] = []
+        # Sucesso real + caminho de cada faixa p/ a sentinela.
+        sentinel_tracks: dict[str, dict] = {}
         abort_event.clear()
 
         original_sigint = None
@@ -1029,6 +1069,7 @@ class Download:
                     semaphore=semaphore,
                     report_track=_report_track,
                     cover_source=cover_source,
+                    sentinel_tracks=sentinel_tracks,
                     **pipeline_kw,
                 )
 
@@ -1290,6 +1331,33 @@ class Download:
                         from qobuz_dl import sentinel as _sentinel
 
                         _items = (album_meta.get("tracks") or {}).get("items") or []
+                        # Payload único do núcleo: success REAL por faixa
+                        # (baixada/já existente = True; pulada = False) +
+                        # path relativo à pasta do álbum. Faixa que não
+                        # passou pelo _process_track (retomada/retry) não
+                        # tem caminho coletado: completa pela tag no disco.
+                        _faixas_sentinela = []
+                        for _t, _res in zip(_items, results):
+                            _entrada = sentinel_tracks.get(str(_t.get("id")), {})
+                            _faixa = {
+                                "id": str(_t.get("id")),
+                                "title": _t.get("title", ""),
+                                "success": _res is True or _res == "existing",
+                            }
+                            if _entrada.get("path"):
+                                _faixa["path"] = _entrada["path"]
+                            _faixas_sentinela.append(_faixa)
+                        if any(
+                            _f["success"] and "path" not in _f
+                            for _f in _faixas_sentinela
+                        ):
+                            _no_disco = await asyncio.to_thread(
+                                scan_dest_folder, final_dirn
+                            )
+                            for _f in _faixas_sentinela:
+                                _caminho = _no_disco.get(_f["id"])
+                                if _caminho and "path" not in _f:
+                                    _f["path"] = os.path.relpath(_caminho, final_dirn)
                         await asyncio.to_thread(
                             _sentinel.write_sentinel,
                             final_dirn,
@@ -1299,20 +1367,13 @@ class Download:
                                 db_album,
                                 db_artist,
                                 album_meta.get("tracks_count") or len(_items),
-                                [
-                                    {
-                                        "id": str(t.get("id")),
-                                        "title": t.get("title", ""),
-                                        "success": True,
-                                    }
-                                    for t in _items
-                                ],
+                                _faixas_sentinela,
                                 release_date=release_date,
-                                quality={
-                                    "format": file_format,
-                                    "bit_depth": bit_depth,
-                                    "sampling_rate": sampling_rate,
-                                },
+                                quality=_sentinel.montar_qualidade(
+                                    format=file_format,
+                                    bit_depth=bit_depth,
+                                    sampling_rate=sampling_rate,
+                                ),
                             ),
                         )
                     except Exception as _exc:
@@ -1937,10 +1998,13 @@ class Download:
 
         if outcome_out is not None:
             outcome_out.pop("outcome", None)
+            outcome_out.pop("path", None)
 
-        def _registrar_resultado(valor: str) -> None:
+        def _registrar_resultado(valor: str, caminho: Any = None) -> None:
             if outcome_out is not None:
                 outcome_out["outcome"] = valor
+                if caminho:
+                    outcome_out["path"] = caminho
 
         track_artist = _safe_get(track_metadata, "performer", "name")
         filename_attr = self._get_filename_attr(
@@ -1969,14 +2033,13 @@ class Download:
         if getattr(self, "is_playlist", False) and not getattr(
             self, "playlist_as_albums", False
         ):
-            clean_playlist_format = "{artist} - {track_title}"
+            # Template de faixa de playlist do núcleo: artista - título,
+            # sem índice (mesma organização nos dois programas).
+            clean_playlist_format = TEMPLATE_FAIXA_PLAYLIST
 
             def _safe_name(text: Any) -> Any:
                 """Torna um trecho seguro para uso em nome de arquivo."""
-                return sanitize_filename(
-                    clean_filename(text, legacy_charmap=legacy_flag),
-                    replacement_text="_",
-                )
+                return limpar_nome(text, legacy_charmap=legacy_flag)
 
             playlist_base_name = clean_playlist_format.format(**filename_attr)
             formatted_path = _safe_name(playlist_base_name)
@@ -1991,20 +2054,14 @@ class Download:
                     sanitize=_safe_name,
                 )
         elif multiple and self.settings.multiple_disc_one_dir:
-            formatted_path = sanitize_filename(
-                clean_filename(
-                    self.settings.multiple_disc_track_format.format(**filename_attr),
-                    legacy_charmap=legacy_flag,
-                ),
-                replacement_text="_",
+            formatted_path = limpar_nome(
+                self.settings.multiple_disc_track_format.format(**filename_attr),
+                legacy_charmap=legacy_flag,
             )
         else:
-            base_formatted = sanitize_filename(
-                clean_filename(
-                    self.track_format.format(**filename_attr),
-                    legacy_charmap=legacy_flag,
-                ),
-                replacement_text="_",
+            base_formatted = limpar_nome(
+                self.track_format.format(**filename_attr),
+                legacy_charmap=legacy_flag,
             )
             total_discs = album_or_track_metadata.get("media_count", 1)
             if multiple and total_discs > 1:
@@ -2012,16 +2069,15 @@ class Download:
                     d_num = int(multiple) if not isinstance(multiple, bool) else 1
                 except (ValueError, TypeError):
                     d_num = 1
-                disc_folder = f"{self.settings.multiple_disc_prefix} {d_num:02}"
+                disc_folder = pasta_disco(
+                    d_num, prefixo=self.settings.multiple_disc_prefix
+                )
                 formatted_path = os.path.join(disc_folder, base_formatted)
             else:
                 formatted_path = base_formatted
 
-        max_len = 180
-        if len(formatted_path) > max_len:
-            start_part = formatted_path[:110].rstrip(" .\"-_'")
-            end_part = formatted_path[-60:].lstrip(" .\"-_'")
-            formatted_path = f"{start_part}...{end_part}"
+        # Truncamento no meio do núcleo (110...60, limite 180).
+        formatted_path = truncar_nome_faixa(formatted_path)
 
         final_file = os.path.join(root_dir, formatted_path) + extension
 
@@ -2045,7 +2101,7 @@ class Download:
                     "(mesma faixa repetida na playlist)"
                 )
                 self.last_downloaded_file = final_file
-                _registrar_resultado("existing")
+                _registrar_resultado("existing", final_file)
                 return True
             if name_state == STATE_NEW and final_file != candidate_files[0]:
                 ui.step(
@@ -2084,14 +2140,14 @@ class Download:
                         f"{_skip_pfx}Pulando: {os.path.basename(final_file)} (Ja existe)"
                     )
                     self.last_downloaded_file = final_file
-                    _registrar_resultado("existing")
+                    _registrar_resultado("existing", final_file)
                     return True
             else:
                 ui.skip(
                     f"{_skip_pfx}Pulando: {os.path.basename(final_file)} (Ja existe)"
                 )
                 self.last_downloaded_file = final_file
-                _registrar_resultado("existing")
+                _registrar_resultado("existing", final_file)
                 return True
 
         if abort_event.is_set():
@@ -2570,7 +2626,7 @@ class Download:
             await asyncio.sleep(delay_time)
 
         self.last_downloaded_file = final_file
-        _registrar_resultado("downloaded")
+        _registrar_resultado("downloaded", final_file)
         return True
 
     @staticmethod
@@ -2604,8 +2660,8 @@ class Download:
             "year": track_metadata.get("release_date_original", "").split("-")[0],
             "disc_number": f"{track_metadata.get('media_number'):02}",
             "release_date": track_metadata.get("release_date_original"),
-            "ExplicitFlag": "🅴" if track_metadata.get("parental_warning") else "",
-            "explicit": "🅴" if track_metadata.get("parental_warning") else "",
+            "ExplicitFlag": marcador_explicito(track_metadata.get("parental_warning")),
+            "explicit": marcador_explicito(track_metadata.get("parental_warning")),
         }
 
     @staticmethod
@@ -2672,17 +2728,13 @@ class Download:
             "format": file_format,
             "bit_depth": bit_depth,
             "sampling_rate": sampling_rate,
-            "quality_tag": (
-                "MP3"
-                if str(file_format).upper() == "MP3"
-                else (f"{file_format} {bit_depth}" if bit_depth else file_format)
-            ),
+            "quality_tag": _quality_tag(file_format, bit_depth),
             "album_version": meta.get("version", ""),
             "version_tag": f" - {meta.get('version')}" if meta.get("version") else "",
             "disc_count": meta.get("media_count", ""),
             "track_count": meta.get("track_count", ""),
-            "ExplicitFlag": "🅴" if album_meta.get("parental_warning") else "",
-            "explicit": "🅴" if album_meta.get("parental_warning") else "",
+            "ExplicitFlag": marcador_explicito(album_meta.get("parental_warning")),
+            "explicit": marcador_explicito(album_meta.get("parental_warning")),
             "release_type": _tipo_lancamento,
         }
 
@@ -2734,17 +2786,13 @@ class Download:
             "format": file_format,
             "bit_depth": bit_depth,
             "sampling_rate": sampling_rate,
-            "quality_tag": (
-                "MP3"
-                if str(file_format).upper() == "MP3"
-                else (f"{file_format} {bit_depth}" if bit_depth else file_format)
-            ),
+            "quality_tag": _quality_tag(file_format, bit_depth),
             "album_version": meta.get("version", ""),
             "version_tag": f" - {meta.get('version')}" if meta.get("version") else "",
             "disc_count": meta.get("media_count", 1),
             "track_count": meta.get("track_count", 1),
-            "ExplicitFlag": "🅴" if meta.get("parental_warning") else "",
-            "explicit": "🅴" if meta.get("parental_warning") else "",
+            "ExplicitFlag": marcador_explicito(meta.get("parental_warning")),
+            "explicit": marcador_explicito(meta.get("parental_warning")),
             "release_type": _tipo_lancamento,
         }
 
@@ -2856,27 +2904,22 @@ class Download:
                     )
 
                     if is_multiple and self.settings.multiple_disc_one_dir:
-                        _track_path = sanitize_filename(
-                            clean_filename(
-                                multi_disc_fmt.format(**filename_attr),
-                                legacy_charmap=legacy_flag,
-                            ),
-                            replacement_text="_",
+                        _track_path = limpar_nome(
+                            multi_disc_fmt.format(**filename_attr),
+                            legacy_charmap=legacy_flag,
                         )
                     else:
                         if is_multiple and not self.settings.multiple_disc_one_dir:
                             _mnum = track_metadata["media_number"]
-                            disc_dir = (
-                                f"{self.settings.multiple_disc_prefix} {_mnum:02}"
+                            disc_dir = pasta_disco(
+                                _mnum,
+                                prefixo=self.settings.multiple_disc_prefix,
                             )
                             os.path.join(root_dir, disc_dir)
 
-                        _track_path = sanitize_filename(
-                            clean_filename(
-                                track_fmt.format(**filename_attr),
-                                legacy_charmap=legacy_flag,
-                            ),
-                            replacement_text="_",
+                        _track_path = limpar_nome(
+                            track_fmt.format(**filename_attr),
+                            legacy_charmap=legacy_flag,
                         )
             except (KeyError, ValueError):
                 valid_combination = False
@@ -4007,7 +4050,7 @@ async def _download_goodies(
             if not goody.get("url"):
                 continue
             goody_name = sanitize_filename(
-                clean_filename(f"{album_meta.get('title')} ({goody.get('id')}).pdf")
+                limpar_nome(f"{album_meta.get('title')} ({goody.get('id')}).pdf")
             )
             await _get_extra(
                 goody.get("url"),

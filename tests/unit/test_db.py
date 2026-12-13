@@ -9,15 +9,15 @@ tinha, ou (pior, embora não seja o comportamento observado aqui) achar
 que já tem algo que na verdade nunca foi baixado.
 
 As três frentes cobertas:
-  1. create_db() -- criação do zero E as duas migrações de schema
-     (v1 sem colunas extras -> v2; v2 sem artist/album -> v2.1.4).
+  1. create_db() -- criação do zero E a migração dos esquemas antigos
+     (v1 só com id; v2 sem artist/album) para o esquema único do
+     ultra-core (Fase 3, PK (id, media_type, quality)).
   2. handle_download_id() -- insert/lookup assíncrono, incluindo o caso
      de PRIMARY KEY duplicada (mesmo id+quality) não derrubar o programa.
   3. get_stats() -- agregações usadas pelo comando `stats`.
 """
 
 import contextlib
-import os
 import sqlite3
 
 import pytest
@@ -145,15 +145,29 @@ class TestCreateDbDoZero:
         o CREATE TABLE deste. sqlite3.OperationalError nesse ponto
         específico tem que ser ignorado, não propagado."""
         caminho = str(tmp_path / "downloads.db")
+        # Outro processo cria a tabela entre a checagem e o CREATE deste:
+        # a 1ª tentativa esbarra no "already exists", a repetição só
+        # confere o esquema já criado e segue.
+        tentativas = {"n": 0}
+
+        def _falha_uma_vez(sql):
+            if "CREATE TABLE downloads (" in sql:
+                tentativas["n"] += 1
+                return tentativas["n"] == 1
+            return False
+
         _patch_connect_com_falha(
             monkeypatch,
-            quando=lambda sql: "CREATE TABLE downloads (" in sql,
+            quando=_falha_uma_vez,
             erro=sqlite3.OperationalError("table downloads already exists"),
         )
 
         resultado = create_db(caminho)  # não pode levantar
 
         assert resultado == caminho
+        with _connect(caminho) as conn:
+            colunas = {info[1] for info in conn.execute("PRAGMA table_info(downloads)")}
+        assert "media_type" in colunas
 
 
 class TestMigracaoV1ParaV2:
@@ -188,7 +202,9 @@ class TestMigracaoV1ParaV2:
                 "SELECT media_type, quality, file_format, quality_met, saved_path, "
                 "status, artist, album FROM downloads WHERE id='abc123'"
             ).fetchone()
-        assert linha == ("album", 27, "FLAC", 0, "", "downloaded", "", "")
+        # Esquema único: o que o banco v1 não sabia fica NULL (desconhecido),
+        # não o ""/"FLAC" inventado da migração antiga.
+        assert linha == ("album", 27, None, 0, None, "downloaded", None, None)
 
     def test_tabela_antiga_temporaria_nao_sobra(self, tmp_path):
         caminho = str(tmp_path / "downloads.db")
@@ -305,7 +321,7 @@ class TestMigracaoV2ParaV2_1_4:
             ).fetchone()
 
         assert {"artist", "album"} <= colunas
-        assert linha == ("xyz789", "", "")
+        assert linha == ("xyz789", None, None)  # desconhecido = NULL no esquema único
 
     def test_banco_ja_atualizado_nao_e_mexido(self, tmp_path):
         """Se "artist" já existe, create_db() não deve fazer nada -- só
@@ -362,26 +378,22 @@ class TestMigracaoV2ParaV2_1_4:
             colunas = {info[1] for info in conn.execute("PRAGMA table_info(downloads)")}
         assert {"artist", "album"} <= colunas
 
-    def test_falha_no_alter_table_e_logada_sem_propagar(self, tmp_path, monkeypatch):
-        """Se o ALTER TABLE falhar (ex.: banco bloqueado por outro
-        processo), create_db() loga o erro e segue -- não derruba a
-        inicialização do programa inteiro por causa de uma coluna que não
-        deu pra adicionar agora."""
+    def test_migracao_recria_tabela_no_esquema_unico(self, tmp_path):
+        """Não há mais ALTER TABLE: a migração do núcleo recria a tabela
+        no esquema único (PK tripla, colunas dos dois programas) copiando
+        as linhas -- artist/album chegam mesmo faltando um deles."""
         caminho = str(tmp_path / "downloads.db")
         self._criar_banco_v2_com_uma_das_duas(caminho, presente="album")
-        _patch_connect_com_falha(
-            monkeypatch,
-            quando=lambda sql: "ADD COLUMN artist" in sql,
-            erro=sqlite3.OperationalError("duplicate column name: artist"),
-        )
 
-        resultado = create_db(caminho)  # não pode levantar
+        resultado = create_db(caminho)
 
         assert resultado == caminho
         with _connect(caminho) as conn:
-            colunas = {info[1] for info in conn.execute("PRAGMA table_info(downloads)")}
-        # a tentativa falhou de propósito -- "artist" continua ausente
-        assert "artist" not in colunas
+            info = list(conn.execute("PRAGMA table_info(downloads)"))
+            colunas = {i[1] for i in info}
+            pk = [i[1] for i in sorted((i for i in info if i[5]), key=lambda i: i[5])]
+        assert {"artist", "album", "title", "downloaded_at"} <= colunas
+        assert pk == ["id", "media_type", "quality"]
 
 
 # ---------------------------------------------------------------------------
@@ -547,8 +559,8 @@ class TestHandleDownloadId:
 
         assert linha["media_type"] == "track"
         assert linha["quality_met"] == 1
-        assert linha["bit_depth"] == "24"
-        assert linha["sampling_rate"] == "96"
+        assert linha["bit_depth"] == 24  # INTEGER no esquema único
+        assert linha["sampling_rate"] == 96.0  # REAL no esquema único
         assert linha["saved_path"] == "/musica/Artista/Album/01 Faixa.flac"
         assert linha["url"] == "https://open.qobuz.com/track/123"
         assert linha["release_date"] == "2024-01-01"
@@ -558,30 +570,17 @@ class TestHandleDownloadId:
     async def test_erro_de_banco_diferente_de_integrity_e_logado_sem_propagar(
         self, tmp_path, monkeypatch
     ):
-        """O except sqlite3.IntegrityError (chave duplicada) já tinha
-        teste; faltava o `except sqlite3.Error` genérico logo abaixo --
-        outro tipo de erro de banco (disco cheio, arquivo bloqueado por
-        outro processo etc.) que também não pode derrubar o programa,
-        só logar e seguir."""
+        """Erro de banco ao GRAVAR (disco cheio, arquivo bloqueado por
+        outro processo etc.) não pode derrubar o programa: só loga e
+        segue, como antes (o caminho agora é sqlite3 em thread, sem
+        aiosqlite)."""
         caminho = str(tmp_path / "downloads.db")
         create_db(caminho)
 
-        class _ConexaoComErroGenerico:
-            async def execute(self, sql, params=()):
-                raise sqlite3.OperationalError("disco cheio")
+        def _connect_quebrado(*_a, **_k):
+            raise sqlite3.OperationalError("disco cheio")
 
-            async def commit(self):
-                pass
-
-            async def __aenter__(self):
-                return self
-
-            async def __aexit__(self, *exc):
-                return False
-
-        monkeypatch.setattr(
-            db_module.aiosqlite, "connect", lambda *a, **k: _ConexaoComErroGenerico()
-        )
+        monkeypatch.setattr(db_module.sqlite3, "connect", _connect_quebrado)
 
         resultado = await handle_download_id(caminho, "id-x", add_id=True, quality=27)
 
@@ -590,10 +589,8 @@ class TestHandleDownloadId:
     async def test_lookup_verifica_existencia_do_arquivo_fora_do_event_loop(
         self, tmp_path, monkeypatch
     ):
-        """A verificação do caminho é I/O de filesystem e não deve bloquear
-        o event loop durante um lookup assíncrono."""
-        from unittest.mock import AsyncMock
-
+        """A consulta (banco + conferência do caminho no disco) é I/O e
+        roda em thread, sem bloquear o event loop."""
         caminho = str(tmp_path / "downloads.db")
         arquivo_ausente = str(tmp_path / "ausente.flac")
         create_db(caminho)
@@ -605,16 +602,21 @@ class TestHandleDownloadId:
             saved_path=arquivo_ausente,
         )
 
-        verificar = AsyncMock(return_value=False)
-        monkeypatch.setattr(db_module.asyncio, "to_thread", verificar)
+        chamadas = []
+        to_thread_real = db_module.asyncio.to_thread
+
+        async def _to_thread_espiado(func, *args, **kwargs):
+            chamadas.append(func)
+            return await to_thread_real(func, *args, **kwargs)
+
+        monkeypatch.setattr(db_module.asyncio, "to_thread", _to_thread_espiado)
 
         resultado = await handle_download_id(
             caminho, "stale-thread", add_id=False, quality=27
         )
 
-        assert resultado is None
-        # registro de álbum (media_type padrão): o código confere a PASTA com isdir
-        verificar.assert_awaited_once_with(os.path.isdir, arquivo_ausente)
+        assert resultado is None  # caminho sumiu: registro removido
+        assert len(chamadas) == 1  # uma ida à thread p/ a consulta toda
 
 
 # ---------------------------------------------------------------------------

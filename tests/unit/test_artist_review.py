@@ -187,7 +187,7 @@ def test_banco_versao_3_migra_para_baseline_e_pendencias(tmp_path):
         release_columns = {
             row[1] for row in conn.execute("PRAGMA table_info(artist_releases)")
         }
-    assert version == 5
+    assert version == 6  # schema único do núcleo (Fase 3)
     assert "tracking_since_at" in artist_columns
     assert "pending_review" in release_columns
     assert {"review_playlist_id", "undo_available"} <= artist_columns

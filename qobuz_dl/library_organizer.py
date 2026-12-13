@@ -15,7 +15,12 @@ from typing import Any
 from mutagen.flac import FLAC
 from mutagen.id3 import ID3, ID3NoHeaderError
 from mutagen.mp3 import MP3
-from pathvalidate import sanitize_filename
+from ultra_core.biblioteca.nomes import (
+    limpar_nome,
+    marcador_explicito,
+    sufixo_qualidade,
+    truncar_nome_faixa,
+)
 
 from qobuz_dl import ui
 from qobuz_dl.color import GRAY, GREEN, INFO, RED, RESET, YELLOW
@@ -23,7 +28,6 @@ from qobuz_dl.download_utils import (
     format_release_type,
     process_folder_format_with_subdirs,
 )
-from qobuz_dl.utils import clean_filename
 
 logger = logging.getLogger(__name__)
 AUDIO_EXTENSIONS = (".flac", ".mp3")
@@ -153,11 +157,7 @@ def metadata_for_file(path: str) -> dict[str, Any]:
     album_id = _first(tags, "QOBUZALBUMID", "QOBUZ ALBUM ID", "ALBUM_ID")
     track_id = _first(tags, "QOBUZTRACKID", "QOBUZ TRACK ID", "TRACK_ID")
     barcode = _first(tags, "BARCODE", "UPC", "QOBUZUPC")
-    quality_tag = (
-        "MP3"
-        if file_format == "MP3"
-        else (f"FLAC {bit_depth_text}" if bit_depth_text else "FLAC")
-    )
+    quality_tag = sufixo_qualidade(file_format, bit_depth_text)
     attrs: dict[str, Any] = {
         "artist": track_artist or album_artist,
         "album": album,
@@ -196,24 +196,21 @@ def metadata_for_file(path: str) -> dict[str, Any]:
         "quality_tag": quality_tag,
         "media_type": release_type,
         "release_type": release_type,
-        "explicit": "🅴" if is_explicit else "",
-        "ExplicitFlag": "🅴" if is_explicit else "",
+        "explicit": marcador_explicito(is_explicit),
+        "ExplicitFlag": marcador_explicito(is_explicit),
     }
     return attrs
 
 
 def _safe_stem(value: str, legacy_charmap: bool = False) -> str:
-    return sanitize_filename(
-        clean_filename(value, legacy_charmap=legacy_charmap), replacement_text="_"
-    )
+    # Sanitização do núcleo; vazio continua vazio (quem chama decide o
+    # erro/fallback), por isso limpar_nome e não sanitizar_componente.
+    return limpar_nome(value, legacy_charmap=legacy_charmap)
 
 
 def _limit_path(value: str, limit: int = 180) -> str:
-    if len(value) <= limit:
-        return value
-    head = value[:110].rstrip(" .\"-_'")
-    tail = value[-60:].lstrip(" .\"-_'")
-    return f"{head}...{tail}"
+    # Truncamento no meio do núcleo (110...60).
+    return truncar_nome_faixa(value, limite=limit)
 
 
 def _audio_files(root: str, include_playlists: bool) -> list[str]:

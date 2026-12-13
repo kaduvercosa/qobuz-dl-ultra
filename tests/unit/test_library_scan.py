@@ -13,7 +13,7 @@ from qobuz_dl.library_db import LibraryDB
 @pytest.fixture(autouse=True)
 def sem_mutagen(monkeypatch):
     """Por padrão nenhuma tag: o match cai no nome da pasta."""
-    monkeypatch.setattr(ls, "_read_tags", lambda p: {})
+    monkeypatch.setattr(ls, "_read_tags", lambda p, *_a: {})
 
 
 @pytest.fixture
@@ -95,7 +95,7 @@ def test_bit_depth_divergente_vai_para_revisao(tmp_path, lib, monkeypatch):
     monkeypatch.setattr(
         ls,
         "_read_tags",
-        lambda p: {"artist": "Daft Punk", "album": "Discovery", "bit_depth": 16},
+        lambda p, *_a: {"artist": "Daft Punk", "album": "Discovery", "bit_depth": 16},
     )
     _mk(tmp_path / "m", "x/y", 1)
     rep = _run(lib, tmp_path / "m")
@@ -129,7 +129,7 @@ def test_match_por_tag_de_id(tmp_path, lib, monkeypatch):
     monkeypatch.setattr(
         ls,
         "_read_tags",
-        lambda p: {"artist": "X", "album": "Y", "service_album_id": "abc"},
+        lambda p, *_a: {"artist": "X", "album": "Y", "service_album_id": "abc"},
     )
     _mk(tmp_path / "m", "q/w", 1)
     rep = _run(lib, tmp_path / "m")
@@ -141,7 +141,7 @@ def test_adocao_de_album_fora_dos_favoritos(tmp_path, lib, monkeypatch):
     monkeypatch.setattr(
         ls,
         "_read_tags",
-        lambda p: {"artist": "X", "album": "Y", "service_album_id": "zzz"},
+        lambda p, *_a: {"artist": "X", "album": "Y", "service_album_id": "zzz"},
     )
     pasta = _mk(tmp_path / "m", "q/w", 2)
     rep = _run(lib, tmp_path / "m")
@@ -160,7 +160,7 @@ def test_pasta_incompleta_nao_vira_completa(tmp_path, lib, monkeypatch):
     monkeypatch.setattr(
         ls,
         "_read_tags",
-        lambda p: {"artist": "X", "album": "Y", "service_album_id": "abc"},
+        lambda p, *_a: {"artist": "X", "album": "Y", "service_album_id": "abc"},
     )
     pasta = _mk(tmp_path / "m", "[INCOMPLETE] X - Y", 2)
     rep = _run(lib, tmp_path / "m")

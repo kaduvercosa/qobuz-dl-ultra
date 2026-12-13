@@ -19,6 +19,7 @@ publicar, renomeie a seção para a nova versão e a data.
 - `--version` e alias `search` para o modo interativo (igual ao tidal-dl-ultra); `--delay` aceita frações de segundo.
 
 ### Alterado
+- **Biblioteca agora vem do `ultra-core` (Fase 3 do núcleo compartilhado):** dependência `ultra-core>=0.3.0,<0.4`. Catálogo `library.db` (schema único v6), banco de dedup `qobuz_dl.db` (esquema único, migração sem perda com backup), sentinela `.streamrip.json` (payload único: `success` real e caminho por faixa, leitura compatível com o tidal e com os payloads antigos), nomes/templates/sanitização/truncamento/release-type e o `scan` passam a ser os do núcleo, com o vocabulário Qobuz. Mesma organização em disco e mesmos nomes de arquivo (exceto nomes reservados do Windows, que ganham prefixo `_`); numa biblioteca mista, o scan não casa pasta do tidal pelo ID.
 - **Unificação lote 1 com o tidal-dl-ultra:** padrões internos consistentes com o assistente (qualidade 27, limite 500, `max_workers` 3, `og_cover` ligado, templates das constantes); chaves de hooks sem segredo entram na tabela de padrões do `config completar`; MP3 grava também ARTISTSORT/ALBUMARTISTSORT/COMPILATION/EXPLICIT/RATING/COVER_SOURCE/ReplayGain de álbum; COMMENT do MP3 no mesmo formato do FLAC (incl. preservar a linha `Letra:` ao trocar a capa); mime da capa embutida detectado dos bytes; nomes reservados do Windows ganham prefixo `_`.
 
 ## [2.6.9.7] - 2026-12-13

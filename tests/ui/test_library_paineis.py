@@ -25,7 +25,7 @@ LARGURAS = [40, 80, 120]
 
 @pytest.fixture(autouse=True)
 def sem_mutagen(monkeypatch):
-    monkeypatch.setattr(ls, "_read_tags", lambda p: {})
+    monkeypatch.setattr(ls, "_read_tags", lambda p, *_a: {})
 
 
 @pytest.fixture(autouse=True)

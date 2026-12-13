@@ -193,7 +193,7 @@ class TestReadFolderMetadata:
         monkeypatch.setattr(
             ls,
             "_read_tags",
-            lambda p: {
+            lambda p, *_a: {
                 "artist": "Tag Artist",
                 "album": "Tag Album",
                 "bit_depth": 24,
@@ -213,7 +213,7 @@ class TestReadFolderMetadata:
 
     def test_cai_no_nome_da_pasta_sem_tags(self, tmp_path, monkeypatch):
         pasta = self._pasta(tmp_path)
-        monkeypatch.setattr(ls, "_read_tags", lambda p: {})
+        monkeypatch.setattr(ls, "_read_tags", lambda p, *_a: {})
         meta = ls.read_folder_metadata(pasta)
         assert meta.source == "folder_name"
         assert meta.artist == "Daft Punk"
@@ -221,7 +221,7 @@ class TestReadFolderMetadata:
 
     def test_artista_da_tag_ganha_do_nome_da_pasta(self, tmp_path, monkeypatch):
         pasta = self._pasta(tmp_path)
-        monkeypatch.setattr(ls, "_read_tags", lambda p: {"artist": "Da Tag"})
+        monkeypatch.setattr(ls, "_read_tags", lambda p, *_a: {"artist": "Da Tag"})
         meta = ls.read_folder_metadata(pasta)
         # Sem álbum na tag o álbum vem da pasta, mas o artista da tag é mantido.
         assert meta.artist == "Da Tag"
@@ -229,7 +229,7 @@ class TestReadFolderMetadata:
 
     def test_estado_vem_do_nome_da_pasta(self, tmp_path, monkeypatch):
         pasta = self._pasta(tmp_path, "[INCOMPLETE] A - B")
-        monkeypatch.setattr(ls, "_read_tags", lambda p: {})
+        monkeypatch.setattr(ls, "_read_tags", lambda p, *_a: {})
         assert ls.read_folder_metadata(pasta).state == "incomplete"
 
 

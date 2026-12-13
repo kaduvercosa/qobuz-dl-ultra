@@ -5,48 +5,50 @@
 #            comando (-ff/-tf em commands.py). Também usado como valor
 #            padrão do parâmetro `folder_format`/`track_format` no
 #            construtor de QobuzDL (core.py).
+#
+# Os templates e limites vêm do núcleo compartilhado
+# (`ultra_core.biblioteca.nomes`, Fase 3): mesma organização em disco no
+# qobuz-dl-ultra e no tidal-dl-ultra. Só o que é deste programa fica
+# aqui (template multi-disco e aliases de Various Artists).
 # ==============================================================================
 
-# Formato PADRÃO de nome de pasta (quando --folder-format / config.ini não
-# define nada). Usa os mesmos placeholders documentados em commands.py
-# (-ff/--folder-format): release_type, album_artist, album_title, year,
-# format, bit_depth, quality_tag, etc.
-# `quality_tag` vira "FLAC 24" para FLAC e apenas "MP3" para MP3: o Qobuz
-# informa 16 bits para MP3, e "[MP3 16]" na pasta enganaria.
-# Exemplo de resultado: "Album/Pink Floyd - The Wall (1979) [FLAC 24]"
-DEFAULT_FOLDER = (
-    "{release_type}/{album_artist} - {album_title} ({year}) [{quality_tag}]"
+# DEFAULT_FOLDER: "{release_type}/{album_artist} - {album_title}
+# ({year}) [{quality_tag}]" -- quality_tag vira "FLAC 24" ou só "MP3"
+# (o Qobuz informa 16 bits p/ MP3; "[MP3 16]" enganaria). Exemplo:
+# "Album/Pink Floyd - The Wall (1979) [FLAC 24]".
+# DEFAULT_TRACK: "{track_number}. {track_title_base} {explicit}" -- só
+# número + título base; o artista já está na pasta.
+# PLAYLIST_FOLDER: playlists em "Playlist/<nome>", como Album/EP/Single.
+# OK_MAX_CHARACTER_LENGTH: teto do nome da faixa (180), truncado no meio
+# pelo núcleo.
+from ultra_core.biblioteca.nomes import (
+    DEFAULT_FOLDER as DEFAULT_FOLDER,
+    DEFAULT_TRACK as DEFAULT_TRACK,
+    OK_MAX_CHARACTER_LENGTH as OK_MAX_CHARACTER_LENGTH,
+    PLAYLIST_FOLDER as PLAYLIST_FOLDER,
 )
-
-# Pasta-raiz das playlists dentro do diretório de downloads. Cada tipo de
-# lançamento já tem a sua (Album/, EP/, Single/ -- ver DEFAULT_FOLDER); as
-# playlists ficam em "Playlist/<nome da playlist>" em vez de soltas na raiz.
-PLAYLIST_FOLDER = "Playlist"
-
-# Formato padrao: so' numero + titulo. O artista nao e' repetido no
-# nome do arquivo porque ja' aparece no nivel da pasta (ALBUMARTIST).
-# Quem quiser o artista por faixa pode setar no config:
-#   track_format = {track_number}. {track_title_base} - {track_artist}
-DEFAULT_TRACK = "{track_number}. {track_title_base} {explicit}"
 
 # Formato padrão específico para álbuns com MÚLTIPLOS DISCOS (prefixa o
 # número do disco antes do número da faixa, ex: "1.03 - Nome da Faixa").
 # Usado quando multiple_disc_track_format não é definido no config.ini
 # (ver --multiple-disc-track-format em commands.py).
+# DIVERGE do núcleo de propósito: lá o template multi-disco é o mesmo da
+# faixa (quem diz o disco é a subpasta "CD 01"); aqui o padrão histórico
+# prefixa o disco no nome quando `multiple_disc_one_dir` junta tudo numa
+# pasta só -- trocar mudaria o nome dos arquivos de quem já usa o padrão.
 DEFAULT_MULTIPLE_DISC_TRACK = "{disc_number}.{track_number} - {track_title_base}"
 
-# character length for the longest allowed album track filename
-# (folder_name + track_name + extension).
-# Limite de segurança para não estourar limites de path do sistema
-# operacional (principalmente Windows, que historicamente tem um teto de
-# ~260 caracteres de caminho total). Se nomes de arquivo estiverem sendo
-# cortados de forma agressiva demais/de menos, é este número que controla
-# isso (procure por OK_MAX_CHARACTER_LENGTH em downloader.py/utils.py para
-# ver onde o corte é aplicado de fato -- não é feito aqui).
-OK_MAX_CHARACTER_LENGTH = 180
-
-# # Nomes de álbum-artista que indicam coletânea (Various Artists).
-# # Usado para gravar COMPILATION=1; configurável em config.ini.
+# Nomes de álbum-artista que indicam coletânea (Various Artists).
+# Usado para gravar COMPILATION=1; configurável em config.ini.
 DEFAULT_VARIOUS_ARTISTS_ALIASES = (
     "Various Artists, VA, Artisti Vari, Vários Artistas, Varios Artistas"
 )
+
+__all__ = [
+    "DEFAULT_FOLDER",
+    "DEFAULT_MULTIPLE_DISC_TRACK",
+    "DEFAULT_TRACK",
+    "DEFAULT_VARIOUS_ARTISTS_ALIASES",
+    "OK_MAX_CHARACTER_LENGTH",
+    "PLAYLIST_FOLDER",
+]
