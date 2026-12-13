@@ -511,8 +511,10 @@ class _TerminalQobuz(TerminalUI):
         cols: int | None = None,
         cor_borda: str | None = None,
         largura_exata: int | None = None,
+        neutro: bool = False,
     ) -> list[str]:
         # Desenho do núcleo, medido com _cell_width histórico (✔ = 1).
+        # neutro=True (home/ajuda): bordas/título na cor padrão.
         tl, tr, bl, br, h, v, ml, mr = ESTILOS_CAIXA[self.nome_estilo_caixa()]
         total = (
             max(BOX_MIN, int(largura_exata))
@@ -520,22 +522,29 @@ class _TerminalQobuz(TerminalUI):
             else self.largura_caixa(cols)
         )
         interno = total - 4
-        borda = self.c(cor_borda) if cor_borda is not None else self.accent.escape
+        if neutro:
+            borda = ""
+        else:
+            borda = self.c(cor_borda) if cor_borda is not None else self.accent.escape
         reset = self.c(globals()["RESET"])
+        reset_borda = reset if borda else ""
         if titulo:
             titulo_txt = f" {truncate(titulo, max(1, total - 6))} "
             falta = max(0, total - 3 - _cell_width(titulo_txt))
+            estilo_titulo = (
+                "" if neutro else f"{self.accent.escape}{self.c(globals()['BG'])}"
+            )
             topo = (
-                f"{borda}{tl}{h}{reset}{self.accent.escape}"
-                f"{self.c(globals()['BG'])}{titulo_txt}{reset}"
-                f"{borda}{h * falta}{tr}{reset}"
+                f"{borda}{tl}{h}{reset_borda}{estilo_titulo}"
+                f"{titulo_txt}{reset_borda}"
+                f"{borda}{h * falta}{tr}{reset_borda}"
             )
         else:
-            topo = f"{borda}{tl}{h * (total - 2)}{tr}{reset}"
+            topo = f"{borda}{tl}{h * (total - 2)}{tr}{reset_borda}"
         saida = [topo]
         for linha in linhas:
             if linha is BOX_RULE:
-                saida.append(f"{borda}{ml}{h * (total - 2)}{mr}{reset}")
+                saida.append(f"{borda}{ml}{h * (total - 2)}{mr}{reset_borda}")
                 continue
             texto = str(linha)
             partes = (
@@ -543,8 +552,10 @@ class _TerminalQobuz(TerminalUI):
             )
             for parte in partes:
                 pad = " " * max(0, interno - _cell_width(parte))
-                saida.append(f"{borda}{v}{reset} {parte}{reset}{pad} {borda}{v}{reset}")
-        saida.append(f"{borda}{bl}{h * (total - 2)}{br}{reset}")
+                saida.append(
+                    f"{borda}{v}{reset_borda} {parte}{reset}{pad} {borda}{v}{reset_borda}"
+                )
+        saida.append(f"{borda}{bl}{h * (total - 2)}{br}{reset_borda}")
         return saida
 
     def summary(

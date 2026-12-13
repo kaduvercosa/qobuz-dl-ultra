@@ -222,20 +222,23 @@ class _TerminalPainel(TerminalUI):
         cols: Any = None,
         cor_borda: Any = None,
         largura_exata: Any = None,
+        neutro: bool = False,
     ) -> list:
         # A caixa do núcleo tem piso de 31 colunas (BOX_MIN dos headers);
         # os painéis daqui sempre couberam em 24 (celular estreito). Este
         # adaptador mantém o piso e o ANSI históricos (borda muda, título
         # no destaque sem negrito); o conteúdo vem dos render_* do núcleo.
+        # neutro=True (home/ajuda): bordas e título na cor padrão do
+        # terminal -- lá só os comandos levam accent. Doctor segue como era.
         total = (
             int(largura_exata)
             if largura_exata is not None
             else self.largura_caixa(cols)
         )
         interno = total - 4
-        mudo = self.c(CINZA)
+        mudo = "" if neutro else self.c(CINZA)
         reset = self.c("\033[0m")
-        dest = self.accent.escape
+        dest = "" if neutro else self.accent.escape
 
         def envolver(codigo: str, texto: str) -> str:
             return f"{codigo}{texto}{reset}" if codigo else texto

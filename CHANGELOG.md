@@ -13,6 +13,11 @@ padrão do projeto (`qobuz_dl/__init__.py`).
 Ao mudar algo, acrescente uma linha em **Não lançado** na mesma hora; ao
 publicar, renomeie a seção para a nova versão e a data.
 
+## [2.6.9.9] - 2026-12-13
+
+### Alterado
+- **Home e ajuda: só os comandos e os rótulos coloridos.** Bordas, títulos e explicações da tela inicial e da ajuda de comando ficam na cor padrão do terminal; o `accent_color` fica só nos comandos (nome/aliases, uso/exemplo, flags, início rápido, dicas), no logo e em todo rótulo curto antes de `:` (com os dois-pontos), com o texto depois na cor padrão. No `doctor`, os rótulos com `:` também levam accent, sem mudar o resto; a UI de download não muda. Requer `ultra-core>=0.4.1,<0.5`.
+
 ## [2.6.9.8] - 2026-12-13
 
 > Release da unificação com o tidal-dl-ultra (Lotes 1 a 3): os dois programas
