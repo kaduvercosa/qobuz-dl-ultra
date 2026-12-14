@@ -918,7 +918,7 @@ class TestTaggedEspacamento:
         ui.configure(color=True)
         monkeypatch.setattr(ui, "RESET", "<R>")
         monkeypatch.setattr(ui, "SUCCESS", "<G>")
-        monkeypatch.setattr(ui, "GRAY", "<D>")
+        monkeypatch.setattr(ui, "GRAY_DIM", "<D>")
         ui.ok(ui.tail("Concluído: [01] Tempo", "20.8 MB"))
         assert saida == ["<G>[+] └─ Concluído: [01] Tempo   <D>20.8 MB<R><G><R>"]
 

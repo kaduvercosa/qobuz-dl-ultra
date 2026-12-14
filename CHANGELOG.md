@@ -24,6 +24,35 @@ publicar, renomeie a seção para a nova versão e a data.
 - **`disable_keyring` com a mesma semântica do tidal:** `true` significa `credentials.json` 0600 (não mais texto puro no `config.ini`); o padrão é ligado no iOS/a-Shell (sem keyring lá) e desligado no resto; sem backend de keyring, a gravação cai para o arquivo sem virar a chave no INI. O assistente (`-r`) não pergunta mais no a-Shell.
 - **`login` sem flag agora é OAuth** (antes pedia e-mail/token manualmente): use `login --manual` ou `auth -l` para colar o token do Web Player.
 - **Capa Apple, arquivos auxiliares e MusicBrainz vêm do ultra-core 0.5.0 (lotes 4/5 da paridade).** A busca da capa Apple HQ + links Apple Music (prova de identidade por UPC/ISRC, diário de erros), o `<Álbum> - Tracklist.txt`, o `.report.json`/`report.html`/`collection_index.jsonl` e os IDs do MusicBrainz saíram para o núcleo compartilhado com o tidal-dl-ultra; aqui ficam shims com o vocabulário do Qobuz (mesmas variáveis de ambiente, mensagens e formatos -- comportamento e saída idênticos). Requer `ultra-core>=0.5.0,<0.6`.
+- **Paridade lote 2 (hábitos iguais aos do tidal-dl-ultra):** a busca
+  canônica passa a ser `search` (aliases `interactive`/`i`/`fun` seguem
+  valendo); `--layout/--interactive-layout` escolhe o layout do seletor e
+  `--ui cartao|compacto|tabela` (valores do tidal) mapeia para ele, com
+  `--ui` sendo a densidade. Ctrl+C sai com código **130** (antes 1),
+  inclusive no modo checklist JSON e nos retroativos `watch`/`lyrics`/`tags`.
+  Resumo final rico igual ao do tidal (itens + qualidade entregue/
+  diagnóstico) no álbum, na faixa avulsa, na playlist, no lote e na
+  playlist importada. Home com painel **Sessão** (Login/Qualidade/Pasta/
+  Baixados, só arquivos locais) além do aviso de update; `--help` da raiz
+  continua sendo a home. `--progress-json` no formato único (uma linha por
+  evento, `ts`, eventos `faixa_iniciada/faixa_concluida/faixa_falhou/
+  faixa_pulada/resumo`; os nomes antigos `track_start` etc. saíram).
+  Árvore/cinza iguais ao núcleo: "Procurando letras" suprimido no paralelo,
+  ramos `├─` nas letras e cinza das métricas em 240. Seletor com ordenação
+  `o` (ciclo relevância/data/título/artista/qualidade) e `c` (compacto),
+  além de `n`/`m`/`b` e `a`/`y`/`Y`. Ajuda de `--max-workers` corrigida
+  (padrão real 3).
+- **Chaves ligadas:** `progress_bar` (e `--no-progress`) desliga as barras;
+  `retries` é o número de tentativas do download (padrão 5);
+  `requests_per_minute` limita a API (padrão histórico 480/min = 8/s;
+  `QOBUZ_API_RATE_LIMIT` continua mandando); `playlist_folder` é o template
+  da pasta da playlist (padrão `Playlist/{playlist_title}`, o caminho de
+  sempre). As quatro entram no `config completar`. `only_synced_lyrics` é
+  aceita/documentada: aqui a letra gravada já é sempre a sincronizada.
+  `config completar` sem `config.ini` cria um mínimo e completa (igual ao
+  tidal), sem assistente.
+- **Arquivos:** `COPYRIGHT` sem o literal `"n/a"`; `.m3u8` com newline no
+  fim (formato único com o tidal).
 
 ## [2.6.9.9] - 2026-12-13
 

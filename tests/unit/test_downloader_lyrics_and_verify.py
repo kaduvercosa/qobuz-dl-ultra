@@ -171,5 +171,5 @@ async def test_download_and_tag_verify_failure_isolated(monkeypatch, tmp_path):
     )
 
     assert result is False
-    assert any(args[1] == "track_failed" for args, kwargs in events)
+    assert any(args[1] == "faixa_falhou" for args, kwargs in events)
     assert any(path.name.endswith(".corrupt") for path in tmp_path.iterdir())

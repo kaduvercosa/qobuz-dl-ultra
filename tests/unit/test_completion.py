@@ -37,7 +37,8 @@ def test_apelidos_ficam_no_mesmo_comando(dados):
 
 def test_opcoes_com_valores_fechados(dados):
     globais = dados["globais"]["valores"]
-    assert globais["--ui"] == ["auto", "compact", "comfortable"]
+    assert globais["--ui"] == ["auto", "compact", "comfortable", "cartao", "compacto", "tabela"]
+    assert globais["--layout"] == ["auto", "cartao", "compacto", "tabela"]
     assert "DEBUG" in globais["--log-level"]
 
 

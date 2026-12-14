@@ -161,7 +161,7 @@ async def test_integrity_failure_emits_failed_event(monkeypatch, tmp_path):
         str(tmp_path), 1, {"url": "initial"}, metadata(), metadata(), True, False
     )
     assert result is False
-    assert any(args[1] == "track_failed" for args, kwargs in events)
+    assert any(args[1] == "faixa_falhou" for args, kwargs in events)
 
 
 async def test_ffmpeg_indisponivel_mantem_arquivo_existente(monkeypatch, tmp_path):

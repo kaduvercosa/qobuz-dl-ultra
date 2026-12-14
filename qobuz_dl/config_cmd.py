@@ -310,13 +310,24 @@ def cmd_config(
             bool(getattr(args, "json", False)),
         )
 
+    if acao == "completar":
+        # Canônico (igual ao tidal): sem config.ini, cria um mínimo com a
+        # seção e completa com os padrões -- scriptável, sem assistente.
+        if estado_do_arquivo(config_file, cfg) == "ausente":
+            try:
+                os.makedirs(os.path.dirname(config_file) or ".", exist_ok=True)
+                with open(config_file, "w", encoding="utf-8") as arquivo:
+                    arquivo.write("[qobuz]\n")
+            except OSError as erro:
+                ui.error(f"Não consegui criar o config.ini: {erro}")
+                return 1
+            cfg = ler_config(config_file)
+        return _completar(config_file, cfg, bool(getattr(args, "json", False)))
+
     estado = estado_do_arquivo(config_file, cfg)
     if estado != "ok":
         ui.error(_AVISO_ESTADO[estado])
         return 1
-
-    if acao == "completar":
-        return _completar(config_file, cfg, bool(getattr(args, "json", False)))
 
     chave = getattr(args, "key", None)
     if not chave:

@@ -407,7 +407,12 @@ def _get_title(track_dict: Any) -> Any:
 
 # # Converte marcadores (P)/(C) nos símbolos Unicode usados nas tags.
 def _format_copyright(s: str) -> str:
-    """Format copyright string for tags."""
+    """Format copyright string for tags.
+
+    Sem copyright é ausência, nunca o literal "n/a" (igual ao tidal).
+    """
+    if s and s.strip().lower() == "n/a":
+        return ""
     if s:
         s = s.replace("(P)", PHON_COPYRIGHT)
         s = s.replace("(C)", COPYRIGHT)
@@ -2091,7 +2096,7 @@ def _get_tags_to_add(
             tags["GENRE"] = main_genre
             multi_out["GENRE"] = [main_genre]
     if not settings.no_copyright_tag:
-        tags["COPYRIGHT"] = _format_copyright(qobuz_album.get("copyright", "n/a"))
+        tags["COPYRIGHT"] = _format_copyright(qobuz_album.get("copyright") or "")
     if not settings.no_label_tag:
         tags["LABEL"] = re.sub(
             r"\s+", " ", qobuz_album.get("label", {}).get("name", "")

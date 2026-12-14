@@ -14,11 +14,10 @@
 #   raw_height/_write_locked/_track_index/_track_view/_emit_kind e as
 #   constantes GRAY/SUCCESS/RESET/_KINDS) continuam valendo: a subclasse
 #   consulta os globais do módulo antes de delegar;
-# - divergências preservadas de propósito (saída idêntica à de antes):
-#   faint/dim em cinza 245 (núcleo: 240 nas métricas), `search` no paralelo
-#   imprime (núcleo suprime), resultado de letra sequencial sem ramo novo
-#   (núcleo põe ├─), `resumo_linhas` com cores (núcleo descarta), título de
-#   caixa na cor da borda quando `color=` é passado.
+# - divergências preservadas de propósito: `resumo_linhas` com cores
+#   (núcleo descarta) e título de caixa na cor da borda quando `color=` é
+#   passado. Cinza (faint 240/dim 245), "Procurando letras" suprimido no
+#   paralelo e ramos da árvore são os do núcleo, iguais ao tidal (lote 2).
 #
 # Uso básico (inalterado):
 #   from qobuz_dl import ui
@@ -83,6 +82,7 @@ from qobuz_dl.color import (
     BG,  # noqa: F401 -- constante histórica/monkeypatch
     ERROR,
     GRAY,
+    GRAY_DIM,
     HIGHLIGHT,
     MUTED,
     RESET,  # noqa: F401 -- constante histórica/monkeypatch
@@ -333,11 +333,12 @@ class _TerminalQobuz(TerminalUI):
         return codigo if self.cor_ligada else ""
 
     def faint(self, texto: Any) -> str:
-        # Cinza 245 histórico (o núcleo usa 240 nas métricas).
-        return f"{self.c(globals()['GRAY'])}{texto}{self.c(globals()['RESET'])}"
+        # Cinza escuro 240 das métricas, igual ao núcleo/tidal (lote 2).
+        return f"{self.c(GRAY_DIM)}{texto}{self.c(globals()['RESET'])}"
 
     def dim(self, texto: Any) -> str:
-        return self.faint(texto)
+        # Cinza 245, igual ao núcleo/tidal.
+        return f"{self.c(globals()['GRAY'])}{texto}{self.c(globals()['RESET'])}"
 
     def _tons(self) -> dict[str, tuple[str, str]]:
         return dict(globals()["_KINDS"])
@@ -457,18 +458,6 @@ class _TerminalQobuz(TerminalUI):
         else:
             self._emit_tagged(globals()["GRAY"], "-", mensagem)
 
-    def search(self, mensagem: Any) -> None:
-        # No paralelo o núcleo suprime "Procurando letras"; aqui imprime.
-        vista = self._vista.get()
-        if vista and not vista.paralelo:
-            mensagem = f"{self.tree_mid()} {mensagem}"
-            vista.aberto = True
-        self._emit_kind("search", mensagem)
-
-    def lyrics(self, mensagem: Any) -> None:
-        # Direto, sem anotar no bloco do paralelo (como sempre foi aqui).
-        self._emit_kind("lyrics", mensagem)
-
     def tagged_lines(self, kind: str, message: Any) -> list[str]:
         vista = self._vista.get()
         rotulo = self._rotulo_letra(message) if vista else None
@@ -489,9 +478,12 @@ class _TerminalQobuz(TerminalUI):
             and not vista.paralelo
             and (rotulo or kind in {"lyrics", "lyrics_note"})
         ):
-            # Filho da faixa: nunca é o └─ final, mas também não ganha ramo
-            # novo quando a mensagem não traz um (o núcleo põe ├─).
-            message = str(message).replace(self.tree_last(), self.tree_mid(), 1)
+            # Filho da faixa: nunca é o └─ final; sem ramo, põe o ├─
+            # (mesmo ramo do núcleo/tidal, lote 2).
+            texto_msg = str(message).replace(self.tree_last(), self.tree_mid(), 1)
+            if not texto_msg.strip().startswith((self.tree_mid(), self.tree_last())):
+                texto_msg = f"{self.tree_mid()} {texto_msg.strip()}"
+            message = texto_msg
             vista.aberto = True
         if vista and not vista.paralelo and kind == "search":
             message = f"{self.tree_mid()} {message}"
@@ -690,6 +682,9 @@ _terminal = _TerminalQobuz(
     accent=Accent(rgb=_color._ACCENT_RGB),
     saida=lambda texto, fim: globals()["_write_locked"](texto, fim),
 )
+
+# Instância padrão (mesmo nome do tidal: ui.padrao).
+padrao = _terminal
 print_lock = _terminal.print_lock
 _track_index = _terminal._indice
 _track_view = _terminal._vista

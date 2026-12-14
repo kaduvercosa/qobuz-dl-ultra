@@ -210,6 +210,10 @@ class QobuzDLSettings:
     max_workers: int
     segment_workers: int
     download_parts: int
+    progress_bar: bool
+    retries: int
+    requests_per_minute: int
+    playlist_folder: str
 
     # Estado de execução do lote/playlist: zerado em ``__init__`` e atualizado
     # por core.py/downloader.py durante o download (não vem do config.ini).
@@ -314,6 +318,29 @@ class QobuzDLSettings:
         self.legacy_charmap = kwargs.get("legacy_charmap", False)
         self.verify_after_download = kwargs.get("verify_after_download", False)
         self.progress_json = kwargs.get("progress_json", False)
+        # Chaves canônicas ligadas no lote 2 (antes sem efeito aqui):
+        # progress_bar=false/--no-progress desliga as barras tqdm;
+        # retries = tentativas do download de áudio (padrão 5, o de sempre);
+        # requests_per_minute limita a API (padrão 480 = 8/s, o de sempre;
+        # QOBUZ_API_RATE_LIMIT continua mandando quando presente);
+        # playlist_folder é o template da pasta da playlist.
+        self.progress_bar = bool(kwargs.get("progress_bar", True))
+        try:
+            self.retries = max(1, int(kwargs.get("retries", 5) or 5))
+        except (TypeError, ValueError):
+            self.retries = 5
+        try:
+            self.requests_per_minute = max(
+                0, int(kwargs.get("requests_per_minute", 480) or 0)
+            )
+        except (TypeError, ValueError):
+            self.requests_per_minute = 480
+        self.playlist_folder = str(
+            kwargs.get("playlist_folder") or "Playlist/{playlist_title}"
+        )
+        # Itens do resumo rico de playlist/lote (título/status/qualidade),
+        # preenchidos pelo downloader; zerados por quem orquestra.
+        self.pl_itens: list = []
         self.check_storage = kwargs.get("check_storage", True)
         self.pl_success = 0
         self.pl_existing = 0
@@ -494,6 +521,17 @@ class QobuzDLSettings:
             or config.getboolean(section, "verify_after_download", fallback=False),
             "progress_json": getattr(arguments, "progress_json", False)
             or config.getboolean(section, "progress_json", fallback=False),
+            "progress_bar": (
+                False
+                if getattr(arguments, "no_progress", False)
+                else valor_bool(config, section, "progress_bar", True)
+            ),
+            "retries": valor_tipado(config, section, "retries", 5),
+            "requests_per_minute": valor_tipado(
+                config, section, "requests_per_minute", 480
+            ),
+            "playlist_folder": valor_texto(config, section, "playlist_folder")
+            or "Playlist/{playlist_title}",
             "check_storage": (
                 arguments.check_storage
                 if hasattr(arguments, "check_storage")
@@ -617,8 +655,14 @@ class QobuzDLSettings:
             "fetch_translation": config.getboolean(
                 section, "fetch_translation", fallback=True
             ),
-            "only_synced_lyrics": config.getboolean(
-                section, "only_synced_lyrics", fallback=False
+            # only_synced_lyrics: aqui a letra gravada já é sempre a
+            # sincronizada (o motor do núcleo descarta a plana); a chave é
+            # aceita/documentada por paridade com o tidal, onde ela liga
+            # de verdade o descarte da plana.
+            "only_synced_lyrics": _merge_bool_opt_in(
+                arguments,
+                "only_synced_lyrics",
+                config.getboolean(section, "only_synced_lyrics", fallback=False),
             ),
             # # --lyrics-word-sync liga o LRC por palavra (fonte BiniLyrics).
             "lyrics_word_sync": _merge_bool_opt_in(

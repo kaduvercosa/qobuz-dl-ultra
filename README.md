@@ -306,7 +306,7 @@ Como o Qobuz bloqueou logins diretos por senha para aplicativos de terceiros, vo
 
 **Ajuda no terminal.** `qobuz-dl` (sem argumentos) e `qobuz-dl -h` abrem a tela inicial, com os comandos, as flags globais e um início rápido. Para um comando específico use `qobuz-dl <comando> -h` (por exemplo `qobuz-dl dl -h`): a ajuda vem nos mesmos painéis da tela inicial — **Uso** (com um exemplo pronto),  
 
-**Argumentos** e **Opções**. Nos comandos de download (`dl`, `interactive`, `lucky`) as opções vêm separadas por assunto, na ordem em que você as usa (busca → qualidade → pastas e nomes → letras → tags → créditos, depois capa, discos e saída), e cada opção fica separada da seguinte por uma linha horizontal. A ajuda do `dl`/`interactive` termina com um painel  
+**Argumentos** e **Opções**. Nos comandos de download (`dl`, `search`, `lucky`) as opções vêm separadas por assunto, na ordem em que você as usa (busca → qualidade → pastas e nomes → letras → tags → créditos, depois capa, discos e saída), e cada opção fica separada da seguinte por uma linha horizontal. A ajuda do `dl`/`search` termina com um painel  
 
 **Chaves de formato** que lista as variáveis aceitas por `-ff`, `-fbff` e `-tf`. O layout se adapta à tela: com 96 colunas ou mais as opções ficam em duas colunas; em telas estreitas (celular, a-Shell no iPad em pé) viram cartões empilhados e nenhuma linha passa da largura. Sem cores quando a saída não é um terminal (por exemplo `> ajuda.txt`).
 
@@ -457,7 +457,7 @@ A saída é colorida e desliga sozinha com `--no-color`, `NO_COLOR=1` ou ao redi
 
 ### 📱 Layout do modo interativo (celular, tablet e PC)
 
-A tela interativa adapta tabelas e cartões à largura do terminal (celular, tablet e PC); `--ui` e `interactive_layout` forçam o modo. Detalhes em [`docs/MODO_INTERATIVO.md`](docs/MODO_INTERATIVO.md).
+A tela interativa adapta tabelas e cartões à largura do terminal (celular, tablet e PC); `--ui` (densidade) e `--layout`/`interactive_layout` (layout do seletor) forçam o modo. A busca canônica é `search` (aliases `interactive`/`i`/`fun`). Detalhes em [`docs/MODO_INTERATIVO.md`](docs/MODO_INTERATIVO.md).
 
 ### 🧭 Fluxo e atalhos do modo interativo
 

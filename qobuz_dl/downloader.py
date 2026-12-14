@@ -292,20 +292,109 @@ def print_download_header(kind: str, rows: list) -> None:
     ui.header(kind, shown)
 
 
+# Nomes antigos do --progress-json -> canônicos (iguais ao tidal, lote 2).
+_EVENTOS_PROGRESSO = {
+    "track_start": "faixa_iniciada",
+    "track_done": "faixa_concluida",
+    "track_failed": "faixa_falhou",
+    "track_skipped": "faixa_pulada",
+    "summary": "resumo",
+}
+
+
 def emit_progress_json(settings: Any, event: Any, **fields: Any) -> None:
     """
-    Emite uma linha JSON em stdout descrevendo um evento de progresso
-    (inicio/fim de faixa), para frontends externos (scripts, apps) conseguirem
-    acompanhar downloads sem parsear a barra tqdm/ANSI no terminal.
-    So' emite algo se settings.progress_json estiver ligado.
+    Emite uma linha JSON em stdout por evento de progresso, para frontends
+    externos acompanharem downloads sem parsear o terminal.
+
+    Formato único nos dois programas: ``evento``
+    (faixa_iniciada/faixa_concluida/faixa_falhou/faixa_pulada/resumo),
+    ``ts`` epoch e os mesmos nomes de campo (track_id/indice/titulo/
+    artista/qualidade/formato/bytes/erro/caminho). Os nomes antigos em
+    inglês (track_start etc.) são traduzidos aqui. Só emite algo se
+    settings.progress_json estiver ligado.
     """
     if not getattr(settings, "progress_json", False):
         return
     import json as _json
 
-    payload = {"event": event, "ts": time.time(), **fields}
+    payload = {
+        "evento": _EVENTOS_PROGRESSO.get(event, event),
+        "ts": round(time.time(), 3),
+        **{k: v for k, v in fields.items() if v is not None},
+    }
     with print_lock:
-        print(_json.dumps(payload, ensure_ascii=False), flush=True)
+        print(_json.dumps(payload, ensure_ascii=False, default=str), flush=True)
+
+
+def qualidade_texto(file_format: Any, bit_depth: Any, sampling_rate: Any) -> str:
+    """``FLAC 24bit/96kHz`` (ou só o formato, sem inventar dado)."""
+    if bit_depth and sampling_rate:
+        try:
+            taxa = float(sampling_rate)
+            taxa_txt = f"{taxa:g}"
+        except (TypeError, ValueError):
+            taxa_txt = str(sampling_rate)
+        return f"{file_format} {bit_depth}bit/{taxa_txt}kHz"
+    return str(file_format or "?")
+
+
+# Alvo por código de qualidade do Qobuz (o "alvo" do resumo rico).
+ALVO_QUALIDADE = {
+    27: "24-bit/>96kHz",
+    7: "24-bit/96kHz",
+    6: "16-bit/44.1kHz (CD)",
+    5: "MP3 320kbps",
+}
+
+
+def notas_resumo(itens: list[dict], diagnostico: list[str] | None = None) -> list:
+    """Notas do resumo final rico (conteúdo do tidal, lote 2).
+
+    ``itens``: dicts com titulo/status (ok|existing|skipped|failed) e,
+    quando houver, qualidade entregue, alvo e erro. Qualidade uniforme
+    vira uma linha só ("Qualidade entregue: ... (N faixa(s))"), como lá.
+    """
+    if not itens:
+        return list(diagnostico or [])
+    entregues = [
+        i["qualidade"] for i in itens if i.get("status") == "ok" and i.get("qualidade")
+    ]
+    uniforme = (
+        len(set(entregues)) == 1
+        and all(i.get("status") in ("ok", "existing") for i in itens)
+        and len(entregues) == sum(1 for i in itens if i.get("status") == "ok")
+        and bool(entregues)
+    )
+    notas: list = ["Itens:"]
+    total = len(itens)
+    for pos, item in enumerate(itens, start=1):
+        prefixo = item.get("prefixo") or f"[faixa {pos:02d}/{total:02d}]"
+        titulo = item.get("titulo") or "?"
+        status = item.get("status")
+        if status == "ok":
+            if uniforme or not item.get("qualidade"):
+                notas.append(f"• {prefixo} {titulo}")
+            elif item.get("alvo") and item["alvo"] != item["qualidade"]:
+                notas.append(
+                    f"• {prefixo} {titulo}: alvo {item['alvo']} → "
+                    f"entregue {item['qualidade']}"
+                )
+            else:
+                notas.append(f"• {prefixo} {titulo}: entregue {item['qualidade']}")
+        elif status == "existing":
+            notas.append(f"• {prefixo} {titulo}: já existia")
+        elif status == "skipped":
+            notas.append(f"• {prefixo} {titulo}: pulada")
+        else:
+            erro = item.get("erro") or "falhou"
+            notas.append(f"• {prefixo} {titulo}: falhou -- {erro}")
+    if uniforme:
+        notas.append(f"Qualidade entregue: {entregues[0]} ({len(entregues)} faixa(s))")
+    if diagnostico:
+        notas.append("Diagnóstico de qualidade:")
+        notas.extend(f"• {linha}" for linha in diagnostico)
+    return notas
 
 
 def _build_letras_report(
@@ -1405,6 +1494,46 @@ class Download:
             downloaded_count = sum(1 for r in results if r is True)
 
             if not getattr(self, "suppress_album_summary", False):
+                _qualidade = qualidade_texto(file_format, bit_depth, sampling_rate)
+                _alvo = (
+                    ALVO_QUALIDADE.get(int(self.quality))
+                    if str(self.quality).isdigit()
+                    else None
+                )
+                _itens = []
+                for _meta, _res in zip(
+                    (album_meta.get("tracks") or {}).get("items") or [], results
+                ):
+                    if _res is True:
+                        _status = "ok"
+                    elif _res == "existing":
+                        _status = "existing"
+                    elif _res == "skipped":
+                        _status = "skipped"
+                    else:
+                        _status = "failed"
+                    _itens.append(
+                        {
+                            "titulo": _get_title(_meta),
+                            "status": _status,
+                            "qualidade": _qualidade if _status == "ok" else None,
+                            "alvo": _alvo if not quality_met else None,
+                            "erro": (
+                                f"{type(_res).__name__}: {_res}"
+                                if isinstance(_res, BaseException)
+                                else None
+                            ),
+                        }
+                    )
+                _diagnostico = []
+                if not quality_met and downloaded_count:
+                    _diagnostico.append(
+                        f"{downloaded_count} faixa(s): alvo {_alvo or '?'} não "
+                        f"atingido; entregue {_qualidade}"
+                    )
+                _notas = notas_resumo(_itens, _diagnostico)
+                if skipped_count > 0:
+                    _notas.append(("Lista das puladas", ".missing.txt", "warn"))
                 ui.summary_downloads(
                     "DO ÁLBUM",
                     album_title,
@@ -1413,13 +1542,21 @@ class Download:
                     skipped=skipped_count,
                     failed=real_failed,
                     existing=existing_count,
-                    notes=(
-                        [("Lista das puladas", ".missing.txt", "warn")]
-                        if skipped_count > 0
-                        else []
-                    ),
+                    notes=_notas,
                     elapsed=time.monotonic() - _album_started,
                     total_bytes=_bytes_baixados,
+                )
+                emit_progress_json(
+                    self.settings,
+                    "resumo",
+                    tipo="álbum",
+                    titulo=album_title,
+                    baixadas=downloaded_count,
+                    total=track_count,
+                    ja_existentes=existing_count,
+                    falhas=real_failed,
+                    bytes=_bytes_baixados or None,
+                    tempo_s=round(time.monotonic() - _album_started, 3),
                 )
 
         return bool(results) and failed_tracks == 0 and not aborted_by_user
@@ -1586,10 +1723,10 @@ class Download:
 
             emit_progress_json(
                 self.settings,
-                "track_start",
+                "faixa_iniciada",
                 track_id=self.item_id,
-                artist=artist,
-                title=track_title,
+                titulo=track_title,
+                artista=artist,
             )
 
             folder_format, track_format = _clean_format_str(
@@ -1859,19 +1996,48 @@ class Download:
             if dirn is not None:
                 await postprocess.finalize_report(dirn, completo=bool(success))
             try:
-                ui.summary(
-                    "RESUMO DA FAIXA",
-                    subtitle=track_title,
-                    rows=[
-                        (
-                            "Status",
-                            "Concluída com sucesso"
-                            if success
-                            else "Falhou ou foi pulada",
-                            "ok" if success else "err",
-                        )
-                    ],
+                _qualidade = qualidade_texto(file_format, bit_depth, sampling_rate)
+                _alvo = (
+                    ALVO_QUALIDADE.get(int(self.quality))
+                    if str(self.quality).isdigit()
+                    else None
+                )
+                _diagnostico = []
+                if success and not quality_met:
+                    _diagnostico.append(
+                        f"1 faixa(s): alvo {_alvo or '?'} não atingido; "
+                        f"entregue {_qualidade}"
+                    )
+                ui.summary_downloads(
+                    "DA FAIXA",
+                    track_title,
+                    1 if success else 0,
+                    1,
+                    failed=0 if success else 1,
+                    notes=notas_resumo(
+                        [
+                            {
+                                "titulo": track_title,
+                                "status": "ok" if success else "failed",
+                                "qualidade": _qualidade if success else None,
+                                "alvo": _alvo if not quality_met else None,
+                                "prefixo": "[faixa 01/01]",
+                            }
+                        ],
+                        _diagnostico,
+                    ),
                     elapsed=time.monotonic() - _track_started,
+                )
+                emit_progress_json(
+                    self.settings,
+                    "resumo",
+                    tipo="faixa",
+                    titulo=track_title,
+                    baixadas=1 if success else 0,
+                    total=1,
+                    ja_existentes=0,
+                    falhas=0 if success else 1,
+                    tempo_s=round(time.monotonic() - _track_started, 3),
                 )
             except Exception as e:
                 ui.error(f"Erro ao gerar painel de resumo da Faixa: {e}")
@@ -1887,6 +2053,21 @@ class Download:
                 self.settings.pl_success = getattr(self.settings, "pl_success", 0) + 1
             else:
                 self.settings.pl_skipped = getattr(self.settings, "pl_skipped", 0) + 1
+            # Item do resumo rico da playlist/lote (quem orquestra imprime).
+            _itens = getattr(self.settings, "pl_itens", None)
+            if _itens is None:
+                _itens = self.settings.pl_itens = []
+            _itens.append(
+                {
+                    "titulo": track_title,
+                    "status": "ok" if success else "failed",
+                    "qualidade": (
+                        qualidade_texto(file_format, bit_depth, sampling_rate)
+                        if success
+                        else None
+                    ),
+                }
+            )
 
         return bool(success)
 
@@ -2305,6 +2486,8 @@ class Download:
                                 getattr(self.settings, "download_parts", 1),
                                 getattr(self.settings, "max_workers", 1),
                             ),
+                            progress_bar=getattr(self.settings, "progress_bar", True),
+                            retries=getattr(self.settings, "retries", 5),
                         )
                         success = True
                         final_fmt = attempt_fmt
@@ -2346,6 +2529,9 @@ class Download:
                                         self.settings, "segment_workers", None
                                     ),
                                     position_pool=position_pool,
+                                    progress_bar=getattr(
+                                        self.settings, "progress_bar", True
+                                    ),
                                 )
                                 success = True
                                 final_fmt = attempt_fmt
@@ -2597,10 +2783,10 @@ class Download:
                         )
                 emit_progress_json(
                     self.settings,
-                    "track_failed",
+                    "faixa_falhou",
                     track_id=self.item_id,
-                    path=remaining_path,
-                    reason=verify_message,
+                    caminho=remaining_path or None,
+                    erro=verify_message,
                 )
                 return False
             if ok is None:
@@ -2608,9 +2794,11 @@ class Download:
 
         emit_progress_json(
             self.settings,
-            "track_done",
+            "faixa_concluida",
             track_id=self.item_id,
-            path=final_file,
+            titulo=_get_title(track_metadata),
+            caminho=final_file,
+            bytes=os.path.getsize(final_file) if os.path.isfile(final_file) else None,
         )
 
         delay_time = getattr(self.settings, "delay", 0)
@@ -3055,6 +3243,8 @@ async def _tqdm_download_atomic(
     session: Any = None,
     position_pool: Any = None,
     parts: int = 1,
+    progress_bar: bool = True,
+    retries: int = 5,
 ) -> None:
     """Baixa áudio em ``.part`` e promove atomicamente após validar o corpo."""
     if abort_event.is_set():
@@ -3073,6 +3263,7 @@ async def _tqdm_download_atomic(
     if not is_parallel:
         ui.progress(ui.tail(f"Em Progresso: {track_name}", _progress_tail(track_name)))
         bar = tqdm(
+            disable=not progress_bar,
             total=0,
             unit="iB",
             unit_scale=True,
@@ -3106,7 +3297,7 @@ async def _tqdm_download_atomic(
             fname,
             headers=headers,
             timeout=timeout_cfg,
-            max_attempts=5,
+            max_attempts=max(1, int(retries or 5)),
             backoff_base=2.0,
             backoff_max=32.0,
             chunk_size=1024 * 1024,
@@ -3137,7 +3328,9 @@ async def _tqdm_download_atomic(
     except (KeyboardInterrupt, SystemExit):
         abort_event.set()
     except DownloadError as exc:
-        raise RuntimeError(f"Falha definitiva após 5 tentativas: {exc}") from exc
+        raise RuntimeError(
+            f"Falha definitiva após {max(1, int(retries or 5))} tentativas: {exc}"
+        ) from exc
     finally:
         progresso_bytes.concluir(str(fname))
         if bar is not None:
@@ -3203,8 +3396,14 @@ async def tqdm_download(
     session: Any = None,
     position_pool: Any = None,
     parts: int = 1,
+    progress_bar: bool = True,
+    retries: int = 5,
 ) -> Any:
-    """Download file with tqdm progress bar and atomic finalization."""
+    """Download file with tqdm progress bar and atomic finalization.
+
+    ``progress_bar=False`` (progress_bar=false/--no-progress) desliga a
+    barra; ``retries`` é o número de tentativas (chave retries).
+    """
     return await _tqdm_download_atomic(
         url_or_callable,
         fname,
@@ -3213,6 +3412,8 @@ async def tqdm_download(
         session=session,
         position_pool=position_pool,
         parts=parts,
+        progress_bar=progress_bar,
+        retries=retries,
     )
 
 
@@ -3650,6 +3851,7 @@ async def tqdm_download_segments(
     session: Any = None,
     segment_workers: Any = None,
     position_pool: Any = None,
+    progress_bar: bool = True,
 ) -> None:
     """Download file using segmented approach with progress bar."""
     if abort_event.is_set():
@@ -3780,7 +3982,7 @@ async def tqdm_download_segments(
                 leave=False,
                 ncols=ncols,
                 dynamic_ncols=dynamic_ncols,
-                disable=is_parallel,
+                disable=is_parallel or not progress_bar,
             ) as bar:
                 segment_uuid = None
 
@@ -3826,7 +4028,7 @@ async def tqdm_download_segments(
         if abort_event.is_set():
             return
         if not is_parallel:
-            ui.step(f" {ui.tree_last()} Montando o arquivo FLAC final...")
+            ui.step(f" {ui.tree_last()} Montando o arquivo FLAC final")
 
         try:
             os.remove(remux_tmp_fname)
