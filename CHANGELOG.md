@@ -13,7 +13,10 @@ padrão do projeto (`qobuz_dl/__init__.py`).
 Ao mudar algo, acrescente uma linha em **Não lançado** na mesma hora; ao
 publicar, renomeie a seção para a nova versão e a data.
 
-## [Não lançado]
+## [2.7.1] - 2026-12-14
+
+### Corrigido
+- **Cinco achados antigos, numa fatia:** `dl --dry-run` agora simula de verdade, igual ao tidal (resolve e lista álbum/faixas e motivos de pular, sem pedir stream, sem gravar arquivo/banco/pasta e sem marcar `[DONE]`; antes a flag era ignorada e baixava); o loop de tiers respeita `allow_quality_fallback = false`/`--no-fallback` (falha de rede/servidor não desce mais a qualidade em silêncio); `og_cover` deixou de ser morto — ligado (padrão) busca a capa Apple HQ primeiro, desligado no `config.ini` usa só a capa do Qobuz, igual ao tidal (`--og-cover` religa); `--sync-db`/`sync-db` sai com código 0 em sucesso (antes `sys.exit` com a mensagem saía 1); e o help do `--multi-tags` descreve o comportamento real (vários valores no próprio campo, sem campos plurais separados).
 
 ### Alterado
 - **Manutenção de CI (sem mudança no programa):** o Dependabot não mexe mais no `constraints-ashell.txt` (`exclude-paths` no bloco `pip` do `dependabot.yml`) — o arquivo registra as versões observadas/validadas no a-Shell/iPad e bump automático desfazia o propósito dele; `pyproject.toml` e `requirements.txt` continuam atualizados normalmente. O piso de cobertura do CI subiu de 60% para 75% (`fail_under` no `pyproject.toml` e `--cov-fail-under` no `tests.yml`; medido ~79,4%).

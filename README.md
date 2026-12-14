@@ -395,6 +395,8 @@ python -m qobuz_dl dl "URL" --multi-tags
 artists_with_comma = Tyler, The Creator; Earth, Wind & Fire
 ```
 
+**Simulação e capa:** `dl --dry-run` resolve e lista o que seria baixado (e o que pularia, com o motivo) sem baixar nem gravar nada. A capa vem da Apple em alta resolução por padrão (`og_cover = true`); com `og_cover = false` no `config.ini`, usa só a capa do Qobuz.
+
 **Modo Apenas Metadados e Encarte:**
 Quer completar os metadados da sua biblioteca sem baixar gigabytes de áudio? Este comando busca apenas a arte da capa, gera o encarte com lista de faixas/créditos, baixa os Goodies em PDF oficiais e ignora com segurança todas as faixas de áudio.
 

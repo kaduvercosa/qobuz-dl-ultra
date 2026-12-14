@@ -2776,9 +2776,10 @@ async def async_main() -> None:
             await sync_database(sync_dir, QOBUZ_DB, sync_client)
         finally:
             await sync_client.close()
-        sys.exit(
-            f"\n{GREEN}Sincronização do banco de dados concluída com sucesso.{OFF}"
-        )
+        # sys.exit("texto") sai com código 1 mesmo em sucesso: imprime
+        # a mensagem e sai 0, como os outros comandos.
+        print(f"\n{GREEN}Sincronização do banco de dados concluída com sucesso.{OFF}")
+        sys.exit(0)
 
     if getattr(arguments, "find_duplicates", None):
         try:

@@ -73,7 +73,7 @@ Busca interativa: procura faixas/álbuns e escolhe o que baixar na hora.
 | `--no-embed-lyrics` |  | não embute letras nas tags do arquivo de áudio (salva apenas como .lrc/.txt) |  |
 | `--provedor`, `--lyrics-provider` | `NOME` | busca letras só nesta fonte: qobuz, lrcred, betterlyrics, binilyrics, lyricsplus, simpmusic, musixmatch, lrclib, unison, kugou ou megalobiz (vários: separe por vírgula ou repita a opção; a ordem da cascata não muda). Sem a opção, usa todas. SimpMusic requer um YouTube video ID disponível nos metadados. Também lê lyrics_providers do config.ini |  |
 | `--lyrics-word-sync` |  | grava letras sincronizadas por palavra (LRC estendido) quando a fonte oferece (TTML de BiniLyrics, LrcRed/BetterLyrics ou LyricsPlus); a maioria dos players só lê por linha |  |
-| `--multi-tags` |  | grava artistas, compositores e gêneros como tags múltiplas de verdade: o campo principal continua com vírgula (é o que o player mostra) e os valores separados vão em ARTISTS, ALBUMARTISTS, COMPOSERS e GENRES |  |
+| `--multi-tags` |  | grava artistas, compositores e gêneros como tags múltiplas de verdade no próprio campo (vários valores separados, sem campos plurais extras); desligado, grava texto único "A, B" |  |
 | `--no-multi-tags` |  | desativa temporariamente a divisão de metadados em múltiplas tags (sobrescreve config.ini) |  |
 | `--booklet-only` |  | baixa apenas o Encarte Digital (Digital Booklet) e os PDFs extras (pula faixas) |  |
 | `--native-lang` |  | não força o idioma para Inglês; obtém metadados no idioma nativo da conta |  |
@@ -106,7 +106,7 @@ Busca interativa: procura faixas/álbuns e escolhe o que baixar na hora.
 | `--no-upc-tag` |  | não adiciona a tag do UPC/código de barras |  |
 | `--no-isrc-tag` |  | não adiciona a tag do ISRC |  |
 | `-e`, `--embed-art` |  | embute a capa no arquivo de áudio |  |
-| `--og-cover` |  | baixa a capa na qualidade original |  |
+| `--og-cover` |  | capa Apple HQ primeiro (padrão; og_cover=false no config.ini usa só a capa do Qobuz) |  |
 | `--no-cover` |  | não baixa a arte da capa |  |
 | `--embedded-art-size` | `50|100|150|300|600|max|org` | tamanho da arte embutida (padrão: org, ou a opção embedded_art_size do config.ini) |  |
 | `--saved-art-size` | `50|100|150|300|600|max|org` | tamanho da capa salva no diretório (padrão: org, ou o valor do config.ini) |  |
@@ -176,7 +176,7 @@ Baixa por URL de álbum, faixa, artista, gravadora ou playlist do Qobuz, ou um a
 | `--no-embed-lyrics` |  | não embute letras nas tags do arquivo de áudio (salva apenas como .lrc/.txt) |  |
 | `--provedor`, `--lyrics-provider` | `NOME` | busca letras só nesta fonte: qobuz, lrcred, betterlyrics, binilyrics, lyricsplus, simpmusic, musixmatch, lrclib, unison, kugou ou megalobiz (vários: separe por vírgula ou repita a opção; a ordem da cascata não muda). Sem a opção, usa todas. SimpMusic requer um YouTube video ID disponível nos metadados. Também lê lyrics_providers do config.ini |  |
 | `--lyrics-word-sync` |  | grava letras sincronizadas por palavra (LRC estendido) quando a fonte oferece (TTML de BiniLyrics, LrcRed/BetterLyrics ou LyricsPlus); a maioria dos players só lê por linha |  |
-| `--multi-tags` |  | grava artistas, compositores e gêneros como tags múltiplas de verdade: o campo principal continua com vírgula (é o que o player mostra) e os valores separados vão em ARTISTS, ALBUMARTISTS, COMPOSERS e GENRES |  |
+| `--multi-tags` |  | grava artistas, compositores e gêneros como tags múltiplas de verdade no próprio campo (vários valores separados, sem campos plurais extras); desligado, grava texto único "A, B" |  |
 | `--no-multi-tags` |  | desativa temporariamente a divisão de metadados em múltiplas tags (sobrescreve config.ini) |  |
 | `--booklet-only` |  | baixa apenas o Encarte Digital (Digital Booklet) e os PDFs extras (pula faixas) |  |
 | `--native-lang` |  | não força o idioma para Inglês; obtém metadados no idioma nativo da conta |  |
@@ -209,7 +209,7 @@ Baixa por URL de álbum, faixa, artista, gravadora ou playlist do Qobuz, ou um a
 | `--no-upc-tag` |  | não adiciona a tag do UPC/código de barras |  |
 | `--no-isrc-tag` |  | não adiciona a tag do ISRC |  |
 | `-e`, `--embed-art` |  | embute a capa no arquivo de áudio |  |
-| `--og-cover` |  | baixa a capa na qualidade original |  |
+| `--og-cover` |  | capa Apple HQ primeiro (padrão; og_cover=false no config.ini usa só a capa do Qobuz) |  |
 | `--no-cover` |  | não baixa a arte da capa |  |
 | `--embedded-art-size` | `50|100|150|300|600|max|org` | tamanho da arte embutida (padrão: org, ou a opção embedded_art_size do config.ini) |  |
 | `--saved-art-size` | `50|100|150|300|600|max|org` | tamanho da capa salva no diretório (padrão: org, ou o valor do config.ini) |  |
@@ -296,7 +296,7 @@ Baixa os N primeiros resultados de uma busca no Qobuz, sem passar URL.
 | `--no-embed-lyrics` |  | não embute letras nas tags do arquivo de áudio (salva apenas como .lrc/.txt) |  |
 | `--provedor`, `--lyrics-provider` | `NOME` | busca letras só nesta fonte: qobuz, lrcred, betterlyrics, binilyrics, lyricsplus, simpmusic, musixmatch, lrclib, unison, kugou ou megalobiz (vários: separe por vírgula ou repita a opção; a ordem da cascata não muda). Sem a opção, usa todas. SimpMusic requer um YouTube video ID disponível nos metadados. Também lê lyrics_providers do config.ini |  |
 | `--lyrics-word-sync` |  | grava letras sincronizadas por palavra (LRC estendido) quando a fonte oferece (TTML de BiniLyrics, LrcRed/BetterLyrics ou LyricsPlus); a maioria dos players só lê por linha |  |
-| `--multi-tags` |  | grava artistas, compositores e gêneros como tags múltiplas de verdade: o campo principal continua com vírgula (é o que o player mostra) e os valores separados vão em ARTISTS, ALBUMARTISTS, COMPOSERS e GENRES |  |
+| `--multi-tags` |  | grava artistas, compositores e gêneros como tags múltiplas de verdade no próprio campo (vários valores separados, sem campos plurais extras); desligado, grava texto único "A, B" |  |
 | `--no-multi-tags` |  | desativa temporariamente a divisão de metadados em múltiplas tags (sobrescreve config.ini) |  |
 | `--booklet-only` |  | baixa apenas o Encarte Digital (Digital Booklet) e os PDFs extras (pula faixas) |  |
 | `--native-lang` |  | não força o idioma para Inglês; obtém metadados no idioma nativo da conta |  |
@@ -329,7 +329,7 @@ Baixa os N primeiros resultados de uma busca no Qobuz, sem passar URL.
 | `--no-upc-tag` |  | não adiciona a tag do UPC/código de barras |  |
 | `--no-isrc-tag` |  | não adiciona a tag do ISRC |  |
 | `-e`, `--embed-art` |  | embute a capa no arquivo de áudio |  |
-| `--og-cover` |  | baixa a capa na qualidade original |  |
+| `--og-cover` |  | capa Apple HQ primeiro (padrão; og_cover=false no config.ini usa só a capa do Qobuz) |  |
 | `--no-cover` |  | não baixa a arte da capa |  |
 | `--embedded-art-size` | `50|100|150|300|600|max|org` | tamanho da arte embutida (padrão: org, ou a opção embedded_art_size do config.ini) |  |
 | `--saved-art-size` | `50|100|150|300|600|max|org` | tamanho da capa salva no diretório (padrão: org, ou o valor do config.ini) |  |
@@ -459,7 +459,7 @@ Sincroniza uma pasta local com uma playlist do Qobuz (baixa o que falta, remove 
 | `--no-embed-lyrics` |  | não embute letras nas tags do arquivo de áudio (salva apenas como .lrc/.txt) |  |
 | `--provedor`, `--lyrics-provider` | `NOME` | busca letras só nesta fonte: qobuz, lrcred, betterlyrics, binilyrics, lyricsplus, simpmusic, musixmatch, lrclib, unison, kugou ou megalobiz (vários: separe por vírgula ou repita a opção; a ordem da cascata não muda). Sem a opção, usa todas. SimpMusic requer um YouTube video ID disponível nos metadados. Também lê lyrics_providers do config.ini |  |
 | `--lyrics-word-sync` |  | grava letras sincronizadas por palavra (LRC estendido) quando a fonte oferece (TTML de BiniLyrics, LrcRed/BetterLyrics ou LyricsPlus); a maioria dos players só lê por linha |  |
-| `--multi-tags` |  | grava artistas, compositores e gêneros como tags múltiplas de verdade: o campo principal continua com vírgula (é o que o player mostra) e os valores separados vão em ARTISTS, ALBUMARTISTS, COMPOSERS e GENRES |  |
+| `--multi-tags` |  | grava artistas, compositores e gêneros como tags múltiplas de verdade no próprio campo (vários valores separados, sem campos plurais extras); desligado, grava texto único "A, B" |  |
 | `--no-multi-tags` |  | desativa temporariamente a divisão de metadados em múltiplas tags (sobrescreve config.ini) |  |
 | `--booklet-only` |  | baixa apenas o Encarte Digital (Digital Booklet) e os PDFs extras (pula faixas) |  |
 | `--native-lang` |  | não força o idioma para Inglês; obtém metadados no idioma nativo da conta |  |
@@ -492,7 +492,7 @@ Sincroniza uma pasta local com uma playlist do Qobuz (baixa o que falta, remove 
 | `--no-upc-tag` |  | não adiciona a tag do UPC/código de barras |  |
 | `--no-isrc-tag` |  | não adiciona a tag do ISRC |  |
 | `-e`, `--embed-art` |  | embute a capa no arquivo de áudio |  |
-| `--og-cover` |  | baixa a capa na qualidade original |  |
+| `--og-cover` |  | capa Apple HQ primeiro (padrão; og_cover=false no config.ini usa só a capa do Qobuz) |  |
 | `--no-cover` |  | não baixa a arte da capa |  |
 | `--embedded-art-size` | `50|100|150|300|600|max|org` | tamanho da arte embutida (padrão: org, ou a opção embedded_art_size do config.ini) |  |
 | `--saved-art-size` | `50|100|150|300|600|max|org` | tamanho da capa salva no diretório (padrão: org, ou o valor do config.ini) |  |
@@ -668,7 +668,7 @@ Sincroniza os favoritos da conta com o catálogo local (novos/removidos) e baixa
 | `--no-embed-lyrics` |  | não embute letras nas tags do arquivo de áudio (salva apenas como .lrc/.txt) |  |
 | `--provedor`, `--lyrics-provider` | `NOME` | busca letras só nesta fonte: qobuz, lrcred, betterlyrics, binilyrics, lyricsplus, simpmusic, musixmatch, lrclib, unison, kugou ou megalobiz (vários: separe por vírgula ou repita a opção; a ordem da cascata não muda). Sem a opção, usa todas. SimpMusic requer um YouTube video ID disponível nos metadados. Também lê lyrics_providers do config.ini |  |
 | `--lyrics-word-sync` |  | grava letras sincronizadas por palavra (LRC estendido) quando a fonte oferece (TTML de BiniLyrics, LrcRed/BetterLyrics ou LyricsPlus); a maioria dos players só lê por linha |  |
-| `--multi-tags` |  | grava artistas, compositores e gêneros como tags múltiplas de verdade: o campo principal continua com vírgula (é o que o player mostra) e os valores separados vão em ARTISTS, ALBUMARTISTS, COMPOSERS e GENRES |  |
+| `--multi-tags` |  | grava artistas, compositores e gêneros como tags múltiplas de verdade no próprio campo (vários valores separados, sem campos plurais extras); desligado, grava texto único "A, B" |  |
 | `--no-multi-tags` |  | desativa temporariamente a divisão de metadados em múltiplas tags (sobrescreve config.ini) |  |
 | `--booklet-only` |  | baixa apenas o Encarte Digital (Digital Booklet) e os PDFs extras (pula faixas) |  |
 | `--native-lang` |  | não força o idioma para Inglês; obtém metadados no idioma nativo da conta |  |
@@ -701,7 +701,7 @@ Sincroniza os favoritos da conta com o catálogo local (novos/removidos) e baixa
 | `--no-upc-tag` |  | não adiciona a tag do UPC/código de barras |  |
 | `--no-isrc-tag` |  | não adiciona a tag do ISRC |  |
 | `-e`, `--embed-art` |  | embute a capa no arquivo de áudio |  |
-| `--og-cover` |  | baixa a capa na qualidade original |  |
+| `--og-cover` |  | capa Apple HQ primeiro (padrão; og_cover=false no config.ini usa só a capa do Qobuz) |  |
 | `--no-cover` |  | não baixa a arte da capa |  |
 | `--embedded-art-size` | `50|100|150|300|600|max|org` | tamanho da arte embutida (padrão: org, ou a opção embedded_art_size do config.ini) |  |
 | `--saved-art-size` | `50|100|150|300|600|max|org` | tamanho da capa salva no diretório (padrão: org, ou o valor do config.ini) |  |
