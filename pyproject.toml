@@ -252,6 +252,7 @@ module = [
     "qobuz_dl.__main__",
     "qobuz_dl.artist_checklist",
     "qobuz_dl.artist_review",
+    "qobuz_dl.auth",
     "qobuz_dl.biblioteca",
     "qobuz_dl.bundle",
     "qobuz_dl.cli",

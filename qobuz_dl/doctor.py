@@ -160,17 +160,35 @@ def check_config(config_file: str) -> list[Check]:
             out.append(
                 Check(FAIL, f"config: {key}", "vazio ou ausente (rode `qobuz-dl -r`)")
             )
-    disable_kr = cfg.get(
-        section, "disable_keyring", fallback="false"
-    ).strip().lower() in ("true", "1", "yes", "y")
-    has_inline = bool(
-        cfg.get(section, "auth_token", fallback="")
-        or cfg.get(section, "password", fallback="")
-    )
-    if disable_kr and has_inline:
+    from qobuz_dl import auth as _auth
+
+    disable_kr = _auth.resolver_disable_keyring(cfg, section)
+    segredos_ini = _auth.segredos_do_ini(cfg, section)
+    if segredos_ini.algum:
         out.append(
-            Check(WARN, "Token", "em texto puro no config.ini (disable_keyring=true)")
+            Check(
+                WARN,
+                "Token",
+                "segredo antigo em texto puro no config.ini "
+                "(migra sozinho na próxima execução; ou rode `qobuz-dl login`)",
+            )
         )
+    credentials_file = _auth.caminho_credentials(config_file)
+    if os.path.isfile(credentials_file):
+        if os.name == "posix":
+            mode = stat.S_IMODE(os.stat(credentials_file).st_mode)
+            if mode & 0o077:
+                out.append(
+                    Check(
+                        WARN,
+                        "credentials.json",
+                        f"{oct(mode)}: outros usuários podem ler (chmod 600)",
+                    )
+                )
+            else:
+                out.append(Check(PASS, "credentials.json", oct(mode)))
+        else:
+            out.append(Check(PASS, "credentials.json", credentials_file))
     elif not disable_kr:
         try:
             import keyring
@@ -189,6 +207,8 @@ def check_config(config_file: str) -> list[Check]:
                 out.append(Check(PASS, "Keyring", name))
         except Exception as exc:
             out.append(Check(WARN, "Keyring", f"indisponível: {exc}"))
+    elif not segredos_ini.algum:
+        out.append(Check(WARN, "Token", "nenhum login salvo (rode `qobuz-dl login`)"))
     return out
 
 
@@ -420,7 +440,7 @@ _ACOES = (
     ),
     ("config:", "rode: qobuz-dl -r e preencha o campo"),
     ("Permissão do config", "restrinja o acesso: chmod 600 no config.ini"),
-    ("Token", "rode: qobuz-dl -r para guardar o token no keyring"),
+    ("Token", "rode: qobuz-dl login (o token sai do config.ini sozinho)"),
     (
         "Keyring",
         "use disable_keyring = true no config.ini ou instale um backend (keyrings.alt)",

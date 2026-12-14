@@ -157,24 +157,40 @@ def _rede_ligada() -> bool:
 
 
 def _ler_config() -> tuple[str, str]:
-    """(app_id, token) do config.ini; ``QOBUZ_DL_APP_ID`` manda no app_id.
+    """(app_id, token); ``QOBUZ_DL_APP_ID`` manda no app_id.
 
     O programa chama a API sempre com o token da conta; sem ele o Qobuz pode
-    recusar a consulta do nome, então ele segue junto quando existe no config
-    (no keyring não dá para olhar daqui, sem importar o programa inteiro).
+    recusar a consulta do nome, então ele segue junto quando existe. O token
+    mora no keyring ou em `credentials.json` (auth.py): daqui, sem importar
+    o programa inteiro, lê-se o arquivo e, por compatibilidade, um segredo
+    antigo ainda no config.ini. O `proxy` do config.ini também vale aqui
+    (vira HTTPS_PROXY p/ o urllib), com a precedência de sempre:
+    QOBUZ_DL_PROXY > config.ini > HTTPS_PROXY herdado.
     """
     achado_id, token = "", ""
     try:
         from qobuz_dl.utils import get_config_paths
 
-        config = configparser.ConfigParser()
-        config.read(get_config_paths()["config_file"], encoding="utf-8")
+        caminhos = get_config_paths()
+        config = configparser.ConfigParser(interpolation=None)
+        config.read(caminhos["config_file"], encoding="utf-8")
         secao = "qobuz" if config.has_section("qobuz") else "DEFAULT"
         achado_id = config.get(secao, "app_id", fallback="").strip()
-        for chave in ("user_auth_token", "user_token", "auth_token"):
-            token = config.get(secao, chave, fallback="").strip()
-            if token:
-                break
+        proxy_ini = config.get(secao, "proxy", fallback="").strip()
+        if proxy_ini and not os.environ.get("QOBUZ_DL_PROXY"):
+            from qobuz_dl import rede
+
+            rede.configurar(proxy_config=proxy_ini)
+        try:
+            with open(caminhos["credentials_file"], encoding="utf-8") as fh:
+                token = str(json.load(fh).get("user_auth_token") or "").strip()
+        except (OSError, ValueError, AttributeError):
+            token = ""
+        if not token:
+            for chave in ("user_auth_token", "user_token", "auth_token"):
+                token = config.get(secao, chave, fallback="").strip()
+                if token:
+                    break
     except Exception:  # config ilegível ou programa sem as dependências
         pass
     manual = os.environ.get("QOBUZ_DL_APP_ID", "").strip()

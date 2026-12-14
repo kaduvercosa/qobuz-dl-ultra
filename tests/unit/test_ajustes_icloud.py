@@ -157,7 +157,12 @@ def test_pull_com_flag_traz_o_login_e_mantem_o_resto(pastas, tmp_path):
     cfg2.write_text("[qobuz]\ndirectory = /meu/ipad\nntfy = topico-do-ipad\n")
     aj.pull(str(cfg2), nuvem, credenciais=True)
     novo = aj._ler(str(cfg2))["qobuz"]
-    assert novo["user_auth_token"] == "TOKEN" and novo["email"] == "eu@x.com"
+    # Lote 7: token vai para credentials.json 0600, não para o config.ini.
+    assert "user_auth_token" not in novo and novo["email"] == "eu@x.com"
+    import json as _json
+
+    cred = _json.loads((outro / "credentials.json").read_text(encoding="utf-8"))
+    assert cred["user_auth_token"] == "TOKEN"
     assert novo["directory"] == "/meu/ipad" and novo["ntfy"] == "topico-do-ipad"
 
 
@@ -180,7 +185,14 @@ def test_pull_com_flag_ignora_chave_fora_da_lista(pastas):
     )
     aj.pull(cfg, nuvem, credenciais=True)
     novo = aj._ler(cfg)["qobuz"]
-    assert novo["user_token"] == "NOVO"
+    # O user_token antigo que já estava no INI local sai na migração da
+    # próxima execução do programa; o pull não grava segredo novo nele.
+    import json as _json
+
+    cred = _json.loads(
+        open(os.path.join(os.path.dirname(cfg), "credentials.json")).read()
+    )
+    assert cred["user_auth_token"] == "NOVO"
     assert novo["ntfy"] == "meu-topico" and novo["directory"] == "/caminho/do/aparelho"
 
 

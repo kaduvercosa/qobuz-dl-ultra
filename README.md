@@ -258,8 +258,9 @@ Se você deseja definir uma pasta de download personalizada, pode editar seu arq
 [qobuz]
 directory = ~/Music/Qobuz_Lossless
 
-# Defina como 'true' se estiver executando em um servidor headless (NAS/Docker/WSL) 
-# para salvar tokens sem criptografia no config.ini em vez do Keyring do SO.
+# Defina como 'true' em servidor headless (NAS/Docker/WSL) para guardar o
+# token em credentials.json (0600) em vez do Keyring do SO. No a-Shell o
+# padrão já é 'true' (não há Keyring lá). O token nunca fica no config.ini.
 disable_keyring = false
 
 # Defina como 'true' para restaurar substituições clássicas de caracteres ASCII (ex.: substituir '/' por '-')
@@ -289,7 +290,7 @@ musicbrainz = true
 ```
 *(Nota: Se você estiver atualizando de uma versão anterior, a chave legada `default_folder` ainda é totalmente suportada para compatibilidade retroativa.)*
 
-> **🔒 Nota de Segurança:** Com o Keyring ativo, `auth_token` e `genius_token` são migrados para o gerenciador de credenciais do sistema. Com `disable_keyring = true`, eles permanecem sem criptografia no `config.ini`; a permissão `0600` restringe quem pode abrir o arquivo, mas não criptografa seu conteúdo.
+> **🔒 Nota de Segurança:** o login (token, `genius_token`, senha) fica no Keyring do sistema ou, com `disable_keyring = true` (padrão no a-Shell), em `credentials.json` com permissão `0600` ao lado do `config.ini` — o mesmo modelo do tidal-dl-ultra. Segredo antigo em texto puro no `config.ini` migra sozinho na primeira execução (com backup redigido `config.ini.bak-migracao`) e sai do arquivo. `qobuz-dl login` entra pelo OAuth (`login --manual` cola o token do Web Player), `qobuz-dl user` mostra a conta e `qobuz-dl logout` apaga o login salvo neste aparelho. Nunca compartilhe o `credentials.json`.
 
 ### 🔑 Como obter seu Auth Token
 Como o Qobuz bloqueou logins diretos por senha para aplicativos de terceiros, você precisa fornecer o Token de Autenticação do seu navegador durante a configuração inicial. Veja como encontrá-lo facilmente:
@@ -518,7 +519,7 @@ export QOBUZ_DL_PROFILE=trabalho                 # vale para toda a sessão do t
 
 Os perfis ficam em `perfis/NOME/`, dentro da pasta de configuração. O nome aceita letras, números, `.`, `_` e `-` (até 32). A pasta de músicas (`directory`) é escolhida no `config.ini` de cada perfil.
 
-**Proxy: `--proxy URL`.** Vale para todas as conexões do programa (também `QOBUZ_DL_PROXY`; as variáveis padrão `HTTPS_PROXY`/`ALL_PROXY` já funcionavam). Aceita `http://`, `https://`, `socks5://` e `socks5h://`; para SOCKS instale `pip install "httpx[socks]"`. Senhas no endereço nunca aparecem nas mensagens.
+**Proxy: `--proxy URL`.** Vale para todas as conexões do programa (download, letras, hooks, fila e `update`). Também vale `proxy = http://host:porta` no `config.ini` e `QOBUZ_DL_PROXY`; precedência: flag > variável > `config.ini` > `HTTPS_PROXY` herdado (a mesma do tidal-dl-ultra). Aceita `http://`, `https://`, `socks5://` e `socks5h://`; para SOCKS instale `pip install "httpx[socks]"`. Senhas no endereço nunca aparecem nas mensagens.
 
 ```bash
 qobuz-dl --proxy http://127.0.0.1:8080 dl "<URL_DO_QOBUZ>"
@@ -540,6 +541,22 @@ qobuz-dl completion fish | source      # ~/.config/fish/config.fish
 ```
 
 **Importar playlist por link: `import-playlist`.** Além de arquivos (TXT, CSV, JSON), aceita o link de uma playlist **pública** do ListenBrainz (`listenbrainz.org/playlist/...`) ou do Deezer. Arquivos JSON do ListenBrainz (playlist JSPF ou histórico de escutas) também funcionam. Spotify, Apple Music e YouTube não abrem por link sem login: exporte para CSV/JSON (Exportify, Soundiiz, TuneMyMusic) e importe o arquivo.
+
+**Variáveis de ambiente.** Os dois programas ultra leem os mesmos sufixos, trocando só o prefixo (`QOBUZ_DL_*` aqui, `TIDAL_DL_*` no tidal-dl-ultra):
+
+| Sufixo | Para quê |
+|---|---|
+| `_PROFILE` | perfil de conta (o mesmo que `--perfil NOME`) |
+| `_IOS_HOME` | pasta base no a-Shell/iOS |
+| `_PROXY` | proxy (a flag `--proxy` vence; a variável vence o `config.ini`) |
+| `_DISABLE_KEYRING` | `1` = token em `credentials.json` 0600; `0` = keyring (vence o `config.ini`) |
+| `_BOX` / `_BOX_WIDTH` | desenho/largura das caixas do terminal |
+| `_FILA_DIR` / `_FILA_REDE` | pasta da fila do Atalho / `0` desliga a consulta do nome do link |
+| `_STARTUP_TIMING` | `1` registra tempos de inicialização no log |
+| `_MXM_TRADUCAO` / `_MXM_ISRC` | `off` desliga tradução/ISRC do Musixmatch nas letras |
+| `_<CHAVE>` de hooks | ex.: `QOBUZ_DL_WEBHOOK_URL`, `QOBUZ_DL_NTFY_TOKEN` (flag > ambiente > `config.ini`) |
+
+Sem prefixo, valem nos dois: `CONFIG_DIR` (pasta de configuração) e `HTTPS_PROXY`/`ALL_PROXY`. Só daqui (a plataforma impõe): `QOBUZ_DL_APP_ID` e `QOBUZ_DL_FORCE_BUNDLE_REFRESH` (credenciais do Web Player), `QOBUZ_DL_ICLOUD` (atalho `icloud:`), `QOBUZ_DL_ATALHO*` (modo Atalho), `QOBUZ_DL_APPLE_COVER_*` (capa Apple), `QOBUZ_DL_METADATA_CACHE*`/`QOBUZ_DL_DISABLE_METADATA_CACHE`, `QOBUZ_DL_LIMIT_RATE`, `QOBUZ_DL_NO_UPDATE_CHECK` (a checagem em segundo plano; no tidal o `update` é manual), `QOBUZ_DL_SIMPLE_PROMPT` e as de hooks `--on-*`/`--events` (`QOBUZ_DL_EVENTS_FILE`, `QOBUZ_DL_ON_FINISH`...). O núcleo compartilhado também lê `QOBUZ_DL_SQLITE_WAL` e `ULTRA_CORE_MXM_*` nos dois programas.
 
 ### 🛠️ Principais Variáveis de Formatação
 

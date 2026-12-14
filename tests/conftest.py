@@ -35,6 +35,9 @@ os.environ["NO_COLOR"] = "1"
 # A checagem de versao no PyPI e' ao vivo (sem cache): nos testes fica desligada
 # para nao tocar a rede nem mudar a tela inicial. Os testes dela religam.
 os.environ["QOBUZ_DL_NO_UPDATE_CHECK"] = "1"
+# Login dos testes nunca toca o keyring real (no macOS o Keychain funciona e
+# vazaria entre testes); quem testa keyring injeta um falso e apaga a variável.
+os.environ["QOBUZ_DL_DISABLE_KEYRING"] = "1"
 # SQLite sem WAL nos testes: evita locks/mmap do -shm (travavam no a-Shell).
 os.environ["QOBUZ_DL_SQLITE_WAL"] = "0"
 # A fila consulta o nome dos links na API do Qobuz; nos testes, nunca.

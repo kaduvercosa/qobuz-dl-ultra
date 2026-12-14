@@ -27,10 +27,16 @@ class _KeyringFalso:
     def get_password(self, servico, chave):
         return self.dados.get((servico, chave))
 
+    def delete_password(self, servico, chave):
+        if (servico, chave) not in self.dados:
+            raise RuntimeError("não existe")
+        del self.dados[(servico, chave)]
+
 
 @pytest.fixture
 def ambiente(monkeypatch, tmp_path):
     k = _KeyringFalso()
+    monkeypatch.delenv("QOBUZ_DL_DISABLE_KEYRING", raising=False)
     monkeypatch.setattr(cli, "keyring", k)
     monkeypatch.setattr(cli, "CONFIG_FILE", str(tmp_path / "config.ini"))
     return k
@@ -77,43 +83,55 @@ class TestCarregar:
         assert cfg.password == SENHA
         assert cfg.token == ""
 
-    def test_token_no_campo_password_e_migrado_para_auth_token(self, ambiente):
+    def test_token_no_campo_password_e_migrado_para_auth_token(self, ambiente, tmp_path):
+        # Lote 7: migra para credentials.json e sai do INI (não volta p/ ele).
         config = _config(password=TOKEN, disable_keyring="true")
         cfg = cli._load_cli_config(config, 0.0)
         assert cfg.token == TOKEN
         assert cfg.password == ""
-        assert config.get("qobuz", "password") == ""
-        assert config.get("qobuz", "auth_token") == TOKEN
+        assert not config.has_option("qobuz", "password")
+        assert not config.has_option("qobuz", "auth_token")
+        import json
+
+        cred = json.loads((tmp_path / "credentials.json").read_text(encoding="utf-8"))
+        assert cred["user_auth_token"] == TOKEN
 
     def test_migracao_e_gravada_no_arquivo(self, ambiente, tmp_path):
         cli._load_cli_config(_config(password=TOKEN, disable_keyring="true"), 0.0)
         gravado = configparser.ConfigParser(interpolation=None)
         gravado.read(tmp_path / "config.ini", encoding="utf-8")
-        assert gravado.get("qobuz", "password") == ""
-        assert gravado.get("qobuz", "auth_token") == TOKEN
+        assert not gravado.has_option("qobuz", "password")
+        assert TOKEN not in (tmp_path / "config.ini").read_text(encoding="utf-8")
 
     def test_com_keyring_o_token_vai_para_o_keyring(self, ambiente):
         config = _config(password=TOKEN)
         cfg = cli._load_cli_config(config, 0.0)
-        assert ambiente.dados[(cli.KEYRING_SERVICE, "auth_token")] == TOKEN
+        # Item único `credentials` (JSON), sem as chaves soltas antigas.
+        import json
+
+        blob = ambiente.dados[("qobuz-dl", "credentials")]
+        assert json.loads(blob)["user_auth_token"] == TOKEN
         assert cfg.token == TOKEN
         assert cfg.password == ""
-        assert config.get("qobuz", "auth_token") == ""
-        assert config.get("qobuz", "password") == ""
+        assert not config.has_option("qobuz", "auth_token")
+        assert not config.has_option("qobuz", "password")
 
     def test_token_nunca_e_copiado_para_a_senha(self, ambiente):
-        ambiente.dados[(cli.KEYRING_SERVICE, "auth_token")] = TOKEN
+        ambiente.dados[("qobuz-dl", "auth_token")] = TOKEN
         cfg = cli._load_cli_config(_config(password=SENHA), 0.0)
         assert cfg.token == TOKEN
         assert cfg.password == SENHA
 
-    def test_com_token_proprio_o_do_campo_password_nao_e_apagado(self, ambiente):
+    def test_com_token_proprio_o_do_campo_password_nao_e_apagado(self, ambiente, tmp_path):
+        # Lote 7: o auth_token do INI vence e TODOS os segredos saem do INI
+        # (o token do campo password era cópia antiga do mesmo login).
         config = _config(password="P" * 80, auth_token="Q" * 80, disable_keyring="true")
         cfg = cli._load_cli_config(config, 0.0)
         assert cfg.token == "Q" * 80
         assert cfg.password == ""
-        # Nada foi migrado: o valor antigo continua lá para o usuário decidir.
-        assert config.get("qobuz", "password") == "P" * 80
+        assert not config.has_option("qobuz", "password")
+        texto = (tmp_path / "config.ini").read_text(encoding="utf-8")
+        assert "P" * 80 not in texto and "Q" * 80 not in texto
 
     def test_sem_nenhum_dos_dois(self, ambiente):
         cfg = cli._load_cli_config(_config(disable_keyring="true"), 0.0)
