@@ -13,6 +13,11 @@ padrão do projeto (`qobuz_dl/__init__.py`).
 Ao mudar algo, acrescente uma linha em **Não lançado** na mesma hora; ao
 publicar, renomeie a seção para a nova versão e a data.
 
+## [Não lançado]
+
+### Alterado
+- **Manutenção de CI (sem mudança no programa):** o Dependabot não mexe mais no `constraints-ashell.txt` (`exclude-paths` no bloco `pip` do `dependabot.yml`) — o arquivo registra as versões observadas/validadas no a-Shell/iPad e bump automático desfazia o propósito dele; `pyproject.toml` e `requirements.txt` continuam atualizados normalmente. O piso de cobertura do CI subiu de 60% para 75% (`fail_under` no `pyproject.toml` e `--cov-fail-under` no `tests.yml`; medido ~79,4%).
+
 ## [2.7.0] - 2026-12-14
 
 ### Alterado

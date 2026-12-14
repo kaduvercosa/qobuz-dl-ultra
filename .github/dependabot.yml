@@ -39,6 +39,14 @@ updates:
   # importam pra segurança (ex.: CVE em alguma lib de rede/criptografia).
   - package-ecosystem: "pip"
     directory: "/"
+    # constraints-ashell.txt NÃO é manifesto de dependências: ele registra
+    # as versões observadas/validadas no a-Shell/iPad (pip freeze do
+    # aparelho, incluindo o cryptography 3.4.8 que vem do próprio
+    # a-Shell). Bump automático ali desfaz o propósito do arquivo, então
+    # ele fica fora da varredura; pyproject.toml e requirements.txt
+    # continuam atualizados normalmente.
+    exclude-paths:
+      - "constraints-ashell.txt"
     schedule:
       interval: "weekly"
       day: "monday"
