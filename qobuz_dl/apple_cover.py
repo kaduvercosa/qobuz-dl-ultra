@@ -74,7 +74,7 @@ async def get_apple_hq_cover(*args: Any, **kwargs: Any) -> Any:
 
 # Wrappers deste shim: atribuição neles NÃO propaga p/ o núcleo
 # (senão o núcleo passaria a chamar o wrapper: recursão).
-_WRAPPERS = {'get_apple_hq_cover'}
+_WRAPPERS = {"get_apple_hq_cover"}
 
 
 class _ModuloShim(_types.ModuleType):

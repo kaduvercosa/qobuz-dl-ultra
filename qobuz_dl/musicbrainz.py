@@ -50,8 +50,7 @@ globals().update(
 )
 
 _USER_AGENT = (
-    f"qobuz-dl-ultra/{__version__} "
-    "(https://github.com/kaduvercosa/qobuz-dl-ultra)"
+    f"qobuz-dl-ultra/{__version__} (https://github.com/kaduvercosa/qobuz-dl-ultra)"
 )
 _MB_HEADERS = _nucleo._headers(_USER_AGENT)
 
@@ -70,7 +69,7 @@ async def lookup_matching(*args: Any, **kwargs: Any) -> Any:
 
 # Wrappers deste shim: atribuição neles NÃO propaga p/ o núcleo
 # (senão o núcleo passaria a chamar o wrapper: recursão).
-_WRAPPERS = {'lookup_matching', 'lookup_by_isrc'}
+_WRAPPERS = {"lookup_matching", "lookup_by_isrc"}
 
 
 class _ModuloShim(_types.ModuleType):

@@ -3027,9 +3027,7 @@ class Download:
         from ultra_core.auxiliares import tracklist as _tracklist
 
         try:
-            if _tracklist.anexar_letras(
-                dirn, album_title, sanitizar=sanitize_filename
-            ):
+            if _tracklist.anexar_letras(dirn, album_title, sanitizar=sanitize_filename):
                 ui.ok("Letras formatadas e anexadas ao Digital Booklet.")
         except Exception as e:
             # Anexar letras ao booklet e' um extra; o booklet em si ja'

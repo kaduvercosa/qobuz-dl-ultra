@@ -105,7 +105,12 @@ async def resumable_track_ids(directory: str) -> Any:
 
 # Wrappers deste shim: atribuição neles NÃO propaga p/ o núcleo
 # (senão o núcleo passaria a chamar o wrapper: recursão).
-_WRAPPERS = {'init_report', 'update_track_status', 'resumable_track_ids', 'finalize_report'}
+_WRAPPERS = {
+    "init_report",
+    "update_track_status",
+    "resumable_track_ids",
+    "finalize_report",
+}
 
 
 class _ModuloShim(_types.ModuleType):
