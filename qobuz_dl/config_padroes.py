@@ -12,8 +12,9 @@
 #   cover.jpg" (= `save_cover_file` do núcleo, invertido), e embutir a capa
 #   é outra chave. A migração do núcleo (embed_art <- no_cover) mudaria o
 #   comportamento de quem tem só no_cover=true;
-# - chaves canônicas sem efeito aqui ainda (`progress_bar`, `retries`,
-#   `requests_per_minute`, `playlist_folder`) e as que o assistente pergunta
+# - chaves canônicas ligadas no lote 2 (`progress_bar`, `retries`,
+#   `requests_per_minute` com padrão histórico 480/min = 8/s,
+#   `playlist_folder`) são completáveis; as que o assistente pergunta
 #   (`accent_color`, `folder_format`, `lyrics_translation_lang`,
 #   `disable_keyring`) são aceitas/validadas no `config get/set`, mas NÃO
 #   completáveis: `config completar` continua acrescentando exatamente as
@@ -67,6 +68,10 @@ _PADROES_QOBUZ: dict[str, str] = {
     "write_sentinel": "true",
     "verify_after_download": "false",
     "progress_json": "false",
+    "progress_bar": "true",
+    "retries": "5",
+    "requests_per_minute": "480",
+    "playlist_folder": "Playlist/{playlist_title}",
     "since_date": "",
     "before_date": "",
     "blacklist": "blacklist.txt",
@@ -178,12 +183,10 @@ _EXTRAS_QOBUZ: tuple[ChaveConfig, ...] = tuple(
     replace(_COMUNS["save_lrc"], completavel=False),
     replace(_COMUNS["lyrics_translation_lang"], completavel=False),
     replace(_COMUNS["disable_keyring"], completavel=False),
-    # Sem efeito neste programa ainda: validadas, não completáveis.
-    replace(_COMUNS["progress_bar"], completavel=False),
+    # Ligadas no lote 2: completáveis, com o padrão histórico daqui
+    # (requests_per_minute 480 = os 8/s de sempre, não os 240 do núcleo).
     replace(_COMUNS["delay"], completavel=False),
-    replace(_COMUNS["retries"], completavel=False),
-    replace(_COMUNS["requests_per_minute"], completavel=False),
-    replace(_COMUNS["playlist_folder"], completavel=False),
+    replace(_COMUNS["requests_per_minute"], padrao="480"),
     # Nomes antigos e opções do assistente (fora da tabela de completar).
     ChaveConfig("fetch_lyrics", "bool", "false", completavel=False),
     ChaveConfig("embed_lyrics", "bool", "true", completavel=False),

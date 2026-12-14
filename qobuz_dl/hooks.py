@@ -48,6 +48,7 @@ COMANDOS_DE_DOWNLOAD = frozenset(
     {
         "dl",
         "lucky",
+        "search",
         "interactive",
         "i",
         "fun",
