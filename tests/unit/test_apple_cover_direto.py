@@ -16,12 +16,16 @@ pytestmark = pytest.mark.unit
 
 
 def _publicos():
+    # A implementação mora no ultra-core (lote 5); apple_cover é o shim que
+    # reexporta + injeta o vocabulário do Qobuz. Público = função do shim ou
+    # do módulo do núcleo reexportada por ele.
     return [
         (nome, obj)
         for nome, obj in vars(apple_cover).items()
         if not nome.startswith("_")
         and callable(obj)
-        and getattr(obj, "__module__", None) == apple_cover.__name__
+        and getattr(obj, "__module__", None)
+        in (apple_cover.__name__, "ultra_core.apple.capa")
     ]
 
 
