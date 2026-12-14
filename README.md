@@ -356,6 +356,8 @@ Tem uma lista enorme de lançamentos para baixar? Crie um arquivo de texto comum
 python -m qobuz_dl dl list.txt
 ```
 
+**Filtro por data e só-tags:** `qobuz-dl dl URL --since 2020 --before 2021-06-30` baixa só lançamentos do intervalo (inclusivo nos dois lados; ano isolado vale o ano inteiro; também `since_date`/`before_date` no `config.ini`). `qobuz-dl dl URL --tag-only` reaplica as tags nos arquivos já baixados sem baixar áudio, capa ou letra (ausente pula com aviso).
+
 **Blacklist de Discografia e Modo Anti-Spam:**
 Está baixando a discografia completa de um artista, mas quer evitar gastar espaço com versões de Karaokê, Tributo ou Instrumentais? Crie um arquivo de texto (ex.: `blacklist.txt`) contendo as palavras-chave indesejadas (uma por linha) e passe-o para o mecanismo. Ele inspecionará automaticamente cada lançamento e pulará o conteúdo indesejado!
 *(Dica: Você pode definir `blacklist = blacklist.txt` no seu `config.ini` para tornar isso automático em cada download).*

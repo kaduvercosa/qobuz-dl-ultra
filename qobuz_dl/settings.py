@@ -301,16 +301,20 @@ class QobuzDLSettings:
         self.dry_run = kwargs.get("dry_run", False)
         self.tag_only = kwargs.get("tag_only", False)
         self.musicbrainz = kwargs.get("musicbrainz", False)
-        _since = kwargs.get("since_date") or ""
-        # # Ano isolado vira o primeiro dia do ano; data completa é preservada.
-        self.since_date = (
-            (_since[:4] + "-01-01") if len(_since) == 4 else (_since or None)
-        )
-        _before = kwargs.get("before_date") or ""
-        # # Ano isolado vira o último dia do ano; data completa é preservada.
-        self.before_date = (
-            (_before[:4] + "-12-31") if len(_before) == 4 else (_before or None)
-        )
+        # --since/--before (lote 3): ano isolado expande para o ano
+        # inteiro (inclusivo nos dois lados). Data inválida NÃO derruba
+        # a construção das settings (tags/inspect leem o mesmo config):
+        # fica crua aqui e `validar_datas()` levanta no caminho do dl.
+        from qobuz_dl.utils import normalizar_data_lancamento
+
+        def _data(valor: Any, *, fim: bool = False) -> Optional[str]:
+            try:
+                return normalizar_data_lancamento(valor, fim=fim)
+            except ValueError:
+                return str(valor).strip() or None
+
+        self.since_date = _data(kwargs.get("since_date"))
+        self.before_date = _data(kwargs.get("before_date"), fim=True)
         self.legacy_charmap = kwargs.get("legacy_charmap", False)
         self.verify_after_download = kwargs.get("verify_after_download", False)
         self.progress_json = kwargs.get("progress_json", False)
@@ -412,6 +416,22 @@ class QobuzDLSettings:
         # # Sentinela .streamrip.json por álbum (dedup pelo disco; ver sentinel.py).
         self.write_sentinel = kwargs.get("write_sentinel", True)
         self.delay = float(kwargs.get("delay", 0) or 0)
+
+    def validar_datas(self) -> None:
+        """Levanta ``ValueError`` se since/before estiverem inválidos.
+
+        Chamado só no caminho de download (cli): config com data ruim
+        não quebra `tags`/`inspect`, que leem as mesmas settings.
+        """
+        from qobuz_dl.utils import normalizar_data_lancamento
+
+        self.since_date = normalizar_data_lancamento(self.since_date)
+        self.before_date = normalizar_data_lancamento(self.before_date, fim=True)
+        if self.since_date and self.before_date and self.since_date > self.before_date:
+            raise ValueError(
+                f"since_date ({self.since_date}) depois de before_date "
+                f"({self.before_date}): nenhum lançamento entra no intervalo"
+            )
 
     @property
     def lyrics_translation_lang(self) -> str:

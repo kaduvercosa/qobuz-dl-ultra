@@ -102,6 +102,7 @@ from qobuz_dl.track_identity import (
     resolve_output_path,
 )
 from qobuz_dl.utils import (
+    data_no_intervalo,
     album_titulo_completo,
     classify_release_type,
     get_apple_hq_cover,
@@ -767,6 +768,17 @@ class Download:
         album_title = _get_title(album_meta)
         url = album_meta.get("url", "")
         release_date = album_meta.get("release_date_original", "")
+
+        # --since/--before (lote 3): fora do intervalo pula sem contar
+        # como falha (True), diferente do albums_only acima.
+        _since = getattr(self.settings, "since_date", None)
+        _before = getattr(self.settings, "before_date", None)
+        if (_since or _before) and not data_no_intervalo(release_date, _since, _before):
+            ui.skip(
+                f"Fora do intervalo de datas: {album_title} "
+                f"({release_date or 'sem data'}; {_since or '...'} a {_before or '...'})"
+            )
+            return True
 
         format_info = await self._get_format(album_meta)
         file_format, quality_met, bit_depth, sampling_rate = format_info
@@ -1481,10 +1493,25 @@ class Download:
     ) -> Any:
         """Download a single track file from Qobuz."""
         _track_started = time.monotonic()  # "Tempo total" do resumo da faixa
-        parse = await self.client.get_track_url(self.item_id, self.quality)
-
         track_meta = await self.client.get_track_meta(self.item_id)
         track_title = _get_title(track_meta)
+
+        # --since/--before: confere antes de pedir a URL do stream.
+        _since = getattr(self.settings, "since_date", None)
+        _before = getattr(self.settings, "before_date", None)
+        _data = (track_meta.get("album", {}) or {}).get(
+            "release_date_original"
+        ) or track_meta.get("release_date_original")
+        if (_since or _before) and not data_no_intervalo(_data, _since, _before):
+            ui.skip(
+                f"Fora do intervalo de datas: {track_title} "
+                f"({_data or 'sem data'}; {_since or '...'} a {_before or '...'})"
+            )
+            if hasattr(self, "settings") and self.settings is not None:
+                self.settings.pl_skipped = getattr(self.settings, "pl_skipped", 0) + 1
+            return True
+
+        parse = await self.client.get_track_url(self.item_id, self.quality)
 
         success = False
         track_attr: dict[str, object] | None = None

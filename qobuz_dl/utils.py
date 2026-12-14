@@ -653,6 +653,66 @@ def release_date_key(item: Any) -> str:
     return ""
 
 
+def normalizar_data_lancamento(texto: Any, *, fim: bool = False) -> Optional[str]:
+    """``YYYY``/``YYYY-MM-DD`` -> data ISO completa (ou None se vazio).
+
+    Ano isolado expande para o ano inteiro: ``--since 2020`` é
+    2020-01-01 e ``--before 2020`` é 2020-12-31 (os dois inclusivos).
+    Formato inválido levanta ``ValueError`` nomeando o valor — flag
+    parseada e ignorada era o bug que o lote 3 corrige.
+    """
+    bruto = str(texto or "").strip()
+    if not bruto:
+        return None
+    if len(bruto) == 4 and bruto.isdigit():
+        bruto = f"{bruto}-12-31" if fim else f"{bruto}-01-01"
+    from datetime import date
+
+    try:
+        return date.fromisoformat(bruto).isoformat()
+    except ValueError:
+        raise ValueError(f"data inválida: {texto!r} (use YYYY ou YYYY-MM-DD)") from None
+
+
+def data_no_intervalo(data: Any, since: Any = None, before: Any = None) -> bool:
+    """True se ``data`` está entre since/before (inclusivos).
+
+    Sem data conhecida não descarta: a listagem nem sempre traz
+    ``release_date_original`` e o download confere com o álbum completo.
+    """
+    texto = str(data or "")[:10]
+    if not texto:
+        return True
+    if since and texto < str(since)[:10]:
+        return False
+    if before and texto > str(before)[:10]:
+        return False
+    return True
+
+
+def filter_chunks_by_date(
+    content: Any, iterable_key: Any, since: Any, before: Any
+) -> Any:
+    """Remove (no próprio `content`) itens fora de --since/--before.
+
+    Vale para listagem de artista/gravadora (álbuns) e playlist
+    (faixas, pela data do álbum quando houver). Item sem data fica.
+    Devolve (total, mantidos), como `filter_chunks_by_label`.
+    """
+    total = kept = 0
+    for chunk in content:
+        section = chunk.get(iterable_key) or {}
+        batch = section.get("items", [])
+        section["items"] = [
+            item
+            for item in batch
+            if data_no_intervalo(release_date_key(item), since, before)
+        ]
+        total += len(batch)
+        kept += len(section["items"])
+    return total, kept
+
+
 def sort_by_release_date(items: Any) -> list:
     """Do lançamento mais novo para o mais antigo (estável; sem data vai ao fim)."""
     return sorted(items, key=release_date_key, reverse=True)

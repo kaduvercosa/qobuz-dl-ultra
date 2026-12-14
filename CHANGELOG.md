@@ -13,6 +13,25 @@ padrão do projeto (`qobuz_dl/__init__.py`).
 Ao mudar algo, acrescente uma linha em **Não lançado** na mesma hora; ao
 publicar, renomeie a seção para a nova versão e a data.
 
+## Não lançado
+
+### Corrigido
+- **`--since`/`--before`/`--tag-only` funcionando de verdade** (lote 3 da
+  paridade): as três flags eram parseadas e ignoradas. `--since` e
+  `--before` agora filtram por data de lançamento — inclusivos nos dois
+  lados, ano isolado expande para o ano inteiro — na listagem de
+  artista/gravadora/playlist e conferidos de novo no download do álbum
+  e da faixa (antes de pedir o stream; fora do intervalo pula sem
+  contar como falha; item sem data não é descartado). Data inválida na
+  flag é recusada no parse; no `config.ini`, vira erro claro (exit 2)
+  só no caminho de download, sem quebrar `tags`/`inspect`.
+  `--tag-only` reaplica as tags nos arquivos já baixados (álbum, faixa
+  e playlist, localizados pelo índice da biblioteca/banco) sem baixar
+  áudio, capa ou letra — capa embutida e COMMENT preservados, links do
+  serviço regravados, `--musicbrainz` respeitado; ausente pula com
+  aviso e o item falha. O help do `--before` passa a dizer "até,
+  inclusive" (antes dizia "anteriores a").
+
 ## [2.6.9.9] - 2026-12-13
 
 ### Alterado
