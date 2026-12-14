@@ -13,7 +13,14 @@ padrão do projeto (`qobuz_dl/__init__.py`).
 Ao mudar algo, acrescente uma linha em **Não lançado** na mesma hora; ao
 publicar, renomeie a seção para a nova versão e a data.
 
-## [Não lançado]
+## [2.6.9.10] - 2026-12-13
+
+> Release da paridade restante com o tidal-dl-ultra sobre o `ultra-core`
+> 0.5.0: auth no modelo do tidal (lote 7), capa Apple/auxiliares/MusicBrainz
+> pelo núcleo (lotes 4/5), padrão único de hábito (lote 2) e
+> `--since`/`--before`/`--tag-only` funcionando de verdade (lote 3).
+> Requer `ultra-core>=0.5.0,<0.6`. O login antigo no `config.ini` migra
+> sozinho, sem perder a sessão.
 
 ### Adicionado
 - **`logout` e login no modelo do tidal-dl-ultra (lote 7 da paridade):** o token (e o `genius_token` e a senha) mora no keyring do sistema ou em `credentials.json` (permissão 0600) ao lado do `config.ini` — nunca mais em texto puro no INI. Segredo antigo no `config.ini` (`user_auth_token`/`user_token`/`auth_token`/`genius_token`/`password`) migra sozinho na primeira leitura, sem perder o login: grava no destino novo, relê para conferir, deixa backup redigido `config.ini.bak-migracao` e só então limpa o INI; se algo falhar, o INI fica como estava. `qobuz-dl logout` apaga o login de todos os lugares (keyring, `credentials.json` e segredo antigo do INI), mesmo sem config ou com ele quebrado, mantendo e-mail e preferências. Superfície igual à do tidal: `login` entra pelo OAuth (`login --manual`/`auth -l` cola o token), `user` mostra a conta e o `auth` multifunção continua (`account`/`profile`/`me`/`info` idem).
