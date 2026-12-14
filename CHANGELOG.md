@@ -13,6 +13,11 @@ padrão do projeto (`qobuz_dl/__init__.py`).
 Ao mudar algo, acrescente uma linha em **Não lançado** na mesma hora; ao
 publicar, renomeie a seção para a nova versão e a data.
 
+## Não lançado
+
+### Alterado
+- **Capa Apple, arquivos auxiliares e MusicBrainz vêm do ultra-core 0.5.0 (lotes 4/5 da paridade).** A busca da capa Apple HQ + links Apple Music (prova de identidade por UPC/ISRC, diário de erros), o `<Álbum> - Tracklist.txt`, o `.report.json`/`report.html`/`collection_index.jsonl` e os IDs do MusicBrainz saíram para o núcleo compartilhado com o tidal-dl-ultra; aqui ficam shims com o vocabulário do Qobuz (mesmas variáveis de ambiente, mensagens e formatos -- comportamento e saída idênticos). Requer `ultra-core>=0.5.0,<0.6`.
+
 ## [2.6.9.9] - 2026-12-13
 
 ### Alterado

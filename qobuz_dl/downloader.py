@@ -12,7 +12,6 @@ import re
 import shutil
 import signal
 import sys
-import textwrap
 import threading
 import time
 from typing import Any, Optional
@@ -2943,96 +2942,69 @@ class Download:
         bit_depth: Any,
         sampling_rate: Any,
     ) -> None:
-        """Generate a text file listing all tracks in the release."""
+        """Generate a text file listing all tracks in the release.
+
+        A geração mora no núcleo (``ultra_core.auxiliares.tracklist``, lote 4
+        da paridade com o tidal-dl-ultra); aqui só o adaptador do meta do
+        Qobuz p/ o dict neutro, com os mesmos textos de ausência e a mesma
+        sanitização de nome (pathvalidate) de antes.
+        """
         if self.no_credits or abort_event.is_set():
             return
 
-        safe_title = sanitize_filename(album_title)
-        tracklist_path = os.path.join(dirn, f"{safe_title} - Tracklist.txt")
+        from ultra_core.auxiliares import tracklist as _tracklist
 
-        if os.path.isfile(tracklist_path):
+        if os.path.isfile(
+            _tracklist.caminho_tracklist(dirn, album_title, sanitize_filename)
+        ):
             return
 
         ui.step("Gerando Digital Booklet...")
 
         artist_name = _safe_get(meta, "artist", "name", default="Unknown Artist")
-        composer = _safe_get(meta, "composer", "name", default="N/A")
-        label = _safe_get(meta, "label", "name", default="Independent")
         raw_genre = _safe_get(meta, "genre", "name", default="Unknown Genre")
         genre = (
             metadata.translate_genre(raw_genre)
             if raw_genre != "Unknown Genre"
             else raw_genre
         )
-        release_date = meta.get("release_date_original", "Unknown Date")
-
-        try:
-            with open(tracklist_path, "w", encoding="utf-8") as f:
-                explicit_tag = " [E]" if meta.get("parental_warning") else ""
-
-                f.write("=" * 70 + "\n")
-                f.write(f"ÁLBUM : {album_title}{explicit_tag}\n")
-                if composer != "N/A":
-                    f.write(f"COMPOSITOR : {composer}\n")
-                f.write(f"MAIN ART. : {artist_name}\n")
-                f.write(f"RÓTULO : {label}\n")
-                f.write(f"GÊNERO : {genre}\n")
-                f.write(f"DATA DE LANÇAMENTO : {release_date}\n")
-                f.write(
-                    f"QUALIDADE : {file_format} ({bit_depth}-Bit / {sampling_rate} kHz)\n"
-                )
-                f.write("=" * 70 + "\n\n")
-
-                tracks = meta.get("tracks", {}).get("items", [])
-                total_discs = max(
-                    meta.get("media_count") or 1,
-                    max((track.get("media_number", 1) for track in tracks), default=1),
-                )
-                current_disc = None
-
-                for track in tracks:
-                    disc_num = track.get("media_number", 1)
-                    if total_discs > 1 and disc_num != current_disc:
-                        if current_disc is not None:
-                            f.write("\n")
-                        f.write(f"--- DISC {disc_num} ---\n\n")
-                        current_disc = disc_num
-
-                    t_num = format_track_label(track, total_discs)
-                    t_title_base = track.get("title", "Unknown Title")
-                    explicit_flag = " [E]" if track.get("parental_warning") else ""
-                    t_title = f"{t_title_base}{explicit_flag}"
-
-                    duration = int(track.get("duration", 0))
-                    mins, secs = divmod(duration, 60)
-                    dur_str = f"[{mins:02}:{secs:02}]"
-
-                    f.write(f"{f'[{t_num}] {t_title}':<60} {dur_str}\n")
-
-                    performers_raw = track.get("performers", "")
-                    if performers_raw:
-                        for line in re.split(r"\r?\n|\s+-\s+", str(performers_raw)):
-                            if line.strip():
-                                f.write(f"  * {line.strip()}\n")
-                    else:
-                        t_artist = _safe_get(
-                            track, "performer", "name", default=artist_name
+        tracks = meta.get("tracks", {}).get("items", [])
+        album = {
+            "titulo": album_title,
+            "artista": artist_name,
+            "compositor": _safe_get(meta, "composer", "name", default="N/A"),
+            "rotulo": _safe_get(meta, "label", "name", default="Independent"),
+            "genero": genre,
+            "data_lancamento": meta.get("release_date_original", "Unknown Date"),
+            "qualidade": f"{file_format} ({bit_depth}-Bit / {sampling_rate} kHz)",
+            "explicito": bool(meta.get("parental_warning")),
+            "total_discos": meta.get("media_count") or 1,
+            "descricao": meta.get("description"),
+            "faixas": [
+                {
+                    "numero": track.get("track_number", 0),
+                    "disco": track.get("media_number", 1),
+                    "titulo": track.get("title", "Unknown Title"),
+                    "explicito": bool(track.get("parental_warning")),
+                    "duracao": int(track.get("duration", 0)),
+                    "creditos": [
+                        line.strip()
+                        for line in re.split(
+                            r"\r?\n|\s+-\s+", str(track.get("performers", ""))
                         )
-                        f.write(f"  {t_artist}\n")
-                    f.write("\n")
-
-                description = meta.get("description")
-                if description:
-                    f.write(
-                        "\n" + "=" * 70 + "\nÁLBUM REVIEW / NOTES\n" + "=" * 70 + "\n\n"
-                    )
-                    clean_desc = re.sub(
-                        r"<[^<]+>", "", re.sub(r"<br\s*/?>", "\n", str(description))
-                    )
-                    for p in clean_desc.split("\n"):
-                        if p.strip():
-                            f.write(textwrap.fill(p.strip(), width=70) + "\n\n")
-
+                        if line.strip()
+                    ]
+                    if track.get("performers")
+                    else [],
+                    "artista": _safe_get(
+                        track, "performer", "name", default=artist_name
+                    ),
+                }
+                for track in tracks
+            ],
+        }
+        try:
+            _tracklist.gerar_tracklist(dirn, album, sanitizar=sanitize_filename)
             ui.ok(
                 f" {ui.tree_last()} Concluído: Digital Booklet.txt (Credits & Review)"
             )
@@ -3048,60 +3020,22 @@ class Download:
         )
 
     def _append_lyrics_to_booklet(self, dirn: Any, album_title: Any) -> None:
-        """Append lyrics to digital booklet text file."""
+        """Append lyrics to digital booklet text file (geração no núcleo)."""
         if abort_event.is_set():
             return
 
-        safe_title = sanitize_filename(album_title)
-        tracklist_path = os.path.join(dirn, f"{safe_title} - Tracklist.txt")
-        if not os.path.isfile(tracklist_path):
-            return
+        from ultra_core.auxiliares import tracklist as _tracklist
 
-        audio_files = []
-        for root, _, files in os.walk(dirn):
-            for f in files:
-                if f.lower().endswith((".flac", ".mp3")):
-                    audio_files.append(os.path.join(root, f))
-        audio_files.sort()
-
-        lyrics_to_append = []
-
-        for audio_path in audio_files:
-            base_path = os.path.splitext(audio_path)[0]
-            lrc_path, txt_path = f"{base_path}.lrc", f"{base_path}.txt"
-            base_name = os.path.basename(base_path)
-            lyrics_text = ""
-
-            if os.path.exists(lrc_path):
-                with open(lrc_path, "r", encoding="utf-8") as f:
-                    raw_lyrics = f.read()
-                clean_lyrics = re.sub(
-                    r"\[[a-zA-Z]+:.*?\]\n?|\[\d{2,}:\d{2}\.\d{2,3}\]", "", raw_lyrics
-                )
-                clean_lines = [
-                    line.strip()
-                    for line in clean_lyrics.splitlines()
-                    if line.strip() or (lyrics_text and lyrics_text[-1] != "")
-                ]
-                lyrics_text = "\n".join(clean_lines).strip()
-            elif os.path.exists(txt_path) and "Tracklist" not in txt_path:
-                with open(txt_path, "r", encoding="utf-8") as f:
-                    lyrics_text = f.read().strip()
-
-            if lyrics_text:
-                lyrics_to_append.append(f"--- {base_name} ---\n\n{lyrics_text}\n\n")
-
-        if lyrics_to_append:
-            try:
-                with open(tracklist_path, "a", encoding="utf-8") as f:
-                    f.write("\n" + "=" * 70 + "\nALBUM LYRICS\n" + "=" * 70 + "\n\n")
-                    f.writelines(lyrics_to_append)
+        try:
+            if _tracklist.anexar_letras(
+                dirn, album_title, sanitizar=sanitize_filename
+            ):
                 ui.ok("Letras formatadas e anexadas ao Digital Booklet.")
-            except Exception as e:
-                # Anexar letras ao booklet e' um extra; o booklet em si ja'
-                # foi gravado antes disto rodar, entao uma falha aqui nao
-                # deve ser tratada como falha do download.
-                logger.debug(f"Falha ao anexar letras ao Digital Booklet: {e}")
+        except Exception as e:
+            # Anexar letras ao booklet e' um extra; o booklet em si ja'
+            # foi gravado antes disto rodar, entao uma falha aqui nao
+            # deve ser tratada como falha do download.
+            logger.debug(f"Falha ao anexar letras ao Digital Booklet: {e}")
 
 
 def _get_description(item: dict, track_title: Any, multiple: Any = None) -> Any:
