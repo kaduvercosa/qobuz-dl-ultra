@@ -120,7 +120,9 @@ def resolver_disable_keyring(
 
 def caminho_credentials(config_file: str) -> str:
     """`credentials.json` ao lado do config.ini (mesma pasta/perfil)."""
-    return os.path.join(os.path.dirname(os.path.abspath(config_file)), "credentials.json")
+    return os.path.join(
+        os.path.dirname(os.path.abspath(config_file)), "credentials.json"
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -426,9 +428,7 @@ def backup_redigido(config_file: str) -> Optional[str]:
     except OSError:
         return None
     padrao = re.compile(
-        r"^(\s*(?:"
-        + "|".join(CHAVES_SEGREDO_INI + ("secrets",))
-        + r")\s*[=:]).*$",
+        r"^(\s*(?:" + "|".join(CHAVES_SEGREDO_INI + ("secrets",)) + r")\s*[=:]).*$",
         re.IGNORECASE,
     )
     texto = "".join(

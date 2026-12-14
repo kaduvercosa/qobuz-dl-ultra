@@ -208,9 +208,7 @@ def check_config(config_file: str) -> list[Check]:
         except Exception as exc:
             out.append(Check(WARN, "Keyring", f"indisponível: {exc}"))
     elif not segredos_ini.algum:
-        out.append(
-            Check(WARN, "Token", "nenhum login salvo (rode `qobuz-dl login`)")
-        )
+        out.append(Check(WARN, "Token", "nenhum login salvo (rode `qobuz-dl login`)"))
     return out
 
 

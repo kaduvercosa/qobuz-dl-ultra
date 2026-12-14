@@ -222,9 +222,7 @@ def _store_credenciais(
     padrão da plataforma (ligado no a-Shell), igual ao tidal-dl-ultra.
     """
     caminho = (
-        _auth.caminho_credentials(str(config_file))
-        if config_file
-        else CREDENTIALS_FILE
+        _auth.caminho_credentials(str(config_file)) if config_file else CREDENTIALS_FILE
     )
     return _auth.CredentialStore(
         caminho,
@@ -3062,7 +3060,9 @@ async def async_main() -> None:
         )
         if use_oauth:
             if manual:
-                ui.error("Use --oauth ou --manual/-l; as duas modalidades são exclusivas.")
+                ui.error(
+                    "Use --oauth ou --manual/-l; as duas modalidades são exclusivas."
+                )
                 sys.exit(2)
             success = await _oauth_auth_command(
                 CONFIG_FILE,
