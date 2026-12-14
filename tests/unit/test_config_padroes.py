@@ -43,10 +43,16 @@ def _chaves_lidas() -> set[str]:
 
 
 def _chaves_do_assistente() -> set[str]:
-    cli = _fonte("qobuz_dl", "cli.py")
-    inicio = cli.index("async def _reset_config")
-    fim = cli.index("def _remove_leftovers")
-    return set(re.findall(r'config\["qobuz"\]\["(\w+)"\]', cli[inicio:fim]))
+    fonte = _fonte("qobuz_dl", "assistente.py")
+    chaves = set(re.findall(r'\.set\("(\w+)"', fonte))
+    chaves |= set(re.findall(r'secao\.setdefault\("(\w+)"', fonte))
+    chaves |= set(re.findall(r'config\[SECAO\]\["(\w+)"\]', fonte))
+    chaves |= set(
+        re.findall(
+            r'\("(\w+)",\s*"', fonte.split("_completar_minimo")[1].split("preencher")[0]
+        )
+    )
+    return chaves
 
 
 # --- a tabela cobre o código -------------------------------------------------
@@ -275,13 +281,15 @@ async def test_reset_grava_todas_as_opcoes_inclusive_as_desligadas(
         "_obter_oauth_validado",
         AsyncMock(return_value=(creds, {"language_code": "pt"})),
     )
-    monkeypatch.setattr(cli, "_pick_accent_color", lambda: "")
+    from qobuz_dl import assistente
+
+    monkeypatch.setattr(assistente, "escolher_cor", lambda atual="": "")
     monkeypatch.setattr(cli.ui, "width", lambda: 80)
     monkeypatch.setattr(cli.ui, "c", lambda value: value)
-    monkeypatch.setattr(cli, "ensure_directory_ready", lambda *_args: None)
-    monkeypatch.setattr(cli, "_print_welcome_screen", lambda: None)
-    monkeypatch.setattr(cli.asyncio, "sleep", AsyncMock())
-    respostas = iter(["yes", "n", "", "", ""])
+    monkeypatch.setattr(assistente, "ensure_directory_ready", lambda *_args: None)
+    # começar, OAuth (armazenamento já definido no ambiente de teste),
+    # nomes, letras=n, paralelos, layout, resumo
+    respostas = iter(["", "1", "", "", "", "", "n", "", "", ""])
     monkeypatch.setattr("builtins.input", lambda *_args: next(respostas))
 
     caminho = tmp_path / "config.ini"
