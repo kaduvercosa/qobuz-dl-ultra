@@ -13,7 +13,7 @@ padrão do projeto (`qobuz_dl/__init__.py`).
 Ao mudar algo, acrescente uma linha em **Não lançado** na mesma hora; ao
 publicar, renomeie a seção para a nova versão e a data.
 
-## Não lançado
+## [2.7.0] - 2026-12-14
 
 ### Alterado
 - **Primeira configuração em 6 etapas (mesmo desenho do tidal-dl-ultra 0.5.1):** boas-vindas em caixa, 1 cor de destaque (já aplicada e gravada), 2 login embutido (OAuth pelo navegador, e-mail + token do Web Player ou pular; validação dentro da etapa, com tentar de novo/trocar/seguir sem login), 3 pasta validada, 4 qualidade (5/6/7/27 com validação), 5 nomes de pasta/faixa com exemplo e validação, 6 preferências (letras/.lrc/tradução no idioma da conta/Genius opcional/paralelos/layout), com resumo e confirmação antes de salvar e próximos passos curtos no fim. Uma pergunta por bloco; título de etapa, comandos e rótulos antes de `:` em `accent_color`, explicações na cor padrão. Interromper (Ctrl+C/EOF, inclusive no OAuth) sai limpo com 130, sem perder cor/login já feitos (`assistente_incompleto` retoma de onde parou). O reset parte dos valores atuais e reconhece o login existente, em vez de zerar tudo; o armazenamento do token (keyring × `credentials.json`) é perguntado em português, só depois do login válido. Nenhuma chave muda de nome ou padrão.
