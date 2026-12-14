@@ -1178,7 +1178,7 @@ def add_common_arg(
         dest="multi_value_tags",
         action="store_true",
         default=argparse.SUPPRESS,
-        help="grava artistas, compositores e gêneros como tags múltiplas de verdade: o campo principal continua com vírgula (é o que o player mostra) e os valores separados vão em ARTISTS, ALBUMARTISTS, COMPOSERS e GENRES",
+        help='grava artistas, compositores e gêneros como tags múltiplas de verdade no próprio campo (vários valores separados, sem campos plurais extras); desligado, grava texto único "A, B"',
     )
     custom_parser.add_argument(
         "--no-multi-tags",
@@ -1348,7 +1348,9 @@ def add_common_arg(
         help="embute a capa no arquivo de áudio",
     )
     artwork_group.add_argument(
-        "--og-cover", action="store_true", help="baixa a capa na qualidade original"
+        "--og-cover",
+        action="store_true",
+        help="capa Apple HQ primeiro (padrão; og_cover=false no config.ini usa só a capa do Qobuz)",
     )
     artwork_group.add_argument(
         "--no-cover", action="store_true", help="não baixa a arte da capa"

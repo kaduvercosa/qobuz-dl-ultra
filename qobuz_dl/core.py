@@ -2003,6 +2003,90 @@ class QobuzDL:
                 self.settings.pl_failed = getattr(self.settings, "pl_failed", 0) + 1
             return False
 
+    async def _dry_run(
+        self,
+        item_id: Any,
+        album: bool = True,
+        alt_path: str | None = None,
+        is_playlist: bool = False,
+        title: Any = None,
+    ) -> bool:
+        """``--dry-run`` do ``dl``: resolve e lista o que baixaria.
+
+        Mesmo desenho do tidal-dl-ultra: nenhuma escrita (sem arquivo,
+        sem banco, sem sentinela, sem pasta) e nenhum stream pedido --
+        só os metadados. Os filtros de seleção aparecem como
+        "pularia". Antes a flag era parseada e ignorada no caminho do
+        ``dl``: quem pedia simulação baixava de verdade.
+        """
+        since = getattr(self.settings, "since_date", None)
+        before = getattr(self.settings, "before_date", None)
+        destino = alt_path or self.directory
+        try:
+            if album:
+                album_meta = await self.client.get_album_meta(item_id)
+                artista = downloader._artist_label(
+                    album_meta,
+                    fallback=(album_meta.get("artist") or {}).get("name", ""),
+                )
+                titulo = downloader._get_title(album_meta)
+                ui.info(f"[dry-run] Álbum: {artista} - {titulo}")
+                motivo = None
+                if not album_meta.get("streamable", True):
+                    motivo = "não disponível para streaming"
+                elif getattr(self, "ignore_singles_eps", False) and (
+                    album_meta.get("release_type") != "album"
+                    or (album_meta.get("artist") or {}).get("name") == "Various Artists"
+                ):
+                    motivo = "single/EP/VA (--albums-only)"
+                elif not data_no_intervalo(
+                    album_meta.get("release_date_original"), since, before
+                ):
+                    motivo = (
+                        "fora do intervalo de datas "
+                        f"({album_meta.get('release_date_original') or 'sem data'}; "
+                        f"{since or '...'} a {before or '...'})"
+                    )
+                if motivo:
+                    ui.info(f"[dry-run] pularia: {motivo}")
+                    return True
+                ui.info(f"[dry-run] pasta: {destino}")
+                for item in album_meta.get("tracks", {}).get("items", []):
+                    ui.info(f"[dry-run]   faixa: {downloader._get_title(item)}")
+                return True
+            track_meta = await self.client.get_track_meta(item_id)
+            album_meta = track_meta.get("album", {}) or {}
+            artista = downloader._artist_label(
+                track_meta,
+                fallback=(track_meta.get("performer") or {}).get("name", ""),
+            )
+            titulo = title or downloader._get_title(track_meta)
+            ui.info(
+                f"[dry-run] Faixa: {artista} - {titulo} "
+                f"(álbum: {downloader._get_title(album_meta) if album_meta else '--'})"
+            )
+            data = album_meta.get("release_date_original") or track_meta.get(
+                "release_date_original"
+            )
+            if not data_no_intervalo(data, since, before):
+                ui.info(
+                    "[dry-run] pularia: fora do intervalo de datas "
+                    f"({data or 'sem data'}; {since or '...'} a {before or '...'})"
+                )
+                return True
+            ui.info(f"[dry-run] pasta: {destino}")
+            if is_playlist:
+                self.settings.pl_success = getattr(self.settings, "pl_success", 0) + 1
+            return True
+        except Exception as e:
+            logger.error(
+                f"{RED}Erro no --dry-run do item {item_id}: {e}. Pulando...{OFF}"
+            )
+            logger.debug("Detalhes do erro inesperado", exc_info=True)
+            if is_playlist:
+                self.settings.pl_failed = getattr(self.settings, "pl_failed", 0) + 1
+            return False
+
     async def download_from_id(
         self,
         item_id: Any,
@@ -2023,6 +2107,14 @@ class QobuzDL:
         (banco local), instanciar o downloader.Download de fato, tratar
         erros sem derrubar o programa inteiro (loga e segue pro próximo
         item), e aplicar o --delay entre downloads se configurado."""
+        if getattr(self.settings, "dry_run", False):
+            return await self._dry_run(
+                item_id,
+                album=album,
+                alt_path=alt_path,
+                is_playlist=is_playlist,
+                title=title,
+            )
         if getattr(self.settings, "tag_only", False):
             return await self._tag_only(
                 item_id,
@@ -2217,14 +2309,13 @@ class QobuzDL:
             content_name = content[0]["name"]
             # Playlists ficam em <downloads>/Playlist/<nome> (como Album/EP/
             # Single já têm a sua pasta); artista/gravadora seguem na raiz.
+            _dry = bool(getattr(self.settings, "dry_run", False))
             if url_type == "playlist":
-                new_path = create_and_return_dir(
-                    pasta_playlist(self.directory, content_name, self.settings)
-                )
+                new_path = pasta_playlist(self.directory, content_name, self.settings)
             else:
-                new_path = create_and_return_dir(
-                    os.path.join(self.directory, sanitize_filename(content_name))
-                )
+                new_path = os.path.join(self.directory, sanitize_filename(content_name))
+            if not _dry:
+                new_path = create_and_return_dir(new_path)
 
             # --- --filter-label: descarta, já na listagem do artista, os
             # lançamentos de outras gravadoras (antes de buscar os metadados
@@ -2318,8 +2409,10 @@ class QobuzDL:
                 self.settings.pl_failed = 0
                 self.settings.pl_itens = []
             resumable_ids = set()
-            if is_playlist and not getattr(
-                self.settings, "verify_after_download", False
+            if (
+                is_playlist
+                and not _dry
+                and not getattr(self.settings, "verify_after_download", False)
             ):
                 resumable_ids = await postprocess.resumable_track_ids(new_path)
 
@@ -2361,6 +2454,8 @@ class QobuzDL:
                 # desde o inicio a quem acompanha o andamento (modo --atalho,
                 # hooks e --events). Repetir depois nao reemite (1x por pasta).
                 try:
+                    if _dry:
+                        raise RuntimeError("dry-run: sem evento")
                     events.lancamento_iniciado(
                         new_path, "playlist", content_name, "", str(item_id), len(items)
                     )
@@ -2531,7 +2626,7 @@ class QobuzDL:
                     self.folder_format = original_folder_format
                     self.settings.multiple_disc_one_dir = original_multi_disc_setting
 
-            if url_type == "playlist" and not self.no_m3u_for_playlists:
+            if url_type == "playlist" and not self.no_m3u_for_playlists and not _dry:
                 # ✅ Removida a chamada duplicada que existia aqui (mesmo
                 # `if` + make_m3u(new_path) repetido duas vezes seguidas).
                 make_m3u(new_path)
@@ -2549,7 +2644,7 @@ class QobuzDL:
                 # playlist usa a pasta flat (playlist_as_albums=False); no
                 # modo "como albuns" cada faixa cai na pasta do proprio
                 # album e nao ha um report.json unico de playlist pra fechar.
-                if not getattr(self, "playlist_as_albums", False):
+                if not getattr(self, "playlist_as_albums", False) and not _dry:
                     await postprocess.finalize_report(new_path, completo=(fail == 0))
 
                 ui.summary_downloads(
@@ -2684,6 +2779,7 @@ class QobuzDL:
             if (
                 txt_file
                 and music_directory
+                and not getattr(self.settings, "dry_run", False)
                 and not getattr(self.settings, "verify_after_download", False)
             ):
                 resumable_ids = await postprocess.resumable_track_ids(music_directory)
@@ -2715,7 +2811,7 @@ class QobuzDL:
                             is_playlist=(total_track_urls > 1),
                             suppress_track_summary=True,
                         )
-                        if success:
+                        if success and not getattr(self.settings, "dry_run", False):
                             self.mark_url_done_in_file(txt_file, original_url)
                         return success
 
@@ -2769,7 +2865,7 @@ class QobuzDL:
                 await self.download_from_txt_file(url)
             else:
                 success = await self.handle_url(url)
-                if success:
+                if success and not getattr(self.settings, "dry_run", False):
                     self.mark_url_done_in_file(txt_file, original_url)
 
     async def download_from_txt_file(self, txt_file: str) -> Any:

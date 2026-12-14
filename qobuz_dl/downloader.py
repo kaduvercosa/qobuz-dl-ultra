@@ -506,6 +506,26 @@ logger = logging.getLogger(__name__)
 logger.setLevel(logging.INFO)
 
 
+TIERS_QUALIDADE = [27, 7, 6, 5]
+
+
+def tiers_para_tentar(qualidade: Any, *, permitir_fallback: bool) -> list:
+    """Qualidades tentadas no download de uma faixa, da pedida para baixo.
+
+    Sem fallback (``allow_quality_fallback=false``/``--no-fallback``),
+    só a qualidade pedida: falha de rede/servidor não desce o tier em
+    silêncio. Antes o loop tentava todos os tiers abaixo mesmo com o
+    fallback desligado -- a config só valia para pular o álbum/faixa
+    cuja qualidade máxima já não atendia ao pedido.
+    """
+    try:
+        inicio = TIERS_QUALIDADE.index(int(qualidade))
+    except (TypeError, ValueError):
+        inicio = 0
+    tiers = TIERS_QUALIDADE[inicio:]
+    return tiers if permitir_fallback else tiers[:1]
+
+
 class Download:
     """
     O motor principal de Download, responsavel por buscar os arquivos de
@@ -527,8 +547,10 @@ class Download:
         quality: int,
         embed_art: bool = False,
         albums_only: bool = False,
-        downgrade_quality: bool = False,
-        cover_og_quality: bool = False,
+        # downgrade_quality = allow_quality_fallback (padrão ligado,
+        # como no config; desligado, o loop de tiers não desce).
+        downgrade_quality: bool = True,
+        cover_og_quality: bool | None = None,
         no_cover: bool = False,
         folder_format: Any = None,
         track_format: Any = None,
@@ -553,7 +575,13 @@ class Download:
         self.albums_only = albums_only
         self.embed_art = embed_art
         self.downgrade_quality = downgrade_quality
-        self.cover_og_quality = cover_og_quality
+        # og_cover: quem não passa explicitamente herda das settings
+        # (padrão ligado = capa Apple HQ primeiro, igual ao tidal).
+        self.cover_og_quality = (
+            bool(getattr(settings, "cover_og_quality", True))
+            if cover_og_quality is None
+            else cover_og_quality
+        )
         self.no_cover = no_cover
         self.folder_format = folder_format or DEFAULT_FOLDER
         self.track_format = track_format or DEFAULT_TRACK
@@ -1097,6 +1125,7 @@ class Download:
                     ]
                     or None,
                     identidade=qobuz_provas_de_identidade(album_meta),
+                    og_cover=self.cover_og_quality,
                 )
                 apple_links.finalizar_captura(_apple_cap, album_meta.get("id"))
 
@@ -1875,6 +1904,7 @@ class Download:
                             identidade=qobuz_provas_de_identidade(
                                 track_meta.get("album", {}), track_meta
                             ),
+                            og_cover=self.cover_og_quality,
                         )
                         apple_links.finalizar_captura(
                             _apple_cap,
@@ -2393,7 +2423,7 @@ class Download:
             track_no = format_track_label(track_metadata, total_discs)
         desc = f"[{track_no}] {track_title}"
 
-        FALLBACK_TIERS_LOCAL = [27, 7, 6, 5]
+        FALLBACK_TIERS_LOCAL = TIERS_QUALIDADE
         TIER_NAMES = {
             27: "24-bit/>96kHz",
             7: "24-bit/96kHz",
@@ -2401,12 +2431,9 @@ class Download:
             5: "MP3 320kbps",
         }
 
-        try:
-            start_idx = FALLBACK_TIERS_LOCAL.index(int(self.quality))
-        except ValueError:
-            start_idx = 0
-
-        qualities_to_try = FALLBACK_TIERS_LOCAL[start_idx:]
+        qualities_to_try = tiers_para_tentar(
+            self.quality, permitir_fallback=bool(self.downgrade_quality)
+        )
         success = False
         final_fmt = int(self.quality)
 
@@ -2600,7 +2627,7 @@ class Download:
 
         if not success and not abort_event.is_set():
             ui.error(
-                f"FAIXA [{track_no}] DESCARTADA DEFINITIVAMENTE APOS TODOS OS DOWNGRADES."
+                f"FAIXA [{track_no}] DESCARTADA DEFINITIVAMENTE APOS TODAS AS TENTATIVAS."
             )
             ui.skip("Pulando para a proxima faixa...")
             return False
@@ -3719,11 +3746,13 @@ async def _get_cover_and_embed(
     notas: Any = None,
     album_tracks: Any = None,
     identidade: Any = None,
+    og_cover: bool = True,
 ) -> Any:
     """
     Baixa a capa salva (cover.jpg) e a capa de embed.
 
-    Prioridade: capa em alta resolucao da Apple (com cascata de
+    Com ``og_cover`` ligado (padrão, igual ao tidal-dl-ultra),
+    prioridade: capa em alta resolucao da Apple (com cascata de
     resolucoes ate caber em MAX_COVER_BYTES) -- so' cai pra Qobuz se a
     Apple nao encontrar o album/faixa com confianca suficiente, ou se
     nenhuma resolucao da Apple coube no limite de tamanho.
@@ -3797,17 +3826,21 @@ async def _get_cover_and_embed(
     # 1) Tenta a Apple uma unica vez -- se achar, a mesma imagem serve
     # tanto a versao salva quanto a de embed (nao ha' distincao de
     # "saved_art_size" vs "embedded_art_size" pra' capa da Apple).
-    apple_bytes = await _try_apple_cover_bytes(
-        session,
-        artist=artist,
-        album=album,
-        upc=upc,
-        isrc=isrc,
-        track_title=track_title,
-        release_kind=release_kind,
-        album_tracks=album_tracks,
-        identidade=identidade,
-    )
+    # Com og_cover desligado (--og-cover/config), a Apple nem é
+    # consultada e a capa é a do Qobuz, igual ao tidal.
+    apple_bytes = None
+    if og_cover:
+        apple_bytes = await _try_apple_cover_bytes(
+            session,
+            artist=artist,
+            album=album,
+            upc=upc,
+            isrc=isrc,
+            track_title=track_title,
+            release_kind=release_kind,
+            album_tracks=album_tracks,
+            identidade=identidade,
+        )
     if apple_bytes:
         if precisa_salva:
             await _gravar(saved_file, apple_bytes, "Capa salva", "Apple (HQ)")
