@@ -122,6 +122,7 @@ _PADROES_QOBUZ: dict[str, str] = {
     "no_credits_tag": "false",
     "no_upc_tag": "false",
     "no_isrc_tag": "false",
+    "proxy": "",
     "events_file": "",
     "on_complete": "",
     "on_error": "",

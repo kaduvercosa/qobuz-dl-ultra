@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import argparse
 import configparser
+import json
 import os
 import shutil
 import sys
@@ -119,10 +120,75 @@ def ajustes_de(caminho: str) -> dict[str, str]:
     return _itens(caminho, compartilhavel)
 
 
+# Chaves do login que hoje moram em credentials.json (auth.py), não no INI.
+# user_token/auth_token são os nomes antigos do mesmo token.
+_DO_CREDENTIALS_JSON = (
+    "user_auth_token",
+    "user_token",
+    "auth_token",
+    "genius_token",
+    "password",
+)
+
+
 def credenciais_de(caminho: str) -> dict[str, str]:
-    """{chave: valor} do login do Qobuz (só as não vazias)."""
+    """{chave: valor} do login do Qobuz (só as não vazias).
+
+    E-mail/app_id/secrets/auth_method vêm do config.ini; token, genius e
+    senha vêm do `credentials.json` ao lado dele (formato atual) ou, por
+    compatibilidade, de um config.ini/credenciais.ini antigo.
+    """
     achadas = _itens(caminho, lambda k: k.strip().lower() in CREDENCIAIS)
-    return {k: v for k, v in achadas.items() if v.strip()}
+    achadas = {k: v for k, v in achadas.items() if v.strip()}
+    vizinho = os.path.join(
+        os.path.dirname(os.path.abspath(caminho)), "credentials.json"
+    )
+    try:
+        with open(vizinho, encoding="utf-8") as fh:
+            dados = json.load(fh)
+    except (OSError, ValueError):
+        dados = {}
+    if isinstance(dados, dict):
+        for chave in _DO_CREDENTIALS_JSON:
+            valor = str(dados.get(chave) or "").strip()
+            if valor:
+                achadas[chave] = valor
+        if str(dados.get("auth_method") or "").strip():
+            achadas.setdefault("auth_method", str(dados["auth_method"]).strip())
+    return achadas
+
+
+def _gravar_credentials_json(config_ini: str, login: dict[str, str]) -> str | None:
+    """Grava token/genius/senha do pull em credentials.json 0600."""
+    segredos = {
+        chave: login[chave]
+        for chave in ("genius_token", "password")
+        if login.get(chave)
+    }
+    token = (
+        login.get("user_auth_token") or login.get("user_token") or login.get("auth_token")
+    )
+    if token:
+        segredos["user_auth_token"] = token
+    if not segredos:
+        return None
+    destino = os.path.join(
+        os.path.dirname(os.path.abspath(config_ini)), "credentials.json"
+    )
+    atuais: dict = {}
+    try:
+        with open(destino, encoding="utf-8") as fh:
+            lido = json.load(fh)
+        if isinstance(lido, dict):
+            atuais = lido
+    except (OSError, ValueError):
+        pass
+    atuais.update(segredos)
+    if login.get("auth_method"):
+        atuais["auth_method"] = login["auth_method"]
+    texto = json.dumps(atuais, ensure_ascii=False) + "\n"
+    _gravar_atomico(destino, lambda f: f.write(texto), 0o600)
+    return destino
 
 
 def _gravar_atomico(destino: str, escrever, modo: int = 0o600) -> None:
@@ -212,8 +278,14 @@ def pull(config_ini: str, icloud: str, credenciais: bool = False) -> list[str]:
     """iCloud -> este aparelho. Faz .bak do que for sobrescrito."""
     alterados = []
     ajustes = ajustes_de(os.path.join(icloud, ARQUIVO_AJUSTES))
+    login: dict[str, str] = {}
     if credenciais:
-        ajustes.update(credenciais_de(os.path.join(icloud, ARQUIVO_CREDENCIAIS)))
+        login = credenciais_de(os.path.join(icloud, ARQUIVO_CREDENCIAIS))
+        # Token/genius/senha NÃO voltam para o config.ini: vão para o
+        # credentials.json 0600 ao lado dele (modelo atual do login).
+        ajustes.update(
+            {k: v for k, v in login.items() if k not in _DO_CREDENTIALS_JSON}
+        )
     if ajustes:
         cfg = _ler(config_ini)
         if not cfg.has_section(SECAO):
@@ -224,6 +296,10 @@ def pull(config_ini: str, icloud: str, credenciais: bool = False) -> list[str]:
             cfg.set(SECAO, chave, valor)
         _gravar_atomico(config_ini, cfg.write)
         alterados.append(config_ini)
+    if login:
+        destino = _gravar_credentials_json(config_ini, login)
+        if destino:
+            alterados.append(destino)
     pasta_local = os.path.dirname(os.path.abspath(config_ini))
     for nome in ARQUIVOS_COPIA:
         origem = os.path.join(icloud, nome)

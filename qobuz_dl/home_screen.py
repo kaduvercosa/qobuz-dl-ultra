@@ -107,7 +107,9 @@ EXEMPLOS = {
         "inspect [opções] [ARQUIVO_OU_PASTA]",
         "inspect ~/Music/faixa.flac --completo",
     ),
-    "auth": ("auth", "auth"),
+    "auth": ("auth [--oauth|-l]", "auth"),
+    "login": ("login [--manual]", "login"),
+    "logout": ("logout", "logout"),
     "user": ("user [--json]", "user"),
 }
 

@@ -1,7 +1,8 @@
 # ==============================================================================
 # MÓDULO: rede.py (QOBUZ-DL-ULTRA)
 # DESCRIÇÃO: Opções de rede que valem para o programa inteiro:
-#   - PROXY (`--proxy URL`, variável QOBUZ_DL_PROXY): vira as variáveis
+#   - PROXY (`--proxy URL`, variável QOBUZ_DL_PROXY, `proxy` no config.ini):
+#     vira as variáveis
 #     padrão HTTP_PROXY/HTTPS_PROXY/ALL_PROXY, que o httpx (e o urllib) já
 #     respeitam em todo cliente criado depois. Assim nenhum ponto do código
 #     precisa conhecer o proxy. `socks5://` exige o extra `httpx[socks]`.
@@ -216,17 +217,28 @@ def aplicar_proxy(url: Optional[str]) -> None:
 def configurar(
     *,
     proxy: Any = None,
+    proxy_config: Any = None,
     limite: Any = None,
     limite_config: Any = None,
     ambiente: Optional[dict] = None,
 ) -> dict:
     """Aplica proxy e limite. Precedência: flag > variável QOBUZ_DL_* > config.
 
+    A mesma precedência do tidal-dl-ultra (`net.proxy_efetivo`) e dos hooks
+    dos dois programas. Sem flag/variável/config, um `HTTPS_PROXY` herdado
+    do sistema continua valendo (o httpx o lê sozinho).
+
     Devolve ``{"proxy": url|None, "taxa": bytes_por_s|None}``. Levanta
     ``RedeErro`` com mensagem pronta se algum valor for inválido.
     """
     env = os.environ if ambiente is None else ambiente
-    url = validar_proxy(proxy if proxy not in (None, "") else env.get(ENV_PROXY))
+    if proxy not in (None, ""):
+        bruto_proxy = proxy
+    elif env.get(ENV_PROXY):
+        bruto_proxy = env.get(ENV_PROXY)
+    else:
+        bruto_proxy = proxy_config
+    url = validar_proxy(bruto_proxy)
     aplicar_proxy(url)
     if limite not in (None, ""):
         bruto = limite

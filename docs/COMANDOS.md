@@ -17,6 +17,7 @@ Para a ajuda completa de um comando no terminal: `qobuz-dl <comando> --help`.
 - [`stats`](#stats)
 - [`inspect`](#inspect)
 - [`auth`](#auth)
+- [`logout`](#logout)
 - [`retry`](#retry)
 - [`sync-favorites`](#sync-favorites)
 - [`artists`](#artists)
@@ -555,7 +556,7 @@ Mostra tudo de uma faixa local: dados técnicos, tags por assunto, capas, letras
 
 ## auth
 
-Mostra a conta e a assinatura (perfil, plano, limites; --json traz o bruto) ou atualiza e-mail e token com -l. Também responde por user, account, profile, me e info.
+Mostra a conta e a assinatura (perfil, plano, limites; --json traz o bruto), entra com --oauth ou atualiza e-mail e token com -l/--manual. Também responde por login (OAuth direto), user, account, profile, me e info.
 
 **Uso:** `qobuz-dl auth [opções]`
 
@@ -566,7 +567,24 @@ Mostra a conta e a assinatura (perfil, plano, limites; --json traz o bruto) ou a
 | `-l`, `--login` |  | Atualizar e-mail e token de autenticação. |  |
 | `--oauth` |  | Autenticar pela página oficial do Qobuz e capturar o token automaticamente. |  |
 | `--oauth-no-browser` |  | Usar OAuth sem callback local: exibe o link e aceita a URL de retorno colada (iPad/EC2). |  |
+| `--manual` |  | Atualizar e-mail e token manualmente (o mesmo que -l). |  |
 | `--json` |  | Exibe o JSON bruto retornado pelo endpoint user/get |  |
+| `-v`, `--verbose` |  | mostra mensagens de diagnóstico (nível DEBUG) |  |
+| `--quiet` |  | mostra apenas avisos e erros (bom para cron/scripts) |  |
+| `--no-color` |  | desliga as cores ANSI (respeita também a variável NO_COLOR) |  |
+| `--ui` | `auto|compact|comfortable` | modo visual: auto detecta a largura; compact usa cartões para celular/iPad; comfortable privilegia detalhes |  |
+| `--log-level` | `DEBUG|INFO|WARNING|ERROR|CRITICAL` | controle fino do logger (sobrepõe -v/--quiet). Útil pra isolar ruído de rede/retry sem ligar todo o DEBUG do programa |  |
+| `--perfil`, `--profile` | `NOME` | usa outra conta: config.ini, token e bancos separados em perfis/NOME (também QOBUZ_DL_PROFILE). Sem a opção, vale o perfil padrão |  |
+| `--proxy` | `URL` | usa um proxy em todas as conexões (http://, https://, socks5://; também QOBUZ_DL_PROXY). socks5 exige: pip install httpx[socks] |  |
+
+## logout
+
+Apaga o login salvo neste aparelho (keyring, credentials.json e segredo antigo do config.ini), sem apagar e-mail nem preferências.
+
+**Uso:** `qobuz-dl logout`
+
+| Opção | Valor | O que faz | Padrão |
+| :--- | :--- | :--- | :--- |
 | `-v`, `--verbose` |  | mostra mensagens de diagnóstico (nível DEBUG) |  |
 | `--quiet` |  | mostra apenas avisos e erros (bom para cron/scripts) |  |
 | `--no-color` |  | desliga as cores ANSI (respeita também a variável NO_COLOR) |  |

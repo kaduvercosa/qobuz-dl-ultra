@@ -40,7 +40,6 @@ async def test_initialize_renova_oauth_ao_receber_token_rejeitado(
     )
     renovar = AsyncMock(return_value=True)
     monkeypatch.setattr(cli, "_oauth_auth_command", renovar)
-    monkeypatch.setattr(cli, "_keyring_load", lambda _key: None)
 
     await cli._initialize_client_with_auth_recovery(
         qobuz,
@@ -99,7 +98,6 @@ async def test_reset_oauth_continua_com_as_opcoes_originais(tmp_path, monkeypatc
     monkeypatch.setattr(cli, "_pick_accent_color", lambda: "")
     monkeypatch.setattr(cli.ui, "width", lambda: 80)
     monkeypatch.setattr(cli.ui, "c", lambda value: value)
-    monkeypatch.setattr(cli, "_keyring_save", lambda *_args: False)
     monkeypatch.setattr(cli, "ensure_directory_ready", lambda *_args: None)
     monkeypatch.setattr(cli, "_print_welcome_screen", lambda: None)
     monkeypatch.setattr(cli.asyncio, "sleep", AsyncMock())
@@ -114,7 +112,14 @@ async def test_reset_oauth_continua_com_as_opcoes_originais(tmp_path, monkeypatc
     assert saved.get("qobuz", "auth_method") == "oauth"
     assert saved.get("qobuz", "app_id") == "304027809"
     assert saved.get("qobuz", "secrets") == "oauth-secret"
-    assert saved.get("qobuz", "auth_token") == "oauth-token"
+    # Lote 7: o token não vai para o INI; vai para credentials.json (0600).
+    assert not saved.has_option("qobuz", "auth_token")
+    import json as _json
+
+    credenciais = _json.loads(
+        (tmp_path / "credentials.json").read_text(encoding="utf-8")
+    )
+    assert credenciais["user_auth_token"] == "oauth-token"
     assert saved.get("qobuz", "directory") == "Qobuz Downloads"
     assert saved.get("qobuz", "default_quality") == "27"
     assert saved.getboolean("qobuz", "fetch_lyrics") is False
