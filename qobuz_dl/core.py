@@ -47,13 +47,15 @@ from qobuz_dl.color import WARNING as YELLOW
 from qobuz_dl.concurrency import run_bounded
 from qobuz_dl.db import create_db, handle_download_id
 from qobuz_dl.exceptions import NonStreamable
-from qobuz_dl.faixa_existente import localizar_faixa_ja_baixada
+from qobuz_dl.faixa_existente import arquivos_da_faixa, localizar_faixa_ja_baixada
 from qobuz_dl.pipeline import build_slots, resolve_pending, run_in_pipeline
 from qobuz_dl.playlist_links import link_existing_track, playlist_root
 from qobuz_dl.settings import QobuzDLSettings
 from qobuz_dl.utils import classify_release_type as _classify_release_type
 from qobuz_dl.utils import (
     create_and_return_dir,
+    data_no_intervalo,
+    filter_chunks_by_date,
     filter_chunks_by_label,
     format_duration,
     get_url_info,
@@ -1877,6 +1879,130 @@ class QobuzDL:
             return None
         return int(bits), float(taxa)
 
+    # -- --tag-only --------------------------------------------------------
+    async def _retag_faixa(self, item: dict, album: dict, *, istrack: bool) -> bool:
+        """Reaplica as tags numa faixa já baixada (--tag-only).
+
+        Localiza o arquivo pelo índice da biblioteca (melhor cópia) ou
+        pelo registro do banco; ausente pula com aviso. Não baixa
+        áudio, capa nem letra: a capa embutida e o COMMENT são
+        preservados (`preserve_cover_info`), os links do serviço são
+        regravados.
+        """
+        from qobuz_dl import metadata
+
+        titulo = item.get("title") or f"ID {item.get('id')}"
+        achados = await arquivos_da_faixa(
+            self.downloads_db, item.get("id"), self.directory
+        )
+        caminho = achados[0].caminho if achados else ""
+        if not caminho or not os.path.isfile(caminho):
+            row = await handle_download_id(
+                self.downloads_db,
+                item.get("id"),
+                add_id=False,
+                quality=self.quality,
+            )
+            caminho = str(row[1]) if row and len(row) > 1 else ""
+        if not caminho or not os.path.isfile(caminho):
+            ui.skip(f"Não encontrado no disco: {titulo} (pulando)")
+            return False
+        ext = os.path.splitext(caminho)[1].lower()
+        if ext not in (".flac", ".mp3"):
+            ui.skip(f"Formato sem suporte a tags: {caminho} (pulando)")
+            return False
+        mb_ids = None
+        if getattr(self.settings, "musicbrainz", False):
+            mb_ids = await downloader._musicbrainz_ids(item, album)
+        funcao = metadata.tag_flac if ext == ".flac" else metadata.tag_mp3
+        await asyncio.to_thread(
+            funcao,
+            caminho,
+            os.path.dirname(caminho),
+            caminho,
+            item,
+            album,
+            istrack=istrack,
+            em_image=False,
+            settings=self.settings,
+            musicbrainz_ids=mb_ids,
+            preserve_cover_info=True,
+            include_service_links=True,
+        )
+        ui.ok(f"Tags reaplicadas: {caminho}")
+        return True
+
+    async def _tag_only(
+        self,
+        item_id: Any,
+        album: bool = True,
+        alt_path: str | None = None,
+        is_playlist: bool = False,
+        title: Any = None,
+    ) -> bool:
+        """``--tag-only``: só reaplica tags no que já está no disco.
+
+        Álbum: todas as faixas (ausente pula, resultado False se alguma
+        faltou). Faixa avulsa/playlist: a faixa. Respeita
+        --since/--before (fora do intervalo pula sem falhar). Nunca
+        pede URL de stream: nenhum áudio é baixado.
+        """
+        since = getattr(self.settings, "since_date", None)
+        before = getattr(self.settings, "before_date", None)
+        try:
+            if album:
+                album_meta = await self.client.get_album_meta(item_id)
+                data = album_meta.get("release_date_original")
+                if not data_no_intervalo(data, since, before):
+                    ui.skip(
+                        f"Fora do intervalo de datas: "
+                        f"{album_meta.get('title', item_id)} ({data})"
+                    )
+                    return True
+                tracks = album_meta.get("tracks", {}).get("items", [])
+                ok = True
+                for item in tracks:
+                    ok = await self._retag_faixa(item, album_meta, istrack=False) and ok
+                return ok
+            track_meta = await self.client.get_track_meta(item_id)
+            album_meta = track_meta.get("album", {}) or {}
+            data = album_meta.get("release_date_original") or track_meta.get(
+                "release_date_original"
+            )
+            if not data_no_intervalo(data, since, before):
+                ui.skip(
+                    f"Fora do intervalo de datas: "
+                    f"{title or track_meta.get('title', item_id)} ({data})"
+                )
+                return True
+            ok = await self._retag_faixa(track_meta, album_meta, istrack=True)
+            if ok and is_playlist and alt_path:
+                # A playlist continua apontando para o arquivo existente.
+                achados = await arquivos_da_faixa(
+                    self.downloads_db, item_id, self.directory
+                )
+                if achados:
+                    try:
+                        link_existing_track(alt_path, item_id, achados[0].caminho)
+                    except Exception as e:
+                        logger.debug(f"Falha ao ligar faixa à playlist: {e}")
+            if is_playlist:
+                if ok:
+                    self.settings.pl_success = (
+                        getattr(self.settings, "pl_success", 0) + 1
+                    )
+                else:
+                    self.settings.pl_failed = getattr(self.settings, "pl_failed", 0) + 1
+            return ok
+        except Exception as e:
+            logger.error(
+                f"{RED}Erro no --tag-only do item {item_id}: {e}. Pulando...{OFF}"
+            )
+            logger.debug("Detalhes do erro inesperado", exc_info=True)
+            if is_playlist:
+                self.settings.pl_failed = getattr(self.settings, "pl_failed", 0) + 1
+            return False
+
     async def download_from_id(
         self,
         item_id: Any,
@@ -1897,6 +2023,14 @@ class QobuzDL:
         (banco local), instanciar o downloader.Download de fato, tratar
         erros sem derrubar o programa inteiro (loga e segue pro próximo
         item), e aplicar o --delay entre downloads se configurado."""
+        if getattr(self.settings, "tag_only", False):
+            return await self._tag_only(
+                item_id,
+                album=album,
+                alt_path=alt_path,
+                is_playlist=is_playlist,
+                title=title,
+            )
         # Faixa (avulsa ou de playlist): confere pelo ID do Qobuz se já existe uma
         # cópia em qualidade IGUAL OU MAIOR que a pedida (a máxima vale para
         # qualquer pedido). Vem ANTES da consulta antiga porque ela apaga do
@@ -2107,6 +2241,21 @@ class QobuzDL:
                 logger.info(
                     f"{YELLOW}[*] Filtro de gravadora: {matching} de {total} "
                     f'lançamentos casam com "{filter_label}"{OFF}'
+                )
+
+            # --- --since/--before: descarta já na listagem (artista,
+            # gravadora e playlist) o que está fora do intervalo, antes
+            # do smart_discography/blacklist. Item sem data fica e é
+            # conferido de novo no download (download_release/track).
+            _since = getattr(getattr(self, "settings", None), "since_date", None)
+            _before = getattr(getattr(self, "settings", None), "before_date", None)
+            if _since or _before:
+                total, matching = filter_chunks_by_date(
+                    content, type_dict["iterable_key"], _since, _before
+                )
+                logger.info(
+                    f"{YELLOW}[*] Filtro de data: {matching} de {total} "
+                    f"itens entre {_since or '...'} e {_before or '...'}{OFF}"
                 )
 
             if self.smart_discography and url_type == "artist":

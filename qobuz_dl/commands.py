@@ -299,6 +299,17 @@ def lucky_args(subparsers: Any) -> Any:
 # ----------------------------------------------------------------------------
 # Subcomando: "dl"
 # ----------------------------------------------------------------------------
+def _data_de_lancamento(texto: str) -> str:
+    """`type=` do --since/--before: valida na hora, com a lista do formato."""
+    from qobuz_dl.utils import normalizar_data_lancamento
+
+    try:
+        normalizar_data_lancamento(texto)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(str(exc)) from None
+    return texto
+
+
 def dl_args(subparsers: Any) -> Any:
     """Define the 'dl' subcommand and its arguments."""
     download = subparsers.add_parser(
@@ -341,16 +352,16 @@ def dl_args(subparsers: Any) -> Any:
     download.add_argument(
         "--since",
         metavar="DATA",
-        type=str,
+        type=_data_de_lancamento,
         default=None,
-        help="Baixa apenas lançamentos a partir desta data (YYYY-MM-DD ou YYYY).",
+        help="Baixa apenas lançamentos a partir desta data, inclusive (YYYY-MM-DD ou YYYY).",
     )
     download.add_argument(
         "--before",
         metavar="DATA",
-        type=str,
+        type=_data_de_lancamento,
         default=None,
-        help="Baixa apenas lançamentos anteriores a esta data (YYYY-MM-DD ou YYYY).",
+        help="Baixa apenas lançamentos até esta data, inclusive (YYYY-MM-DD ou YYYY).",
     )
     download.add_argument(
         "--tag-only",

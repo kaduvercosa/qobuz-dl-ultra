@@ -3511,6 +3511,13 @@ async def async_main() -> None:
             directory_to_use = "\\\\?\\" + directory_to_use
 
     settings = QobuzDLSettings.from_arguments_configparser(arguments, config)
+    # --since/--before inválidos no config.ini: erro claro (exit 2) só
+    # no caminho de download; tags/inspect já saíram antes daqui.
+    try:
+        settings.validar_datas()
+    except ValueError as exc:
+        print(f"Erro de configuração: {exc}", file=sys.stderr)
+        sys.exit(2)
     settings.user_auth_token = token
     settings.legacy_charmap = legacy_charmap
     # [qobuz] playlist_dedupe = false desliga a limpeza de faixas duplicadas

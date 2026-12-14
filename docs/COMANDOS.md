@@ -149,8 +149,8 @@ Baixa por URL de álbum, faixa, artista, gravadora ou playlist do Qobuz, ou um a
 | `-b`, `--blacklist` | `ARQUIVO` | Caminho para um arquivo de texto contendo palavras-chave para ignorar (blacklist) |  |
 | `--filter-label` | `GRAVADORA` | Baixa só lançamentos desta gravadora (nome, ID numérico ou URL da gravadora no Qobuz) |  |
 | `--dry-run` |  | Simula o que seria baixado sem fazer o download de fato. |  |
-| `--since` | `DATA` | Baixa apenas lançamentos a partir desta data (YYYY-MM-DD ou YYYY). |  |
-| `--before` | `DATA` | Baixa apenas lançamentos anteriores a esta data (YYYY-MM-DD ou YYYY). |  |
+| `--since` | `DATA` | Baixa apenas lançamentos a partir desta data, inclusive (YYYY-MM-DD ou YYYY). |  |
+| `--before` | `DATA` | Baixa apenas lançamentos até esta data, inclusive (YYYY-MM-DD ou YYYY). |  |
 | `--tag-only` |  | Reaplica as tags nos arquivos já baixados sem baixar novamente. Pula ausentes. |  |
 | `--no-sentinel` |  | não grava o arquivo .streamrip.json (sentinela de dedup) nas pastas dos álbuns |  |
 | `-d`, `--directory` | `PASTA` | diretório para os downloads (padrão: "~/Qobuz Downloads") | `~/Qobuz Downloads` |
