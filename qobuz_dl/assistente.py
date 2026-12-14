@@ -479,7 +479,7 @@ def _store(estado: _Estado) -> _auth.CredentialStore:
 
         _keyring = _keyring_module
     except Exception:
-        pass
+        pass  # keyring é opcional (a-Shell): sem ele, vale o arquivo 0600
     return _auth.CredentialStore(
         _auth.caminho_credentials(estado.config_file),
         use_keyring=(
