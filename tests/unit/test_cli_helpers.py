@@ -60,6 +60,7 @@ class _KeyringFalso:
 @pytest.fixture
 def keyring_falso(monkeypatch):
     k = _KeyringFalso()
+    monkeypatch.delenv("QOBUZ_DL_DISABLE_KEYRING", raising=False)
     monkeypatch.setattr(cli, "keyring", k)
     return k
 
@@ -84,6 +85,7 @@ class TestKeyring:
         )
 
     def test_backend_quebrado_cai_para_credentials_json(self, monkeypatch, tmp_path):
+        monkeypatch.delenv("QOBUZ_DL_DISABLE_KEYRING", raising=False)
         monkeypatch.setattr(cli, "keyring", _KeyringFalso(falha=True))
         config = _config()
         onde = cli._salvar_login(

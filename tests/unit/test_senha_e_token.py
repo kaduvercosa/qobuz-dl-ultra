@@ -36,6 +36,7 @@ class _KeyringFalso:
 @pytest.fixture
 def ambiente(monkeypatch, tmp_path):
     k = _KeyringFalso()
+    monkeypatch.delenv("QOBUZ_DL_DISABLE_KEYRING", raising=False)
     monkeypatch.setattr(cli, "keyring", k)
     monkeypatch.setattr(cli, "CONFIG_FILE", str(tmp_path / "config.ini"))
     return k

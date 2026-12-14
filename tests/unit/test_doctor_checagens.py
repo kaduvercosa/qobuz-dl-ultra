@@ -84,6 +84,8 @@ def test_check_config_inexistente(tmp_path):
 
 @pytest.fixture
 def keyring_falso(monkeypatch):
+    monkeypatch.delenv("QOBUZ_DL_DISABLE_KEYRING", raising=False)
+
     def instala(nome_classe="SecretService", erro=None):
         classe = type(nome_classe, (), {})
         classe.__module__ = "keyring.backends.x"
