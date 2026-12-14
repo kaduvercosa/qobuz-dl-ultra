@@ -375,9 +375,12 @@ def auth_args(subparsers: Any) -> Any:
         usage="qobuz-dl auth [opções]",
         description=(
             "Mostra o perfil, a assinatura, os limites e os dados da conta; com "
-            "-l/--login atualiza e-mail e token manualmente; --oauth inicia "
-            "a autenticação pelo navegador, com alternativa de URL colada. "
-            "Também responde por user, account, profile, me e info."
+            "-l/--login/--manual atualiza e-mail e token manualmente; --oauth "
+            "inicia a autenticação pelo navegador, com alternativa de URL "
+            "colada. Também responde por login (OAuth direto, como no "
+            "tidal-dl-ultra), user, account, profile, me e info. O token fica "
+            "no keyring ou em credentials.json (0600), nunca no config.ini; "
+            "para sair da conta, use logout."
         ),
         help="exibe a conta e a assinatura, ou atualiza as credenciais de login",
         aliases=["login", "user", "account", "profile", "me", "info"],
@@ -405,12 +408,32 @@ def auth_args(subparsers: Any) -> Any:
         ),
     )
     auth.add_argument(
+        "--manual",
+        action="store_true",
+        help="Atualizar e-mail e token manualmente (o mesmo que -l).",
+    )
+    auth.add_argument(
         "--json",
         action="store_true",
         default=False,
         help="Exibe o JSON bruto retornado pelo endpoint user/get",
     )
     return auth
+
+
+def logout_args(subparsers: Any) -> Any:
+    """Define o subcomando 'logout' (o mesmo nome do tidal-dl-ultra)."""
+    return subparsers.add_parser(
+        "logout",
+        usage="qobuz-dl logout",
+        description=(
+            "Apaga o login salvo neste aparelho: o item do keyring, o "
+            "credentials.json e qualquer segredo antigo ainda no config.ini. "
+            "E-mail, preferências e a pasta de downloads ficam; para voltar, "
+            "rode login. Funciona mesmo sem config.ini ou com ele quebrado."
+        ),
+        help="apaga o token salvo neste aparelho",
+    )
 
 
 # ----------------------------------------------------------------------------
@@ -2310,6 +2333,7 @@ def qobuz_dl_args(
     stats = stats_args(subparsers)
     inspect_cmd = inspect_args(subparsers)
     auth_cmd = auth_args(subparsers)
+    logout_cmd = logout_args(subparsers)
     retry_cmd = retry_args(subparsers, default_folder=default_folder)
     sync_fav_cmd = sync_favorites_args(subparsers)
     artists_cmd = artist_review_args(subparsers)
@@ -2340,6 +2364,7 @@ def qobuz_dl_args(
         stats,
         inspect_cmd,
         auth_cmd,
+        logout_cmd,
         retry_cmd,
         sync_fav_cmd,
         artists_cmd,

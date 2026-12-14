@@ -162,7 +162,8 @@ def test_check_config_token_em_texto_puro(tmp_path):
 def test_check_config_keyring_desativado_sem_token_nao_checa_backend(tmp_path):
     texto = CONFIG_OK.format(directory="/x") + "disable_keyring = yes\n"
     names = _niveis(doctor.check_config(_cfg(tmp_path, texto)))
-    assert "Token" not in names
+    # Sem login salvo o doctor avisa (lote 7), mas não checa backend.
+    assert names["Token"] == WARN
     assert "Keyring" not in names
 
 

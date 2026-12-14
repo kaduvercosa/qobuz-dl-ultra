@@ -83,7 +83,7 @@
  
 * **Armazenamento Seguro de Credenciais (Keyring do SO):**  
   Diga adeus às senhas em texto puro. Os tokens de autenticação (Qobuz e Genius) são criptografados com segurança e armazenados nativamente no gerenciador de credenciais do seu sistema operacional (Windows Credential Manager, macOS Keychain ou Linux Secret Service).  
-  **Recurso da Edição Ultra:** Suporte nativo para ambientes headless (NAS/Docker/WSL). Se o sistema não tiver um daemon de chaveiro seguro, a opção `disable_keyring` permite persistir tokens sem criptografia no `config.ini`; use-a apenas quando necessário e proteja esse arquivo.
+  **Recurso da Edição Ultra:** Suporte nativo para ambientes headless (NAS/Docker/WSL). Se o sistema não tiver um daemon de chaveiro seguro, a opção `disable_keyring` guarda o token em `credentials.json` (permissão 0600) ao lado do `config.ini` — nunca em texto puro no INI; proteja esse arquivo e não o compartilhe.
  
 * **Camuflagem Anti-Banimento (Stealth Spoofing):**  
   WAFs (Web Application Firewalls) modernas bloqueiam requisições de API originadas de scripts headless. Este mecanismo conta com camuflagem criptográfica completa, injetando Client Hints exatos do Windows/Chrome (`Sec-Ch-Ua`, `Sec-Fetch-Site`) para tornar sua sessão indistinguível de um usuário legítimo navegando no Qobuz Web Player, reduzindo significativamente erros 403 e prevenindo banimentos de conta.

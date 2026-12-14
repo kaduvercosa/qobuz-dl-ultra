@@ -276,7 +276,6 @@ async def test_reset_grava_todas_as_opcoes_inclusive_as_desligadas(
     monkeypatch.setattr(cli, "_pick_accent_color", lambda: "")
     monkeypatch.setattr(cli.ui, "width", lambda: 80)
     monkeypatch.setattr(cli.ui, "c", lambda value: value)
-    monkeypatch.setattr(cli, "_keyring_save", lambda *_args: False)
     monkeypatch.setattr(cli, "ensure_directory_ready", lambda *_args: None)
     monkeypatch.setattr(cli, "_print_welcome_screen", lambda: None)
     monkeypatch.setattr(cli.asyncio, "sleep", AsyncMock())

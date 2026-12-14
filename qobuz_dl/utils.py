@@ -848,6 +848,13 @@ async def find_apple_cover(
         )
 
 
+def is_ios() -> bool:
+    """True em iOS/iPadOS (a-Shell); mesma detecção do tidal (ver auth.py)."""
+    from qobuz_dl.auth import is_ios as _is_ios
+
+    return _is_ios()
+
+
 def get_config_paths() -> Any:
     # Resolve o diretório de configuração multiplataforma (Windows,
     # Linux/macOS e iOS/a-Shell) e devolve os caminhos padrão de
@@ -885,5 +892,6 @@ def get_config_paths() -> Any:
         "config_dir": config_dir,
         "config_path": config_path,
         "config_file": config_file,
+        "credentials_file": os.path.join(config_path, "credentials.json"),
         "qobuz_db": qobuz_db,
     }

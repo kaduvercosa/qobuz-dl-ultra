@@ -51,6 +51,11 @@ class _KeyringFalso:
             raise RuntimeError("sem backend")
         return self.dados.get((servico, chave))
 
+    def delete_password(self, servico, chave):
+        if self.falha or (servico, chave) not in self.dados:
+            raise RuntimeError("não existe")
+        del self.dados[(servico, chave)]
+
 
 @pytest.fixture
 def keyring_falso(monkeypatch):
@@ -60,27 +65,38 @@ def keyring_falso(monkeypatch):
 
 
 class TestKeyring:
-    def test_salva_e_le(self, keyring_falso):
-        assert cli._keyring_save("auth_token", "abc") is True
-        assert keyring_falso.dados == {(cli.KEYRING_SERVICE, "auth_token"): "abc"}
-        assert cli._keyring_load("auth_token") == "abc"
+    """Lote 7: o login mora no CredentialStore (keyring/credentials.json)."""
 
-    def test_valor_vazio_nao_e_salvo(self, keyring_falso):
-        assert cli._keyring_save("auth_token", "") is False
-        assert cli._keyring_save("auth_token", None) is False
-        assert keyring_falso.dados == {}
+    def test_salva_e_le_pelo_store(self, keyring_falso, tmp_path):
+        from qobuz_dl import auth
 
-    def test_chave_inexistente(self, keyring_falso):
-        assert cli._keyring_load("nada") is None
+        config = _config()
+        onde = cli._salvar_login(
+            config, "qobuz", str(tmp_path / "config.ini"), token="abc"
+        )
+        assert onde == "keyring"
+        assert cli._load_token_from_all_locations(
+            config, "qobuz", str(tmp_path / "config.ini")
+        ) == "abc"
+        assert auth.CHAVES_SEGREDO_INI  # segredo nunca volta para o INI
+        assert not any(
+            config.has_option("qobuz", chave) for chave in auth.CHAVES_SEGREDO_INI
+        )
 
-    def test_backend_quebrado_nao_propaga(self, monkeypatch):
+    def test_backend_quebrado_cai_para_credentials_json(self, monkeypatch, tmp_path):
         monkeypatch.setattr(cli, "keyring", _KeyringFalso(falha=True))
-        assert cli._keyring_save("k", "v") is False
-        assert cli._keyring_load("k") is None
+        config = _config()
+        onde = cli._salvar_login(
+            config, "qobuz", str(tmp_path / "config.ini"), token="abc"
+        )
+        assert onde == str(tmp_path / "credentials.json")
+        assert cli._load_token_from_all_locations(
+            config, "qobuz", str(tmp_path / "config.ini")
+        ) == "abc"
 
 
 # ---------------------------------------------------------------------------
-# Token no config.ini
+# Token no config.ini (formato antigo, só leitura/migração)
 # ---------------------------------------------------------------------------
 def _config(**qobuz):
     config = configparser.ConfigParser()
@@ -89,50 +105,39 @@ def _config(**qobuz):
 
 
 class TestTokenNoConfig:
-    def test_grava_nas_duas_chaves(self):
-        config = _config()
-        cli._save_token_in_both_config_keys(config, "  tok  ")
-        assert config["qobuz"]["user_token"] == "tok"
-        assert config["qobuz"]["user_auth_token"] == "tok"
-
-    @pytest.mark.parametrize("token", ["", "   ", None])
-    def test_token_vazio_nao_grava(self, token):
-        config = _config()
-        cli._save_token_in_both_config_keys(config, token)
-        assert "user_token" not in config["qobuz"]
-
-    def test_sem_secao_qobuz_usa_default(self):
-        config = configparser.ConfigParser()
-        cli._save_token_in_both_config_keys(config, "tok")
-        assert config.defaults()["user_token"] == "tok"
-
-    def test_ordem_de_prioridade_na_leitura(self, keyring_falso):
+    def test_ordem_de_prioridade_na_leitura(self, keyring_falso, tmp_path):
         config = _config(
-            user_auth_token="B", user_token="C", auth_token="D", password="E" * 61
+            user_auth_token="B",
+            user_token="C",
+            auth_token="D",
+            password="E" * 61,
         )
-        # Keyring vence tudo...
-        keyring_falso.dados[(cli.KEYRING_SERVICE, "auth_token")] = "A"
-        assert cli._load_token_from_all_locations(config) == "A"
+        caminho = str(tmp_path / "config.ini")
+        # Keyring (formato antigo, chave solta) vence tudo...
+        keyring_falso.dados[("qobuz-dl", "auth_token")] = "A"
+        assert cli._load_token_from_all_locations(config, "qobuz", caminho) == "A"
         # ...depois user_auth_token, user_token, auth_token e password.
         keyring_falso.dados.clear()
-        assert cli._load_token_from_all_locations(config) == "B"
+        assert cli._load_token_from_all_locations(config, "qobuz", caminho) == "B"
         config.remove_option("qobuz", "user_auth_token")
-        assert cli._load_token_from_all_locations(config) == "C"
+        assert cli._load_token_from_all_locations(config, "qobuz", caminho) == "C"
         config.remove_option("qobuz", "user_token")
-        assert cli._load_token_from_all_locations(config) == "D"
+        assert cli._load_token_from_all_locations(config, "qobuz", caminho) == "D"
         config.remove_option("qobuz", "auth_token")
-        assert cli._load_token_from_all_locations(config) == "E" * 61
+        assert cli._load_token_from_all_locations(config, "qobuz", caminho) == "E" * 61
         config.remove_option("qobuz", "password")
-        assert cli._load_token_from_all_locations(config) == ""
+        assert cli._load_token_from_all_locations(config, "qobuz", caminho) == ""
 
-    def test_disable_keyring_ignora_o_keyring(self, keyring_falso):
-        keyring_falso.dados[(cli.KEYRING_SERVICE, "auth_token")] = "do-keyring"
+    def test_disable_keyring_ignora_o_keyring(self, keyring_falso, tmp_path):
+        keyring_falso.dados[("qobuz-dl", "auth_token")] = "do-keyring"
         config = _config(disable_keyring="true", user_token="do-ini")
-        assert cli._load_token_from_all_locations(config) == "do-ini"
+        caminho = str(tmp_path / "config.ini")
+        assert cli._load_token_from_all_locations(config, "qobuz", caminho) == "do-ini"
 
-    def test_espacos_sao_aparados_e_vazios_pulados(self, keyring_falso):
-        config = _config(user_auth_token="   ", user_token="  tok  ")
-        assert cli._load_token_from_all_locations(config) == "tok"
+    def test_espacos_sao_aparados_e_vazios_pulados(self, keyring_falso, tmp_path):
+        config = _config(user_auth_token="  ", user_token="  tok  ")
+        caminho = str(tmp_path / "config.ini")
+        assert cli._load_token_from_all_locations(config, "qobuz", caminho) == "tok"
 
 
 # ---------------------------------------------------------------------------

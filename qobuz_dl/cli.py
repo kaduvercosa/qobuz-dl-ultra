@@ -1,9 +1,10 @@
 # ==============================================================================
 # MÓDULO: cli.py (QOBUZ-DL-ULTRA) -- VERSÃO COMPLETA ATUALIZADA
-# CORREÇOES APLICADAS:
-#   1) user_token e user_auth_token sincronizados no config.ini
-#   2) Token lido de múltiplas chaves (user_token, user_auth_token, auth_token, keyring)
-#   3) Assinatura verificada corretamente via check_subscription()
+# LOGIN (lote 7, modelo do tidal-dl-ultra): o token mora no keyring ou em
+#   credentials.json 0600 (qobuz_dl/auth.py), nunca no config.ini; segredo
+#   antigo no INI migra na primeira leitura e sai do arquivo. Superfície:
+#   login (OAuth; --manual/-l = token colado), logout, user e o auth
+#   multifunção de sempre (account/profile/me/info).
 # ==============================================================================
 
 import argparse
@@ -31,6 +32,7 @@ import keyring
 import send2trash
 
 # Módulos internos do ecossistema QOBUZ-DL
+from qobuz_dl import auth as _auth
 from qobuz_dl import fuzzy, perfil, rede, ui, update_check
 from qobuz_dl.config_padroes import valor_bool, valor_texto
 from qobuz_dl.bundle import Bundle
@@ -89,6 +91,7 @@ _config_paths = get_config_paths()
 CONFIG_DIR = _config_paths["config_dir"]
 CONFIG_PATH = _config_paths["config_path"]
 CONFIG_FILE = _config_paths["config_file"]
+CREDENTIALS_FILE = _config_paths["credentials_file"]
 QOBUZ_DB = _config_paths["qobuz_db"]
 IOS_HOME = os.environ.get("QOBUZ_DL_IOS_HOME")
 
@@ -109,6 +112,8 @@ _SENSITIVE_CONFIG_KEYS = {
     "subsonic_password",
     "plex_token",
     "jellyfin_api_key",
+    # Proxy pode levar senha na URL (http://user:senha@host): não exibir.
+    "proxy",
 }
 
 
@@ -208,75 +213,111 @@ def _bootstrap_ui() -> None:
 _bootstrap_ui()
 
 
-def _keyring_save(key: str, value: str) -> bool:
-    """Store a credential in the OS keyring. Returns True on success."""
-    if not value:
-        return False
-    try:
-        keyring.set_password(KEYRING_SERVICE, key, value)
-        return True
-    except Exception as exc:
-        # Só o nome da chave e o tipo do erro: nunca o valor da credencial.
-        logger.debug("Keyring indisponível ao gravar '%s': %s", key, type(exc).__name__)
-        return False
+def _store_credenciais(
+    config: Any = None, section: str = "qobuz", config_file: Any = None
+) -> _auth.CredentialStore:
+    """O `CredentialStore` desta conta/perfil (keyring ou credentials.json).
 
-
-def _keyring_load(key: str) -> Any:
-    """Retrieve a credential from the OS keyring. Returns None if not found or on error."""
-    try:
-        return keyring.get_password(KEYRING_SERVICE, key)
-    except Exception as exc:
-        logger.debug("Keyring indisponível ao ler '%s': %s", key, type(exc).__name__)
-        return None
-
-
-def _save_token_in_both_config_keys(config: Any, token: str) -> None:
-    """Mantém user_token e user_auth_token sincronizados no config.ini."""
-    token = (token or "").strip()
-    if not token:
-        return
-    section = "qobuz" if config.has_section("qobuz") else "DEFAULT"
-    if not config.has_section(section) and section != "DEFAULT":
-        config.add_section(section)
-    config.set(section, "user_token", token)
-    config.set(section, "user_auth_token", token)
-
-
-# Um token de sessão do Qobuz tem bem mais de 60 caracteres; uma senha, não.
-# É o mesmo limite que `qopy.Client.auth` usa para tratar o segundo argumento
-# como token em vez de senha.
-_TAMANHO_MINIMO_TOKEN = 60
+    `disable_keyring` efetivo: QOBUZ_DL_DISABLE_KEYRING > config.ini >
+    padrão da plataforma (ligado no a-Shell), igual ao tidal-dl-ultra.
+    """
+    caminho = (
+        _auth.caminho_credentials(str(config_file))
+        if config_file
+        else CREDENTIALS_FILE
+    )
+    return _auth.CredentialStore(
+        caminho,
+        use_keyring=not _auth.resolver_disable_keyring(config, section),
+        keyring_module=keyring,
+    )
 
 
 def _separar_senha_e_token(valor_password: str) -> tuple[str, str]:
-    """Separa o que o campo ``password`` do config.ini guarda.
+    """Compatibilidade: a separação senha/token-legado vive em auth.py."""
+    return _auth.separar_senha_e_token(valor_password)
 
-    Versões antigas gravavam o token de sessão no campo ``password``. Devolve
-    ``(senha, token_legado)``: se o valor tem cara de token, ele sai como
-    ``token_legado`` e a senha fica vazia; senão é uma senha de verdade.
+
+def _load_token_from_all_locations(
+    config: Any, section: str = "qobuz", config_file: Any = None
+) -> str:
+    """Token atual: keyring/credentials.json primeiro, INI antigo depois.
+
+    A ordem antiga (keyring > user_auth_token > user_token > auth_token >
+    password-com-cara-de-token) continua valendo dentro de cada lugar; o
+    INI só é lido enquanto a migração não o limpou.
     """
-    valor = (valor_password or "").strip()
-    if len(valor) > _TAMANHO_MINIMO_TOKEN:
-        return "", valor
-    return valor, ""
+    creds = _store_credenciais(config, section, config_file).load()
+    if creds is not None and creds.user_auth_token:
+        return creds.user_auth_token
+    return _auth.segredos_do_ini(config, section).token
 
 
-def _load_token_from_all_locations(config: Any, section: str = "qobuz") -> Any:
-    """Lê o token usando todos os nomes legados/atuais."""
-    disable_keyring = config.getboolean(section, "disable_keyring", fallback=False)
-    keyring_token = "" if disable_keyring else (_keyring_load("auth_token") or "")
-    for value in (
-        keyring_token,
-        config.get(section, "user_auth_token", fallback=""),
-        config.get(section, "user_token", fallback=""),
-        config.get(section, "auth_token", fallback=""),
-        # `password` só vale como token se tiver cara de token (formato antigo).
-        _separar_senha_e_token(config.get(section, "password", fallback=""))[1],
-    ):
-        value = (value or "").strip()
-        if value:
-            return value
-    return ""
+def _salvar_login(
+    config: Any,
+    section: str,
+    config_file: str,
+    *,
+    token: str = "",
+    genius_token: str = "",
+    auth_method: str = "",
+    user_id: str = "",
+    display_name: str = "",
+) -> str:
+    """Grava o login no store e limpa qualquer segredo do INI (em memória).
+
+    Devolve onde gravou ("keyring" ou o caminho do credentials.json).
+    Quem chama grava o config.ini depois; se essa gravação falhar, o
+    login novo já está no store e o INI antigo continua no disco.
+    """
+    store = _store_credenciais(config, section, config_file)
+    atuais = store.load() or _auth.Credentials()
+    novas = dataclasses.replace(
+        atuais,
+        user_auth_token=token or atuais.user_auth_token,
+        genius_token=genius_token or atuais.genius_token,
+        password="",
+        auth_method=auth_method or atuais.auth_method,
+        user_id=user_id or atuais.user_id,
+        display_name=display_name or atuais.display_name,
+    )
+    onde = store.save(novas)
+    _auth.limpar_segredos_ini(config, section)
+    return onde
+
+
+def _logout_command(config_file: str = CONFIG_FILE) -> int:
+    """`logout`: apaga o login salvo (keyring, credentials.json e INI).
+
+    Roda sem login e mesmo com config.ini ausente/quebrado, como no
+    tidal-dl-ultra. E-mail e preferências ficam para o próximo login.
+    """
+    config = configparser.ConfigParser(interpolation=None)
+    if os.path.isfile(config_file):
+        try:
+            config.read(config_file, encoding="utf-8")
+        except configparser.Error:
+            config = configparser.ConfigParser(interpolation=None)
+    section = "qobuz" if config.has_section("qobuz") else "DEFAULT"
+    store = _store_credenciais(config, section, config_file)
+    apagou = store.delete()
+    removidas = _auth.limpar_segredos_ini(config, section)
+    if removidas and os.path.isfile(config_file):
+        try:
+            _write_config_secure(config, config_file)
+            apagou = True
+        except OSError as exc:
+            ui.warn(
+                "O login foi apagado do cofre/credentials.json, mas não foi "
+                f"possível limpar o config.ini ({type(exc).__name__}); "
+                "apague as chaves de token dele à mão."
+            )
+            return 1
+    if apagou:
+        ui.ok("Token apagado.")
+    else:
+        ui.info("Não havia token salvo.")
+    return 0
 
 
 def validate_config_formats(formats_to_check: dict) -> None:
@@ -880,39 +921,36 @@ async def _reset_config(config_file: str) -> None:
         auth_token = input("Cole o token do seu navegador aqui:\n- ").strip()
 
     config["qobuz"]["email"] = email
-    config["qobuz"]["password"] = ""
-    config["qobuz"]["user_token"] = auth_token
-    config["qobuz"]["user_auth_token"] = auth_token
+    # O token NÃO vai para o config.ini: ele é gravado no fim, no keyring
+    # ou em credentials.json 0600 (modelo do tidal-dl-ultra, ver auth.py).
 
-    ui.emit(f"\n{_titulo('Armazenamento de senhas (OS Keyring)', C_ACCENT)}")
-    ui.emit(
-        " Por padrão, os tokens são guardados criptografados "
-        "no cofre do sistema operacional."
-    )
-    ui.emit(
-        " Em ambientes sem interface gráfica (Linux headless, Docker, NAS), "
-        "isso pode falhar."
-    )
-
-    disable_kr = (
-        input(
-            " Desativar Keyring e salvar tokens em texto puro no config.ini? (yes/no) [Padrão: no]\n- "
+    ui.emit(f"\n{_titulo('Armazenamento do login', C_ACCENT)}")
+    if _auth.is_ios():
+        # a-Shell não tem keyring: padrão igual ao do tidal-dl-ultra.
+        use_keyring = False
+        ui.emit(
+            " No a-Shell não há cofre de senhas: o token fica em "
+            "credentials.json (permissão 0600), dentro do sandbox do app."
         )
-        .strip()
-        .lower()
-    )
-    use_keyring = False if disable_kr in ["yes", "y", "true"] else True
-    config["qobuz"]["disable_keyring"] = "true" if not use_keyring else "false"
-
-    if use_keyring and _keyring_save("auth_token", auth_token):
-        config["qobuz"]["auth_token"] = ""
-        config["qobuz"]["user_token"] = ""
-        config["qobuz"]["user_auth_token"] = ""
     else:
-        config["qobuz"]["auth_token"] = auth_token
-        if use_keyring and auth_token:
-            config["qobuz"]["disable_keyring"] = "true"
-            ui.warn("Keyring indisponível: o token será salvo no config.ini protegido.")
+        ui.emit(
+            " Por padrão, o token fica no cofre de senhas do sistema "
+            "operacional (keyring)."
+        )
+        ui.emit(
+            " Em ambientes sem interface gráfica (Linux headless, Docker, NAS), "
+            "isso pode falhar; aí o token vai para credentials.json (0600), "
+            "ao lado do config.ini -- nunca em texto puro no config.ini."
+        )
+        disable_kr = (
+            input(
+                " Desativar o keyring e salvar o token em credentials.json? (yes/no) [Padrão: no]\n- "
+            )
+            .strip()
+            .lower()
+        )
+        use_keyring = False if disable_kr in ["yes", "y", "true"] else True
+    config["qobuz"]["disable_keyring"] = "true" if not use_keyring else "false"
 
     # OAuth usa o par de credenciais da aplicação desktop; o login manual
     # continua usando exclusivamente as credenciais extraídas do Web Player.
@@ -1063,10 +1101,7 @@ async def _reset_config(config_file: str) -> None:
         )
         genius_token = input("Genius API Token:\n- ").strip()
 
-    if use_keyring and _keyring_save("genius_token", genius_token):
-        config["qobuz"]["genius_token"] = ""
-    else:
-        config["qobuz"]["genius_token"] = genius_token
+    # genius_token segue o mesmo caminho do token da conta (store, no fim).
 
     # ------------------------------------------------------------------
     # Pasta, formato e qualidade.
@@ -1156,6 +1191,31 @@ async def _reset_config(config_file: str) -> None:
     from qobuz_dl.config_padroes import preencher
 
     preencher(config["qobuz"])
+
+    # Login fora do config.ini (keyring ou credentials.json 0600). Se a
+    # gravação falhar, o config.ini é salvo mesmo assim e a pessoa entra
+    # depois com `qobuz-dl login` -- sem token em texto puro no INI.
+    if auth_token or genius_token:
+        try:
+            onde = _salvar_login(
+                config,
+                "qobuz",
+                config_file,
+                token=auth_token,
+                genius_token=genius_token,
+                auth_method="oauth" if oauth_ok else "web_player",
+                user_id=str(oauth_creds.get("user_id") or ""),
+                display_name=str(oauth_creds.get("display_name") or ""),
+            )
+            ui.detail(
+                "Token salvo em: "
+                + ("keyring do sistema" if onde == "keyring" else onde)
+            )
+        except OSError as exc:
+            ui.warn(
+                "Não foi possível salvar o token "
+                f"({type(exc).__name__}); rode 'qobuz-dl login' depois."
+            )
 
     _write_config_secure(config, config_file)
     logging.info(f"\n{GREEN}[+] Configuração salva com sucesso em {config_file}!{OFF}")
@@ -1260,8 +1320,6 @@ async def _oauth_auth_command(
     section = "qobuz"
     email = config.get(section, "email", fallback="")
     force_english = not config.getboolean(section, "native_lang", fallback=False)
-    disable_keyring = config.getboolean(section, "disable_keyring", fallback=False)
-
     from qobuz_dl.oauth import OAuthSkipped
     from qobuz_dl.oauth import login as oauth_login
 
@@ -1324,7 +1382,9 @@ async def _oauth_auth_command(
         if client is not None:
             await client.close()
 
-    # Só altera a configuração depois de todas as validações.
+    # Só altera a configuração depois de todas as validações. O token vai
+    # para o store (keyring ou credentials.json 0600), nunca para o INI;
+    # se a gravação do INI falhar, o login anterior é restaurado no store.
     if section == "qobuz" and not config.has_section("qobuz"):
         config.add_section("qobuz")
     if creds.get("email"):
@@ -1332,46 +1392,44 @@ async def _oauth_auth_command(
     config.set(section, "app_id", app_id)
     config.set(section, "secrets", app_secret)
     config.set(section, "auth_method", "oauth")
-    config.set(section, "password", "")
-    _save_token_in_both_config_keys(config, token)
 
-    previous_keyring_token = (
-        _keyring_load("auth_token") if not disable_keyring else None
-    )
-    saved_in_keyring = not disable_keyring and _keyring_save("auth_token", token)
-    if saved_in_keyring:
-        config.set(section, "auth_token", "")
-        config.set(section, "user_token", "")
-        config.set(section, "user_auth_token", "")
-    else:
-        config.set(section, "auth_token", token)
-        if not disable_keyring:
-            config.set(section, "disable_keyring", "true")
-            ui.warn(
-                "Keyring indisponível: o token será salvo no config.ini protegido "
-                "com permissão restrita ao usuário."
-            )
-
+    store = _store_credenciais(config, section, config_file)
+    anteriores = store.load()
+    try:
+        onde = _salvar_login(
+            config,
+            section,
+            config_file,
+            token=token,
+            auth_method="oauth",
+            user_id=str(creds.get("user_id") or ""),
+            display_name=str(creds.get("display_name") or ""),
+        )
+    except OSError as exc:
+        ui.error("Não foi possível salvar o token OAuth.")
+        ui.detail(type(exc).__name__)
+        ui.warn("As credenciais anteriores foram preservadas.")
+        return False
     try:
         _write_config_secure(config, config_file)
     except OSError as exc:
         ui.error("Não foi possível salvar a configuração OAuth.")
         ui.detail(type(exc).__name__)
-        if saved_in_keyring:
-            if previous_keyring_token:
-                _keyring_save("auth_token", previous_keyring_token)
+        try:
+            if anteriores is not None:
+                store.save(anteriores)
             else:
-                try:
-                    keyring.delete_password(KEYRING_SERVICE, "auth_token")
-                except Exception:
-                    # Desfazer em melhor esforço: se o keyring já está indisponível,
-                    # o que importa é não mascarar o erro de gravação do config.
-                    pass
-            ui.warn(
-                "O armazenamento seguro foi restaurado; o config.ini anterior "
-                "foi preservado."
-            )
+                store.delete()
+        except OSError:
+            pass  # desfazer em melhor esforço, sem mascarar o erro acima
+        ui.warn(
+            "O armazenamento seguro foi restaurado; o config.ini anterior "
+            "foi preservado."
+        )
         return False
+    ui.detail(
+        "Token salvo em: " + ("keyring do sistema" if onde == "keyring" else onde)
+    )
 
     display_name = (
         creds.get("display_name") or user_info.get("display_name") or "conta Qobuz"
@@ -1415,14 +1473,15 @@ async def _initialize_client_with_auth_recovery(
     config.read(config_file, encoding="utf-8")
     section = "qobuz" if config.has_section("qobuz") else "DEFAULT"
     new_email = config.get(section, "email", fallback=email)
-    new_password = config.get(section, "password", fallback="")
+    creds_novas = _store_credenciais(config, section, config_file).load()
+    new_password = creds_novas.password if creds_novas else ""
     new_app_id = config.get(section, "app_id", fallback=app_id)
     new_secrets = [
         value.strip()
         for value in config.get(section, "secrets", fallback="").split(",")
         if value.strip()
     ] or secrets
-    new_token = _load_token_from_all_locations(config, section)
+    new_token = _load_token_from_all_locations(config, section, config_file)
     new_force_english = not config.getboolean(
         section, "native_lang", fallback=not force_english
     )
@@ -1454,10 +1513,18 @@ async def _auth_command(
     app_id = config.get(section, "app_id", fallback="")
     secrets = [s for s in config.get(section, "secrets", fallback="").split(",") if s]
     force_english = not config.getboolean(section, "native_lang", fallback=False)
-    disable_keyring = config.getboolean(section, "disable_keyring", fallback=False)
 
-    # CORREÇÃO: Lê token de todas as chaves possíveis
-    token = _load_token_from_all_locations(config, section)
+    # Migra segredo antigo do INI (se houver) e lê o token do store.
+    migracao = _auth.migrar_do_ini(
+        config,
+        section,
+        _store_credenciais(config, section, config_file),
+        gravar_ini=lambda cfg: _write_config_secure(cfg, config_file),
+        config_file=config_file,
+    )
+    if migracao.erro:
+        ui.warn(f"Aviso: {migracao.erro}")
+    token = migracao.credenciais.user_auth_token
 
     if update_credentials or not token:
         ui.emit(f"\n{CYAN}{BG}[ QOBUZ-DL - ATUALIZAÇÃO DE CREDENCIAIS ]{OFF}\n")
@@ -1548,33 +1615,32 @@ async def _auth_command(
             return False
 
         if update_credentials and token:
-            _save_token_in_both_config_keys(config, token)
             config.set(section, "email", email)
-            config.set(section, "password", "")
             if (
                 config.get(section, "auth_method", fallback="").strip().lower()
                 != "oauth"
             ):
                 config.set(section, "auth_method", "web_player")
-            saved_in_keyring = not disable_keyring and _keyring_save(
-                "auth_token", token
-            )
-            if saved_in_keyring:
-                config.set(section, "auth_token", "")
-            else:
-                config.set(section, "auth_token", token)
-                if not disable_keyring:
-                    config.set(section, "disable_keyring", "true")
-                    ui.warn(
-                        "Keyring indisponível: será desativado nesta configuração. "
-                        "O token será salvo em texto puro no config.ini."
-                    )
+            try:
+                onde = _salvar_login(
+                    config,
+                    section,
+                    config_file,
+                    token=token,
+                    auth_method=config.get(section, "auth_method", fallback=""),
+                )
+            except OSError:
+                ui.error("Não foi possível salvar o token.")
+                ui.error("As alterações NÃO foram salvas.")
+                return False
             try:
                 _write_config_secure(config, config_file)
             except OSError:
                 ui.error("Não foi possível gravar o arquivo de configuração.")
-                if saved_in_keyring:
-                    ui.warn("O Keyring foi atualizado, mas o config.ini não foi salvo.")
+                ui.warn(
+                    "O token foi atualizado no "
+                    + ("keyring." if onde == "keyring" else "credentials.json.")
+                )
                 return False
             ui.ok("Credenciais atualizadas e configuração salva!")
 
@@ -1737,16 +1803,7 @@ async def _garantir_assinatura_ativa(qobuz: QobuzDL) -> bool:
         config.read(CONFIG_FILE, encoding="utf-8")
         section = "qobuz" if config.has_section("qobuz") else "DEFAULT"
         new_email = config.get(section, "email", fallback="")
-        disable_kr = config.getboolean(section, "disable_keyring", fallback=False)
-        if disable_kr:
-            legado = _separar_senha_e_token(
-                config.get(section, "password", fallback="")
-            )
-            new_token = config.get(section, "auth_token", fallback="") or legado[1]
-        else:
-            new_token = _keyring_load("auth_token") or config.get(
-                section, "auth_token", fallback=""
-            )
+        new_token = _load_token_from_all_locations(config, section, CONFIG_FILE)
 
         app_id = config.get(section, "app_id", fallback="")
         secrets = [
@@ -1987,7 +2044,8 @@ _COMMAND_DESCRIPTIONS_PT = {
     "retry": "Repete as faixas puladas ou que falharam em álbuns já baixados, na mesma pasta (usa o .report.json de cada álbum).",
     "stats": "Mostra estatísticas detalhadas sobre sua biblioteca e downloads efetuados.",
     "inspect": "Mostra tudo de uma faixa local: dados técnicos, tags por assunto, capas, letras, diagnóstico e autenticidade (ou resume uma pasta).",
-    "auth": "Mostra a conta e a assinatura (perfil, plano, limites; --json traz o bruto) ou atualiza e-mail e token com -l. Também responde por user, account, profile, me e info.",
+    "auth": "Mostra a conta e a assinatura (perfil, plano, limites; --json traz o bruto), entra com --oauth ou atualiza e-mail e token com -l/--manual. Também responde por login (OAuth direto), user, account, profile, me e info.",
+    "logout": "Apaga o login salvo neste aparelho (keyring, credentials.json e segredo antigo do config.ini), sem apagar e-mail nem preferências.",
     "config": "Mostra e altera o config.ini sem abrir um editor: show, path, get CHAVE, set CHAVE VALOR (preserva comentários), reset (recria com todas as opções), completar (acrescenta as opções que faltam) e perfis. Credenciais ficam ocultas.",
     "duplicates": "Acha faixas repetidas e diz qual cópia fica; --mover leva as sobras para _duplicatas (sem apagar) e --desfazer devolve; --historico lista as faixas baixadas mais de uma vez; --por-isrc também junta a mesma gravação em lançamentos diferentes; --versoes só informa a mesma música em versões diferentes.",
     "cleanup": "Limpa temporários de download abandonados e pastas vazias. Simula por padrão; --apagar remove de verdade.",
@@ -2247,6 +2305,7 @@ _COMANDOS_SEM_ASSISTENTE = frozenset(
         "update",
         "upgrade",
         "completion",
+        "logout",
     }
 )
 
@@ -2268,7 +2327,11 @@ def _dispensa_assistente(argv: list) -> bool:
     # as credenciais OAuth, dentro de _oauth_auth_command.
     comandos_auth = {"auth", "login", "user", "account", "profile", "me", "info"}
     oauth_solicitado = "--oauth" in argv or "--oauth-no-browser" in argv
-    if comando in comandos_auth and oauth_solicitado:
+    # `login` sem --manual/-l é OAuth direto (como no tidal-dl-ultra).
+    login_oauth = comando == "login" and not (
+        "--manual" in argv or "--login" in argv or "-l" in argv
+    )
+    if comando in comandos_auth and (oauth_solicitado or login_oauth):
         return True
     # `fila` só lê e grava a pasta da fila; apenas `fila baixar` entra na conta.
     if comando == "fila":
@@ -2325,6 +2388,17 @@ def _find_command(argv: list) -> str | None:
     return None
 
 
+def _proxy_do_ini() -> Optional[str]:
+    """`proxy` do config.ini, se existir (p/ update/fila sem login)."""
+    try:
+        config = configparser.ConfigParser(interpolation=None)
+        config.read(CONFIG_FILE, encoding="utf-8")
+        section = "qobuz" if config.has_section("qobuz") else "DEFAULT"
+        return config.get(section, "proxy", fallback=None)
+    except Exception:
+        return None
+
+
 def _config_directory_if_exists() -> Optional[str]:
     """A pasta `directory` do config.ini, se estiver configurada e existir.
 
@@ -2369,6 +2443,7 @@ class CliConfig:
     password: str = ""
     token: str = ""
     genius_token: str = ""
+    disable_keyring: bool = False
     app_id: str = ""
     secrets: list[str] = dataclasses.field(default_factory=list)
     force_english: bool = True
@@ -2395,7 +2470,7 @@ class CliConfig:
 
 
 def _load_cli_config(config: configparser.ConfigParser, started: float) -> CliConfig:
-    """Lê o config.ini já carregado em ``config`` (e migra tokens para o keyring).
+    """Lê o config.ini já carregado em ``config`` (e migra o login p/ o store).
 
     Pode levantar ``configparser.Error``/``KeyError`` quando faltam chaves
     obrigatórias; quem chama decide o que fazer (ver ``async_main``).
@@ -2403,50 +2478,22 @@ def _load_cli_config(config: configparser.ConfigParser, started: float) -> CliCo
     section = "qobuz" if config.has_section("qobuz") else "DEFAULT"
     cfg = CliConfig(section=section)
     cfg.email = config.get(section, "email")
-    ini_token = config.get(section, "auth_token", fallback="")
-    ini_genius = config.get(section, "genius_token", fallback="")
-    disable_keyring = str(
-        config.get(section, "disable_keyring", fallback="false")
-    ).strip().lower() in ["true", "yes", "y", "1"]
-
-    senha, token_legado = _separar_senha_e_token(
-        config.get(section, "password", fallback="")
+    cfg.disable_keyring = _auth.resolver_disable_keyring(config, section)
+    # Login fora do config.ini (keyring/credentials.json); segredo antigo
+    # no INI migra aqui, na primeira leitura, sem perder o login (auth.py).
+    migracao = _auth.migrar_do_ini(
+        config,
+        section,
+        _store_credenciais(config, section, CONFIG_FILE),
+        gravar_ini=lambda cfg_ini: _write_config_secure(cfg_ini, CONFIG_FILE),
+        config_file=CONFIG_FILE,
     )
-    if disable_keyring:
-        cfg.token = ini_token or token_legado
-        cfg.genius_token = ini_genius
-    else:
-        cfg.token = _keyring_load("auth_token") or ini_token or token_legado
-        cfg.genius_token = _keyring_load("genius_token") or ini_genius
-    # `password` é só a senha. O token nunca é copiado para ela.
-    cfg.password = senha
-
-    migrated = False
-    for k, v in (("auth_token", ini_token), ("genius_token", ini_genius)):
-        if v and _keyring_save(k, v):
-            config.set(section, k, "")
-            migrated = True
-    if token_legado and cfg.token == token_legado:
-        # Token guardado no campo errado e sem outro token: muda para o lugar
-        # certo (keyring, ou `auth_token` se o keyring está desligado) e limpa
-        # `password`. Se já existia outro token, o antigo não é apagado.
-        if not disable_keyring and _keyring_save("auth_token", token_legado):
-            config.set(section, "auth_token", "")
-        else:
-            config.set(section, "auth_token", token_legado)
-        config.set(section, "password", "")
-        migrated = True
-    if migrated:
-        try:
-            _write_config_secure(config, CONFIG_FILE)
-        except OSError:
-            # O token já está no keyring, mas o config.ini não pôde ser
-            # regravado: o valor antigo continua em texto puro nele.
-            logger.warning(
-                "Não foi possível limpar o token do config.ini depois de "
-                "migrá-lo para o keyring; apague-o do arquivo à mão.",
-                exc_info=True,
-            )
+    if migracao.erro:
+        logger.warning("Migração do login: %s", migracao.erro)
+    cfg.token = migracao.credenciais.user_auth_token
+    cfg.genius_token = migracao.credenciais.genius_token
+    # `password` é só a senha (agora no store). O token nunca é copiado p/ ela.
+    cfg.password = migracao.credenciais.password
 
     _startup_timing("leitura de config/keyring/migração", started)
     # `lyrics` canônico manda; sem ele, o fetch_lyrics antigo (padrão False).
@@ -2619,15 +2666,32 @@ async def async_main() -> None:
         from qobuz_dl.update_cmd import cmd_update
 
         try:
-            rede.configurar(proxy=getattr(offline_args, "proxy", None))
+            rede.configurar(
+                proxy=getattr(offline_args, "proxy", None),
+                proxy_config=_proxy_do_ini(),
+            )
         except rede.RedeErro as erro:
             ui.error(f"Erro: {erro}")
             sys.exit(2)
         sys.exit(cmd_update(offline_args))
 
+    if offline_command == "logout":
+        update_task.cancel()  # só apaga o login salvo; não precisa de rede
+        sys.exit(_logout_command())
+
     if offline_command == "fila" and getattr(offline_args, "action", "") != "baixar":
         update_task.cancel()  # só mexe na pasta da fila; não precisa de rede
         from qobuz_dl import fila as _fila
+
+        try:
+            # O nome do link consulta a API: o proxy (flag/env/INI) vale aqui.
+            rede.configurar(
+                proxy=getattr(offline_args, "proxy", None),
+                proxy_config=_proxy_do_ini(),
+            )
+        except rede.RedeErro as erro:
+            ui.error(f"Erro: {erro}")
+            sys.exit(2)
 
         sys.exit(
             _fila.executar(
@@ -2871,6 +2935,11 @@ async def async_main() -> None:
         ) and (
             getattr(arguments, "oauth", False)
             or getattr(arguments, "oauth_no_browser", False)
+            or (
+                getattr(arguments, "command", None) == "login"
+                and not getattr(arguments, "login", False)
+                and not getattr(arguments, "manual", False)
+            )
         )
         if not arguments.reset and not oauth_primeiro_login:
             sys.exit(
@@ -2934,6 +3003,7 @@ async def async_main() -> None:
     try:
         rede.configurar(
             proxy=getattr(arguments, "proxy", None),
+            proxy_config=config.get(section, "proxy", fallback=None),
             limite=getattr(arguments, "limit_rate", None),
             limite_config=config.get(section, "limit_rate", fallback=None),
         )
@@ -2980,12 +3050,19 @@ async def async_main() -> None:
         "me",
         "info",
     ):
-        use_oauth = getattr(arguments, "oauth", False) or getattr(
-            arguments, "oauth_no_browser", False
+        manual = getattr(arguments, "login", False) or getattr(
+            arguments, "manual", False
+        )
+        # `login` sem --manual/-l entra pelo OAuth, como o `login` do
+        # tidal-dl-ultra; `auth`/`user` sem flag mostram a conta.
+        use_oauth = (
+            getattr(arguments, "oauth", False)
+            or getattr(arguments, "oauth_no_browser", False)
+            or (arguments.command == "login" and not manual)
         )
         if use_oauth:
-            if getattr(arguments, "login", False):
-                ui.error("Use --oauth ou --login; as duas modalidades são exclusivas.")
+            if manual:
+                ui.error("Use --oauth ou --manual/-l; as duas modalidades são exclusivas.")
                 sys.exit(2)
             success = await _oauth_auth_command(
                 CONFIG_FILE,
@@ -2993,12 +3070,9 @@ async def async_main() -> None:
             )
             sys.exit(0 if success else 1)
 
-        is_login = getattr(arguments, "login", False) or (
-            "--login" in sys.argv or "-l" in sys.argv or arguments.command in ("login",)
-        )
         await _auth_command(
             CONFIG_FILE,
-            update_credentials=is_login,
+            update_credentials=manual,
             show_json=getattr(arguments, "json", False),
         )
         sys.exit(0)

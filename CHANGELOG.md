@@ -13,6 +13,17 @@ padrão do projeto (`qobuz_dl/__init__.py`).
 Ao mudar algo, acrescente uma linha em **Não lançado** na mesma hora; ao
 publicar, renomeie a seção para a nova versão e a data.
 
+## [Não lançado]
+
+### Adicionado
+- **`logout` e login no modelo do tidal-dl-ultra (lote 7 da paridade):** o token (e o `genius_token` e a senha) mora no keyring do sistema ou em `credentials.json` (permissão 0600) ao lado do `config.ini` — nunca mais em texto puro no INI. Segredo antigo no `config.ini` (`user_auth_token`/`user_token`/`auth_token`/`genius_token`/`password`) migra sozinho na primeira leitura, sem perder o login: grava no destino novo, relê para conferir, deixa backup redigido `config.ini.bak-migracao` e só então limpa o INI; se algo falhar, o INI fica como estava. `qobuz-dl logout` apaga o login de todos os lugares (keyring, `credentials.json` e segredo antigo do INI), mesmo sem config ou com ele quebrado, mantendo e-mail e preferências. Superfície igual à do tidal: `login` entra pelo OAuth (`login --manual`/`auth -l` cola o token), `user` mostra a conta e o `auth` multifunção continua (`account`/`profile`/`me`/`info` idem).
+- **`proxy` no `config.ini`** (chave completável; `config get/set proxy`): precedência `--proxy` > `QOBUZ_DL_PROXY` > `config.ini` > `HTTPS_PROXY` herdado, valendo para download, letras, hooks, fila (nome do link) e `update` — a mesma do tidal.
+- **`QOBUZ_DL_DISABLE_KEYRING`** vence o `config.ini` (como o `TIDAL_DL_DISABLE_KEYRING` no tidal).
+
+### Alterado
+- **`disable_keyring` com a mesma semântica do tidal:** `true` significa `credentials.json` 0600 (não mais texto puro no `config.ini`); o padrão é ligado no iOS/a-Shell (sem keyring lá) e desligado no resto; sem backend de keyring, a gravação cai para o arquivo sem virar a chave no INI. O assistente (`-r`) não pergunta mais no a-Shell.
+- **`login` sem flag agora é OAuth** (antes pedia e-mail/token manualmente): use `login --manual` ou `auth -l` para colar o token do Web Player.
+
 ## [2.6.9.9] - 2026-12-13
 
 ### Alterado
