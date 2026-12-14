@@ -51,7 +51,7 @@ EXEMPLOS = {
         "dl [opções] <URL ou arquivo.txt>",
         'dl "https://play.qobuz.com/album/..." -q 27',
     ),
-    "interactive": ("interactive [-l N] [-sd]", "interactive -l 30 -sd"),
+    "search": ("search [-l N] [-sd]", "search -l 30 -sd"),
     "lucky": (
         "lucky [-t TIPO] [-n N] <busca>",
         'lucky -t album -n 1 "Daft Punk Discovery"',
@@ -79,7 +79,7 @@ EXEMPLOS = {
     ),
     "scan": ("scan [opções] [DIR]", "scan ~/Music --dry-run"),
     "library": ("library [ação] [opções]", "library missing --limit 20"),
-    "doctor": ("doctor [--json]", "doctor"),
+    "doctor": ("doctor [--fix] [--json]", "doctor"),
     "config": (
         "config [show|path|get|set|reset|completar|perfis] [CHAVE] [VALOR]",
         "config set default_quality 27",
@@ -114,7 +114,7 @@ EXEMPLOS = {
 INICIO_RAPIDO = [
     ("1", f"{PROG} -r", "configura conta, pasta e qualidade (só na primeira vez)"),
     ("2", f'{PROG} dl "<URL>"', "baixa um álbum, faixa, artista ou playlist"),
-    ("3", f"{PROG} interactive", "ou procure pelo menu, sem copiar URL"),
+    ("3", f"{PROG} search", "ou procure pelo menu, sem copiar URL"),
 ]
 
 DICAS = [

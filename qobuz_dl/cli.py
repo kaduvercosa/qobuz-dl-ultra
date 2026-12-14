@@ -1788,13 +1788,14 @@ async def _handle_commands(qobuz: QobuzDL, arguments: Any) -> None:
             _remove_leftovers(qobuz.directory)
         except Exception as e:
             logger.debug(f"Falha ao limpar arquivos parciais no CTRL+C: {e}")
-        sys.exit(1)
+        sys.exit(130)  # Ctrl+C = 130 nos dois programas
 
     signal.signal(signal.SIGINT, sigint_handler)
 
     DOWNLOAD_COMMANDS = {
         "dl",
         "lucky",
+        "search",
         "interactive",
         "i",
         "fun",
@@ -1882,7 +1883,7 @@ async def _handle_commands(qobuz: QobuzDL, arguments: Any) -> None:
     except KeyboardInterrupt:
         # O downloader marca a pasta como [INCOMPLETE] antes de propagar a
         # interrupção. Repassar o sinal permite que main() devolva o código
-        # 1 sem usar os._exit(), preservando o fechamento dos clientes HTTP.
+        # 130 sem usar os._exit(), preservando o fechamento dos clientes HTTP.
         raise
     finally:
         _remove_leftovers(qobuz.directory)
@@ -1972,7 +1973,7 @@ def _extract_global_flags(parser: argparse.ArgumentParser) -> Any:
 
 _COMMAND_DESCRIPTIONS_PT = {
     "dl": "Baixa por URL de álbum, faixa, artista, gravadora ou playlist do Qobuz, ou um arquivo de texto com uma lista dessas URLs.",
-    "interactive": "Busca interativa: procura faixas/álbuns e escolhe o que baixar na hora.",
+    "search": "Busca interativa: procura faixas/álbuns e escolhe o que baixar na hora.",
     "lucky": "Baixa os N primeiros resultados de uma busca no Qobuz, sem passar URL.",
     "lyrics": "Varre uma pasta já baixada e injeta letras/traduções que estejam faltando.",
     "tags": "Varre uma pasta já baixada, regrava/corrige as tags de metadados (com ou sem multi-tags) e troca a capa pela da Apple/iTunes quando validada. Escolha: --tags-only (só tags), --covers-only (só capas) ou o padrão (os dois). Use --dry-run para simular, --undo para desfazer, --resume/--incremental em bibliotecas grandes e --report para um relatório da pasta.",
@@ -1982,7 +1983,7 @@ _COMMAND_DESCRIPTIONS_PT = {
     "scan": "Casa sua pasta de música com o catálogo (tag de ID, UPC, nome, fuzzy) e grava sentinelas.",
     "library": "Status e manutenção do catálogo local (missing, history, reconcile, reset-stuck).",
     "organize": "Reaplica folder_format/track_format aos arquivos existentes, sem rede; use --dry-run para revisar e --undo para restaurar a organização anterior.",
-    "doctor": "Diagnostica ambiente, config, bancos e sentinelas (somente leitura).",
+    "doctor": "Diagnostica ambiente, config, bancos e sentinelas (--fix corrige o seguro).",
     "import-playlist": "Importa uma playlist por link público (ListenBrainz, Deezer) ou por arquivo exportado (TXT, CSV, JSON) e baixa as faixas.",
     "retry": "Repete as faixas puladas ou que falharam em álbuns já baixados, na mesma pasta (usa o .report.json de cada álbum).",
     "stats": "Mostra estatísticas detalhadas sobre sua biblioteca e downloads efetuados.",
@@ -2033,6 +2034,55 @@ def _start_update_probe(timeout: float = 1.2) -> Callable[[], Any]:
         return achado[0] if achado else None
 
     return _esperar
+
+
+def _session_lines() -> list[tuple[str, str, bool]]:
+    """``(rótulo, valor, ok)`` da sessão -- só arquivos locais, sem segredo.
+
+    Mesmo painel Sessão do tidal (Login/Qualidade/Pasta/Baixados).
+    """
+    rows: list[tuple[str, str, bool]] = []
+    cfg = configparser.ConfigParser(interpolation=None)
+    try:
+        cfg.read(CONFIG_FILE, encoding="utf-8")
+    except (OSError, configparser.Error):
+        pass  # home nunca quebra por config ilegível: sessão sai com padrões
+    secao = "qobuz" if cfg.has_section("qobuz") else "DEFAULT"
+    tem_login = bool(
+        cfg.get(secao, "email", fallback="").strip()
+        or cfg.get(secao, "user_auth_token", fallback="").strip()
+        or cfg.get(secao, "auth_token", fallback="").strip()
+    )
+    rows.append(
+        ("Login", "configurado" if tem_login else "não configurado", tem_login)
+    )
+    qualidade = (
+        cfg.get(secao, "quality", fallback="")
+        or cfg.get(secao, "default_quality", fallback="")
+        or "27"
+    ).strip()
+    rotulos = {
+        "5": "MP3 320kbps", "6": "16-bit/44.1kHz (CD)",
+        "7": "24-bit/96kHz", "27": "24-bit/>96kHz",
+    }
+    rows.append(
+        ("Qualidade", f"{qualidade} = {rotulos.get(qualidade, '?')}", True)
+    )
+    pasta = (
+        cfg.get(secao, "directory", fallback="")
+        or cfg.get(secao, "default_folder", fallback="")
+        or "Qobuz Downloads"
+    )
+    rows.append(("Pasta", pasta, True))
+    total = 0
+    try:
+        from qobuz_dl.db import get_stats
+
+        total = int(get_stats(QOBUZ_DB).get("total") or 0)
+    except Exception:
+        total = 0
+    rows.append(("Baixados", f"{total} registro(s)" if total else "nada ainda", True))
+    return rows
 
 
 def _print_welcome_screen() -> None:
@@ -2099,6 +2149,17 @@ def _print_welcome_screen() -> None:
             negrito=negrito,
         )
     )
+    # Sessão: mesmo painel do tidal (neutro; só o rótulo antes do ":"
+    # leva accent, valor na cor padrão).
+    caixa = min(max(cols, 24), 110)
+    margem = " " * ((cols - caixa) // 2) if cols > caixa else ""
+    linhas = [
+        f"{ACCENT}{label}:{RESET} {value}" if ACCENT else f"{label}: {value}"
+        for label, value, _ok in _session_lines()
+    ]
+    painel = ui.padrao.caixa("Sessão", linhas, largura_exata=caixa, neutro=True)
+    ui.emit_always("")
+    ui.emit_always("\n".join(margem + linha for linha in painel))
     ui.emit_always("")
 
 
@@ -2918,12 +2979,19 @@ async def async_main() -> None:
         _partida.ligar()
         _partida.fase("preparando")
         _partida.iniciar_batimento()
+    # --ui é densidade; valor antigo de layout (cartao|compacto|tabela)
+    # vira --layout, e --layout explícito manda (igual ao tidal).
+    _ui_valor = getattr(arguments, "ui", "auto") or "auto"
+    _layout_flag = getattr(arguments, "interactive_layout", None)
+    if _ui_valor in ("cartao", "compacto", "tabela"):
+        _layout_flag = _layout_flag or _ui_valor
+        _ui_valor = "auto"
     ui.configure(
         quiet=getattr(arguments, "quiet", False) or modo_atalho,
         verbose=getattr(arguments, "verbose", False),
         color=False if getattr(arguments, "no_color", False) or modo_atalho else None,
-        ui_mode=getattr(arguments, "ui", "auto"),
-        layout_interativo=cfg.interactive_layout,
+        ui_mode=_ui_valor,
+        layout_interativo=_layout_flag or cfg.interactive_layout,
     )
     _log_level_arg = getattr(arguments, "log_level", None)
     ui.install_logging(
@@ -3098,6 +3166,9 @@ async def async_main() -> None:
             )
         except KeyboardInterrupt:
             ui.error("Monitoramento interrompido pelo usuário (CTRL+C).")
+            if watch_client:
+                await watch_client.close()
+            sys.exit(130)
         finally:
             if watch_client:
                 await watch_client.close()
@@ -3183,6 +3254,9 @@ async def async_main() -> None:
         except KeyboardInterrupt:
             ui.error("Operação interrompida manualmente pelo usuário (CTRL+C).")
             ui.warn("Os arquivos já processados estão seguros. Saindo...")
+            if lyrics_client:
+                await lyrics_client.close()
+            sys.exit(130)
         finally:
             if lyrics_client:
                 await lyrics_client.close()
@@ -3337,6 +3411,8 @@ async def async_main() -> None:
                 ui.emit(
                     "  Para continuar de onde parou, rode o mesmo comando com --resume."
                 )
+            await tags_client.close()
+            sys.exit(130)
         finally:
             await tags_client.close()
         sys.exit(0)
@@ -3536,7 +3612,7 @@ def main() -> None:
             ):
                 asyncio.run(async_main())
         except KeyboardInterrupt:
-            exit_code = 1
+            exit_code = 130
         except SystemExit as exc:
             exit_code = (
                 exc.code
@@ -3565,8 +3641,8 @@ def main() -> None:
     try:
         asyncio.run(async_main())
     except KeyboardInterrupt:
-        codigo = 1
-        sys.exit(1)
+        codigo = 130
+        sys.exit(130)
     except SystemExit as exc:
         codigo = (
             exc.code if isinstance(exc.code, int) else (0 if exc.code is None else 1)

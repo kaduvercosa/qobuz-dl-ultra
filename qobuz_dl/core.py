@@ -64,6 +64,20 @@ from qobuz_dl.utils import (
 
 HEADER_STAGGER_DELAY = 1.5
 
+
+def pasta_playlist(directory: Any, nome: Any, settings: Any = None) -> str:
+    """Pasta da playlist pelo template ``playlist_folder`` (lote 2).
+
+    Padrão ``Playlist/{playlist_title}`` = o caminho de sempre
+    (``<downloads>/Playlist/<nome>``); template customizado passa a valer
+    no download/importação, igual ao tidal.
+    """
+    from ultra_core.biblioteca.nomes import caminho_playlist
+
+    template = getattr(settings, "playlist_folder", None) or "Playlist/{playlist_title}"
+    rel = caminho_playlist(nome, template)
+    return os.path.join(str(directory), rel)
+
 # --------------------------------------------------------------------------
 # Deriva o tema visual do prompt_toolkit (pt_style/prompt_style) a partir da
 # MESMA cor de destaque escolhida pelo usuário no wizard (color.py -> _ACCENT).
@@ -90,6 +104,19 @@ _NAV_NEW_SEARCH = "__qobuz_nav_new_search__"
 _NAV_HOME = "__qobuz_nav_home__"
 _NAV_ARTIST = "__qobuz_nav_artist__"
 
+# Critérios do ciclo [o] e das teclas diretas a/y/Y (iguais nos dois).
+CRITERIOS_ORDENACAO = ("relevancia", "data_desc", "titulo", "artista", "qualidade")
+TECLAS_ORDENACAO = {"a": "titulo", "y": "data_desc", "Y": "data_asc"}
+
+
+def proximo_criterio(atual: str) -> str:
+    """Próximo critério do ciclo [o] (data_asc entra no ciclo como data_desc)."""
+    if atual not in CRITERIOS_ORDENACAO:
+        return CRITERIOS_ORDENACAO[0]
+    return CRITERIOS_ORDENACAO[
+        (CRITERIOS_ORDENACAO.index(atual) + 1) % len(CRITERIOS_ORDENACAO)
+    ]
+
 
 def _navegacao_de_atalhos(item_category: str) -> str:
     """Trecho [n]/[b]/[m] da legenda do rodapé, conforme a categoria da lista."""
@@ -109,7 +136,7 @@ def _linhas_de_atalhos_compactos(
     if is_multi:
         hints.append("Espaço marcar")
     if sortable:
-        hints.extend(("a A-Z", "y ano"))
+        hints.extend(("o ordenar", "a A-Z", "y ano", "c compacto"))
         if is_multi:
             hints.insert(2, "t todos")
     elif is_multi:
@@ -144,9 +171,9 @@ def _linha_unica_de_atalhos(
     if is_multi:
         variants = (
             (
-                f" [↑↓/jk] Mover [Espaço] Selecionar [t] Todos [a] A-Z [y/Y] Ano{navigation_hint} [Enter] Confirmar",
-                f" [↑↓/jk] Mover [Espaço] Marcar [t] Todos [a] A-Z [y/Y] Ano{navigation_hint} [Enter] OK",
-                f" [↑↓]Mover [Esp]Marcar [t]Todos [a]A-Z [y]Ano{navigation_hint} [↵]OK",
+                f" [↑↓/jk] Mover [Espaço] Selecionar [t] Todos [o/a/y/Y] Ordenar{navigation_hint} [Enter] Confirmar",
+                f" [↑↓/jk] Mover [Espaço] Marcar [t] Todos [o/a/y/Y] Ordenar{navigation_hint} [Enter] OK",
+                f" [↑↓]Mover [Esp]Marcar [t]Todos [o/a/y]Ordenar{navigation_hint} [↵]OK",
                 " ↑↓ Esp t a y n b m ↵" if navigation_hint else " ↑↓ Esp t a y ↵",
             )
             if sortable
@@ -159,16 +186,16 @@ def _linha_unica_de_atalhos(
         )
     elif item_category == "artist":
         variants = (
-            f" [↑↓/jk] Mover [1-9] Ir para [a] A-Z [y/Y] Ano{navigation_hint} [Enter] Abrir artista",
-            f" [↑↓/jk] Mover [a] A-Z [y/Y] Ano{navigation_hint} [Enter] Abrir",
-            f" [↑↓]Mover [a]A-Z [y]Ano{navigation_hint} [↵]Abrir",
+            f" [↑↓/jk] Mover [1-9] Ir para [o/a/y/Y] Ordenar{navigation_hint} [Enter] Abrir artista",
+            f" [↑↓/jk] Mover [o/a/y/Y] Ordenar{navigation_hint} [Enter] Abrir",
+            f" [↑↓]Mover [o/a/y]Ordenar{navigation_hint} [↵]Abrir",
             " ↑↓ a y n m ↵",
         )
     elif sortable:
         variants = (
-            f" [↑↓/jk] Mover [1-9] Ir para [a] A-Z [y/Y] Ano{navigation_hint} [Enter] Confirmar",
-            f" [↑↓/jk] Mover [a] A-Z [y/Y] Ano{navigation_hint} [Enter] OK",
-            f" [↑↓]Mover [a]A-Z [y]Ano{navigation_hint} [↵]OK",
+            f" [↑↓/jk] Mover [1-9] Ir para [o/a/y/Y] Ordenar{navigation_hint} [Enter] Confirmar",
+            f" [↑↓/jk] Mover [o/a/y/Y] Ordenar{navigation_hint} [Enter] OK",
+            f" [↑↓]Mover [o/a/y]Ordenar{navigation_hint} [↵]OK",
             " ↑↓ a y n b m ↵" if navigation_hint else " ↑↓ a y ↵",
         )
     else:
@@ -211,7 +238,7 @@ def _grupos_de_atalhos(
         lista.extend(("[Espaço] Selecionar", "[t] Todos"))
     abre_artista = item_category == "artist" and not is_multi
     lista.append("[Enter] Abrir artista" if abre_artista else "[Enter] Confirmar")
-    ordem = ["[a] A-Z", "[y/Y] Ano"] if (sortable or abre_artista) else []
+    ordem = ["[o] Ordenar", "[a] A-Z", "[y/Y] Ano", "[c] Compacto"] if (sortable or abre_artista) else []
     if item_category in {"album", "track"}:
         navegar = ["[n] Nova", "[b] Artista", "[m] Menu"]
     elif item_category == "filter":
@@ -321,6 +348,9 @@ async def _tui_select(
                           iPad/iPhone, se o terminal não reagir sozinho)
         n / m          -- nova pesquisa / menu inicial nas listas de resultados
         b              -- volta ao contexto/resultados do artista em álbuns/faixas
+        o              -- ordena em ciclo (relevância/data/título/artista/qualidade)
+        a / y / Y      -- título / data novo→antigo / data antigo→novo
+        c              -- alterna o layout compacto
         espaço (multi) -- marca/desmarca o item sob o cursor
         t (multi)      -- marca/desmarca todos
         Enter          -- confirma
@@ -358,21 +388,51 @@ async def _tui_select(
             return (year == 0, year if year else 9999)
         return (year == 0, -year if year else 0)
 
+    _ordem_original = list(options_dicts)
+    _criterio_atual = ["relevancia"]
+    _layout_local: list[str | None] = [None]
+
+    def _meta_texto(option: Any, *chaves: str) -> str:
+        if not isinstance(option, dict):
+            return ""
+        meta = option.get("meta", {})
+        for chave in chaves:
+            if meta.get(chave):
+                return str(meta[chave]).casefold()
+        return ""
+
     def _sort_options(mode: str, event: Any) -> None:
         nonlocal cursor_pos
         if not sortable or not options_dicts:
             return
-
+        # Modos históricos das teclas a/y/Y viram os critérios canônicos.
+        mode = {"alpha": "titulo", "year_new": "data_desc",
+                "year_old": "data_asc"}.get(mode, mode)
+        _criterio_atual[0] = mode
+        focado = options_dicts[cursor_pos] if cursor_pos < len(options_dicts) else None
         selected_objects = {
             id(options_dicts[index])
             for index in selected_indices
             if index < len(options_dicts)
         }
-        if mode == "alpha":
+        if mode == "relevancia":
+            options_dicts[:] = _ordem_original
+        elif mode == "titulo":
             options_dicts.sort(key=_sort_text)
+        elif mode == "artista":
+            options_dicts.sort(
+                key=lambda o: _meta_texto(o, "artist", "owner", "album_artist")
+            )
+        elif mode == "qualidade":
+            options_dicts.sort(
+                key=lambda o: _quality_tier(
+                    _meta_texto(o, "quality", "qualidade")
+                ),
+                reverse=True,
+            )
         else:
             options_dicts.sort(
-                key=lambda option: _sort_year(option, reverse=mode == "year_old")
+                key=lambda option: _sort_year(option, reverse=mode == "data_asc")
             )
 
         selected_indices.clear()
@@ -381,7 +441,9 @@ async def _tui_select(
             for index, option in enumerate(options_dicts)
             if id(option) in selected_objects
         )
-        cursor_pos = 0
+        cursor_pos = next(
+            (i for i, o in enumerate(options_dicts) if o is focado), 0
+        )
         view["top"] = 0
         event.app.invalidate()
 
@@ -487,6 +549,17 @@ async def _tui_select(
     def _(event: Any) -> None:
         _sort_options("year_old", event)
 
+    @bindings.add("o")
+    def _(event: Any) -> None:
+        _sort_options(proximo_criterio(_criterio_atual[0]), event)
+
+    @bindings.add("c")
+    def _(event: Any) -> None:
+        _layout_local[0] = (
+            "cartao" if _layout_local[0] == "compacto" else "compacto"
+        )
+        event.app.invalidate()
+
     if is_multi:
 
         @bindings.add("space")
@@ -570,7 +643,8 @@ async def _tui_select(
             album_role=album_role_mode,
         )
         layout = resolve_layout(
-            ui.estado.layout_interativo, tabela_cabe, item_category, columns
+            _layout_local[0] or ui.estado.layout_interativo,
+            tabela_cabe, item_category, columns,
         )
         if layout != "tabela":
             return layout, [], [], {}
@@ -1713,6 +1787,12 @@ class QobuzDL:
             self.settings.user_auth_token,
             force_english=self.force_english,
         )
+        try:
+            self.client.requests_per_minute = getattr(
+                self.settings, "requests_per_minute", 480
+            )
+        except AttributeError:
+            pass  # cliente de teste sem o atributo: vale o padrão dele
         if old_client is not None and old_client is not self.client:
             await old_client.close()
         ui.step(ui.tail("Qualidade máxima", QUALITIES[int(self.quality)]))
@@ -2001,14 +2081,14 @@ class QobuzDL:
             content_name = content[0]["name"]
             # Playlists ficam em <downloads>/Playlist/<nome> (como Album/EP/
             # Single já têm a sua pasta); artista/gravadora seguem na raiz.
-            _base_dir = (
-                playlist_root(self.directory)
-                if url_type == "playlist"
-                else self.directory
-            )
-            new_path = create_and_return_dir(
-                os.path.join(_base_dir, sanitize_filename(content_name))
-            )
+            if url_type == "playlist":
+                new_path = create_and_return_dir(
+                    pasta_playlist(self.directory, content_name, self.settings)
+                )
+            else:
+                new_path = create_and_return_dir(
+                    os.path.join(self.directory, sanitize_filename(content_name))
+                )
 
             # --- --filter-label: descarta, já na listagem do artista, os
             # lançamentos de outras gravadoras (antes de buscar os metadados
@@ -2085,6 +2165,7 @@ class QobuzDL:
                 self.settings.pl_existing = 0
                 self.settings.pl_skipped = 0
                 self.settings.pl_failed = 0
+                self.settings.pl_itens = []
             resumable_ids = set()
             if is_playlist and not getattr(
                 self.settings, "verify_after_download", False
@@ -2328,7 +2409,16 @@ class QobuzDL:
                     existing=existing,
                     skipped=skip,
                     failed=fail,
+                    notes=downloader.notas_resumo(
+                        getattr(self.settings, "pl_itens", [])
+                    ),
                     elapsed=time.monotonic() - _playlist_started,
+                )
+                downloader.emit_progress_json(
+                    self.settings, "resumo", tipo="playlist",
+                    titulo=content_name, baixadas=succ, total=len(items),
+                    ja_existentes=existing, falhas=fail,
+                    tempo_s=round(time.monotonic() - _playlist_started, 3),
                 )
 
             return bool(outcomes) and all(outcome is True for outcome in outcomes)
@@ -2426,6 +2516,7 @@ class QobuzDL:
             self.settings.pl_existing = 0
             self.settings.pl_skipped = 0
             self.settings.pl_failed = 0
+            self.settings.pl_itens = []
 
         if track_urls:
             position_pool = downloader._PositionPool(batch_workers)
@@ -2497,7 +2588,17 @@ class QobuzDL:
                     existing=getattr(self.settings, "pl_existing", 0),
                     skipped=skip,
                     failed=fail,
+                    notes=downloader.notas_resumo(
+                        getattr(self.settings, "pl_itens", [])
+                    ),
                     elapsed=time.monotonic() - _batch_started,
+                )
+                downloader.emit_progress_json(
+                    self.settings, "resumo", tipo="lote", titulo="",
+                    baixadas=succ, total=total_track_urls,
+                    ja_existentes=getattr(self.settings, "pl_existing", 0),
+                    falhas=fail,
+                    tempo_s=round(time.monotonic() - _batch_started, 3),
                 )
 
         for _, url in other_urls:
@@ -3736,8 +3837,8 @@ class QobuzDL:
             track_ids = _preloaded_track_ids
             source_count = len(track_ids)
             playlist_name = name or "Playlist"
-            pl_directory = os.path.join(
-                playlist_root(self.directory), sanitize_filename(playlist_name)
+            pl_directory = pasta_playlist(
+                self.directory, playlist_name, self.settings
             )
         else:
             if file_path is None:
@@ -3759,8 +3860,8 @@ class QobuzDL:
                 f"Iniciando matching no Qobuz...{OFF}"
             )
             playlist_name = name or os.path.splitext(os.path.basename(file_path))[0]
-            pl_directory = os.path.join(
-                playlist_root(self.directory), sanitize_filename(playlist_name)
+            pl_directory = pasta_playlist(
+                self.directory, playlist_name, self.settings
             )
             track_ids = await self.client.get_track_ids_from_list(tracks_list)
             source_count = len(tracks_list)
@@ -3795,6 +3896,7 @@ class QobuzDL:
         self.settings.pl_existing = 0
         self.settings.pl_skipped = 0
         self.settings.pl_failed = 0
+        self.settings.pl_itens = []
         resumable_ids = set()
         if not getattr(self.settings, "verify_after_download", False):
             resumable_ids = await postprocess.resumable_track_ids(pl_directory)
@@ -3900,6 +4002,13 @@ class QobuzDL:
             existing=exis,
             skipped=skip,
             failed=fail,
+            notes=downloader.notas_resumo(getattr(self.settings, "pl_itens", [])),
             elapsed=time.monotonic() - _import_started,
+        )
+        downloader.emit_progress_json(
+            self.settings, "resumo", tipo="playlist importada",
+            titulo=playlist_name, baixadas=succ, total=len(track_ids),
+            ja_existentes=exis, falhas=fail,
+            tempo_s=round(time.monotonic() - _import_started, 3),
         )
         return bool(outcomes) and all(outcome is True for outcome in outcomes)

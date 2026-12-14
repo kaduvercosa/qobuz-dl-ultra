@@ -210,6 +210,9 @@ class Client:
         self.uat: str | None = None
         self.user_auth_token: str | None = None
         self._api_limiter: Any = None
+        # requests_per_minute do config.ini (480 = 8/s, o de sempre);
+        # QOBUZ_API_RATE_LIMIT/PERIOD continuam mandando quando presentes.
+        self.requests_per_minute: int = 480
         self._api_limiter_loop: Any = None
         self._metadata_cache: MetadataCache | None = None
         if not os.environ.get("PYTEST_CURRENT_TEST") and os.environ.get(
@@ -671,8 +674,13 @@ class Client:
         loop = asyncio.get_running_loop()
         if self._api_limiter is None or self._api_limiter_loop is not loop:
             try:
-                rate = float(os.environ.get("QOBUZ_API_RATE_LIMIT", "8"))
-                period = float(os.environ.get("QOBUZ_API_RATE_PERIOD", "1"))
+                if "QOBUZ_API_RATE_LIMIT" in os.environ:
+                    rate = float(os.environ["QOBUZ_API_RATE_LIMIT"])
+                    period = float(os.environ.get("QOBUZ_API_RATE_PERIOD", "1"))
+                elif self.requests_per_minute:
+                    rate, period = self.requests_per_minute / 60.0, 1.0
+                else:
+                    rate, period = 8.0, 1.0
             except ValueError:
                 rate, period = 8.0, 1.0
             self._api_limiter = AsyncLimiter(max(1, rate), max(0.1, period))

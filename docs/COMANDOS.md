@@ -7,7 +7,7 @@ Para a ajuda completa de um comando no terminal: `qobuz-dl <comando> --help`.
 
 ## Índice
 
-- [`interactive`](#interactive)
+- [`search`](#search)
 - [`dl`](#dl)
 - [`import-playlist`](#import-playlist)
 - [`lucky`](#lucky)
@@ -35,13 +35,13 @@ Para a ajuda completa de um comando no terminal: `qobuz-dl <comando> --help`.
 - [Flags globais](#flags-globais)
 - [Códigos de saída](#códigos-de-saída)
 
-## interactive
+## search
 
 Busca interativa: procura faixas/álbuns e escolhe o que baixar na hora.
 
-**Uso:** `qobuz-dl interactive [opções]`
+**Uso:** `qobuz-dl search [opções]`
 
-**Apelidos:** `i`, `fun`, `search`
+**Apelidos:** `interactive`, `i`, `fun`
 
 | Opção | Valor | O que faz | Padrão |
 | :--- | :--- | :--- | :--- |
@@ -61,7 +61,8 @@ Busca interativa: procura faixas/álbuns e escolhe o que baixar na hora.
 | `-tf`, `--track-format` | `PADRÃO` | padrão para formatar nomes das faixas, ex: "{track_number} - {track_title}". Não pode conter caracteres bloqueados pelo sistema operacional. As chaves disponíveis estão no fim desta ajuda. |  |
 | `-s`, `--smart-discography` |  | Tenta filtrar álbuns de spam/tributos ao buscar a discografia de um artista. |  |
 | `--verify-download` |  | decodifica cada faixa com ffmpeg logo após o download terminar para detectar corrupção real no áudio (e não apenas falhas nas tags). |  |
-| `--progress-json` |  | emite uma linha JSON para cada evento track-start/track-done no stdout para interfaces externas (scripts, apps). |  |
+| `--progress-json` |  | progresso em JSON (uma linha por evento, com ts, p/ scripts): faixa_iniciada/faixa_concluida/faixa_falhou/faixa_pulada/resumo, o mesmo formato do tidal-dl-ultra |  |
+| `--no-progress` |  | sem barra de progresso (útil em logs/cron; o mesmo que progress_bar = false) |  |
 | `--check-storage` |  | verifica o espaço livre antes de iniciar cada álbum (padrão) |  |
 | `--no-check-storage` |  | desativa a verificação automática de espaço livre antes do álbum |  |
 | `--limit-rate` | `TAXA` | limita a velocidade total de download (ex.: 500k, 2M, 1.5MiB/s; número sozinho = bytes por segundo; 0 desliga). Também limit_rate no config.ini ou QOBUZ_DL_LIMIT_RATE |  |
@@ -112,7 +113,7 @@ Busca interativa: procura faixas/álbuns e escolhe o que baixar na hora.
 | `--multiple-disc-one-dir` |  | armazena todos os lançamentos com discos múltiplos no mesmo diretório base |  |
 | `--continuous-track-numbers` |  | grava o número da faixa seguido em álbuns com vários discos (1 a 11, em vez de reiniciar em cada disco); DISCNUMBER/DISCTOTAL continuam gravados e o nome do arquivo continua por disco (ou continuous_track_numbers = true no config.ini) |  |
 | `--multiple-disc-track-format` | `FORMATO` | formato da faixa para lançamentos com múltiplos discos |  |
-| `--max-workers` | `N` | número máximo de downloads paralelos (padrão: 1 -- sequencial) |  |
+| `--max-workers` | `N` | número máximo de downloads paralelos (padrão: 3; 1 = sequencial; também lê max_workers do config.ini) |  |
 | `--segment-workers` | `N` | threads usadas internamente no fallback de download segmentado |  |
 | `--download-parts` | `N` | conexões por arquivo de áudio inteiro (1 a 4; padrão: 1 -- uma só). Divide o arquivo em faixas de bytes; se o servidor não aceitar, volta sozinho para uma conexão. Com --max-workers > 1 o total de conexões é limitado |  |
 | `--no-pipeline` |  | desliga o pipeline de download (por padrão, com --max-workers > 1, a vaga de rede é liberada assim que o arquivo baixa e as tags, letras e verificação rodam em paralelo com os próximos downloads) |  |
@@ -129,7 +130,8 @@ Busca interativa: procura faixas/álbuns e escolhe o que baixar na hora.
 | `-v`, `--verbose` |  | mostra mensagens de diagnóstico (nível DEBUG) |  |
 | `--quiet` |  | mostra apenas avisos e erros (bom para cron/scripts) |  |
 | `--no-color` |  | desliga as cores ANSI (respeita também a variável NO_COLOR) |  |
-| `--ui` | `auto|compact|comfortable` | modo visual: auto detecta a largura; compact usa cartões para celular/iPad; comfortable privilegia detalhes |  |
+| `--ui` | `auto|compact|comfortable|cartao|compacto|tabela` | densidade visual: auto detecta a largura; compact usa cartões para celular/iPad; comfortable privilegia detalhes (cartao\|compacto\|tabela, valores antigos do tidal, viram --layout) |  |
+| `--layout`, `--interactive-layout` | `auto|cartao|compacto|tabela` | layout do seletor interativo (interactive_layout no config.ini) |  |
 | `--log-level` | `DEBUG|INFO|WARNING|ERROR|CRITICAL` | controle fino do logger (sobrepõe -v/--quiet). Útil pra isolar ruído de rede/retry sem ligar todo o DEBUG do programa |  |
 | `--perfil`, `--profile` | `NOME` | usa outra conta: config.ini, token e bancos separados em perfis/NOME (também QOBUZ_DL_PROFILE). Sem a opção, vale o perfil padrão |  |
 | `--proxy` | `URL` | usa um proxy em todas as conexões (http://, https://, socks5://; também QOBUZ_DL_PROXY). socks5 exige: pip install httpx[socks] |  |
@@ -162,7 +164,8 @@ Baixa por URL de álbum, faixa, artista, gravadora ou playlist do Qobuz, ou um a
 | `-tf`, `--track-format` | `PADRÃO` | padrão para formatar nomes das faixas, ex: "{track_number} - {track_title}". Não pode conter caracteres bloqueados pelo sistema operacional. As chaves disponíveis estão no fim desta ajuda. |  |
 | `-s`, `--smart-discography` |  | Tenta filtrar álbuns de spam/tributos ao buscar a discografia de um artista. |  |
 | `--verify-download` |  | decodifica cada faixa com ffmpeg logo após o download terminar para detectar corrupção real no áudio (e não apenas falhas nas tags). |  |
-| `--progress-json` |  | emite uma linha JSON para cada evento track-start/track-done no stdout para interfaces externas (scripts, apps). |  |
+| `--progress-json` |  | progresso em JSON (uma linha por evento, com ts, p/ scripts): faixa_iniciada/faixa_concluida/faixa_falhou/faixa_pulada/resumo, o mesmo formato do tidal-dl-ultra |  |
+| `--no-progress` |  | sem barra de progresso (útil em logs/cron; o mesmo que progress_bar = false) |  |
 | `--check-storage` |  | verifica o espaço livre antes de iniciar cada álbum (padrão) |  |
 | `--no-check-storage` |  | desativa a verificação automática de espaço livre antes do álbum |  |
 | `--limit-rate` | `TAXA` | limita a velocidade total de download (ex.: 500k, 2M, 1.5MiB/s; número sozinho = bytes por segundo; 0 desliga). Também limit_rate no config.ini ou QOBUZ_DL_LIMIT_RATE |  |
@@ -213,7 +216,7 @@ Baixa por URL de álbum, faixa, artista, gravadora ou playlist do Qobuz, ou um a
 | `--multiple-disc-one-dir` |  | armazena todos os lançamentos com discos múltiplos no mesmo diretório base |  |
 | `--continuous-track-numbers` |  | grava o número da faixa seguido em álbuns com vários discos (1 a 11, em vez de reiniciar em cada disco); DISCNUMBER/DISCTOTAL continuam gravados e o nome do arquivo continua por disco (ou continuous_track_numbers = true no config.ini) |  |
 | `--multiple-disc-track-format` | `FORMATO` | formato da faixa para lançamentos com múltiplos discos |  |
-| `--max-workers` | `N` | número máximo de downloads paralelos (padrão: 1 -- sequencial) |  |
+| `--max-workers` | `N` | número máximo de downloads paralelos (padrão: 3; 1 = sequencial; também lê max_workers do config.ini) |  |
 | `--segment-workers` | `N` | threads usadas internamente no fallback de download segmentado |  |
 | `--download-parts` | `N` | conexões por arquivo de áudio inteiro (1 a 4; padrão: 1 -- uma só). Divide o arquivo em faixas de bytes; se o servidor não aceitar, volta sozinho para uma conexão. Com --max-workers > 1 o total de conexões é limitado |  |
 | `--no-pipeline` |  | desliga o pipeline de download (por padrão, com --max-workers > 1, a vaga de rede é liberada assim que o arquivo baixa e as tags, letras e verificação rodam em paralelo com os próximos downloads) |  |
@@ -230,7 +233,8 @@ Baixa por URL de álbum, faixa, artista, gravadora ou playlist do Qobuz, ou um a
 | `-v`, `--verbose` |  | mostra mensagens de diagnóstico (nível DEBUG) |  |
 | `--quiet` |  | mostra apenas avisos e erros (bom para cron/scripts) |  |
 | `--no-color` |  | desliga as cores ANSI (respeita também a variável NO_COLOR) |  |
-| `--ui` | `auto|compact|comfortable` | modo visual: auto detecta a largura; compact usa cartões para celular/iPad; comfortable privilegia detalhes |  |
+| `--ui` | `auto|compact|comfortable|cartao|compacto|tabela` | densidade visual: auto detecta a largura; compact usa cartões para celular/iPad; comfortable privilegia detalhes (cartao\|compacto\|tabela, valores antigos do tidal, viram --layout) |  |
+| `--layout`, `--interactive-layout` | `auto|cartao|compacto|tabela` | layout do seletor interativo (interactive_layout no config.ini) |  |
 | `--log-level` | `DEBUG|INFO|WARNING|ERROR|CRITICAL` | controle fino do logger (sobrepõe -v/--quiet). Útil pra isolar ruído de rede/retry sem ligar todo o DEBUG do programa |  |
 | `--perfil`, `--profile` | `NOME` | usa outra conta: config.ini, token e bancos separados em perfis/NOME (também QOBUZ_DL_PROFILE). Sem a opção, vale o perfil padrão |  |
 | `--proxy` | `URL` | usa um proxy em todas as conexões (http://, https://, socks5://; também QOBUZ_DL_PROXY). socks5 exige: pip install httpx[socks] |  |
@@ -251,7 +255,8 @@ Importa uma playlist por link público (ListenBrainz, Deezer) ou por arquivo exp
 | `-v`, `--verbose` |  | mostra mensagens de diagnóstico (nível DEBUG) |  |
 | `--quiet` |  | mostra apenas avisos e erros (bom para cron/scripts) |  |
 | `--no-color` |  | desliga as cores ANSI (respeita também a variável NO_COLOR) |  |
-| `--ui` | `auto|compact|comfortable` | modo visual: auto detecta a largura; compact usa cartões para celular/iPad; comfortable privilegia detalhes |  |
+| `--ui` | `auto|compact|comfortable|cartao|compacto|tabela` | densidade visual: auto detecta a largura; compact usa cartões para celular/iPad; comfortable privilegia detalhes (cartao\|compacto\|tabela, valores antigos do tidal, viram --layout) |  |
+| `--layout`, `--interactive-layout` | `auto|cartao|compacto|tabela` | layout do seletor interativo (interactive_layout no config.ini) |  |
 | `--log-level` | `DEBUG|INFO|WARNING|ERROR|CRITICAL` | controle fino do logger (sobrepõe -v/--quiet). Útil pra isolar ruído de rede/retry sem ligar todo o DEBUG do programa |  |
 | `--perfil`, `--profile` | `NOME` | usa outra conta: config.ini, token e bancos separados em perfis/NOME (também QOBUZ_DL_PROFILE). Sem a opção, vale o perfil padrão |  |
 | `--proxy` | `URL` | usa um proxy em todas as conexões (http://, https://, socks5://; também QOBUZ_DL_PROXY). socks5 exige: pip install httpx[socks] |  |
@@ -279,7 +284,8 @@ Baixa os N primeiros resultados de uma busca no Qobuz, sem passar URL.
 | `-tf`, `--track-format` | `PADRÃO` | padrão para formatar nomes das faixas, ex: "{track_number} - {track_title}". Não pode conter caracteres bloqueados pelo sistema operacional. As chaves disponíveis estão no fim desta ajuda. |  |
 | `-s`, `--smart-discography` |  | Tenta filtrar álbuns de spam/tributos ao buscar a discografia de um artista. |  |
 | `--verify-download` |  | decodifica cada faixa com ffmpeg logo após o download terminar para detectar corrupção real no áudio (e não apenas falhas nas tags). |  |
-| `--progress-json` |  | emite uma linha JSON para cada evento track-start/track-done no stdout para interfaces externas (scripts, apps). |  |
+| `--progress-json` |  | progresso em JSON (uma linha por evento, com ts, p/ scripts): faixa_iniciada/faixa_concluida/faixa_falhou/faixa_pulada/resumo, o mesmo formato do tidal-dl-ultra |  |
+| `--no-progress` |  | sem barra de progresso (útil em logs/cron; o mesmo que progress_bar = false) |  |
 | `--check-storage` |  | verifica o espaço livre antes de iniciar cada álbum (padrão) |  |
 | `--no-check-storage` |  | desativa a verificação automática de espaço livre antes do álbum |  |
 | `--limit-rate` | `TAXA` | limita a velocidade total de download (ex.: 500k, 2M, 1.5MiB/s; número sozinho = bytes por segundo; 0 desliga). Também limit_rate no config.ini ou QOBUZ_DL_LIMIT_RATE |  |
@@ -330,7 +336,7 @@ Baixa os N primeiros resultados de uma busca no Qobuz, sem passar URL.
 | `--multiple-disc-one-dir` |  | armazena todos os lançamentos com discos múltiplos no mesmo diretório base |  |
 | `--continuous-track-numbers` |  | grava o número da faixa seguido em álbuns com vários discos (1 a 11, em vez de reiniciar em cada disco); DISCNUMBER/DISCTOTAL continuam gravados e o nome do arquivo continua por disco (ou continuous_track_numbers = true no config.ini) |  |
 | `--multiple-disc-track-format` | `FORMATO` | formato da faixa para lançamentos com múltiplos discos |  |
-| `--max-workers` | `N` | número máximo de downloads paralelos (padrão: 1 -- sequencial) |  |
+| `--max-workers` | `N` | número máximo de downloads paralelos (padrão: 3; 1 = sequencial; também lê max_workers do config.ini) |  |
 | `--segment-workers` | `N` | threads usadas internamente no fallback de download segmentado |  |
 | `--download-parts` | `N` | conexões por arquivo de áudio inteiro (1 a 4; padrão: 1 -- uma só). Divide o arquivo em faixas de bytes; se o servidor não aceitar, volta sozinho para uma conexão. Com --max-workers > 1 o total de conexões é limitado |  |
 | `--no-pipeline` |  | desliga o pipeline de download (por padrão, com --max-workers > 1, a vaga de rede é liberada assim que o arquivo baixa e as tags, letras e verificação rodam em paralelo com os próximos downloads) |  |
@@ -347,7 +353,8 @@ Baixa os N primeiros resultados de uma busca no Qobuz, sem passar URL.
 | `-v`, `--verbose` |  | mostra mensagens de diagnóstico (nível DEBUG) |  |
 | `--quiet` |  | mostra apenas avisos e erros (bom para cron/scripts) |  |
 | `--no-color` |  | desliga as cores ANSI (respeita também a variável NO_COLOR) |  |
-| `--ui` | `auto|compact|comfortable` | modo visual: auto detecta a largura; compact usa cartões para celular/iPad; comfortable privilegia detalhes |  |
+| `--ui` | `auto|compact|comfortable|cartao|compacto|tabela` | densidade visual: auto detecta a largura; compact usa cartões para celular/iPad; comfortable privilegia detalhes (cartao\|compacto\|tabela, valores antigos do tidal, viram --layout) |  |
+| `--layout`, `--interactive-layout` | `auto|cartao|compacto|tabela` | layout do seletor interativo (interactive_layout no config.ini) |  |
 | `--log-level` | `DEBUG|INFO|WARNING|ERROR|CRITICAL` | controle fino do logger (sobrepõe -v/--quiet). Útil pra isolar ruído de rede/retry sem ligar todo o DEBUG do programa |  |
 | `--perfil`, `--profile` | `NOME` | usa outra conta: config.ini, token e bancos separados em perfis/NOME (também QOBUZ_DL_PROFILE). Sem a opção, vale o perfil padrão |  |
 | `--proxy` | `URL` | usa um proxy em todas as conexões (http://, https://, socks5://; também QOBUZ_DL_PROXY). socks5 exige: pip install httpx[socks] |  |
@@ -362,7 +369,7 @@ Varre uma pasta já baixada e injeta letras/traduções que estejam faltando.
 | :--- | :--- | :--- | :--- |
 | `PASTA` | `PASTA` | O diretório local contendo os arquivos a serem escaneados (padrão: "~/Qobuz Downloads") |  |
 | `--provedor`, `--lyrics-provider` | `NOME` | busca letras só nesta fonte: qobuz, lrcred, betterlyrics, binilyrics, lyricsplus, simpmusic, musixmatch, lrclib, unison, kugou ou megalobiz (vários: separe por vírgula ou repita a opção; a ordem da cascata não muda). Sem a opção, usa todas. SimpMusic requer um YouTube video ID disponível nos metadados. Também lê lyrics_providers do config.ini |  |
-| `--max-workers` | `N` | arquivos processados ao mesmo tempo (padrão: 1 -- sequencial; também lê max_workers do config.ini). O máximo efetivo é 3, porque os provedores de letra limitam requisições |  |
+| `--max-workers` | `N` | arquivos processados ao mesmo tempo (padrão: 3; 1 = sequencial; também lê max_workers do config.ini). O máximo efetivo é 3, porque os provedores de letra limitam requisições |  |
 | `--watch` |  | fica observando a PASTA e injeta letras nos arquivos de áudio novos que aparecerem (precisa do extra: pip install 'qobuz-dl-ultra[watch]'); é o mesmo que a flag global --watch |  |
 | `--dry-run` |  | SIMULA: consulta as fontes e mostra o que seria feito em cada faixa, sem gravar letra, .lrc nem progresso (também vale para --undo) |  |
 | `--resume` |  | continua uma execução interrompida (CTRL+C, queda de rede) e refaz as faixas adiadas ou com falha: pula as que já foram feitas |  |
@@ -375,7 +382,8 @@ Varre uma pasta já baixada e injeta letras/traduções que estejam faltando.
 | `-v`, `--verbose` |  | mostra mensagens de diagnóstico (nível DEBUG) |  |
 | `--quiet` |  | mostra apenas avisos e erros (bom para cron/scripts) |  |
 | `--no-color` |  | desliga as cores ANSI (respeita também a variável NO_COLOR) |  |
-| `--ui` | `auto|compact|comfortable` | modo visual: auto detecta a largura; compact usa cartões para celular/iPad; comfortable privilegia detalhes |  |
+| `--ui` | `auto|compact|comfortable|cartao|compacto|tabela` | densidade visual: auto detecta a largura; compact usa cartões para celular/iPad; comfortable privilegia detalhes (cartao\|compacto\|tabela, valores antigos do tidal, viram --layout) |  |
+| `--layout`, `--interactive-layout` | `auto|cartao|compacto|tabela` | layout do seletor interativo (interactive_layout no config.ini) |  |
 | `--log-level` | `DEBUG|INFO|WARNING|ERROR|CRITICAL` | controle fino do logger (sobrepõe -v/--quiet). Útil pra isolar ruído de rede/retry sem ligar todo o DEBUG do programa |  |
 | `--perfil`, `--profile` | `NOME` | usa outra conta: config.ini, token e bancos separados em perfis/NOME (também QOBUZ_DL_PROFILE). Sem a opção, vale o perfil padrão |  |
 | `--proxy` | `URL` | usa um proxy em todas as conexões (http://, https://, socks5://; também QOBUZ_DL_PROXY). socks5 exige: pip install httpx[socks] |  |
@@ -389,7 +397,7 @@ Varre uma pasta já baixada, regrava/corrige as tags de metadados (com ou sem mu
 | Opção | Valor | O que faz | Padrão |
 | :--- | :--- | :--- | :--- |
 | `PASTA` | `PASTA` | O diretório local contendo os arquivos a serem corrigidos (padrão: a pasta do config.ini, atualmente "~/Qobuz Downloads") |  |
-| `--max-workers` | `N` | arquivos processados ao mesmo tempo (padrão: max_workers do config.ini, ou 1; máximo efetivo: 3) |  |
+| `--max-workers` | `N` | arquivos processados ao mesmo tempo (padrão: 3, ou max_workers do config.ini; máximo efetivo: 3) |  |
 | `--multi-tags` |  | grava artistas, compositores e gêneros como tags múltiplas de verdade (sobrescreve config.ini) |  |
 | `--no-multi-tags` |  | grava artistas, compositores e gêneros como texto único "A, B" (sobrescreve config.ini) |  |
 | `--continuous-track-numbers` |  | grava o número da faixa seguido em álbuns com vários discos (1 a 11, em vez de reiniciar em cada disco); DISCNUMBER/DISCTOTAL continuam gravados e o nome do arquivo continua por disco (ou continuous_track_numbers = true no config.ini) |  |
@@ -409,7 +417,8 @@ Varre uma pasta já baixada, regrava/corrige as tags de metadados (com ou sem mu
 | `-v`, `--verbose` |  | mostra mensagens de diagnóstico (nível DEBUG) |  |
 | `--quiet` |  | mostra apenas avisos e erros (bom para cron/scripts) |  |
 | `--no-color` |  | desliga as cores ANSI (respeita também a variável NO_COLOR) |  |
-| `--ui` | `auto|compact|comfortable` | modo visual: auto detecta a largura; compact usa cartões para celular/iPad; comfortable privilegia detalhes |  |
+| `--ui` | `auto|compact|comfortable|cartao|compacto|tabela` | densidade visual: auto detecta a largura; compact usa cartões para celular/iPad; comfortable privilegia detalhes (cartao\|compacto\|tabela, valores antigos do tidal, viram --layout) |  |
+| `--layout`, `--interactive-layout` | `auto|cartao|compacto|tabela` | layout do seletor interativo (interactive_layout no config.ini) |  |
 | `--log-level` | `DEBUG|INFO|WARNING|ERROR|CRITICAL` | controle fino do logger (sobrepõe -v/--quiet). Útil pra isolar ruído de rede/retry sem ligar todo o DEBUG do programa |  |
 | `--perfil`, `--profile` | `NOME` | usa outra conta: config.ini, token e bancos separados em perfis/NOME (também QOBUZ_DL_PROFILE). Sem a opção, vale o perfil padrão |  |
 | `--proxy` | `URL` | usa um proxy em todas as conexões (http://, https://, socks5://; também QOBUZ_DL_PROXY). socks5 exige: pip install httpx[socks] |  |
@@ -438,7 +447,8 @@ Sincroniza uma pasta local com uma playlist do Qobuz (baixa o que falta, remove 
 | `-tf`, `--track-format` | `PADRÃO` | padrão para formatar nomes das faixas, ex: "{track_number} - {track_title}". Não pode conter caracteres bloqueados pelo sistema operacional. As chaves disponíveis estão no fim desta ajuda. |  |
 | `-s`, `--smart-discography` |  | Tenta filtrar álbuns de spam/tributos ao buscar a discografia de um artista. |  |
 | `--verify-download` |  | decodifica cada faixa com ffmpeg logo após o download terminar para detectar corrupção real no áudio (e não apenas falhas nas tags). |  |
-| `--progress-json` |  | emite uma linha JSON para cada evento track-start/track-done no stdout para interfaces externas (scripts, apps). |  |
+| `--progress-json` |  | progresso em JSON (uma linha por evento, com ts, p/ scripts): faixa_iniciada/faixa_concluida/faixa_falhou/faixa_pulada/resumo, o mesmo formato do tidal-dl-ultra |  |
+| `--no-progress` |  | sem barra de progresso (útil em logs/cron; o mesmo que progress_bar = false) |  |
 | `--check-storage` |  | verifica o espaço livre antes de iniciar cada álbum (padrão) |  |
 | `--no-check-storage` |  | desativa a verificação automática de espaço livre antes do álbum |  |
 | `--limit-rate` | `TAXA` | limita a velocidade total de download (ex.: 500k, 2M, 1.5MiB/s; número sozinho = bytes por segundo; 0 desliga). Também limit_rate no config.ini ou QOBUZ_DL_LIMIT_RATE |  |
@@ -489,7 +499,7 @@ Sincroniza uma pasta local com uma playlist do Qobuz (baixa o que falta, remove 
 | `--multiple-disc-one-dir` |  | armazena todos os lançamentos com discos múltiplos no mesmo diretório base |  |
 | `--continuous-track-numbers` |  | grava o número da faixa seguido em álbuns com vários discos (1 a 11, em vez de reiniciar em cada disco); DISCNUMBER/DISCTOTAL continuam gravados e o nome do arquivo continua por disco (ou continuous_track_numbers = true no config.ini) |  |
 | `--multiple-disc-track-format` | `FORMATO` | formato da faixa para lançamentos com múltiplos discos |  |
-| `--max-workers` | `N` | número máximo de downloads paralelos (padrão: 1 -- sequencial) |  |
+| `--max-workers` | `N` | número máximo de downloads paralelos (padrão: 3; 1 = sequencial; também lê max_workers do config.ini) |  |
 | `--segment-workers` | `N` | threads usadas internamente no fallback de download segmentado |  |
 | `--download-parts` | `N` | conexões por arquivo de áudio inteiro (1 a 4; padrão: 1 -- uma só). Divide o arquivo em faixas de bytes; se o servidor não aceitar, volta sozinho para uma conexão. Com --max-workers > 1 o total de conexões é limitado |  |
 | `--no-pipeline` |  | desliga o pipeline de download (por padrão, com --max-workers > 1, a vaga de rede é liberada assim que o arquivo baixa e as tags, letras e verificação rodam em paralelo com os próximos downloads) |  |
@@ -506,7 +516,8 @@ Sincroniza uma pasta local com uma playlist do Qobuz (baixa o que falta, remove 
 | `-v`, `--verbose` |  | mostra mensagens de diagnóstico (nível DEBUG) |  |
 | `--quiet` |  | mostra apenas avisos e erros (bom para cron/scripts) |  |
 | `--no-color` |  | desliga as cores ANSI (respeita também a variável NO_COLOR) |  |
-| `--ui` | `auto|compact|comfortable` | modo visual: auto detecta a largura; compact usa cartões para celular/iPad; comfortable privilegia detalhes |  |
+| `--ui` | `auto|compact|comfortable|cartao|compacto|tabela` | densidade visual: auto detecta a largura; compact usa cartões para celular/iPad; comfortable privilegia detalhes (cartao\|compacto\|tabela, valores antigos do tidal, viram --layout) |  |
+| `--layout`, `--interactive-layout` | `auto|cartao|compacto|tabela` | layout do seletor interativo (interactive_layout no config.ini) |  |
 | `--log-level` | `DEBUG|INFO|WARNING|ERROR|CRITICAL` | controle fino do logger (sobrepõe -v/--quiet). Útil pra isolar ruído de rede/retry sem ligar todo o DEBUG do programa |  |
 | `--perfil`, `--profile` | `NOME` | usa outra conta: config.ini, token e bancos separados em perfis/NOME (também QOBUZ_DL_PROFILE). Sem a opção, vale o perfil padrão |  |
 | `--proxy` | `URL` | usa um proxy em todas as conexões (http://, https://, socks5://; também QOBUZ_DL_PROXY). socks5 exige: pip install httpx[socks] |  |
@@ -524,7 +535,8 @@ Mostra estatísticas detalhadas sobre sua biblioteca e downloads efetuados.
 | `-v`, `--verbose` |  | mostra mensagens de diagnóstico (nível DEBUG) |  |
 | `--quiet` |  | mostra apenas avisos e erros (bom para cron/scripts) |  |
 | `--no-color` |  | desliga as cores ANSI (respeita também a variável NO_COLOR) |  |
-| `--ui` | `auto|compact|comfortable` | modo visual: auto detecta a largura; compact usa cartões para celular/iPad; comfortable privilegia detalhes |  |
+| `--ui` | `auto|compact|comfortable|cartao|compacto|tabela` | densidade visual: auto detecta a largura; compact usa cartões para celular/iPad; comfortable privilegia detalhes (cartao\|compacto\|tabela, valores antigos do tidal, viram --layout) |  |
+| `--layout`, `--interactive-layout` | `auto|cartao|compacto|tabela` | layout do seletor interativo (interactive_layout no config.ini) |  |
 | `--log-level` | `DEBUG|INFO|WARNING|ERROR|CRITICAL` | controle fino do logger (sobrepõe -v/--quiet). Útil pra isolar ruído de rede/retry sem ligar todo o DEBUG do programa |  |
 | `--perfil`, `--profile` | `NOME` | usa outra conta: config.ini, token e bancos separados em perfis/NOME (também QOBUZ_DL_PROFILE). Sem a opção, vale o perfil padrão |  |
 | `--proxy` | `URL` | usa um proxy em todas as conexões (http://, https://, socks5://; também QOBUZ_DL_PROXY). socks5 exige: pip install httpx[socks] |  |
@@ -548,7 +560,8 @@ Mostra tudo de uma faixa local: dados técnicos, tags por assunto, capas, letras
 | `-v`, `--verbose` |  | mostra mensagens de diagnóstico (nível DEBUG) |  |
 | `--quiet` |  | mostra apenas avisos e erros (bom para cron/scripts) |  |
 | `--no-color` |  | desliga as cores ANSI (respeita também a variável NO_COLOR) |  |
-| `--ui` | `auto|compact|comfortable` | modo visual: auto detecta a largura; compact usa cartões para celular/iPad; comfortable privilegia detalhes |  |
+| `--ui` | `auto|compact|comfortable|cartao|compacto|tabela` | densidade visual: auto detecta a largura; compact usa cartões para celular/iPad; comfortable privilegia detalhes (cartao\|compacto\|tabela, valores antigos do tidal, viram --layout) |  |
+| `--layout`, `--interactive-layout` | `auto|cartao|compacto|tabela` | layout do seletor interativo (interactive_layout no config.ini) |  |
 | `--log-level` | `DEBUG|INFO|WARNING|ERROR|CRITICAL` | controle fino do logger (sobrepõe -v/--quiet). Útil pra isolar ruído de rede/retry sem ligar todo o DEBUG do programa |  |
 | `--perfil`, `--profile` | `NOME` | usa outra conta: config.ini, token e bancos separados em perfis/NOME (também QOBUZ_DL_PROFILE). Sem a opção, vale o perfil padrão |  |
 | `--proxy` | `URL` | usa um proxy em todas as conexões (http://, https://, socks5://; também QOBUZ_DL_PROXY). socks5 exige: pip install httpx[socks] |  |
@@ -570,7 +583,8 @@ Mostra a conta e a assinatura (perfil, plano, limites; --json traz o bruto) ou a
 | `-v`, `--verbose` |  | mostra mensagens de diagnóstico (nível DEBUG) |  |
 | `--quiet` |  | mostra apenas avisos e erros (bom para cron/scripts) |  |
 | `--no-color` |  | desliga as cores ANSI (respeita também a variável NO_COLOR) |  |
-| `--ui` | `auto|compact|comfortable` | modo visual: auto detecta a largura; compact usa cartões para celular/iPad; comfortable privilegia detalhes |  |
+| `--ui` | `auto|compact|comfortable|cartao|compacto|tabela` | densidade visual: auto detecta a largura; compact usa cartões para celular/iPad; comfortable privilegia detalhes (cartao\|compacto\|tabela, valores antigos do tidal, viram --layout) |  |
+| `--layout`, `--interactive-layout` | `auto|cartao|compacto|tabela` | layout do seletor interativo (interactive_layout no config.ini) |  |
 | `--log-level` | `DEBUG|INFO|WARNING|ERROR|CRITICAL` | controle fino do logger (sobrepõe -v/--quiet). Útil pra isolar ruído de rede/retry sem ligar todo o DEBUG do programa |  |
 | `--perfil`, `--profile` | `NOME` | usa outra conta: config.ini, token e bancos separados em perfis/NOME (também QOBUZ_DL_PROFILE). Sem a opção, vale o perfil padrão |  |
 | `--proxy` | `URL` | usa um proxy em todas as conexões (http://, https://, socks5://; também QOBUZ_DL_PROXY). socks5 exige: pip install httpx[socks] |  |
@@ -587,7 +601,8 @@ Repete as faixas puladas ou que falharam em álbuns já baixados, na mesma pasta
 | `-v`, `--verbose` |  | mostra mensagens de diagnóstico (nível DEBUG) |  |
 | `--quiet` |  | mostra apenas avisos e erros (bom para cron/scripts) |  |
 | `--no-color` |  | desliga as cores ANSI (respeita também a variável NO_COLOR) |  |
-| `--ui` | `auto|compact|comfortable` | modo visual: auto detecta a largura; compact usa cartões para celular/iPad; comfortable privilegia detalhes |  |
+| `--ui` | `auto|compact|comfortable|cartao|compacto|tabela` | densidade visual: auto detecta a largura; compact usa cartões para celular/iPad; comfortable privilegia detalhes (cartao\|compacto\|tabela, valores antigos do tidal, viram --layout) |  |
+| `--layout`, `--interactive-layout` | `auto|cartao|compacto|tabela` | layout do seletor interativo (interactive_layout no config.ini) |  |
 | `--log-level` | `DEBUG|INFO|WARNING|ERROR|CRITICAL` | controle fino do logger (sobrepõe -v/--quiet). Útil pra isolar ruído de rede/retry sem ligar todo o DEBUG do programa |  |
 | `--perfil`, `--profile` | `NOME` | usa outra conta: config.ini, token e bancos separados em perfis/NOME (também QOBUZ_DL_PROFILE). Sem a opção, vale o perfil padrão |  |
 | `--proxy` | `URL` | usa um proxy em todas as conexões (http://, https://, socks5://; também QOBUZ_DL_PROXY). socks5 exige: pip install httpx[socks] |  |
@@ -623,7 +638,8 @@ Sincroniza os favoritos da conta com o catálogo local (novos/removidos) e baixa
 | `-tf`, `--track-format` | `PADRÃO` | padrão para formatar nomes das faixas, ex: "{track_number} - {track_title}". Não pode conter caracteres bloqueados pelo sistema operacional. As chaves disponíveis estão no fim desta ajuda. |  |
 | `-s`, `--smart-discography` |  | Tenta filtrar álbuns de spam/tributos ao buscar a discografia de um artista. |  |
 | `--verify-download` |  | decodifica cada faixa com ffmpeg logo após o download terminar para detectar corrupção real no áudio (e não apenas falhas nas tags). |  |
-| `--progress-json` |  | emite uma linha JSON para cada evento track-start/track-done no stdout para interfaces externas (scripts, apps). |  |
+| `--progress-json` |  | progresso em JSON (uma linha por evento, com ts, p/ scripts): faixa_iniciada/faixa_concluida/faixa_falhou/faixa_pulada/resumo, o mesmo formato do tidal-dl-ultra |  |
+| `--no-progress` |  | sem barra de progresso (útil em logs/cron; o mesmo que progress_bar = false) |  |
 | `--check-storage` |  | verifica o espaço livre antes de iniciar cada álbum (padrão) |  |
 | `--no-check-storage` |  | desativa a verificação automática de espaço livre antes do álbum |  |
 | `--limit-rate` | `TAXA` | limita a velocidade total de download (ex.: 500k, 2M, 1.5MiB/s; número sozinho = bytes por segundo; 0 desliga). Também limit_rate no config.ini ou QOBUZ_DL_LIMIT_RATE |  |
@@ -674,7 +690,7 @@ Sincroniza os favoritos da conta com o catálogo local (novos/removidos) e baixa
 | `--multiple-disc-one-dir` |  | armazena todos os lançamentos com discos múltiplos no mesmo diretório base |  |
 | `--continuous-track-numbers` |  | grava o número da faixa seguido em álbuns com vários discos (1 a 11, em vez de reiniciar em cada disco); DISCNUMBER/DISCTOTAL continuam gravados e o nome do arquivo continua por disco (ou continuous_track_numbers = true no config.ini) |  |
 | `--multiple-disc-track-format` | `FORMATO` | formato da faixa para lançamentos com múltiplos discos |  |
-| `--max-workers` | `N` | número máximo de downloads paralelos (padrão: 1 -- sequencial) |  |
+| `--max-workers` | `N` | número máximo de downloads paralelos (padrão: 3; 1 = sequencial; também lê max_workers do config.ini) |  |
 | `--segment-workers` | `N` | threads usadas internamente no fallback de download segmentado |  |
 | `--download-parts` | `N` | conexões por arquivo de áudio inteiro (1 a 4; padrão: 1 -- uma só). Divide o arquivo em faixas de bytes; se o servidor não aceitar, volta sozinho para uma conexão. Com --max-workers > 1 o total de conexões é limitado |  |
 | `--no-pipeline` |  | desliga o pipeline de download (por padrão, com --max-workers > 1, a vaga de rede é liberada assim que o arquivo baixa e as tags, letras e verificação rodam em paralelo com os próximos downloads) |  |
@@ -691,7 +707,8 @@ Sincroniza os favoritos da conta com o catálogo local (novos/removidos) e baixa
 | `-v`, `--verbose` |  | mostra mensagens de diagnóstico (nível DEBUG) |  |
 | `--quiet` |  | mostra apenas avisos e erros (bom para cron/scripts) |  |
 | `--no-color` |  | desliga as cores ANSI (respeita também a variável NO_COLOR) |  |
-| `--ui` | `auto|compact|comfortable` | modo visual: auto detecta a largura; compact usa cartões para celular/iPad; comfortable privilegia detalhes |  |
+| `--ui` | `auto|compact|comfortable|cartao|compacto|tabela` | densidade visual: auto detecta a largura; compact usa cartões para celular/iPad; comfortable privilegia detalhes (cartao\|compacto\|tabela, valores antigos do tidal, viram --layout) |  |
+| `--layout`, `--interactive-layout` | `auto|cartao|compacto|tabela` | layout do seletor interativo (interactive_layout no config.ini) |  |
 | `--log-level` | `DEBUG|INFO|WARNING|ERROR|CRITICAL` | controle fino do logger (sobrepõe -v/--quiet). Útil pra isolar ruído de rede/retry sem ligar todo o DEBUG do programa |  |
 | `--perfil`, `--profile` | `NOME` | usa outra conta: config.ini, token e bancos separados em perfis/NOME (também QOBUZ_DL_PROFILE). Sem a opção, vale o perfil padrão |  |
 | `--proxy` | `URL` | usa um proxy em todas as conexões (http://, https://, socks5://; também QOBUZ_DL_PROXY). socks5 exige: pip install httpx[socks] |  |
@@ -718,7 +735,8 @@ Lista artistas seguidos em ordem alfabética ou sorteia um para você conferir n
 | `-v`, `--verbose` |  | mostra mensagens de diagnóstico (nível DEBUG) |  |
 | `--quiet` |  | mostra apenas avisos e erros (bom para cron/scripts) |  |
 | `--no-color` |  | desliga as cores ANSI (respeita também a variável NO_COLOR) |  |
-| `--ui` | `auto|compact|comfortable` | modo visual: auto detecta a largura; compact usa cartões para celular/iPad; comfortable privilegia detalhes |  |
+| `--ui` | `auto|compact|comfortable|cartao|compacto|tabela` | densidade visual: auto detecta a largura; compact usa cartões para celular/iPad; comfortable privilegia detalhes (cartao\|compacto\|tabela, valores antigos do tidal, viram --layout) |  |
+| `--layout`, `--interactive-layout` | `auto|cartao|compacto|tabela` | layout do seletor interativo (interactive_layout no config.ini) |  |
 | `--log-level` | `DEBUG|INFO|WARNING|ERROR|CRITICAL` | controle fino do logger (sobrepõe -v/--quiet). Útil pra isolar ruído de rede/retry sem ligar todo o DEBUG do programa |  |
 | `--perfil`, `--profile` | `NOME` | usa outra conta: config.ini, token e bancos separados em perfis/NOME (também QOBUZ_DL_PROFILE). Sem a opção, vale o perfil padrão |  |
 | `--proxy` | `URL` | usa um proxy em todas as conexões (http://, https://, socks5://; também QOBUZ_DL_PROXY). socks5 exige: pip install httpx[socks] |  |
@@ -747,7 +765,8 @@ Casa sua pasta de música com o catálogo (tag de ID, UPC, nome, fuzzy) e grava 
 | `-v`, `--verbose` |  | mostra mensagens de diagnóstico (nível DEBUG) |  |
 | `--quiet` |  | mostra apenas avisos e erros (bom para cron/scripts) |  |
 | `--no-color` |  | desliga as cores ANSI (respeita também a variável NO_COLOR) |  |
-| `--ui` | `auto|compact|comfortable` | modo visual: auto detecta a largura; compact usa cartões para celular/iPad; comfortable privilegia detalhes |  |
+| `--ui` | `auto|compact|comfortable|cartao|compacto|tabela` | densidade visual: auto detecta a largura; compact usa cartões para celular/iPad; comfortable privilegia detalhes (cartao\|compacto\|tabela, valores antigos do tidal, viram --layout) |  |
+| `--layout`, `--interactive-layout` | `auto|cartao|compacto|tabela` | layout do seletor interativo (interactive_layout no config.ini) |  |
 | `--log-level` | `DEBUG|INFO|WARNING|ERROR|CRITICAL` | controle fino do logger (sobrepõe -v/--quiet). Útil pra isolar ruído de rede/retry sem ligar todo o DEBUG do programa |  |
 | `--perfil`, `--profile` | `NOME` | usa outra conta: config.ini, token e bancos separados em perfis/NOME (também QOBUZ_DL_PROFILE). Sem a opção, vale o perfil padrão |  |
 | `--proxy` | `URL` | usa um proxy em todas as conexões (http://, https://, socks5://; também QOBUZ_DL_PROXY). socks5 exige: pip install httpx[socks] |  |
@@ -773,7 +792,8 @@ Status e manutenção do catálogo local (missing, history, reconcile, reset-stu
 | `-v`, `--verbose` |  | mostra mensagens de diagnóstico (nível DEBUG) |  |
 | `--quiet` |  | mostra apenas avisos e erros (bom para cron/scripts) |  |
 | `--no-color` |  | desliga as cores ANSI (respeita também a variável NO_COLOR) |  |
-| `--ui` | `auto|compact|comfortable` | modo visual: auto detecta a largura; compact usa cartões para celular/iPad; comfortable privilegia detalhes |  |
+| `--ui` | `auto|compact|comfortable|cartao|compacto|tabela` | densidade visual: auto detecta a largura; compact usa cartões para celular/iPad; comfortable privilegia detalhes (cartao\|compacto\|tabela, valores antigos do tidal, viram --layout) |  |
+| `--layout`, `--interactive-layout` | `auto|cartao|compacto|tabela` | layout do seletor interativo (interactive_layout no config.ini) |  |
 | `--log-level` | `DEBUG|INFO|WARNING|ERROR|CRITICAL` | controle fino do logger (sobrepõe -v/--quiet). Útil pra isolar ruído de rede/retry sem ligar todo o DEBUG do programa |  |
 | `--perfil`, `--profile` | `NOME` | usa outra conta: config.ini, token e bancos separados em perfis/NOME (também QOBUZ_DL_PROFILE). Sem a opção, vale o perfil padrão |  |
 | `--proxy` | `URL` | usa um proxy em todas as conexões (http://, https://, socks5://; também QOBUZ_DL_PROXY). socks5 exige: pip install httpx[socks] |  |
@@ -802,14 +822,15 @@ Reaplica folder_format/track_format aos arquivos existentes, sem rede; use --dry
 | `-v`, `--verbose` |  | mostra mensagens de diagnóstico (nível DEBUG) |  |
 | `--quiet` |  | mostra apenas avisos e erros (bom para cron/scripts) |  |
 | `--no-color` |  | desliga as cores ANSI (respeita também a variável NO_COLOR) |  |
-| `--ui` | `auto|compact|comfortable` | modo visual: auto detecta a largura; compact usa cartões para celular/iPad; comfortable privilegia detalhes |  |
+| `--ui` | `auto|compact|comfortable|cartao|compacto|tabela` | densidade visual: auto detecta a largura; compact usa cartões para celular/iPad; comfortable privilegia detalhes (cartao\|compacto\|tabela, valores antigos do tidal, viram --layout) |  |
+| `--layout`, `--interactive-layout` | `auto|cartao|compacto|tabela` | layout do seletor interativo (interactive_layout no config.ini) |  |
 | `--log-level` | `DEBUG|INFO|WARNING|ERROR|CRITICAL` | controle fino do logger (sobrepõe -v/--quiet). Útil pra isolar ruído de rede/retry sem ligar todo o DEBUG do programa |  |
 | `--perfil`, `--profile` | `NOME` | usa outra conta: config.ini, token e bancos separados em perfis/NOME (também QOBUZ_DL_PROFILE). Sem a opção, vale o perfil padrão |  |
 | `--proxy` | `URL` | usa um proxy em todas as conexões (http://, https://, socks5://; também QOBUZ_DL_PROXY). socks5 exige: pip install httpx[socks] |  |
 
 ## doctor
 
-Diagnostica ambiente, config, bancos e sentinelas (somente leitura).
+Diagnostica ambiente, config, bancos e sentinelas (--fix corrige o seguro).
 
 **Uso:** `qobuz-dl doctor [--fix] [--json]`
 
@@ -824,7 +845,8 @@ Diagnostica ambiente, config, bancos e sentinelas (somente leitura).
 | `-v`, `--verbose` |  | mostra mensagens de diagnóstico (nível DEBUG) |  |
 | `--quiet` |  | mostra apenas avisos e erros (bom para cron/scripts) |  |
 | `--no-color` |  | desliga as cores ANSI (respeita também a variável NO_COLOR) |  |
-| `--ui` | `auto|compact|comfortable` | modo visual: auto detecta a largura; compact usa cartões para celular/iPad; comfortable privilegia detalhes |  |
+| `--ui` | `auto|compact|comfortable|cartao|compacto|tabela` | densidade visual: auto detecta a largura; compact usa cartões para celular/iPad; comfortable privilegia detalhes (cartao\|compacto\|tabela, valores antigos do tidal, viram --layout) |  |
+| `--layout`, `--interactive-layout` | `auto|cartao|compacto|tabela` | layout do seletor interativo (interactive_layout no config.ini) |  |
 | `--log-level` | `DEBUG|INFO|WARNING|ERROR|CRITICAL` | controle fino do logger (sobrepõe -v/--quiet). Útil pra isolar ruído de rede/retry sem ligar todo o DEBUG do programa |  |
 | `--perfil`, `--profile` | `NOME` | usa outra conta: config.ini, token e bancos separados em perfis/NOME (também QOBUZ_DL_PROFILE). Sem a opção, vale o perfil padrão |  |
 | `--proxy` | `URL` | usa um proxy em todas as conexões (http://, https://, socks5://; também QOBUZ_DL_PROXY). socks5 exige: pip install httpx[socks] |  |
@@ -850,7 +872,8 @@ Mostra e altera o config.ini sem abrir um editor: show, path, get CHAVE, set CHA
 | `-v`, `--verbose` |  | mostra mensagens de diagnóstico (nível DEBUG) |  |
 | `--quiet` |  | mostra apenas avisos e erros (bom para cron/scripts) |  |
 | `--no-color` |  | desliga as cores ANSI (respeita também a variável NO_COLOR) |  |
-| `--ui` | `auto|compact|comfortable` | modo visual: auto detecta a largura; compact usa cartões para celular/iPad; comfortable privilegia detalhes |  |
+| `--ui` | `auto|compact|comfortable|cartao|compacto|tabela` | densidade visual: auto detecta a largura; compact usa cartões para celular/iPad; comfortable privilegia detalhes (cartao\|compacto\|tabela, valores antigos do tidal, viram --layout) |  |
+| `--layout`, `--interactive-layout` | `auto|cartao|compacto|tabela` | layout do seletor interativo (interactive_layout no config.ini) |  |
 | `--log-level` | `DEBUG|INFO|WARNING|ERROR|CRITICAL` | controle fino do logger (sobrepõe -v/--quiet). Útil pra isolar ruído de rede/retry sem ligar todo o DEBUG do programa |  |
 | `--perfil`, `--profile` | `NOME` | usa outra conta: config.ini, token e bancos separados em perfis/NOME (também QOBUZ_DL_PROFILE). Sem a opção, vale o perfil padrão |  |
 | `--proxy` | `URL` | usa um proxy em todas as conexões (http://, https://, socks5://; também QOBUZ_DL_PROXY). socks5 exige: pip install httpx[socks] |  |
@@ -877,7 +900,8 @@ Acha faixas repetidas e diz qual cópia fica; --mover leva as sobras para _dupli
 | `-v`, `--verbose` |  | mostra mensagens de diagnóstico (nível DEBUG) |  |
 | `--quiet` |  | mostra apenas avisos e erros (bom para cron/scripts) |  |
 | `--no-color` |  | desliga as cores ANSI (respeita também a variável NO_COLOR) |  |
-| `--ui` | `auto|compact|comfortable` | modo visual: auto detecta a largura; compact usa cartões para celular/iPad; comfortable privilegia detalhes |  |
+| `--ui` | `auto|compact|comfortable|cartao|compacto|tabela` | densidade visual: auto detecta a largura; compact usa cartões para celular/iPad; comfortable privilegia detalhes (cartao\|compacto\|tabela, valores antigos do tidal, viram --layout) |  |
+| `--layout`, `--interactive-layout` | `auto|cartao|compacto|tabela` | layout do seletor interativo (interactive_layout no config.ini) |  |
 | `--log-level` | `DEBUG|INFO|WARNING|ERROR|CRITICAL` | controle fino do logger (sobrepõe -v/--quiet). Útil pra isolar ruído de rede/retry sem ligar todo o DEBUG do programa |  |
 | `--perfil`, `--profile` | `NOME` | usa outra conta: config.ini, token e bancos separados em perfis/NOME (também QOBUZ_DL_PROFILE). Sem a opção, vale o perfil padrão |  |
 | `--proxy` | `URL` | usa um proxy em todas as conexões (http://, https://, socks5://; também QOBUZ_DL_PROXY). socks5 exige: pip install httpx[socks] |  |
@@ -900,7 +924,8 @@ Limpa temporários de download abandonados e pastas vazias. Simula por padrão; 
 | `-v`, `--verbose` |  | mostra mensagens de diagnóstico (nível DEBUG) |  |
 | `--quiet` |  | mostra apenas avisos e erros (bom para cron/scripts) |  |
 | `--no-color` |  | desliga as cores ANSI (respeita também a variável NO_COLOR) |  |
-| `--ui` | `auto|compact|comfortable` | modo visual: auto detecta a largura; compact usa cartões para celular/iPad; comfortable privilegia detalhes |  |
+| `--ui` | `auto|compact|comfortable|cartao|compacto|tabela` | densidade visual: auto detecta a largura; compact usa cartões para celular/iPad; comfortable privilegia detalhes (cartao\|compacto\|tabela, valores antigos do tidal, viram --layout) |  |
+| `--layout`, `--interactive-layout` | `auto|cartao|compacto|tabela` | layout do seletor interativo (interactive_layout no config.ini) |  |
 | `--log-level` | `DEBUG|INFO|WARNING|ERROR|CRITICAL` | controle fino do logger (sobrepõe -v/--quiet). Útil pra isolar ruído de rede/retry sem ligar todo o DEBUG do programa |  |
 | `--perfil`, `--profile` | `NOME` | usa outra conta: config.ini, token e bancos separados em perfis/NOME (também QOBUZ_DL_PROFILE). Sem a opção, vale o perfil padrão |  |
 | `--proxy` | `URL` | usa um proxy em todas as conexões (http://, https://, socks5://; também QOBUZ_DL_PROXY). socks5 exige: pip install httpx[socks] |  |
@@ -917,13 +942,14 @@ Fila de links do Atalho do iOS: adicionar, listar, nome, repetir, limpar e baixa
 | :--- | :--- | :--- | :--- |
 | `action` | `adicionar|listar|nome|repetir|limpar|baixar` | o que fazer (padrão: listar) | `listar` |
 | `LINK` | `LINK` | links do Qobuz (adicionar, nome, baixar) ou o que limpar (tudo, pendentes ou falhos) |  |
-| `--max-workers` | `N` | número máximo de downloads paralelos (padrão: 1 -- sequencial) |  |
+| `--max-workers` | `N` | número máximo de downloads paralelos (padrão: 3; 1 = sequencial; também lê max_workers do config.ini) |  |
 | `--segment-workers` | `N` | threads usadas internamente no fallback de download segmentado |  |
 | `--download-parts` | `N` | conexões por arquivo de áudio inteiro (1 a 4; padrão: 1 -- uma só). Divide o arquivo em faixas de bytes; se o servidor não aceitar, volta sozinho para uma conexão. Com --max-workers > 1 o total de conexões é limitado |  |
 | `-v`, `--verbose` |  | mostra mensagens de diagnóstico (nível DEBUG) |  |
 | `--quiet` |  | mostra apenas avisos e erros (bom para cron/scripts) |  |
 | `--no-color` |  | desliga as cores ANSI (respeita também a variável NO_COLOR) |  |
-| `--ui` | `auto|compact|comfortable` | modo visual: auto detecta a largura; compact usa cartões para celular/iPad; comfortable privilegia detalhes |  |
+| `--ui` | `auto|compact|comfortable|cartao|compacto|tabela` | densidade visual: auto detecta a largura; compact usa cartões para celular/iPad; comfortable privilegia detalhes (cartao\|compacto\|tabela, valores antigos do tidal, viram --layout) |  |
+| `--layout`, `--interactive-layout` | `auto|cartao|compacto|tabela` | layout do seletor interativo (interactive_layout no config.ini) |  |
 | `--log-level` | `DEBUG|INFO|WARNING|ERROR|CRITICAL` | controle fino do logger (sobrepõe -v/--quiet). Útil pra isolar ruído de rede/retry sem ligar todo o DEBUG do programa |  |
 | `--perfil`, `--profile` | `NOME` | usa outra conta: config.ini, token e bancos separados em perfis/NOME (também QOBUZ_DL_PROFILE). Sem a opção, vale o perfil padrão |  |
 | `--proxy` | `URL` | usa um proxy em todas as conexões (http://, https://, socks5://; também QOBUZ_DL_PROXY). socks5 exige: pip install httpx[socks] |  |
@@ -940,7 +966,8 @@ Restaura no banco de downloads os IDs das faixas que já estão numa pasta (o me
 | `-v`, `--verbose` |  | mostra mensagens de diagnóstico (nível DEBUG) |  |
 | `--quiet` |  | mostra apenas avisos e erros (bom para cron/scripts) |  |
 | `--no-color` |  | desliga as cores ANSI (respeita também a variável NO_COLOR) |  |
-| `--ui` | `auto|compact|comfortable` | modo visual: auto detecta a largura; compact usa cartões para celular/iPad; comfortable privilegia detalhes |  |
+| `--ui` | `auto|compact|comfortable|cartao|compacto|tabela` | densidade visual: auto detecta a largura; compact usa cartões para celular/iPad; comfortable privilegia detalhes (cartao\|compacto\|tabela, valores antigos do tidal, viram --layout) |  |
+| `--layout`, `--interactive-layout` | `auto|cartao|compacto|tabela` | layout do seletor interativo (interactive_layout no config.ini) |  |
 | `--log-level` | `DEBUG|INFO|WARNING|ERROR|CRITICAL` | controle fino do logger (sobrepõe -v/--quiet). Útil pra isolar ruído de rede/retry sem ligar todo o DEBUG do programa |  |
 | `--perfil`, `--profile` | `NOME` | usa outra conta: config.ini, token e bancos separados em perfis/NOME (também QOBUZ_DL_PROFILE). Sem a opção, vale o perfil padrão |  |
 | `--proxy` | `URL` | usa um proxy em todas as conexões (http://, https://, socks5://; também QOBUZ_DL_PROXY). socks5 exige: pip install httpx[socks] |  |
@@ -957,7 +984,8 @@ Observa a pasta e injeta letras em arquivos novos (o mesmo que --watch).
 | `-v`, `--verbose` |  | mostra mensagens de diagnóstico (nível DEBUG) |  |
 | `--quiet` |  | mostra apenas avisos e erros (bom para cron/scripts) |  |
 | `--no-color` |  | desliga as cores ANSI (respeita também a variável NO_COLOR) |  |
-| `--ui` | `auto|compact|comfortable` | modo visual: auto detecta a largura; compact usa cartões para celular/iPad; comfortable privilegia detalhes |  |
+| `--ui` | `auto|compact|comfortable|cartao|compacto|tabela` | densidade visual: auto detecta a largura; compact usa cartões para celular/iPad; comfortable privilegia detalhes (cartao\|compacto\|tabela, valores antigos do tidal, viram --layout) |  |
+| `--layout`, `--interactive-layout` | `auto|cartao|compacto|tabela` | layout do seletor interativo (interactive_layout no config.ini) |  |
 | `--log-level` | `DEBUG|INFO|WARNING|ERROR|CRITICAL` | controle fino do logger (sobrepõe -v/--quiet). Útil pra isolar ruído de rede/retry sem ligar todo o DEBUG do programa |  |
 | `--perfil`, `--profile` | `NOME` | usa outra conta: config.ini, token e bancos separados em perfis/NOME (também QOBUZ_DL_PROFILE). Sem a opção, vale o perfil padrão |  |
 | `--proxy` | `URL` | usa um proxy em todas as conexões (http://, https://, socks5://; também QOBUZ_DL_PROXY). socks5 exige: pip install httpx[socks] |  |
@@ -980,7 +1008,8 @@ Confere o PyPI e atualiza o programa pelo jeito certo (pip, pipx, Docker, a-Shel
 | `-v`, `--verbose` |  | mostra mensagens de diagnóstico (nível DEBUG) |  |
 | `--quiet` |  | mostra apenas avisos e erros (bom para cron/scripts) |  |
 | `--no-color` |  | desliga as cores ANSI (respeita também a variável NO_COLOR) |  |
-| `--ui` | `auto|compact|comfortable` | modo visual: auto detecta a largura; compact usa cartões para celular/iPad; comfortable privilegia detalhes |  |
+| `--ui` | `auto|compact|comfortable|cartao|compacto|tabela` | densidade visual: auto detecta a largura; compact usa cartões para celular/iPad; comfortable privilegia detalhes (cartao\|compacto\|tabela, valores antigos do tidal, viram --layout) |  |
+| `--layout`, `--interactive-layout` | `auto|cartao|compacto|tabela` | layout do seletor interativo (interactive_layout no config.ini) |  |
 | `--log-level` | `DEBUG|INFO|WARNING|ERROR|CRITICAL` | controle fino do logger (sobrepõe -v/--quiet). Útil pra isolar ruído de rede/retry sem ligar todo o DEBUG do programa |  |
 | `--perfil`, `--profile` | `NOME` | usa outra conta: config.ini, token e bancos separados em perfis/NOME (também QOBUZ_DL_PROFILE). Sem a opção, vale o perfil padrão |  |
 | `--proxy` | `URL` | usa um proxy em todas as conexões (http://, https://, socks5://; também QOBUZ_DL_PROXY). socks5 exige: pip install httpx[socks] |  |
@@ -997,7 +1026,8 @@ Gera o autocompletar do shell (bash, zsh, fish) a partir dos comandos reais.
 | `-v`, `--verbose` |  | mostra mensagens de diagnóstico (nível DEBUG) |  |
 | `--quiet` |  | mostra apenas avisos e erros (bom para cron/scripts) |  |
 | `--no-color` |  | desliga as cores ANSI (respeita também a variável NO_COLOR) |  |
-| `--ui` | `auto|compact|comfortable` | modo visual: auto detecta a largura; compact usa cartões para celular/iPad; comfortable privilegia detalhes |  |
+| `--ui` | `auto|compact|comfortable|cartao|compacto|tabela` | densidade visual: auto detecta a largura; compact usa cartões para celular/iPad; comfortable privilegia detalhes (cartao\|compacto\|tabela, valores antigos do tidal, viram --layout) |  |
+| `--layout`, `--interactive-layout` | `auto|cartao|compacto|tabela` | layout do seletor interativo (interactive_layout no config.ini) |  |
 | `--log-level` | `DEBUG|INFO|WARNING|ERROR|CRITICAL` | controle fino do logger (sobrepõe -v/--quiet). Útil pra isolar ruído de rede/retry sem ligar todo o DEBUG do programa |  |
 | `--perfil`, `--profile` | `NOME` | usa outra conta: config.ini, token e bancos separados em perfis/NOME (também QOBUZ_DL_PROFILE). Sem a opção, vale o perfil padrão |  |
 | `--proxy` | `URL` | usa um proxy em todas as conexões (http://, https://, socks5://; também QOBUZ_DL_PROXY). socks5 exige: pip install httpx[socks] |  |
@@ -1018,7 +1048,8 @@ Valem antes do comando (`qobuz-dl -v stats`) e, as de saída, também depois del
 | `-v`, `--verbose` |  | mostra mensagens de diagnóstico (nível DEBUG) |  |
 | `--quiet` |  | mostra apenas avisos e erros (bom para cron/scripts) |  |
 | `--no-color` |  | desliga as cores ANSI (respeita também a variável NO_COLOR) |  |
-| `--ui` | `auto|compact|comfortable` | modo visual: auto detecta a largura; compact usa cartões para celular/iPad; comfortable privilegia detalhes | `auto` |
+| `--ui` | `auto|compact|comfortable|cartao|compacto|tabela` | densidade visual: auto detecta a largura; compact usa cartões para celular/iPad; comfortable privilegia detalhes (cartao\|compacto\|tabela, valores antigos do tidal, viram --layout) | `auto` |
+| `--layout`, `--interactive-layout` | `auto|cartao|compacto|tabela` | layout do seletor interativo (interactive_layout no config.ini) |  |
 | `--log-level` | `DEBUG|INFO|WARNING|ERROR|CRITICAL` | controle fino do logger (sobrepõe -v/--quiet). Útil pra isolar ruído de rede/retry sem ligar todo o DEBUG do programa |  |
 | `--perfil`, `--profile` | `NOME` | usa outra conta: config.ini, token e bancos separados em perfis/NOME (também QOBUZ_DL_PROFILE). Sem a opção, vale o perfil padrão |  |
 | `--proxy` | `URL` | usa um proxy em todas as conexões (http://, https://, socks5://; também QOBUZ_DL_PROXY). socks5 exige: pip install httpx[socks] |  |
@@ -1028,5 +1059,6 @@ Valem antes do comando (`qobuz-dl -v stats`) e, as de saída, também depois del
 | Código | Significado |
 | :--- | :--- |
 | `0` | deu certo |
-| `1` | falhou, no todo ou em parte (ou Ctrl+C) |
+| `1` | falhou, no todo ou em parte |
 | `2` | uso errado: ação desconhecida ou argumento que falta |
+| `130` | interrompido com Ctrl+C |

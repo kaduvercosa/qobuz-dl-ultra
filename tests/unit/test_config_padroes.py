@@ -240,9 +240,11 @@ def test_completar_json(ini, capsys):
     assert "adaptive_workers" in dados["acrescentadas"]
 
 
-def test_completar_arquivo_ausente_manda_usar_reset(tmp_path, capsys):
-    codigo = _rodar(str(tmp_path / "nao-existe.ini"))
-    assert codigo == 1
+def test_completar_arquivo_ausente_cria_minimo(tmp_path, capsys):
+    # Lote 2: completar canônico (igual ao tidal) cria o mínimo e completa.
+    alvo = tmp_path / "nao-existe.ini"
+    assert _rodar(str(alvo)) == 0
+    assert alvo.exists() and "quality" in alvo.read_text()
 
 
 def test_completar_aceita_zero_opcoes_faltando(ini):

@@ -68,7 +68,7 @@ def test_emit_progress_json_ligado(capsys):
     )
 
     payload = json.loads(capsys.readouterr().out)
-    assert payload["event"] == "finish"
+    assert payload["evento"] == "finish"
     assert payload["id"] == "track-1"
     assert payload["status"] == "ok"
     assert isinstance(payload["ts"], float)

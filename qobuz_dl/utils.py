@@ -287,7 +287,8 @@ def make_m3u(pl_directory: Any, remote_items: Any = None) -> None:
 
     if len(track_list) > 1:
         with open(pl_full_path, "w", encoding="utf-8") as pl:
-            pl.write("\n".join(track_list))
+            # Formato único do .m3u8: newline no fim do arquivo.
+            pl.write("\n".join(track_list) + "\n")
 
 
 def smart_discography_filter(

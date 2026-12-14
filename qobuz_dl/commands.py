@@ -17,12 +17,13 @@ from qobuz_dl.color import RESET as OFF
 # ----------------------------------------------------------------------------
 # Regra geral de todos os comandos: 0 = deu certo, 1 = falhou (total ou em
 # parte), 2 = uso errado (ação desconhecida, argumento faltando). Ctrl+C sai
-# com 1. Só entram em SAIDA_POR_COMANDO os comandos cujo código foi conferido
+# com 130 (igual ao tidal). Só entram em SAIDA_POR_COMANDO os conferidos
 # no código-fonte; os demais seguem a regra geral.
 CODIGOS_DE_SAIDA = (
     (0, "deu certo"),
-    (1, "falhou, no todo ou em parte (ou Ctrl+C)"),
+    (1, "falhou, no todo ou em parte"),
     (2, "uso errado: ação desconhecida ou argumento que falta"),
+    (130, "interrompido com Ctrl+C"),
 )
 
 SAIDA_POR_COMANDO = {
@@ -217,16 +218,17 @@ def _default_download_folder() -> str:
 
 
 # ----------------------------------------------------------------------------
-# Subcomando: "interactive" (aliases: "i", "fun")
+# Subcomando: "search" (aliases: "interactive", "i", "fun") -- nome
+# canônico igual ao tidal-dl-ultra; os nomes antigos seguem valendo.
 # ----------------------------------------------------------------------------
 def fun_args(subparsers: Any, default_limit: Any) -> Any:
-    """Define the 'interactive' subcommand and its arguments."""
+    """Define the 'search' subcommand and its arguments."""
     interactive = subparsers.add_parser(
-        "interactive",
-        usage="qobuz-dl interactive [opções]",
+        "search",
+        usage="qobuz-dl search [opções]",
         description="Pesquise interativamente por faixas e álbuns.",
         help="modo de pesquisa interativa",
-        aliases=["i", "fun", "search"],
+        aliases=["interactive", "i", "fun"],
     )
     interactive.add_argument(
         "-l",
@@ -438,7 +440,7 @@ def _add_rede_args(group: Any) -> None:
         "--max-workers",
         type=int,
         metavar="N",
-        help="número máximo de downloads paralelos (padrão: 1 -- sequencial)",
+        help="número máximo de downloads paralelos (padrão: 3; 1 = sequencial; também lê max_workers do config.ini)",
     )
     group.add_argument(
         "--segment-workers",
@@ -500,7 +502,7 @@ def lyrics_args(subparsers: Any, default_folder: Any = None) -> Any:
         type=int,
         metavar="N",
         help=(
-            "arquivos processados ao mesmo tempo (padrão: 1 -- sequencial; "
+            "arquivos processados ao mesmo tempo (padrão: 3; 1 = sequencial; "
             "também lê max_workers do config.ini). O máximo efetivo é 3, "
             "porque os provedores de letra limitam requisições"
         ),
@@ -635,8 +637,8 @@ def tags_args(subparsers: Any, default_folder: Any = None) -> Any:
         metavar="N",
         default=argparse.SUPPRESS,
         help=(
-            "arquivos processados ao mesmo tempo (padrão: max_workers do config.ini, "
-            "ou 1; máximo efetivo: 3)"
+            "arquivos processados ao mesmo tempo (padrão: 3, ou max_workers "
+            "do config.ini; máximo efetivo: 3)"
         ),
     )
     multi = tags.add_mutually_exclusive_group()
@@ -904,12 +906,21 @@ def add_output_args(parser: Any, suppress: bool = False) -> Any:
     )
     group.add_argument(
         "--ui",
-        choices=["auto", "compact", "comfortable"],
+        choices=["auto", "compact", "comfortable", "cartao", "compacto", "tabela"],
         default=argparse.SUPPRESS if suppress else "auto",
         help=(
-            "modo visual: auto detecta a largura; compact usa cartões para "
-            "celular/iPad; comfortable privilegia detalhes"
+            "densidade visual: auto detecta a largura; compact usa cartões para "
+            "celular/iPad; comfortable privilegia detalhes "
+            "(cartao|compacto|tabela, valores antigos do tidal, viram --layout)"
         ),
+    )
+    group.add_argument(
+        "--layout",
+        "--interactive-layout",
+        dest="interactive_layout",
+        choices=["auto", "cartao", "compacto", "tabela"],
+        default=argparse.SUPPRESS if suppress else None,
+        help="layout do seletor interativo (interactive_layout no config.ini)",
     )
     group.add_argument(
         "--log-level",
@@ -1055,9 +1066,17 @@ def add_common_arg(
         action="store_true",
         default=argparse.SUPPRESS,
         help=(
-            "emite uma linha JSON para cada evento track-start/track-done no "
-            "stdout para interfaces externas (scripts, apps)."
+            "progresso em JSON (uma linha por evento, com ts, p/ scripts): "
+            "faixa_iniciada/faixa_concluida/faixa_falhou/faixa_pulada/resumo, "
+            "o mesmo formato do tidal-dl-ultra"
         ),
+    )
+    custom_parser.add_argument(
+        "--no-progress",
+        dest="no_progress",
+        action="store_true",
+        default=argparse.SUPPRESS,
+        help="sem barra de progresso (útil em logs/cron; o mesmo que progress_bar = false)",
     )
     custom_parser.add_argument(
         "--check-storage",
@@ -2295,7 +2314,7 @@ def qobuz_dl_args(
 
     subparsers = parser.add_subparsers(
         title="comandos",
-        description="rode qobuz-dl <comando> --help para mais opções e detalhes\n(ex. qobuz-dl interactive --help)",
+        description="rode qobuz-dl <comando> --help para mais opções e detalhes\n(ex. qobuz-dl search --help)",
         dest="command",
         parser_class=ColoredArgumentParser,
     )
