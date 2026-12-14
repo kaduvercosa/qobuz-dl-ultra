@@ -250,13 +250,15 @@ def _ask_before_opening_browser(accent: str | None = None) -> str:
 
     _say_always("")
     _say_always(_titulo("Autorização no navegador (OAuth)", accent))
+    _say_always("")
     _say_always("  Enter  abrir o navegador agora")
     _say_always("  u      só mostrar o link (para abrir em outro aparelho)")
     _say_always("  m      pular e usar o token manual")
-    try:
-        answer = input("Escolha (Enter para abrir): ").strip().lower()
-    except EOFError:
-        return "manual"
+    _say_always("")
+    _say_always("Escolha (Enter para abrir)")
+    # EOF/Ctrl+C propagam: no assistente viram saída limpa 130, sem cair
+    # no manual como antes.
+    answer = input("- ").strip().lower()
     if answer in ("m", "manual"):
         return "manual"
     if answer in ("u", "url", "link"):
@@ -280,11 +282,12 @@ async def obtain_authorization_code(
     cor, off = _cores(accent)
     if no_browser:
         _say_always("")
-        _say_always(
-            f"{cor}! Abra este endereço em um navegador e autorize o Qobuz:{off}"
-        )
+        _say_always("Abra este endereço em um navegador e autorize o Qobuz:")
+        _say_always("")
         _say_always(f"  {url}")
-        redirect_url = input("Cole aqui a URL completa de retorno: ").strip()
+        _say_always("")
+        _say_always("Cole aqui a URL completa de retorno")
+        redirect_url = input("- ").strip()
         return extract_code_from_url(redirect_url)
 
     # Avoid launching xdg-open on headless Linux hosts (common on EC2): it can
@@ -324,9 +327,12 @@ async def obtain_authorization_code(
             opened = False
         if not opened:
             _say("warn", "Não foi possível abrir o navegador automaticamente.")
-            _say_always(f"{cor}! Abra este endereço manualmente:{off}")
+            _say_always("Abra este endereço manualmente:")
+            _say_always("")
             _say_always(f"  {url}")
-            redirect_url = input("Cole aqui a URL completa de retorno: ").strip()
+            _say_always("")
+            _say_always("Cole aqui a URL completa de retorno")
+            redirect_url = input("- ").strip()
             return extract_code_from_url(redirect_url)
 
         _step(

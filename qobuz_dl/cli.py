@@ -37,7 +37,6 @@ from qobuz_dl import fuzzy, perfil, rede, ui, update_check
 from qobuz_dl.config_padroes import valor_bool, valor_texto
 from qobuz_dl.bundle import Bundle
 from qobuz_dl.color import (
-    ACCENT_PRESETS,
     ANSI_BOLD,
     ANSI_CLEAR_LINE,
     BG,
@@ -55,9 +54,7 @@ from qobuz_dl.core import QobuzDL
 from qobuz_dl.constants import DEFAULT_MULTIPLE_DISC_TRACK
 from qobuz_dl.downloader import DEFAULT_FOLDER, DEFAULT_TRACK
 from qobuz_dl.paths import (
-    DirectoryNotUsable,
     caminho_externo_usavel,
-    ensure_directory_ready,
     expandir,
     expandir_se_possivel,
 )
@@ -408,61 +405,11 @@ def _titulo(texto: str, cor: str = "") -> str:
     return f"{ui.c(ANSI_BOLD)}{cor}[ {texto.upper()} ]{OFF}"
 
 
-def _pick_accent_color() -> str:
-    """Seletor de accent do assistente: base do núcleo (`escolher_accent`),
-    com a apresentação histórica deste programa interceptada na borda --
-    título em negrito/accent, descrição quebrada na largura, lista sem
-    preview quando a cor está desligada, "não" na confirmação aceito
-    (como sempre foi) e a linha final "Cor salva: ━━ nome" em verde."""
-    from ultra_core.ui.cor import escolher_accent
+def _pick_accent_color(atual: str = "") -> str:
+    """Seletor de accent do assistente (etapa 1, em assistente.py)."""
+    from qobuz_dl.assistente import escolher_cor
 
-    from qobuz_dl import color as _color
-
-    escolha: dict[str, Any] = {}
-
-    def escrever(texto: str) -> None:
-        if texto.startswith("\n[ COR DE DESTAQUE"):
-            ui.emit(f"\n{_titulo('Cor de destaque do programa', ACCENT)}")
-        elif texto.startswith("    Aparece em nomes"):
-            ui.wrapped(
-                "Aparece em nomes de faixas, cabeçalhos, barras e progresso.",
-                indent=4,
-            )
-        elif not _color.COLOR_ON and texto[:1] == " " and texto[1:4].strip().isdigit():
-            idx = int(texto[1:4])
-            ui.emit(f" {idx:2}. {ACCENT_PRESETS[idx - 1][0]}")
-        elif texto.startswith("\n Cor salva:"):
-            nome, _rgb, escape = ACCENT_PRESETS[escolha.get("idx", 1) - 1]
-            if _rgb is None:  # personalizada: escape do RGB digitado
-                r, g, b = escolha["rgb"].split(";")
-                escape = ui.c(f"\033[38;2;{r};{g};{b}m")
-            ui.emit(f"\n {GREEN}Cor salva: {escape}━━ {nome.strip()}{OFF}")
-        else:
-            ui.emit(texto)
-
-    def ler(prompt: str) -> str:
-        resposta = input(prompt)
-        if prompt.startswith("Escolha"):
-            texto = resposta.strip() or "1"
-            if texto.isdigit() and 1 <= int(texto) <= len(ACCENT_PRESETS):
-                escolha["idx"] = int(texto)
-        elif prompt.startswith(" Código RGB"):
-            bruto = resposta.strip().replace(",", ";").replace(" ", ";")
-            partes = [x for x in bruto.split(";") if x]
-            if len(partes) == 3 and all(
-                x.isdigit() and 0 <= int(x) <= 255 for x in partes
-            ):
-                escolha["rgb"] = ";".join(str(int(x)) for x in partes)
-        elif prompt.startswith(" Confirmar") and resposta.strip().lower() == "não":
-            return ""  # histórico: só n/nao/no recomeçam
-        return resposta
-
-    return escolher_accent(
-        ler,
-        escrever,
-        cor=_color.COLOR_ON,
-        largura=ui.raw_width(),
-    )
+    return escolher_cor(atual)
 
 
 _UNDO_STATUS_TEXT = {
@@ -850,384 +797,25 @@ async def _obter_oauth_validado(
             await client.close()
 
 
-async def _reset_config(config_file: str) -> None:
-    """Run the interactive configuration wizard and save the result to config_file."""
-    from qobuz_dl.oauth import OAuthSkipped
+async def _reset_config(config_file: str) -> int:
+    """Assistente de primeira configuração em 6 etapas (assistente.py).
 
-    if ui.width() >= 41:
-        logging.info(f"\n{BG}[ QOBUZ-DL-ULTRA - CONFIGURAÇÃO INICIAL ]{OFF}")
-    else:
-        logging.info(f"\n{BG}[ CONFIGURAÇÃO INICIAL ]{OFF}")
+    Devolve 0 (salvo) ou 130 (interrompido/recusado, sem traceback).
+    """
+    from qobuz_dl.assistente import executar
 
-    config = configparser.ConfigParser(interpolation=None)
-    config["qobuz"] = {}
+    return await executar(config_file)
 
-    accent_rgb = _pick_accent_color()
-    config["qobuz"]["accent_color"] = accent_rgb
-    C_ACCENT = ui.c(f"\033[38;2;{accent_rgb}m") if accent_rgb else ui.c(YELLOW)
 
-    oauth_ok = False
-    oauth_creds: dict[str, str] = {}
-    oauth_profile: dict[str, Any] = {}
-    account_language = "pt"
-    account_language_detected = False
+def _avisar_assistente_incompleto() -> None:
+    """`login` direto com assistente pela metade: completa só o login."""
+    from qobuz_dl.assistente import etapa_pendente
 
-    ui.emit(f"\n{_titulo('Autenticação da conta Qobuz', C_ACCENT)}")
-    ui.emit(
-        "O login OAuth será tentado primeiro; se não funcionar, "
-        "você poderá usar o token do Web Player."
-    )
-    try:
-        oauth_creds, oauth_profile = await _obter_oauth_validado(
-            confirm=True, accent=C_ACCENT
+    if etapa_pendente(CONFIG_FILE):
+        ui.warn(
+            "A primeira configuração ficou incompleta; o login é só uma "
+            "parte dela. Rode qobuz-dl -r para terminar as outras etapas."
         )
-        oauth_ok = True
-        email = oauth_creds.get("email", "").strip()
-        auth_token = oauth_creds["user_auth_token"]
-        account_info = oauth_profile.get("user", oauth_profile)
-        if isinstance(account_info, dict):
-            language_code = account_info.get("language_code")
-            if isinstance(language_code, str) and language_code.strip():
-                account_language = language_code.strip().lower()
-                account_language_detected = True
-        ui.ok("Autenticação OAuth concluída e validada.")
-    except OAuthSkipped:
-        email = ""
-        auth_token = ""
-        ui.emit(f"{C_ACCENT}[!] OAuth ignorado. Continuando com o token manual.{OFF}")
-    except (KeyboardInterrupt, EOFError):
-        ui.warn("OAuth cancelado. Você pode continuar com o login manual.")
-        email = ""
-        auth_token = ""
-    except Exception as exc:
-        from qobuz_dl.oauth import OAuthURLError
-
-        if isinstance(exc, OAuthURLError):
-            ui.warn(str(exc))
-        else:
-            ui.warn(f"Não foi possível concluir o OAuth ({type(exc).__name__}).")
-        ui.detail("Continuando com a autenticação manual pelo Web Player.")
-        email = ""
-        auth_token = ""
-
-    if not oauth_ok:
-        email = input("Digite seu e-mail do Qobuz:\n- ").strip()
-        ui.emit(
-            f"\n{C_ACCENT}[!] Obtenha seu Token no navegador "
-            f"(F12 > Application/Storage > Local Storage > token).{OFF}"
-        )
-        auth_token = input("Cole o token do seu navegador aqui:\n- ").strip()
-
-    config["qobuz"]["email"] = email
-    # O token NÃO vai para o config.ini: ele é gravado no fim, no keyring
-    # ou em credentials.json 0600 (modelo do tidal-dl-ultra, ver auth.py).
-
-    ui.emit(f"\n{_titulo('Armazenamento do login', C_ACCENT)}")
-    if _auth.is_ios():
-        # a-Shell não tem keyring: padrão igual ao do tidal-dl-ultra.
-        use_keyring = False
-        ui.emit(
-            " No a-Shell não há cofre de senhas: o token fica em "
-            "credentials.json (permissão 0600), dentro do sandbox do app."
-        )
-    else:
-        ui.emit(
-            " Por padrão, o token fica no cofre de senhas do sistema "
-            "operacional (keyring)."
-        )
-        ui.emit(
-            " Em ambientes sem interface gráfica (Linux headless, Docker, NAS), "
-            "isso pode falhar; aí o token vai para credentials.json (0600), "
-            "ao lado do config.ini -- nunca em texto puro no config.ini."
-        )
-        disable_kr = (
-            input(
-                " Desativar o keyring e salvar o token em credentials.json? (yes/no) [Padrão: no]\n- "
-            )
-            .strip()
-            .lower()
-        )
-        use_keyring = False if disable_kr in ["yes", "y", "true"] else True
-    config["qobuz"]["disable_keyring"] = "true" if not use_keyring else "false"
-
-    # OAuth usa o par de credenciais da aplicação desktop; o login manual
-    # continua usando exclusivamente as credenciais extraídas do Web Player.
-    if oauth_ok:
-        config["qobuz"]["app_id"] = oauth_creds["app_id"]
-        config["qobuz"]["secrets"] = oauth_creds["app_secret"]
-        config["qobuz"]["auth_method"] = "oauth"
-        if oauth_creds.get("email"):
-            config["qobuz"]["email"] = oauth_creds["email"]
-        ui.ok("Credenciais OAuth da aplicação configuradas.")
-    else:
-        logging.info(
-            f"\n{C_ACCENT}Obtendo credenciais da API via [bundle.js]. "
-            f"Por favor, aguarde...{OFF}"
-        )
-        bundle = await Bundle.create()
-        fetched_app_id = str(bundle.get_app_id())
-        fetched_secrets = [s for s in bundle.get_secrets().values() if s]
-        config["qobuz"]["app_id"] = fetched_app_id
-        config["qobuz"]["secrets"] = ",".join(fetched_secrets)
-        config["qobuz"]["auth_method"] = "web_player"
-        logging.info(f"{GREEN}[+] app_id e secrets obtidos com sucesso.{OFF}")
-
-        logging.info(
-            f"\n{C_ACCENT}Testando login com o e-mail e o token informados...{OFF}"
-        )
-        from qobuz_dl.qopy import Client as _Client
-
-        try:
-            _test_client = await _Client.create(
-                email,
-                "",
-                fetched_app_id,
-                fetched_secrets,
-                user_auth_token=auth_token,
-            )
-            try:
-                account_info = getattr(_test_client, "user_info", {}) or {}
-                if isinstance(account_info, dict):
-                    account_info = account_info.get("user", account_info)
-                if not isinstance(account_info, dict):
-                    account_info = {}
-                language_code = account_info.get("language_code")
-                if not isinstance(language_code, str) or not language_code.strip():
-                    try:
-                        raw_account_info = await _test_client.api_call(
-                            "user/get",
-                            _request_timeout=httpx.Timeout(8.0, connect=3.0),
-                            _max_attempts=1,
-                        )
-                        if isinstance(raw_account_info, dict):
-                            account_info = raw_account_info.get(
-                                "user", raw_account_info
-                            )
-                            if isinstance(account_info, dict):
-                                language_code = account_info.get("language_code")
-                    except Exception:
-                        language_code = None
-                if isinstance(language_code, str) and language_code.strip():
-                    account_language = language_code.strip().lower()
-                    account_language_detected = True
-            finally:
-                await _test_client.close()
-            logging.info(
-                f"{GREEN}[+] Login realizado com sucesso! "
-                f"Suas credenciais estão corretas.{OFF}"
-            )
-        except Exception as exc:
-            logging.info(
-                f"{RED}[!] Falha ao logar com este e-mail/token: {exc}{OFF}\n"
-                f"{YELLOW}[!] A configuração foi salva; confira suas credenciais "
-                f"e use 'qdl auth -l' se precisar corrigi-las.{OFF}"
-            )
-
-    # Guarda o idioma da conta separado de uma possível escolha manual.
-    config["qobuz"]["account_language"] = account_language
-
-    # ------------------------------------------------------------------
-    # Letras nos arquivos de áudio.
-    # ------------------------------------------------------------------
-    fetch_lyrics = (
-        input(
-            "\nBaixar e embutir letras nos arquivos de áudio? (s/n) [Padrão: sim]\n- "
-        )
-        .strip()
-        .lower()
-    )
-    want_lyrics = fetch_lyrics not in {"n", "nao", "não", "no", "false", "0"}
-
-    config["qobuz"]["fetch_lyrics"] = "true" if want_lyrics else "false"
-    config["qobuz"]["embed_lyrics"] = "true" if want_lyrics else "false"
-
-    # Mantém a possibilidade de salvar arquivos externos separadamente.
-    save_lrc = False
-
-    if want_lyrics:
-        lrc_choice = (
-            input(
-                "\nSalvar também arquivos externos de letras (.lrc/.txt)? "
-                "(s/n) [Padrão: não]\n- "
-            )
-            .strip()
-            .lower()
-        )
-        save_lrc = lrc_choice in {"s", "sim", "y", "yes", "true", "1"}
-
-    config["qobuz"]["no_lrc_files"] = "false" if save_lrc else "true"
-
-    # ------------------------------------------------------------------
-    # Traduções: pergunta separada, usando o idioma da conta como padrão.
-    # ------------------------------------------------------------------
-    # Traduções usam automaticamente o idioma da conta Qobuz.
-    want_translations = False
-
-    if want_lyrics:
-        translation_choice = (
-            input(
-                "\nDeseja também incluir traduções das letras "
-                f"em {account_language}? "
-                "(s/n) [Padrão: sim]\n- "
-            )
-            .strip()
-            .lower()
-        )
-
-        want_translations = translation_choice not in {
-            "n",
-            "nao",
-            "não",
-            "no",
-            "false",
-            "0",
-        }
-
-    config["qobuz"]["fetch_translation"] = "true" if want_translations else "false"
-    config["qobuz"]["lyrics_translation_lang"] = account_language
-
-    # ------------------------------------------------------------------
-    # Genius como fallback de letras.
-    # ------------------------------------------------------------------
-    genius_token = ""
-
-    if want_lyrics:
-        ui.emit(
-            f"\n{C_ACCENT}[!] Para usar o Genius como fallback, "
-            f"insira seu API Token "
-            f"(Enter para pular):{OFF}"
-        )
-        genius_token = input("Genius API Token:\n- ").strip()
-
-    # genius_token segue o mesmo caminho do token da conta (store, no fim).
-
-    # ------------------------------------------------------------------
-    # Pasta, formato e qualidade.
-    # ------------------------------------------------------------------
-    while True:
-        directory_input = (
-            input("\nPasta de download (pressione Enter para 'Qobuz Downloads')\n- ")
-            or "Qobuz Downloads"
-        )
-
-        try:
-            ensure_directory_ready(directory_input)
-        except DirectoryNotUsable as error:
-            ui.warn(str(error))
-            continue
-
-        break
-
-    config["qobuz"]["directory"] = directory_input
-
-    config["qobuz"]["folder_format"] = (
-        input(f"\nFormato da pasta (pressione Enter para '{DEFAULT_FOLDER}')\n- ")
-        or DEFAULT_FOLDER
-    )
-
-    config["qobuz"]["default_quality"] = (
-        input(
-            "\nQualidade "
-            "(5:MP3 320k, 6:FLAC 16-bit, "
-            "7:Hi-Res 24b<=96kHz, 27:Hi-Res Max) "
-            "[Padrão 27]\n- "
-        )
-        or "27"
-    )
-
-    config["qobuz"]["default_limit"] = "500"
-    config["qobuz"]["interactive_layout"] = "auto"
-    config["qobuz"]["no_m3u"] = "false"
-    config["qobuz"]["albums_only"] = "false"
-    config["qobuz"]["no_fallback"] = "false"
-    config["qobuz"]["og_cover"] = "true"
-    config["qobuz"]["embed_art"] = "true"
-    config["qobuz"]["no_cover"] = "false"
-    config["qobuz"]["no_database"] = "false"
-
-    # no_lrc_files e embed_lyrics já foram definidos pelas respostas acima.
-    # Não os sobrescreva aqui com valores fixos.
-
-    config["qobuz"]["multi_value_tags"] = "false"
-    config["qobuz"]["continuous_track_numbers"] = "false"
-    config["qobuz"]["legacy_charmap"] = "false"
-    config["qobuz"]["blacklist"] = "blacklist.txt"
-    config["qobuz"]["track_format"] = DEFAULT_TRACK
-    config["qobuz"]["fallback_folder_format"] = "{album_artist} - {album_title}"
-    config["qobuz"]["smart_discography"] = "false"
-    config["qobuz"]["no_album_artist_tag"] = "false"
-    config["qobuz"]["no_album_title_tag"] = "false"
-    config["qobuz"]["no_track_artist_tag"] = "false"
-    config["qobuz"]["no_track_title_tag"] = "false"
-    config["qobuz"]["no_release_date_tag"] = "false"
-    config["qobuz"]["no_media_type_tag"] = "false"
-    config["qobuz"]["no_release_type_tag"] = "false"
-    config["qobuz"]["no_link_tags"] = "false"
-    config["qobuz"]["no_genre_tag"] = "false"
-    config["qobuz"]["no_track_number_tag"] = "false"
-    config["qobuz"]["no_track_total_tag"] = "false"
-    config["qobuz"]["no_disc_number_tag"] = "false"
-    config["qobuz"]["no_disc_total_tag"] = "false"
-    config["qobuz"]["no_composer_tag"] = "false"
-    config["qobuz"]["no_replaygain_tag"] = "false"
-    config["qobuz"]["no_album_url_tag"] = "false"
-    config["qobuz"]["no_explicit_tag"] = "false"
-    config["qobuz"]["no_copyright_tag"] = "false"
-    config["qobuz"]["no_label_tag"] = "false"
-    config["qobuz"]["no_credits"] = "false"
-    config["qobuz"]["no_upc_tag"] = "false"
-    config["qobuz"]["no_isrc_tag"] = "false"
-    config["qobuz"]["embedded_art_size"] = "org"
-    config["qobuz"]["saved_art_size"] = "org"
-    config["qobuz"]["multiple_disc_prefix"] = "CD"
-    config["qobuz"]["multiple_disc_one_dir"] = "false"
-    config["qobuz"]["multiple_disc_track_format"] = DEFAULT_MULTIPLE_DISC_TRACK
-    config["qobuz"]["max_workers"] = "3"
-
-    # Tudo o que o assistente não definiu acima vem da tabela única de padrões:
-    # o arquivo novo lista TODAS as opções, inclusive as desligadas (false).
-    from qobuz_dl.config_padroes import preencher
-
-    preencher(config["qobuz"])
-
-    # Login fora do config.ini (keyring ou credentials.json 0600). Se a
-    # gravação falhar, o config.ini é salvo mesmo assim e a pessoa entra
-    # depois com `qobuz-dl login` -- sem token em texto puro no INI.
-    if auth_token or genius_token:
-        try:
-            onde = _salvar_login(
-                config,
-                "qobuz",
-                config_file,
-                token=auth_token,
-                genius_token=genius_token,
-                auth_method="oauth" if oauth_ok else "web_player",
-                user_id=str(oauth_creds.get("user_id") or ""),
-                display_name=str(oauth_creds.get("display_name") or ""),
-            )
-            ui.detail(
-                "Token salvo em: "
-                + ("keyring do sistema" if onde == "keyring" else onde)
-            )
-        except OSError as exc:
-            ui.warn(
-                "Não foi possível salvar o token "
-                f"({type(exc).__name__}); rode 'qobuz-dl login' depois."
-            )
-
-    _write_config_secure(config, config_file)
-    logging.info(f"\n{GREEN}[+] Configuração salva com sucesso em {config_file}!{OFF}")
-
-    global ACCENT, CYAN
-    if accent_rgb:
-        nova_cor = f"\033[38;2;{accent_rgb}m"
-        ACCENT = nova_cor
-        CYAN = nova_cor
-
-    ui.emit(f"{ACCENT}\n [*] Atualizando interface...{OFF}", end="")
-    await asyncio.sleep(2.0)
-    ui.emit("\r" + ANSI_CLEAR_LINE, end="")
-    _print_welcome_screen()
 
 
 def _remove_leftovers(directory: str) -> None:
@@ -2300,12 +1888,13 @@ def _aplicar_atalhos(arguments: Any) -> None:
 def _confirmar_reset() -> bool:
     """Pergunta antes de sobrescrever o config.ini (usado só por `config reset`)."""
     ui.emit_always(
-        "Isto recria o config.ini e apaga as opções atuais.\nContinuar? [s/N] ",
+        "Isto reabre o assistente de configuração (os valores atuais "
+        "viram o padrão de cada pergunta).\nContinuar? [s/N] ",
         end="",
     )
     try:
         resposta = input().strip().lower()
-    except EOFError:
+    except (EOFError, KeyboardInterrupt):
         return False
     return resposta in ("s", "sim", "y", "yes")
 
@@ -2397,11 +1986,22 @@ def _dispensa_assistente(argv: list) -> bool:
 
 
 async def _initial_checks() -> None:
+    argv = sys.argv[1:]
     if not os.path.isdir(CONFIG_PATH) or not os.path.isfile(CONFIG_FILE):
         os.makedirs(CONFIG_PATH, exist_ok=True)
-        argv = sys.argv[1:]
         if not _pede_reset(argv) and not _dispensa_assistente(argv):
-            await _reset_config(CONFIG_FILE)
+            codigo = await _reset_config(CONFIG_FILE)
+            if codigo:
+                sys.exit(codigo)
+    elif not _pede_reset(argv) and not _dispensa_assistente(argv):
+        # Assistente interrompido numa execução anterior: retoma de onde
+        # parou (cor/login já feitos não se repetem) antes do comando.
+        from qobuz_dl.assistente import etapa_pendente
+
+        if etapa_pendente(CONFIG_FILE):
+            codigo = await _reset_config(CONFIG_FILE)
+            if codigo:
+                sys.exit(codigo)
     # Ajuda em painéis, onde quer que -h/--help apareça na linha de comando:
     # sem comando (`qobuz-dl -h`, `qobuz-dl -v --help`, `--log-level debug -h`)
     # mostra a tela geral; com comando (`qobuz-dl tags -h`) mostra a do comando.
@@ -3078,16 +2678,18 @@ async def async_main() -> None:
     if arguments.reset:
         # `config reset` confirma antes de sobrescrever (a flag -r, não: é o
         # comportamento antigo). `-y` pula a pergunta.
+        from qobuz_dl.assistente import etapa_pendente
+
         if (
             getattr(arguments, "command", None) in ("config", "cfg")
             and not getattr(arguments, "yes", False)
             and os.path.isfile(CONFIG_FILE)
+            and not etapa_pendente(CONFIG_FILE)
             and not _confirmar_reset()
         ):
             ui.info("Nada foi alterado.")
             sys.exit(0)
-        await _reset_config(CONFIG_FILE)
-        sys.exit(0)
+        sys.exit(await _reset_config(CONFIG_FILE))
 
     if arguments.show_config:
         ui.emit_always(f"Configuração: {CONFIG_FILE}\nDatabase: {QOBUZ_DB}\n---")
@@ -3124,6 +2726,8 @@ async def async_main() -> None:
             or getattr(arguments, "oauth_no_browser", False)
             or (arguments.command == "login" and not manual)
         )
+        if arguments.command == "login" or manual:
+            _avisar_assistente_incompleto()
         if use_oauth:
             if manual:
                 ui.error(

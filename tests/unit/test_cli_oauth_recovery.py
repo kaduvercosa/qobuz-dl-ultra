@@ -95,13 +95,15 @@ async def test_reset_oauth_continua_com_as_opcoes_originais(tmp_path, monkeypatc
     monkeypatch.setattr(
         cli, "_obter_oauth_validado", AsyncMock(return_value=(creds, profile))
     )
-    monkeypatch.setattr(cli, "_pick_accent_color", lambda: "")
+    from qobuz_dl import assistente
+
+    monkeypatch.setattr(assistente, "escolher_cor", lambda atual="": "")
     monkeypatch.setattr(cli.ui, "width", lambda: 80)
     monkeypatch.setattr(cli.ui, "c", lambda value: value)
-    monkeypatch.setattr(cli, "ensure_directory_ready", lambda *_args: None)
-    monkeypatch.setattr(cli, "_print_welcome_screen", lambda: None)
-    monkeypatch.setattr(cli.asyncio, "sleep", AsyncMock())
-    respostas = iter(["yes", "n", "", "", ""])
+    monkeypatch.setattr(assistente, "ensure_directory_ready", lambda *_args: None)
+    # começar, OAuth (armazenamento já definido no ambiente de teste),
+    # nomes, letras=n, paralelos, layout, resumo
+    respostas = iter(["", "1", "", "", "", "", "n", "", "", ""])
     monkeypatch.setattr("builtins.input", lambda *_args: next(respostas))
 
     config_file = tmp_path / "config.ini"

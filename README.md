@@ -156,10 +156,11 @@ docker compose run --rm qobuz-dl dl "https://play.qobuz.com/album/..."
 
 Na primeira vez o Docker baixa a imagem (pode levar alguns minutos) e abre o **assistente de configuração**. Responda assim:
 
-- **E-mail e token:** o e-mail da sua conta Qobuz e o token do navegador (veja [Como obter seu Auth Token](#-como-obter-seu-auth-token)).
-- **Keyring (cofre do sistema):** qualquer resposta serve. Dentro do container ele fica desativado e o token é guardado no `config.ini` com permissão `600`.
+O assistente tem 6 etapas (cor de destaque, login, pasta, qualidade, nomes e preferências), uma pergunta por bloco, com resumo no fim. Enter aceita o valor sugerido em todas.
+
+- **Login:** escolha pelo navegador (OAuth), com e-mail + token do navegador (veja [Como obter seu Auth Token](#-como-obter-seu-auth-token)) ou pular e entrar depois com `qobuz-dl login`.
+- **Onde guardar o token:** dentro do container, escolha o arquivo `credentials.json` (permissão `600`); o token nunca fica em texto puro no `config.ini`.
 - **Pasta de download:** **aperte Enter**. O `iniciar.py` ajusta a pasta automaticamente para `/home/qobuz/QobuzDownloads`, que é a pasta ligada à pasta `musicas` do seu computador.
-- **Letras, idioma, qualidade e demais perguntas:** responda como preferir (Enter aceita o padrão).
 
 Terminado o assistente, o download começa. Os arquivos aparecem em `./musicas` e a configuração em `./config`, ambas criadas sozinhas ao lado do `docker-compose.yml`.
 

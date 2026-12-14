@@ -238,6 +238,8 @@ FORA_DA_TABELA: frozenset[str] = frozenset(
         "plex_token",
         "jellyfin_api_key",
         "default_folder",
+        # Marca de retomada do assistente em 6 etapas (assistente.py).
+        "assistente_incompleto",
     }
 )
 
