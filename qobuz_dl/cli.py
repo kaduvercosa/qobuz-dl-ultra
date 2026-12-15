@@ -1982,12 +1982,7 @@ def _print_welcome_screen() -> None:
     ui.emit_always(
         f"{ui.colorir_rotulo(version_line.split(' v')[0])} v{__version__}{aviso}"
     )
-    uso = (
-        " qobuz-dl [FLAGS] COMANDO [ARGUMENTOS]..."
-        if cols >= 48
-        else " qobuz-dl COMANDO ..."
-    )
-    ui.emit_always(" " + ui.colorir_rotulo("Uso:") + uso)
+    # A linha "Uso:" vem do render_home do núcleo (não duplicar aqui).
     ui.emit_always("")
     parser = qobuz_dl_args()
 
