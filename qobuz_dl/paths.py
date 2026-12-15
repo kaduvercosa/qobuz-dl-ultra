@@ -110,6 +110,108 @@ def expandir_se_possivel(raw: str | os.PathLike[str]) -> str:
         return os.fspath(raw)
 
 
+# --------------------------------------------------------------------------
+# Sandbox do iOS/a-Shell: ~/... NÃO é gravável, só ~/Documents
+# --------------------------------------------------------------------------
+# No a-Shell, o $HOME do Python é a raiz do container do app
+# (.../Containers/Data/Application/<UUID>), um nível ACIMA de Documents.
+# Um `directory = ~/Qobuz Downloads` no config.ini expandia para a raiz do
+# container e o download morria com EPERM ao criar a pasta. A regra (a mesma
+# do tidal-dl-ultra): no iOS, `~/...` e caminho absoluto dentro do container
+# sem `/Documents` resolvem para dentro de `~/Documents`, preservando as
+# subpastas (`~/Musica/Qobuz` -> `~/Documents/Musica/Qobuz`). Pasta externa
+# usável (iCloud/Arquivos) e caminho já em Documents ficam onde estão.
+_MARCA_CONTAINER_IOS = "Containers/Data/Application"
+
+
+def _home_ios(home: str | None = None) -> str:
+    """Raiz do container do app, ou ``""`` fora do sandbox do iOS."""
+    if home is None:
+        home = os.environ.get("HOME", "") or os.path.expanduser("~")
+    home = os.path.expanduser(str(home or ""))
+    return home if _MARCA_CONTAINER_IOS in home.replace("\\", "/") else ""
+
+
+def corrigir_caminho_ios(
+    raw: str | os.PathLike[str], *, home: str | None = None
+) -> str:
+    """``~/...``/absoluto no container sem Documents -> dentro de Documents.
+
+    Fora do iOS devolve só o caminho expandido (``~``/atalho ``icloud:``).
+    Caminho relativo e pasta externa (iCloud/Arquivos) não são mexidos aqui:
+    quem resolve relativo é ``resolve_library_directory``/``resolve_library_dir``.
+    Atalho ``icloud:`` sem iCloud no aparelho volta como veio, para o erro
+    claro aparecer só no comando que usa a pasta.
+    """
+    texto = os.fspath(raw).strip()
+    container = _home_ios(home)
+    if container and (texto == "~" or texto.startswith(("~/", "~\\"))):
+        # Sem passar pelo expanduser: o $HOME do Python é a raiz do
+        # container, e é justamente esse nível que não é gravável.
+        documentos = os.path.join(container, "Documents")
+        resto = texto[1:].lstrip("/\\").replace("\\", "/")
+        if resto == "Documents" or resto.startswith("Documents/"):
+            resto = resto[len("Documents") :].lstrip("/")
+        return os.path.join(documentos, resto) if resto else documentos
+    try:
+        expandido = expandir(texto)
+    except DirectoryNotUsable:
+        return texto
+    if not container or not os.path.isabs(expandido):
+        return expandido
+    documentos = os.path.join(container, "Documents")
+    alvo = os.path.abspath(expandido)
+    try:
+        dentro = os.path.commonpath((alvo, os.path.abspath(container)))
+    except ValueError:
+        dentro = ""
+    if dentro == os.path.abspath(container):
+        resto = os.path.relpath(alvo, os.path.abspath(container))
+        if resto == ".":
+            return documentos
+        if resto == "Documents" or resto.startswith("Documents" + os.sep):
+            return alvo
+        return os.path.join(documentos, resto)
+    # Container ANTIGO (UUID muda a cada reinstalação do app): o caminho
+    # absoluto guardado no config.ini aponta para um container que não é
+    # mais o deste aparelho; o resto depois do UUID é o que interessa.
+    partes = alvo.replace("\\", "/").split("/")
+    marca = _MARCA_CONTAINER_IOS.split("/")
+    for indice in range(len(partes) - len(marca)):
+        if partes[indice : indice + len(marca)] == marca:
+            resto_partes = partes[indice + len(marca) + 1 :]
+            if resto_partes and resto_partes[0] == "Documents":
+                resto_partes = resto_partes[1:]
+            resto = os.path.join(*resto_partes) if resto_partes else ""
+            return os.path.join(documentos, resto) if resto else documentos
+    return expandido
+
+
+def validar_directory(raw: str | os.PathLike[str] | None) -> str:
+    """Recusa ``directory`` vazio ou a raiz, com erro claro.
+
+    Vazio caía em silêncio na pasta atual (ou no nome padrão) e ``/`` tentava
+    baixar para a raiz do aparelho: os dois são erro de configuração, não
+    pasta de música. Devolve o texto limpo quando está válido.
+    """
+    texto = os.fspath(raw).strip() if raw is not None else ""
+    if not texto:
+        raise DirectoryNotUsable(
+            "a pasta de downloads (directory) está vazia no config.ini; "
+            "informe uma pasta, por exemplo directory = Qobuz Downloads."
+        )
+    expandido = os.path.expanduser(texto)
+    if os.path.isabs(expandido) and os.path.dirname(
+        os.path.abspath(expandido)
+    ) == os.path.abspath(expandido):
+        raise DirectoryNotUsable(
+            f"'{texto}' é a raiz do aparelho, não uma pasta de downloads; "
+            "informe uma pasta dentro dela, por exemplo "
+            "directory = Qobuz Downloads."
+        )
+    return texto
+
+
 def resolve_library_directory(
     explicit_directory: str | os.PathLike[str] | None = None,
     configured_directory: str | os.PathLike[str] | None = None,
@@ -125,7 +227,10 @@ def resolve_library_directory(
     the historical ``lyrics`` behavior: relative paths are based on
     ``QOBUZ_DL_IOS_HOME`` when available, and relative paths outside the app's
     Documents directory are mapped by basename into that Documents directory.
-    Absolute paths are never remapped (see ``caminho_externo_usavel``).
+    ``~/...`` and absolute paths inside the app container without
+    ``/Documents`` resolve into ``~/Documents`` (see
+    ``corrigir_caminho_ios``); externally mounted iOS folders (Files/iCloud)
+    are never remapped (see ``caminho_externo_usavel``).
 
     The function does not create or validate the directory; callers decide
     whether a missing directory should be created or reported.
@@ -142,8 +247,10 @@ def resolve_library_directory(
     if ios_home is None:
         ios_home = os.environ.get("QOBUZ_DL_IOS_HOME")
 
-    # Preserve absolute paths exactly. In particular, explicit CLI paths and
-    # externally mounted iOS folders (Files/iCloud) must not be remapped.
+    # ~/... no a-Shell expande para a raiz do container (não gravável):
+    # corrige para Documents antes de decidir se o caminho é relativo.
+    target = corrigir_caminho_ios(target, home=home)
+
     was_relative = not os.path.isabs(target)
     if was_relative and ios_home:
         target = os.path.join(ios_home, target)
@@ -212,8 +319,13 @@ def ensure_directory_ready(raw_path: str) -> Path:
     Retorna o Path já resolvido (absoluto, `~` expandido) em caso de
     sucesso, pra quem chamou usar exatamente o mesmo valor que foi
     validado.
+
+    Pasta vazia ou a raiz são recusadas (``validar_directory``) e, no
+    iOS/a-Shell, ``~/...``/absoluto no container sem Documents é corrigido
+    para dentro de Documents antes de criar/testar -- era o EPERM do
+    assistente de primeira configuração com `~/Qobuz Downloads`.
     """
-    resolved = Path(expandir(raw_path)).resolve()
+    resolved = Path(corrigir_caminho_ios(validar_directory(raw_path))).resolve()
 
     if resolved.exists() and not resolved.is_dir():
         raise DirectoryNotUsable(f"'{resolved}' já existe e não é uma pasta.")

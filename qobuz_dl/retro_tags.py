@@ -56,22 +56,24 @@ AUDIO_EXTENSIONS = (".flac", ".mp3")
 def resolve_library_dir(target_dir: str) -> str:
     """Resolve a pasta usada pelo comando tags, preservando a regra legada do iOS.
 
-    No sandbox do iOS, caminhos relativos e caminhos absolutos sem acesso (por
-    exemplo, o de um container antigo do app) são redirecionados para Documents
-    usando somente o nome da pasta. Ficam onde estão: caminhos que já estão em
-    Documents e pastas externas ABSOLUTAS que existem (ou cuja pasta-mãe existe),
-    como o iCloud do a-Shell (``caminho_externo_usavel``).
+    No sandbox do iOS, ``~/...`` e caminho absoluto dentro do container sem
+    Documents resolvem para dentro de Documents preservando as subpastas
+    (``corrigir_caminho_ios``); caminhos relativos e absolutos sem acesso
+    (por exemplo, o de um container antigo do app) são redirecionados para
+    Documents usando somente o nome da pasta. Ficam onde estão: caminhos que
+    já estão em Documents e pastas externas ABSOLUTAS que existem (ou cuja
+    pasta-mãe existe), como o iCloud do a-Shell (``caminho_externo_usavel``).
     """
     from qobuz_dl.paths import (
         caminho_externo_usavel,
-        expandir,
+        corrigir_caminho_ios,
         resolve_library_directory,
     )
 
     home = os.path.expanduser(os.environ.get("HOME", ""))
     if "Containers/Data/Application" in home:
         documents = os.path.join(home, "Documents")
-        target = expandir(target_dir) or "Qobuz Downloads"
+        target = corrigir_caminho_ios(target_dir) or "Qobuz Downloads"
 
         try:
             already_in_documents = os.path.commonpath(

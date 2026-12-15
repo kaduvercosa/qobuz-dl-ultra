@@ -48,9 +48,11 @@ from qobuz_dl.core import QobuzDL
 from qobuz_dl.constants import DEFAULT_MULTIPLE_DISC_TRACK
 from qobuz_dl.downloader import DEFAULT_FOLDER, DEFAULT_TRACK
 from qobuz_dl.paths import (
+    DirectoryNotUsable,
     caminho_externo_usavel,
-    expandir,
+    corrigir_caminho_ios,
     expandir_se_possivel,
+    validar_directory,
 )
 from qobuz_dl.settings import QobuzDLSettings, _provedores_de_letra_da_config
 from qobuz_dl.utils import checar_binarios_externos, get_config_paths
@@ -2340,7 +2342,7 @@ def _config_directory_if_exists() -> Optional[str]:
     configured = doctor.resolve_directory(CONFIG_FILE)
     if not configured:
         return None
-    path = expandir_se_possivel(configured)
+    path = corrigir_caminho_ios(expandir_se_possivel(configured))
     if IOS_HOME and not os.path.isabs(path):
         path = os.path.join(IOS_HOME, path)
     return path if os.path.isdir(path) else None
@@ -2433,6 +2435,7 @@ def _load_cli_config(config: configparser.ConfigParser, started: float) -> CliCo
     )
 
     directory_val = config.get(section, "directory", fallback=None)
+    legacy_val = None
     if directory_val is not None:
         cfg.default_folder = directory_val
     else:
@@ -2445,7 +2448,15 @@ def _load_cli_config(config: configparser.ConfigParser, started: float) -> CliCo
         else:
             cfg.default_folder = "Qobuz Downloads"
 
-    cfg.default_folder = expandir_se_possivel(cfg.default_folder)
+    # directory vazio/raiz no config.ini é erro de configuração com
+    # mensagem clara, não pasta padrão silenciosa nem download para a
+    # raiz do aparelho. Sem a chave, vale o padrão acima.
+    if directory_val is not None or legacy_val is not None:
+        validar_directory(cfg.default_folder)
+    # No iOS/a-Shell, ~/... expande para a raiz do container (não
+    # gravável): já sai da leitura do config dentro de Documents, para
+    # todos os comandos enxergarem a mesma pasta.
+    cfg.default_folder = corrigir_caminho_ios(expandir_se_possivel(cfg.default_folder))
     if IOS_HOME and not os.path.isabs(cfg.default_folder):
         cfg.default_folder = os.path.join(IOS_HOME, cfg.default_folder)
 
@@ -2695,8 +2706,10 @@ async def async_main() -> None:
         from qobuz_dl import doctor
         from qobuz_dl.library_cmd import cmd_library, cmd_scan, library_db_path
 
-        cfg_dir = expandir_se_possivel(
-            doctor.resolve_directory(CONFIG_FILE) or "Qobuz Downloads"
+        cfg_dir = corrigir_caminho_ios(
+            expandir_se_possivel(
+                doctor.resolve_directory(CONFIG_FILE) or "Qobuz Downloads"
+            )
         )
         if IOS_HOME and not os.path.isabs(cfg_dir):
             cfg_dir = os.path.join(IOS_HOME, cfg_dir)
@@ -2772,7 +2785,7 @@ async def async_main() -> None:
                 configured_dir = _cfg.get(
                     _sec, "default_folder", fallback="Qobuz Downloads"
                 )
-            configured_dir = expandir_se_possivel(configured_dir)
+            configured_dir = corrigir_caminho_ios(expandir_se_possivel(configured_dir))
             if IOS_HOME and not os.path.isabs(configured_dir):
                 configured_dir = os.path.join(IOS_HOME, configured_dir)
             target_dir = resolve_library_dir(offline_args.DIR or configured_dir)
@@ -2850,7 +2863,7 @@ async def async_main() -> None:
             else (getattr(arguments, "no_credits", False) or cfg.no_credits_config)
         )
 
-    except (configparser.Error, KeyError) as error:
+    except (configparser.Error, KeyError, DirectoryNotUsable) as error:
         arguments = qobuz_dl_args().parse_args()
         _aplicar_atalhos(arguments)
         oauth_primeiro_login = getattr(arguments, "command", None) in (
@@ -3454,7 +3467,18 @@ async def async_main() -> None:
         if hasattr(arguments, "directory") and arguments.directory
         else default_folder
     )
-    directory_to_use = expandir(directory_to_use)
+    # -d vazio/raiz: erro claro (exit 2), sem tentar criar pasta na raiz
+    # do aparelho nem cair em silêncio no nome padrão.
+    try:
+        validar_directory(directory_to_use)
+    except DirectoryNotUsable as exc:
+        print(f"Erro de configuração: {exc}", file=sys.stderr)
+        sys.exit(2)
+    # ~/... e absoluto dentro do container sem Documents resolvem para
+    # dentro de Documents preservando as subpastas; relativo/absoluto sem
+    # acesso continua caindo em Documents pelo nome da pasta, e pasta
+    # externa usável (iCloud/Arquivos) fica onde está.
+    directory_to_use = corrigir_caminho_ios(directory_to_use)
     home_dir = os.environ.get("HOME", "")
     if "Containers/Data/Application" in home_dir:
         docs_dir = os.path.join(home_dir, "Documents")

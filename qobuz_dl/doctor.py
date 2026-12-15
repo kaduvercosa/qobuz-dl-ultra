@@ -240,10 +240,33 @@ def check_config(config_file: str) -> list[Check]:
     return out
 
 
+def _pasta_real(directory: str) -> str:
+    """Pasta que os downloads usam de verdade (regra do iOS/a-Shell).
+
+    Sem isto o doctor conferia/criava a raiz do container para um
+    ``directory = ~/...`` -- pasta que o download nem usa (e nem pode
+    criar, EPERM).
+    """
+    from qobuz_dl.paths import corrigir_caminho_ios, expandir_se_possivel
+
+    return corrigir_caminho_ios(expandir_se_possivel(directory))
+
+
 def check_directory(directory: Optional[str]) -> list[Check]:
-    if not directory:
+    if not directory or not directory.strip():
         return [Check(WARN, "Pasta de downloads", "não definida")]
-    directory = os.path.expanduser(directory)
+    directory = _pasta_real(directory)
+    if os.path.isabs(directory) and os.path.dirname(
+        os.path.abspath(directory)
+    ) == os.path.abspath(directory):
+        return [
+            Check(
+                FAIL,
+                "Pasta de downloads",
+                f"'{directory}' é a raiz do aparelho; informe uma pasta "
+                "dentro dela no directory do config.ini",
+            )
+        ]
     if not os.path.isdir(directory):
         return [Check(WARN, "Pasta de downloads", f"ainda não existe: {directory}")]
     out = [Check(PASS, "Pasta de downloads", directory)]
@@ -369,11 +392,11 @@ def check_library_db(lib_path: str) -> list[Check]:
 
 
 def check_sentinels(directory: Optional[str]) -> list[Check]:
-    if not directory or not os.path.isdir(os.path.expanduser(directory)):
+    if not directory or not os.path.isdir(_pasta_real(directory)):
         return []
     from qobuz_dl.sentinel import discover_sentinels, sentinel_identity, validate_folder
 
-    records, failures, _ = discover_sentinels(os.path.expanduser(directory))
+    records, failures, _ = discover_sentinels(_pasta_real(directory))
     bad = len(failures)
     for r in records:
         try:
@@ -416,7 +439,7 @@ def apply_fixes(*, config_file: str, directory: Optional[str]) -> list[Fix]:
             except OSError as exc:
                 fixes.append(Fix("Permissão do config", False, str(exc)))
     if directory:
-        pasta = os.path.expanduser(directory)
+        pasta = _pasta_real(directory)
         if not os.path.isdir(pasta):
             try:
                 os.makedirs(pasta, exist_ok=True)

@@ -8,6 +8,7 @@ o dispositivo móvel já está sem espaço, sem bloquear instalações antigas.
 
 from __future__ import annotations
 
+import os
 import shutil
 from dataclasses import dataclass
 
@@ -64,11 +65,28 @@ def estimate_audio_bytes(
 
 
 def check_free_space(path: str, required_bytes: int) -> StorageCheck:
-    """Return a check for the filesystem containing ``path``."""
-    free = shutil.disk_usage(path).free
-    return StorageCheck(
-        path=path, free_bytes=free, required_bytes=max(0, required_bytes)
-    )
+    """Return a check for the filesystem containing ``path``.
+
+    Best-effort: a pasta do álbum pode ainda não existir (a checagem roda
+    antes do ``makedirs``) e o ``disk_usage`` pode falhar no sandbox do
+    iOS. Nesse caso sobe até o ancestral que existe; se nem isso der,
+    devolve espaço suficiente -- a pré-verificação nunca derruba um
+    download que poderia dar certo.
+    """
+    required = max(0, required_bytes)
+    free = required
+    alvo = path or "."
+    while True:
+        try:
+            free = shutil.disk_usage(alvo).free
+            break
+        except OSError:
+            pai = os.path.dirname(os.path.abspath(alvo))
+            if not pai or pai == alvo:
+                free = required
+                break
+            alvo = pai
+    return StorageCheck(path=path, free_bytes=free, required_bytes=required)
 
 
 def ensure_free_space(path: str, required_bytes: int) -> StorageCheck:

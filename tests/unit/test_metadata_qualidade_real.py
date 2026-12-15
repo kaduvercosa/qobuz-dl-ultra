@@ -92,7 +92,8 @@ def _comentario_mp3(monkeypatch, tmp_path, kbps):
 class TestFlacQualidadeReal:
     def test_baixado_abaixo_do_maximo_mostra_real_e_maximo(self, tmp_path):
         comentario = _comentario_flac(tmp_path, bits=16, rate=44100)
-        assert "Qualidade: FLAC 16-bit / 44.1 kHz / Estéreo" in comentario
+        assert "Qualidade: FLAC 16-bit / 44,1 kHz / Estéreo" in comentario
+        assert "44.1" not in comentario
         assert "Máx. no Qobuz: 24-bit / 96 kHz" in comentario
         assert "Qualidade: FLAC 24-bit" not in comentario
 
@@ -155,7 +156,7 @@ class TestMp3QualidadeReal:
 class TestHelpers:
     def test_khz_label(self):
         assert metadata._khz_label(96.0) == "96"
-        assert metadata._khz_label(44.1) == "44.1"
+        assert metadata._khz_label(44.1) == "44,1"
         assert metadata._khz_label(None) == "None"
 
     def test_flac_real_quality_sem_info_devolve_none(self):

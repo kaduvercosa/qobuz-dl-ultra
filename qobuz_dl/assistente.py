@@ -42,7 +42,12 @@ from qobuz_dl import auth as _auth
 from qobuz_dl import perfil, ui
 from qobuz_dl.config_padroes import preencher
 from qobuz_dl.constants import DEFAULT_FOLDER, DEFAULT_TRACK
-from qobuz_dl.paths import DirectoryNotUsable, ensure_directory_ready
+from qobuz_dl.paths import (
+    DirectoryNotUsable,
+    corrigir_caminho_ios,
+    ensure_directory_ready,
+    expandir_se_possivel,
+)
 
 CHAVE_INCOMPLETO = "assistente_incompleto"
 SECAO = "qobuz"
@@ -822,7 +827,10 @@ def _etapa_pasta(estado: _Estado) -> None:
             ui.warn(str(erro))
             ui.emit_always("")
             continue
-        estado.pasta = valor
+        # No iOS, ~/... vira Documents/... já no config gravado: o
+        # resumo da etapa mostra a pasta de verdade, não a do container.
+        corrigida = corrigir_caminho_ios(valor)
+        estado.pasta = corrigida if corrigida != expandir_se_possivel(valor) else valor
         return
 
 

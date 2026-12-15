@@ -1282,7 +1282,14 @@ class Download:
                 if _existente:
                     working_dirn = _renomear_pasta_seguro(_existente, target_dirn)
 
-        os.makedirs(working_dirn, exist_ok=True)
+        try:
+            os.makedirs(working_dirn, exist_ok=True)
+        except OSError as e:
+            # Pasta não criável (ex.: EPERM no sandbox do iOS) é falha
+            # DESTE álbum, com a causa na tela -- não exceção genérica
+            # derrubando o lote inteiro.
+            ui.error(f"Não foi possível criar a pasta do álbum '{working_dirn}': {e}")
+            return False
         dirn = working_dirn
 
         media_count = album_meta.get("media_count", 1)
@@ -2326,7 +2333,16 @@ class Download:
                     _existente = _pasta_existente_do_album(_base_pasta, _nome_pasta)
                     if _existente:
                         dirn = _renomear_pasta_seguro(_existente, dirn)
-                os.makedirs(dirn, exist_ok=True)
+                try:
+                    os.makedirs(dirn, exist_ok=True)
+                except OSError as e:
+                    # Idem álbum: falha desta faixa, com a causa na tela.
+                    ui.error(f"Não foi possível criar a pasta da faixa '{dirn}': {e}")
+                    if getattr(self, "is_playlist", False):
+                        self.settings.pl_failed = (
+                            getattr(self.settings, "pl_failed", 0) + 1
+                        )
+                    return False
 
                 # Em playlist/lote várias faixas rodam juntas: a capa não ganha
                 # linhas próprias, vira uma nota na linha "Em Progresso" da faixa
@@ -3113,7 +3129,11 @@ class Download:
                 root_dir, f"{self.settings.multiple_disc_prefix} {d_num:02}"
             )
         if not os.path.exists(root_dir):
-            os.makedirs(root_dir, exist_ok=True)
+            try:
+                os.makedirs(root_dir, exist_ok=True)
+            except OSError as e:
+                ui.error(f"Não foi possível criar a pasta '{root_dir}': {e}")
+                return False
 
         filename = os.path.join(root_dir, f"~tmp_{tmp_count:02}.tmp")
         track_title = _get_title(track_metadata)
