@@ -334,8 +334,12 @@ def test_inject_metadata_mp3(engine, tmp_path, monkeypatch):
     assert ok is True
     assert len(fake_id3.added) > 0
     assert fake_id3.saved is True
-    # A letra antiga (outra fonte) é apagada e a origem vai para o comentário.
-    assert "USLT" in fake_id3.deleted
+    # A letra antiga (outra fonte) é apagada frame a frame -- sem delall
+    # cego, que levava junto o UNSYNCEDLYRICS (ultra-core 0.7.0) -- e a
+    # origem vai para o comentário.
+    assert "USLT" not in fake_id3.deleted
+    uslt = [f for f in fake_id3.added if type(f).__name__ == "USLT"]
+    assert [f.text for f in uslt] == ["[00:01.000]Letra MP3"]
     comentarios = [f for f in fake_id3.added if type(f).__name__ == "COMM"]
     assert [c.text for c in comentarios] == [["Letra: LRCLIB (sincronizada, EN)"]]
 

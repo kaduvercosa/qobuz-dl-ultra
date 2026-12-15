@@ -790,9 +790,18 @@ def _aplicar_links_flac(audio: Any, comentario: Any, settings: Any = None) -> bo
     precisam do "mudou?" para não salvar à toa (o `gravar_tags` do núcleo
     sempre salva e não devolve isso). Em `tag_flac`/`tag_mp3` quem aplica os
     links é o núcleo, com o mesmo vocabulário.
+
+    Com `no_link_tags`, as tags de link que já estão no arquivo são
+    REMOVIDAS (desligar a opção não é só "não gravar de novo": quem desligou
+    não quer a tag no arquivo), igual aos demais toggles `no_*_tag`.
     """
     if getattr(settings, "no_link_tags", False):
-        return False
+        mudou = False
+        for campo in link_tags.CAMPOS_VORBIS:
+            if audio.get(campo):
+                del audio[campo]
+                mudou = True
+        return mudou
     urls = link_tags.urls_do_comentario(comentario)
     mudou = False
     for campo in link_tags.CAMPOS_VORBIS:
@@ -811,7 +820,11 @@ def _aplicar_links_flac(audio: Any, comentario: Any, settings: Any = None) -> bo
 def _aplicar_links_id3(audio: Any, comentario: Any, settings: Any = None) -> bool:
     """Como `_aplicar_links_flac`, em frames `WXXX` (URL definida pelo usuário)."""
     if getattr(settings, "no_link_tags", False):
-        return False
+        mudou = False
+        for _prefixo, _campo, descricao in link_tags.LINKS:
+            if audio.pop(f"WXXX:{descricao}", None) is not None:
+                mudou = True
+        return mudou
     urls = link_tags.urls_do_comentario(comentario)
     mudou = False
     for _prefixo, campo, descricao in link_tags.LINKS:
@@ -914,6 +927,79 @@ def _id3_comment_text(audio: Any) -> str:
         if str(part).strip():
             return str(part)
     return ""
+
+
+# Linhas do COMMENT que ESTE programa monta (e remonta a cada gravação).
+# Qualquer outra linha é do usuário e sobrevive ao retag: remontar o
+# COMMENT do zero apagava nota pessoal, observação de audição etc.
+_PREFIXOS_COMMENT_GERENCIADOS = (
+    "Fonte:",
+    "Qualidade:",
+    "Máx. no Qobuz:",
+    "Hi-res:",
+    "Duração:",
+    "Tipo:",
+    "Lançamento:",
+    "Trk ID:",
+    "Capa embutida:",
+    "Capa:",
+    "Cover:",
+    "Letra:",
+    # Continuação da linha "Capa embutida: ... | Redimensionada |
+    # Solicitada: 600" quando o MP3 separa os trechos por " | ".
+    "Solicitada:",
+    *link_tags.PREFIXOS_QOBUZ,
+    *apple_links.PREFIXOS,
+)
+# Trechos do formato antigo do MP3 ("Qobuz | 24b/96kHz | Estéreo |
+# Trk ID: 1"): gerenciados também, mas só contam como tal num comentário
+# que tem alguma linha gerenciada de verdade (senão "Estéreo" sozinho
+# poderia ser nota do usuário).
+_TRECHOS_COMMENT_ANTIGO = frozenset(
+    {"Qobuz", "Mono", "Estéreo", "4.0", "5.1", "7.1", "Original", "Redimensionada"}
+)
+_RE_QUALIDADE_ANTIGA = re.compile(r"^\d+b/[\d.,]+kHz$")
+
+
+def _linhas_customizadas_comment(partes: Any) -> list[str]:
+    """Linhas/trechos do COMMENT que não são do programa (do usuário).
+
+    `partes` já vem dividido conforme o formato: linhas no FLAC,
+    `lyrics_comment.split_segments` no MP3. A ordem original entre as
+    linhas do usuário é mantida; duplicata exata entra uma vez só.
+    """
+    limpas = [str(parte).strip() for parte in partes if str(parte).strip()]
+    tem_gerenciada = any(
+        parte.startswith(_PREFIXOS_COMMENT_GERENCIADOS) for parte in limpas
+    )
+    customizadas: list[str] = []
+    for parte in limpas:
+        if parte.startswith(_PREFIXOS_COMMENT_GERENCIADOS):
+            continue
+        if tem_gerenciada and (
+            parte in _TRECHOS_COMMENT_ANTIGO or _RE_QUALIDADE_ANTIGA.match(parte)
+        ):
+            continue
+        if parte not in customizadas:
+            customizadas.append(parte)
+    return customizadas
+
+
+def _customizadas_flac(audio: Any) -> list[str]:
+    """Linhas do usuário num COMMENT Vorbis (str ou lista de str)."""
+    valores = audio.get("COMMENT") or []
+    if isinstance(valores, str):
+        valores = [valores]
+    return _linhas_customizadas_comment(
+        linha for valor in valores for linha in str(valor).splitlines()
+    )
+
+
+def _customizadas_mp3(audio: Any) -> list[str]:
+    """Trechos do usuário num COMM ID3 (formato novo ou antigo)."""
+    return _linhas_customizadas_comment(
+        lyrics_comment.split_segments(_id3_comment_text(audio))
+    )
 
 
 # # Embute a capa no FLAC; se necessário, usa uma cópia recompactada sem alterar cover.jpg.
@@ -1172,12 +1258,69 @@ def _same_quality(real_bit: Any, real_rate: Any, max_bit: Any, max_rate: Any) ->
         return True
 
 
-def _tags_para_nucleo(tags: dict, multi_out: Any, settings: Any) -> dict:
-    """Dicionário pronto para `ultra_core.tags.gravar_tags`, sem mudar o resultado.
+# Tags booleanas: a AUSÊNCIA é o valor ("não é explícita", "não é
+# coletânea"). Vazio aqui não é "sem dado": é ordem de remover, senão um
+# EXPLICIT=1/COMPILATION de uma gravação anterior sobrevive para sempre a
+# retags da faixa corrigida. É a exceção à regra "nunca apagar valor
+# existente com vazio" -- nestas chaves o programa sabe o valor certo (o
+# vazio), igual ao tidal-dl-ultra.
+_CHAVES_BOOLEANAS = frozenset({"EXPLICIT", "ITUNESADVISORY", "RATING", "COMPILATION"})
 
-    - Valor vazio fica FORA: aqui ele sempre significou "não gravar" (o que já
-      estava no arquivo sobrevive); no núcleo, chave com valor vazio significa
-      "remover esta chave". Omitir preserva o comportamento.
+# Toggle `no_*_tag` ligado => a tag sai do arquivo (remover_chaves do
+# núcleo), não é só "não gravar de novo": quem desligou a tag não a quer
+# no arquivo, inclusive a que uma gravação anterior deixou lá.
+_TOGGLES_REMOVER: dict[str, tuple[str, ...]] = {
+    "no_album_artist_tag": ("ALBUMARTIST", "ALBUMARTISTSORT"),
+    "no_album_title_tag": ("ALBUM",),
+    "no_track_artist_tag": ("ARTIST", "ARTISTSORT"),
+    "no_track_title_tag": ("TITLE",),
+    "no_release_date_tag": ("DATE",),
+    "no_media_type_tag": ("MEDIATYPE",),
+    "no_release_type_tag": ("RELEASETYPE",),
+    "no_link_tags": link_tags.CAMPOS_VORBIS,
+    "no_genre_tag": ("GENRE",),
+    "no_track_number_tag": ("TRACKNUMBER",),
+    "no_track_total_tag": ("TRACKTOTAL",),
+    "no_disc_number_tag": ("DISCNUMBER",),
+    "no_disc_total_tag": ("DISCTOTAL",),
+    "no_composer_tag": ("COMPOSER",),
+    "no_conductor_tag": ("CONDUCTOR",),
+    "no_credits_tag": ("LYRICIST", "PRODUCER", "MIXER", "ENGINEER", "ARRANGER"),
+    "no_ensemble_tag": ("ENSEMBLE",),
+    "no_work_tag": ("WORK",),
+    "no_explicit_tag": ("EXPLICIT", "ITUNESADVISORY", "RATING"),
+    "no_copyright_tag": ("COPYRIGHT",),
+    "no_label_tag": ("LABEL",),
+    "no_upc_tag": ("BARCODE",),
+    "no_isrc_tag": ("ISRC",),
+    "no_replaygain_tag": (
+        "REPLAYGAIN_TRACK_GAIN",
+        "REPLAYGAIN_TRACK_PEAK",
+        "REPLAYGAIN_ALBUM_GAIN",
+        "REPLAYGAIN_ALBUM_PEAK",
+    ),
+    "no_album_url_tag": ("QOBUZ ALBUM URL",),
+}
+
+
+def _chaves_removidas_por_toggle(settings: Any) -> tuple[str, ...]:
+    """Chaves a apagar do arquivo pelos toggles `no_*_tag` ligados."""
+    removidas: list[str] = []
+    for toggle, chaves in _TOGGLES_REMOVER.items():
+        if getattr(settings, toggle, False):
+            removidas.extend(chaves)
+    return tuple(removidas)
+
+
+def _tags_para_nucleo(tags: dict, multi_out: Any, settings: Any) -> dict:
+    """Dicionário pronto para `ultra_core.tags.gravar_tags`.
+
+    - Valor vazio fica FORA: aqui ele significa "sem dado novo" e o que já
+      estava no arquivo sobrevive (nunca apagar valor existente com vazio;
+      só substituir com valor novo). No núcleo, chave com valor vazio
+      significa "remover esta chave" -- por isso omitir.
+    - Exceção: as booleanas de `_CHAVES_BOOLEANAS` vão vazias de propósito,
+      porque nelas a ausência é o valor certo e o resíduo tem que sair.
     - Multi-value: com `multi_value_tags`, campo com lista exata de mais de um
       valor vai como lista (o núcleo grava uma entrada por valor); nos demais
       casos vai o texto como está. O núcleo recebe `multi_value_fields`
@@ -1187,6 +1330,8 @@ def _tags_para_nucleo(tags: dict, multi_out: Any, settings: Any) -> dict:
     resultado: dict = {}
     for chave, valor in tags.items():
         if not valor:
+            if chave in _CHAVES_BOOLEANAS:
+                resultado[chave] = ""
             continue
         multi_values = (
             _valores_multi(chave, valor, multi_out)
@@ -1293,8 +1438,8 @@ def tag_flac(
         multi_out=multi_out,
         istrack=istrack,
     )
-    if em_image:
-        _set_cover_source(tags, cover_source)
+    # COVER_SOURCE é decidido junto do COMMENT (abaixo), quando se sabe se
+    # há capa de fato para embutir.
 
     # Numeracao so e' gravada quando a API informou o valor: um "1" inventado
     # seria um dado errado, pior que tag ausente.
@@ -1411,8 +1556,13 @@ def tag_flac(
                 f" | {cover_kind}"
                 f" | Solicitada: {req_size}"
             )
-        if cover_source:
-            comment_lines.append(_cover_comment_line(cover_source))
+            # Capa nova embutida: tag e linha acompanham sempre -- a fonte
+            # informada ou "Desconhecida". Fonte antiga mentindo sobre a
+            # capa nova (ou linha sumindo sem critério) é o bug que isto
+            # evita. Sem capa para embutir, nada se afirma.
+            fonte_capa = cover_source or COVER_SOURCE_UNKNOWN
+            _set_cover_source(tags, fonte_capa)
+            comment_lines.append(_cover_comment_line(fonte_capa))
     elif preserve_cover_info:
         for line in _extract_flac_cover_comment_lines(audio.get("COMMENT")):
             if line not in comment_lines:
@@ -1426,6 +1576,10 @@ def tag_flac(
         for line in _linhas_links_servicos_existentes(audio.get("COMMENT")):
             if line not in comment_lines:
                 comment_lines.append(line)
+    # Linhas do usuário (nota pessoal etc.) sobrevivem à remontagem.
+    for line in _customizadas_flac(audio):
+        if line not in comment_lines:
+            comment_lines.append(line)
     tags["COMMENT"] = "\n".join(comment_lines)
 
     # # Escrita final no núcleo compartilhado: campos (com multi-value de
@@ -1437,7 +1591,13 @@ def tag_flac(
             trabalho,
             _tags_para_nucleo(tags, multi_out, settings),
             opcoes=_opcoes_tags(
-                settings, remover_chaves=("ENCODER", "ENCODED-BY", "ENCODED_BY")
+                settings,
+                remover_chaves=(
+                    "ENCODER",
+                    "ENCODED-BY",
+                    "ENCODED_BY",
+                    *_chaves_removidas_por_toggle(settings),
+                ),
             ),
             vocabulario=link_tags.VOCABULARIO,
         )
@@ -1497,8 +1657,8 @@ def tag_mp3(
         multi_out=multi_out,
         istrack=istrack,
     )
-    if em_image:
-        _set_cover_source(tags, cover_source)
+    # COVER_SOURCE é decidido junto do COMMENT (abaixo), quando se sabe se
+    # há capa de fato para embutir -- igual ao FLAC.
 
     _bit = qobuz_item.get("maximum_bit_depth", 16)
     _rate = qobuz_item.get("maximum_sampling_rate", 44.1)
@@ -1572,6 +1732,7 @@ def tag_mp3(
         ),
     ]
 
+    existing_comment = _id3_comment_text(audio)
     if em_image:
         cover_path = _get_cover_path(root_dir, override=embed_cover_path)
         if cover_path:
@@ -1584,23 +1745,28 @@ def tag_mp3(
                 f" | {cover_kind}"
                 f" | Solicitada: {req_size}"
             )
-        if cover_source:
-            comment_lines.append(_cover_comment_line(cover_source))
-        for line in lyrics_comment.extract_mp3_segments(_id3_comment_text(audio)):
+            # Capa nova embutida: TXXX COVER_SOURCE e linha acompanham
+            # sempre -- a fonte informada ou "Desconhecida" (igual ao FLAC;
+            # antes o MP3 trocava a capa e a tag continuava com a fonte
+            # antiga, e sem fonte a linha sumia).
+            fonte_capa = cover_source or COVER_SOURCE_UNKNOWN
+            _set_cover_source(tags, fonte_capa)
+            comment_lines.append(_cover_comment_line(fonte_capa))
+    elif preserve_cover_info:
+        comment_lines.extend(_extract_mp3_cover_comment_segments(existing_comment))
+    # A origem da letra é gravada pelo motor de letras e deve sobreviver
+    # a qualquer retag, com ou sem capa nova.
+    for line in lyrics_comment.extract_mp3_segments(existing_comment):
+        if line not in comment_lines:
+            comment_lines.append(line)
+    if not include_service_links:
+        for line in _linhas_links_servicos_existentes(existing_comment):
             if line not in comment_lines:
                 comment_lines.append(line)
-    else:
-        existing_comment = _id3_comment_text(audio)
-        if preserve_cover_info:
-            comment_lines.extend(_extract_mp3_cover_comment_segments(existing_comment))
-        # A origem da letra é gravada pelo motor de letras e deve sobreviver
-        # a qualquer retag, independentemente da preservação das informações
-        # de capa. merge_mp3 também evita duplicar a linha existente.
-        comment_lines.extend(lyrics_comment.extract_mp3_segments(existing_comment))
-        if not include_service_links:
-            for line in _linhas_links_servicos_existentes(existing_comment):
-                if line not in comment_lines:
-                    comment_lines.append(line)
+    # Linhas do usuário (nota pessoal etc.) sobrevivem à remontagem.
+    for line in _customizadas_mp3(audio):
+        if line not in comment_lines:
+            comment_lines.append(line)
 
     tags["COMMENT"] = "\n".join(comment_lines)
 
@@ -1619,11 +1785,11 @@ def tag_mp3(
         or chave.startswith("MUSICBRAINZ_")
     }
 
-    # # TRCK/TPOS: os pares número/total vão explícitos (total vazio = só o
-    # # número, sem herdar o total antigo do arquivo), reproduzindo as regras
-    # # de antes -- inclusive o total do TRCK só entrar quando há media_count
-    # # (fora da numeração contínua) e o TPOS só existir com media_number
-    # # (sem ele, um TPOS existente fica como está).
+    # # TRCK/TPOS: mesmas regras do FLAC. Só entra lado que a API informou
+    # # (e que o toggle não desligou); lado ausente é OMITIDO, e o núcleo
+    # # preserva o lado já existente do par. Antes o MP3 inventava
+    # # TRACKNUMBER "1" sem track_number e mandava total "" explícito, que
+    # # apagava o total existente quando faltava media_count.
     continua = (
         _numeracao_continua(qobuz_album, qobuz_item)
         if getattr(settings, "continuous_track_numbers", False)
@@ -1631,25 +1797,23 @@ def tag_mp3(
     )
     if continua:
         # Multi-disco completo: TRCK 1..N; o TPOS (abaixo) segue dividindo por disco.
-        numero_faixa: Any = continua[0]
-        total_faixas: Any = continua[1] if not settings.no_track_total_tag else None
+        if not settings.no_track_number_tag:
+            tags_nucleo["TRACKNUMBER"] = str(continua[0])
+        if not settings.no_track_total_tag:
+            tags_nucleo["TRACKTOTAL"] = str(continua[1])
     else:
-        numero_faixa = qobuz_item.get("track_number", "1")
-        total_faixas = (
-            _tracktotal_do_disco(qobuz_album, qobuz_item)
-            if not settings.no_track_total_tag
-            and _tem_valor(qobuz_album.get("media_count"))
-            else None
-        )
-    tags_nucleo["TRACKNUMBER"] = str(numero_faixa)
-    tags_nucleo["TRACKTOTAL"] = str(total_faixas) if total_faixas is not None else ""
-    if _tem_valor(qobuz_item.get("media_number")):
+        if not settings.no_track_number_tag and _tem_valor(
+            qobuz_item.get("track_number")
+        ):
+            tags_nucleo["TRACKNUMBER"] = str(qobuz_item["track_number"])
+        if not settings.no_track_total_tag and _tem_valor(
+            qobuz_album.get("tracks_count")
+        ):
+            tags_nucleo["TRACKTOTAL"] = _tracktotal_do_disco(qobuz_album, qobuz_item)
+    if not settings.no_disc_number_tag and _tem_valor(qobuz_item.get("media_number")):
         tags_nucleo["DISCNUMBER"] = str(qobuz_item["media_number"])
-        tags_nucleo["DISCTOTAL"] = (
-            str(qobuz_album["media_count"])
-            if _tem_valor(qobuz_album.get("media_count"))
-            else ""
-        )
+    if not settings.no_disc_total_tag and _tem_valor(qobuz_album.get("media_count")):
+        tags_nucleo["DISCTOTAL"] = str(qobuz_album["media_count"])
 
     # # v2.4 só quando multi_value_tags está ativo (precisa dele para frames
     # # de texto multivalor de verdade). Sem essa opção, mantém v2.3 para não
@@ -1662,7 +1826,11 @@ def tag_mp3(
             tags_nucleo,
             opcoes=_opcoes_tags(
                 settings,
-                remover_chaves=("ENCODER", "TSSE"),
+                remover_chaves=(
+                    "ENCODER",
+                    "TSSE",
+                    *_chaves_removidas_por_toggle(settings),
+                ),
                 id3_v2_version=versao_id3,
             ),
             vocabulario=link_tags.VOCABULARIO,
@@ -1726,8 +1894,16 @@ def replace_cover_only(
             if part.strip() and not part.strip().startswith(_MP3_COVER_COMMENT_PREFIXES)
         ]
         segments.append(f"Cover: {size_text} (Req: {req_size}, Org: {is_org})")
-        if cover_source:
-            segments.append(_cover_comment_line(cover_source))
+        # A capa trocou: TXXX COVER_SOURCE e linha acompanham sempre -- a
+        # fonte informada ou "Desconhecida". Antes o MP3 nunca atualizava a
+        # tag (continuava a fonte antiga) e, sem fonte, a linha sumia.
+        fonte_capa = cover_source or COVER_SOURCE_UNKNOWN
+        segments.append(_cover_comment_line(fonte_capa))
+        audio.pop(f"TXXX:{COVER_SOURCE_TAG}", None)
+        for frame in list(audio.getall("TXXX")):
+            if frame.desc.upper() == COVER_SOURCE_TAG:
+                del audio[frame.HashKey]
+        audio.add(id3.TXXX(encoding=3, desc=COVER_SOURCE_TAG, text=[fonte_capa]))
         apple_lines = (
             apple_links.linhas_para(
                 (qobuz_album or {}).get("id"), qobuz_item, comentario_atual
@@ -1784,9 +1960,11 @@ def replace_cover_only(
     )
     lines.extend(apple_lines)
     lines.append(f"Capa embutida: {size_text} | {cover_kind} | Solicitada: {req_size}")
-    if cover_source:
-        lines.append(_cover_comment_line(cover_source))
-        flac_audio[COVER_SOURCE_TAG] = cover_source
+    # Mesma regra do MP3: capa nova => tag e linha com a fonte informada
+    # ou "Desconhecida", nunca a fonte antiga mentindo sobre a capa nova.
+    fonte_capa = cover_source or COVER_SOURCE_UNKNOWN
+    lines.append(_cover_comment_line(fonte_capa))
+    flac_audio[COVER_SOURCE_TAG] = fonte_capa
     flac_audio["COMMENT"] = "\n".join(lines)
     _aplicar_links_flac(flac_audio, flac_audio["COMMENT"], settings)
     flac_audio.save(padding=lambda info: 8192)
@@ -2129,8 +2307,13 @@ def _get_tags_to_add(
         duration_seconds=qobuz_album.get("duration", 0),
         api_release_type=qobuz_album.get("release_type"),
     )
-    if _eh_various_artists(qobuz_album, settings) or release_type == "compilation":
-        tags["COMPILATION"] = "1"
+    # Booleana (ver `_CHAVES_BOOLEANAS`): não-coletânea vai vazia para o
+    # COMPILATION=1 de uma gravação anterior sair do arquivo no retag.
+    tags["COMPILATION"] = (
+        "1"
+        if _eh_various_artists(qobuz_album, settings) or release_type == "compilation"
+        else ""
+    )
 
     if not getattr(settings, "no_replaygain_tag", False):
         audio_info = qobuz_item.get("audio_info", {})

@@ -41,7 +41,8 @@ def test_nenhuma_linha_passa_da_tela(largura):
 
 @pytest.mark.parametrize("largura", LARGURAS)
 def test_paineis_alinhados(largura):
-    caixa = min(largura, hs.LARGURA_MAX)
+    # Painel em terminal-1 (ultra-core 0.7.0), teto LARGURA_MAX.
+    caixa = min(largura - 1, hs.LARGURA_MAX)
     for linha in _render(largura).splitlines():
         s = linha.strip()
         if s.startswith(("│", "╭", "╰", "├")):

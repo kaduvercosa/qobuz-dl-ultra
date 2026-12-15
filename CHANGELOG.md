@@ -13,6 +13,15 @@ padrão do projeto (`qobuz_dl/__init__.py`).
 Ao mudar algo, acrescente uma linha em **Não lançado** na mesma hora; ao
 publicar, renomeie a seção para a nova versão e a data.
 
+## [Não lançado]
+
+### Corrigido
+- **Tags nunca apagam valor existente com vazio (regra do dono, igual ao tidal):** o MP3 não inventa mais `TRACKNUMBER "1"` quando a API não informa o número nem apaga `TRACKTOTAL`/`DISCTOTAL` com total vazio quando falta `media_count` — a numeração do MP3 segue as mesmas regras do FLAC (só grava o lado informado; o outro lado do par é preservado). `EXPLICIT`/`ITUNESADVISORY`/`RATING`/`COMPILATION` são booleanas: retag de faixa não-explícita/não-coletânea remove o resíduo de gravação anterior. Toggle `no_*_tag` ligado (inclusive `no_link_tags`) agora **remove** a tag do arquivo, no download, no `tags` e na normalização offline, em vez de só não gravar de novo. Linhas customizadas do usuário no `COMMENT` (nota pessoal etc.) sobrevivem à remontagem do comentário nos dois formatos. `tags --covers-only` no MP3 atualiza o `TXXX COVER_SOURCE` junto da capa (antes continuava a fonte antiga); capa nova sem fonte informada grava `COVER_SOURCE: Desconhecida` e a linha `Capa: Desconhecida` nos dois formatos, nunca a fonte velha mentindo nem a linha sumindo sem critério. O `UNSYNCEDLYRICS` é preservado ao gravar tags/letra no MP3.
+- **Resumo final no desenho único (ultra-core 0.7.0):** o resumo de álbum/faixa/playlist/lote sai da caixa antiga cinza de 48 colunas para o painel estruturado do núcleo — largura `min(72, terminal-1)`, rótulos + `:` em `accent_color` e valor na cor padrão, respiro entre seções, itens resumidos (primeiros 5 + `… e mais N faixas`; falhas e puladas sempre todas, com motivo), prefixo `[01/15]` com continuação alinhada, qualidade/diagnóstico empilhados no estreito e decimais com vírgula (`9,8 MB/s`, `42,0 s`), nada cinza. A cópia própria do `summary` no `ui.py` foi apagada. Painéis de home/ajuda também passam a `terminal-1`.
+
+### Alterado
+- **Dependência:** `ultra-core>=0.7.0,<0.8` (resumo estruturado e preservação do `UNSYNCEDLYRICS` no motor de letras). No a-Shell, atualize o núcleo junto (`pip install -U ultra-core qobuz-dl-ultra`); o `constraints-ashell.txt` não foi alterado nesta fatia.
+
 ## [2.7.3] - 2026-12-14
 
 ### Alterado
