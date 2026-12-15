@@ -114,7 +114,7 @@ Busca interativa: procura faixas/álbuns e escolhe o que baixar na hora.
 | `--multiple-disc-one-dir` |  | armazena todos os lançamentos com discos múltiplos no mesmo diretório base |  |
 | `--continuous-track-numbers` |  | grava o número da faixa seguido em álbuns com vários discos (1 a 11, em vez de reiniciar em cada disco); DISCNUMBER/DISCTOTAL continuam gravados e o nome do arquivo continua por disco (ou continuous_track_numbers = true no config.ini) |  |
 | `--multiple-disc-track-format` | `FORMATO` | formato da faixa para lançamentos com múltiplos discos |  |
-| `--max-workers` | `N` | número máximo de downloads paralelos (padrão: 3; 1 = sequencial; também lê max_workers do config.ini) |  |
+| `--max-workers`, `--concurrency` | `N` | número máximo de downloads paralelos (padrão: 3; 1 = sequencial; também lê max_workers do config.ini) |  |
 | `--segment-workers` | `N` | threads usadas internamente no fallback de download segmentado |  |
 | `--download-parts` | `N` | conexões por arquivo de áudio inteiro (1 a 4; padrão: 1 -- uma só). Divide o arquivo em faixas de bytes; se o servidor não aceitar, volta sozinho para uma conexão. Com --max-workers > 1 o total de conexões é limitado |  |
 | `--no-pipeline` |  | desliga o pipeline de download (por padrão, com --max-workers > 1, a vaga de rede é liberada assim que o arquivo baixa e as tags, letras e verificação rodam em paralelo com os próximos downloads) |  |
@@ -217,7 +217,7 @@ Baixa por URL de álbum, faixa, artista, gravadora ou playlist do Qobuz, ou um a
 | `--multiple-disc-one-dir` |  | armazena todos os lançamentos com discos múltiplos no mesmo diretório base |  |
 | `--continuous-track-numbers` |  | grava o número da faixa seguido em álbuns com vários discos (1 a 11, em vez de reiniciar em cada disco); DISCNUMBER/DISCTOTAL continuam gravados e o nome do arquivo continua por disco (ou continuous_track_numbers = true no config.ini) |  |
 | `--multiple-disc-track-format` | `FORMATO` | formato da faixa para lançamentos com múltiplos discos |  |
-| `--max-workers` | `N` | número máximo de downloads paralelos (padrão: 3; 1 = sequencial; também lê max_workers do config.ini) |  |
+| `--max-workers`, `--concurrency` | `N` | número máximo de downloads paralelos (padrão: 3; 1 = sequencial; também lê max_workers do config.ini) |  |
 | `--segment-workers` | `N` | threads usadas internamente no fallback de download segmentado |  |
 | `--download-parts` | `N` | conexões por arquivo de áudio inteiro (1 a 4; padrão: 1 -- uma só). Divide o arquivo em faixas de bytes; se o servidor não aceitar, volta sozinho para uma conexão. Com --max-workers > 1 o total de conexões é limitado |  |
 | `--no-pipeline` |  | desliga o pipeline de download (por padrão, com --max-workers > 1, a vaga de rede é liberada assim que o arquivo baixa e as tags, letras e verificação rodam em paralelo com os próximos downloads) |  |
@@ -337,7 +337,7 @@ Baixa os N primeiros resultados de uma busca no Qobuz, sem passar URL.
 | `--multiple-disc-one-dir` |  | armazena todos os lançamentos com discos múltiplos no mesmo diretório base |  |
 | `--continuous-track-numbers` |  | grava o número da faixa seguido em álbuns com vários discos (1 a 11, em vez de reiniciar em cada disco); DISCNUMBER/DISCTOTAL continuam gravados e o nome do arquivo continua por disco (ou continuous_track_numbers = true no config.ini) |  |
 | `--multiple-disc-track-format` | `FORMATO` | formato da faixa para lançamentos com múltiplos discos |  |
-| `--max-workers` | `N` | número máximo de downloads paralelos (padrão: 3; 1 = sequencial; também lê max_workers do config.ini) |  |
+| `--max-workers`, `--concurrency` | `N` | número máximo de downloads paralelos (padrão: 3; 1 = sequencial; também lê max_workers do config.ini) |  |
 | `--segment-workers` | `N` | threads usadas internamente no fallback de download segmentado |  |
 | `--download-parts` | `N` | conexões por arquivo de áudio inteiro (1 a 4; padrão: 1 -- uma só). Divide o arquivo em faixas de bytes; se o servidor não aceitar, volta sozinho para uma conexão. Com --max-workers > 1 o total de conexões é limitado |  |
 | `--no-pipeline` |  | desliga o pipeline de download (por padrão, com --max-workers > 1, a vaga de rede é liberada assim que o arquivo baixa e as tags, letras e verificação rodam em paralelo com os próximos downloads) |  |
@@ -370,7 +370,9 @@ Varre uma pasta já baixada e injeta letras/traduções que estejam faltando.
 | :--- | :--- | :--- | :--- |
 | `PASTA` | `PASTA` | O diretório local contendo os arquivos a serem escaneados (padrão: "~/Qobuz Downloads") |  |
 | `--provedor`, `--lyrics-provider` | `NOME` | busca letras só nesta fonte: qobuz, lrcred, betterlyrics, binilyrics, lyricsplus, simpmusic, musixmatch, lrclib, unison, kugou ou megalobiz (vários: separe por vírgula ou repita a opção; a ordem da cascata não muda). Sem a opção, usa todas. SimpMusic requer um YouTube video ID disponível nos metadados. Também lê lyrics_providers do config.ini |  |
-| `--max-workers` | `N` | arquivos processados ao mesmo tempo (padrão: 3; 1 = sequencial; também lê max_workers do config.ini). O máximo efetivo é 3, porque os provedores de letra limitam requisições |  |
+| `--force` |  | substitui letras já existentes (igual ao tidal-dl-ultra) |  |
+| `--limit` | `N` | limita a N arquivos |  |
+| `--max-workers`, `--concurrency` | `N` | arquivos processados ao mesmo tempo (padrão: 3; 1 = sequencial; também lê max_workers do config.ini). O máximo efetivo é 3, porque os provedores de letra limitam requisições |  |
 | `--watch` |  | fica observando a PASTA e injeta letras nos arquivos de áudio novos que aparecerem (precisa do extra: pip install 'qobuz-dl-ultra[watch]'); é o mesmo que a flag global --watch |  |
 | `--dry-run` |  | SIMULA: consulta as fontes e mostra o que seria feito em cada faixa, sem gravar letra, .lrc nem progresso (também vale para --undo) |  |
 | `--resume` |  | continua uma execução interrompida (CTRL+C, queda de rede) e refaz as faixas adiadas ou com falha: pula as que já foram feitas |  |
@@ -398,7 +400,9 @@ Varre uma pasta já baixada, regrava/corrige as tags de metadados (com ou sem mu
 | Opção | Valor | O que faz | Padrão |
 | :--- | :--- | :--- | :--- |
 | `PASTA` | `PASTA` | O diretório local contendo os arquivos a serem corrigidos (padrão: a pasta do config.ini, atualmente "~/Qobuz Downloads") |  |
-| `--max-workers` | `N` | arquivos processados ao mesmo tempo (padrão: 3, ou max_workers do config.ini; máximo efetivo: 3) |  |
+| `--offline` |  | não consulta o Qobuz nem a Apple: só normaliza as tags locais (sem rede e sem login; a capa não é pesquisada) |  |
+| `--limit` | `N` | limita a N arquivos |  |
+| `--max-workers`, `--concurrency` | `N` | arquivos processados ao mesmo tempo (padrão: 3, ou max_workers do config.ini; máximo efetivo: 3) |  |
 | `--multi-tags` |  | grava artistas, compositores e gêneros como tags múltiplas de verdade (sobrescreve config.ini) |  |
 | `--no-multi-tags` |  | grava artistas, compositores e gêneros como texto único "A, B" (sobrescreve config.ini) |  |
 | `--continuous-track-numbers` |  | grava o número da faixa seguido em álbuns com vários discos (1 a 11, em vez de reiniciar em cada disco); DISCNUMBER/DISCTOTAL continuam gravados e o nome do arquivo continua por disco (ou continuous_track_numbers = true no config.ini) |  |
@@ -500,7 +504,7 @@ Sincroniza uma pasta local com uma playlist do Qobuz (baixa o que falta, remove 
 | `--multiple-disc-one-dir` |  | armazena todos os lançamentos com discos múltiplos no mesmo diretório base |  |
 | `--continuous-track-numbers` |  | grava o número da faixa seguido em álbuns com vários discos (1 a 11, em vez de reiniciar em cada disco); DISCNUMBER/DISCTOTAL continuam gravados e o nome do arquivo continua por disco (ou continuous_track_numbers = true no config.ini) |  |
 | `--multiple-disc-track-format` | `FORMATO` | formato da faixa para lançamentos com múltiplos discos |  |
-| `--max-workers` | `N` | número máximo de downloads paralelos (padrão: 3; 1 = sequencial; também lê max_workers do config.ini) |  |
+| `--max-workers`, `--concurrency` | `N` | número máximo de downloads paralelos (padrão: 3; 1 = sequencial; também lê max_workers do config.ini) |  |
 | `--segment-workers` | `N` | threads usadas internamente no fallback de download segmentado |  |
 | `--download-parts` | `N` | conexões por arquivo de áudio inteiro (1 a 4; padrão: 1 -- uma só). Divide o arquivo em faixas de bytes; se o servidor não aceitar, volta sozinho para uma conexão. Com --max-workers > 1 o total de conexões é limitado |  |
 | `--no-pipeline` |  | desliga o pipeline de download (por padrão, com --max-workers > 1, a vaga de rede é liberada assim que o arquivo baixa e as tags, letras e verificação rodam em paralelo com os próximos downloads) |  |
@@ -709,7 +713,7 @@ Sincroniza os favoritos da conta com o catálogo local (novos/removidos) e baixa
 | `--multiple-disc-one-dir` |  | armazena todos os lançamentos com discos múltiplos no mesmo diretório base |  |
 | `--continuous-track-numbers` |  | grava o número da faixa seguido em álbuns com vários discos (1 a 11, em vez de reiniciar em cada disco); DISCNUMBER/DISCTOTAL continuam gravados e o nome do arquivo continua por disco (ou continuous_track_numbers = true no config.ini) |  |
 | `--multiple-disc-track-format` | `FORMATO` | formato da faixa para lançamentos com múltiplos discos |  |
-| `--max-workers` | `N` | número máximo de downloads paralelos (padrão: 3; 1 = sequencial; também lê max_workers do config.ini) |  |
+| `--max-workers`, `--concurrency` | `N` | número máximo de downloads paralelos (padrão: 3; 1 = sequencial; também lê max_workers do config.ini) |  |
 | `--segment-workers` | `N` | threads usadas internamente no fallback de download segmentado |  |
 | `--download-parts` | `N` | conexões por arquivo de áudio inteiro (1 a 4; padrão: 1 -- uma só). Divide o arquivo em faixas de bytes; se o servidor não aceitar, volta sozinho para uma conexão. Com --max-workers > 1 o total de conexões é limitado |  |
 | `--no-pipeline` |  | desliga o pipeline de download (por padrão, com --max-workers > 1, a vaga de rede é liberada assim que o arquivo baixa e as tags, letras e verificação rodam em paralelo com os próximos downloads) |  |
@@ -961,7 +965,7 @@ Fila de links do Atalho do iOS: adicionar, listar, nome, repetir, limpar e baixa
 | :--- | :--- | :--- | :--- |
 | `action` | `adicionar|listar|nome|repetir|limpar|baixar` | o que fazer (padrão: listar) | `listar` |
 | `LINK` | `LINK` | links do Qobuz (adicionar, nome, baixar) ou o que limpar (tudo, pendentes ou falhos) |  |
-| `--max-workers` | `N` | número máximo de downloads paralelos (padrão: 3; 1 = sequencial; também lê max_workers do config.ini) |  |
+| `--max-workers`, `--concurrency` | `N` | número máximo de downloads paralelos (padrão: 3; 1 = sequencial; também lê max_workers do config.ini) |  |
 | `--segment-workers` | `N` | threads usadas internamente no fallback de download segmentado |  |
 | `--download-parts` | `N` | conexões por arquivo de áudio inteiro (1 a 4; padrão: 1 -- uma só). Divide o arquivo em faixas de bytes; se o servidor não aceitar, volta sozinho para uma conexão. Com --max-workers > 1 o total de conexões é limitado |  |
 | `-v`, `--verbose` |  | mostra mensagens de diagnóstico (nível DEBUG) |  |
@@ -1037,11 +1041,11 @@ Confere o PyPI e atualiza o programa pelo jeito certo (pip, pipx, Docker, a-Shel
 
 Gera o autocompletar do shell (bash, zsh, fish) a partir dos comandos reais.
 
-**Uso:** `qobuz-dl completion [bash|zsh|fish]`
+**Uso:** `qobuz-dl completion bash|zsh|fish`
 
 | Opção | Valor | O que faz | Padrão |
 | :--- | :--- | :--- | :--- |
-| `SHELL` | `SHELL` | bash, zsh ou fish (padrão: bash) | `bash` |
+| `SHELL` | `SHELL` | bash, zsh ou fish |  |
 | `-v`, `--verbose` |  | mostra mensagens de diagnóstico (nível DEBUG) |  |
 | `--quiet` |  | mostra apenas avisos e erros (bom para cron/scripts) |  |
 | `--no-color` |  | desliga as cores ANSI (respeita também a variável NO_COLOR) |  |

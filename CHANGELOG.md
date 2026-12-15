@@ -13,6 +13,14 @@ padrão do projeto (`qobuz_dl/__init__.py`).
 Ao mudar algo, acrescente uma linha em **Não lançado** na mesma hora; ao
 publicar, renomeie a seção para a nova versão e a data.
 
+## [Não lançado]
+
+### Adicionado
+- **Paridade de modos com o tidal-dl-ultra (furo 6 + bônus inverso):** `--concurrency` vira alias de `--max-workers` em todos os lugares onde ele existe (download, `fila baixar`, `tags` e `lyrics`), igual ao tidal; `tags --offline` normaliza só as tags locais, sem rede e sem login (a capa não é pesquisada; `--covers-only` offline não tem o que fazer), e `tags --limit N` limita a N arquivos; `lyrics --force` substitui letras já existentes e `lyrics --limit N` limita a N arquivos — os três espelhando o tidal.
+
+### Alterado
+- **`completion` exige o shell** (`qobuz-dl completion bash|zsh|fish`), igual ao tidal: sem argumento agora é erro de uso, em vez de assumir bash.
+
 ## [2.7.1] - 2026-12-14
 
 ### Corrigido

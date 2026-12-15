@@ -472,6 +472,8 @@ def _add_rede_args(group: Any) -> None:
     """Opções de rede do download: o `dl` e o `fila baixar` usam as mesmas."""
     group.add_argument(
         "--max-workers",
+        "--concurrency",
+        dest="max_workers",
         type=int,
         metavar="N",
         help="número máximo de downloads paralelos (padrão: 3; 1 = sequencial; também lê max_workers do config.ini)",
@@ -532,7 +534,22 @@ def lyrics_args(subparsers: Any, default_folder: Any = None) -> Any:
     )
     _add_provedor_arg(lyrics)
     lyrics.add_argument(
+        "--force",
+        action="store_true",
+        default=False,
+        help="substitui letras já existentes (igual ao tidal-dl-ultra)",
+    )
+    lyrics.add_argument(
+        "--limit",
+        type=int,
+        default=None,
+        metavar="N",
+        help="limita a N arquivos",
+    )
+    lyrics.add_argument(
         "--max-workers",
+        "--concurrency",
+        dest="max_workers",
         type=int,
         metavar="N",
         help=(
@@ -666,7 +683,25 @@ def tags_args(subparsers: Any, default_folder: Any = None) -> Any:
         help=f'O diretório local contendo os arquivos a serem corrigidos (padrão: a pasta do config.ini, atualmente "{default_folder}")',
     )
     tags.add_argument(
+        "--offline",
+        action="store_true",
+        default=False,
+        help=(
+            "não consulta o Qobuz nem a Apple: só normaliza as tags locais "
+            "(sem rede e sem login; a capa não é pesquisada)"
+        ),
+    )
+    tags.add_argument(
+        "--limit",
+        type=int,
+        default=None,
+        metavar="N",
+        help="limita a N arquivos",
+    )
+    tags.add_argument(
         "--max-workers",
+        "--concurrency",
+        dest="max_workers",
         type=int,
         metavar="N",
         default=argparse.SUPPRESS,
@@ -2210,7 +2245,7 @@ def completion_args(subparsers: Any) -> Any:
     """Define the 'completion' subcommand."""
     comp = subparsers.add_parser(
         "completion",
-        usage="qobuz-dl completion [bash|zsh|fish]",
+        usage="qobuz-dl completion bash|zsh|fish",
         description=(
             "Imprime o script de autocompletar do shell (Tab completa comandos, "
             "opções e valores fechados), gerado do próprio programa. Bash/zsh: "
@@ -2221,11 +2256,9 @@ def completion_args(subparsers: Any) -> Any:
     )
     comp.add_argument(
         "shell",
-        nargs="?",
-        default="bash",
         choices=["bash", "zsh", "fish"],
         metavar="SHELL",
-        help="bash, zsh ou fish (padrão: bash)",
+        help="bash, zsh ou fish",
     )
     return comp
 

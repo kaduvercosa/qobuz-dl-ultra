@@ -1982,6 +1982,10 @@ def _dispensa_assistente(argv: list) -> bool:
     # `fila` só lê e grava a pasta da fila; apenas `fila baixar` entra na conta.
     if comando == "fila":
         return "baixar" not in argv
+    # `tags --offline` só normaliza o que já está nos arquivos (igual ao
+    # tidal): sem rede e sem login, não abre o assistente.
+    if comando == "tags" and "--offline" in argv:
+        return True
     return comando in _COMANDOS_SEM_ASSISTENTE
 
 
@@ -2921,6 +2925,10 @@ async def async_main() -> None:
             if lyrics_journal_run is not None:
                 retro_extra["journal"] = lyrics_journal_run
             retro_extra.update(_lyrics_extras_do_modo(lyrics_progress, lyrics_refazer))
+            if getattr(arguments, "force", False):
+                retro_extra["force"] = True
+            if getattr(arguments, "limit", None):
+                retro_extra["limit"] = arguments.limit
             await inject_lyrics_retroactively(
                 target_dir,
                 client=lyrics_client,
@@ -2999,22 +3007,32 @@ async def async_main() -> None:
             sys.exit(_handle_tags_suggest_names(target_dir, tags_settings))
         if getattr(arguments, "report", None):
             sys.exit(_handle_tags_report(target_dir, arguments.report))
-        _choose_tags_mode(arguments)
-        try:
-            tags_client = await Client.create(
-                email,
-                password,
-                app_id,
-                secrets,
-                user_auth_token=token,
-                force_english=force_english,
-            )
-        except Exception as e:
-            ui.error(f"Não foi possível autenticar no Qobuz para corrigir as tags: {e}")
-            ui.detail(auth_failure_hint(e))
-            sys.exit(1)
+        tags_offline = bool(getattr(arguments, "offline", False))
+        if not tags_offline:
+            _choose_tags_mode(arguments)
+        tags_client = None
+        if not tags_offline:
+            try:
+                tags_client = await Client.create(
+                    email,
+                    password,
+                    app_id,
+                    secrets,
+                    user_auth_token=token,
+                    force_english=force_english,
+                )
+            except Exception as e:
+                ui.error(
+                    f"Não foi possível autenticar no Qobuz para corrigir as tags: {e}"
+                )
+                ui.detail(auth_failure_hint(e))
+                sys.exit(1)
         if getattr(arguments, "force_covers", False):
-            if getattr(arguments, "tags_only", False):
+            if tags_offline:
+                ui.warn(
+                    "--force-covers não tem efeito com --offline (a Apple não é consultada)."
+                )
+            elif getattr(arguments, "tags_only", False):
                 ui.warn(
                     "--force-covers não tem efeito com --tags-only (a Apple não é consultada)."
                 )
@@ -3038,7 +3056,8 @@ async def async_main() -> None:
                     target_dir,
                 )
             except OSError as e:
-                await tags_client.close()
+                if tags_client is not None:
+                    await tags_client.close()
                 ui.error(
                     f"Não foi possível criar o registro para desfazer ({e}). "
                     "Nada foi alterado. Use --no-undo para rodar sem backup."
@@ -3080,6 +3099,8 @@ async def async_main() -> None:
                 journal=tags_journal_run,
                 progress=tags_progress,
                 force_covers=bool(getattr(arguments, "force_covers", False)),
+                offline=tags_offline,
+                limit=getattr(arguments, "limit", None),
             )
         except KeyboardInterrupt:
             ui.error("Operação interrompida manualmente pelo usuário (CTRL+C).")
@@ -3088,10 +3109,12 @@ async def async_main() -> None:
                 ui.emit(
                     "  Para continuar de onde parou, rode o mesmo comando com --resume."
                 )
-            await tags_client.close()
+            if tags_client is not None:
+                await tags_client.close()
             sys.exit(130)
         finally:
-            await tags_client.close()
+            if tags_client is not None:
+                await tags_client.close()
         sys.exit(0)
 
     directory_to_use = (
