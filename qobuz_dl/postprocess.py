@@ -97,6 +97,46 @@ async def finalize_report(*args: Any, **kwargs: Any) -> Any:
     return await _nucleo.finalize_report(*args, **kwargs)
 
 
+async def atualizar_qualidade_report(
+    directory: str,
+    *,
+    formato: Any = None,
+    bit_depth: Any = None,
+    sampling_rate: Any = None,
+    agregado: Any = None,
+) -> None:
+    """Grava a qualidade REAL entregue no ``.report.json`` da pasta.
+
+    O cabeçalho do report nasce antes do download (pedida/máximo do
+    catálogo em ``extra``); no fim, ``qualidade`` passa a ser o
+    agregado real: bits/taxa só quando uniforme (misto não promete a
+    maior faixa) e o agregado explícito em ``extra.qualidade_real``.
+    Valor vazio nunca apaga o que já estava gravado. Best-effort:
+    report ausente/ilegível é ignorado.
+    """
+    import asyncio as _asyncio
+    import os as _os
+
+    path = _os.path.join(directory, _nucleo.REPORT_FILENAME)
+    lock = await _nucleo._get_lock(path)
+    async with lock:
+        report = await _asyncio.to_thread(_nucleo._load_report, path)
+        if not report:
+            return
+        _nucleo._garantir_estrutura_item(report)
+        qualidade = report.setdefault("qualidade", {})
+        if formato:
+            qualidade["formato"] = formato
+        # Misto: bits/taxa uniformes não existem. Gravar None aqui é
+        # a informação (não é apagar com vazio um valor da MESMA
+        # qualidade: o valor anterior era estimativa do catálogo).
+        qualidade["bit_depth"] = bit_depth
+        qualidade["sampling_rate"] = sampling_rate
+        if agregado:
+            report.setdefault("extra", {})["qualidade_real"] = agregado
+        await _asyncio.to_thread(_nucleo._save_report, path, report)
+
+
 async def resumable_track_ids(directory: str) -> Any:
     from qobuz_dl.playlist_links import scan_track_paths
 
@@ -106,6 +146,7 @@ async def resumable_track_ids(directory: str) -> Any:
 # Wrappers deste shim: atribuição neles NÃO propaga p/ o núcleo
 # (senão o núcleo passaria a chamar o wrapper: recursão).
 _WRAPPERS = {
+    "atualizar_qualidade_report",
     "init_report",
     "update_track_status",
     "resumable_track_ids",

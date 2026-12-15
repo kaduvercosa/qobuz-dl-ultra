@@ -332,6 +332,7 @@ def validate_config_formats(formats_to_check: dict) -> None:
         "bit_depth",
         "sampling_rate",
         "quality_tag",
+        "quality",
         "album_version",
         "version_tag",
         "disc_count",
@@ -1934,7 +1935,7 @@ def _session_lines() -> list[tuple[str, str, bool]]:
     rotulos = {
         "5": "MP3 320 kbps",
         "6": "FLAC 16-bit/44,1 kHz",
-        "7": "FLAC 24-bit/96 kHz",
+        "7": "FLAC 24-bit até 96 kHz",
         "27": "FLAC 24-bit acima de 96 kHz",
     }
     rows.append(("Qualidade", f"{qualidade} = {rotulos.get(qualidade, '?')}", True))

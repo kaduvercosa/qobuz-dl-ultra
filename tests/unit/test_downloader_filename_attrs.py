@@ -74,7 +74,7 @@ def test_get_track_attr_classifies_release_and_quality():
 
     assert result["album"] == "EP"
     assert result["format"] == "FLAC"
-    assert result["quality_tag"] == "FLAC 24"
+    assert result["quality_tag"] == "FLAC 24/96"
     assert result["year"] == "2024"
     assert result["label"] == "Label / Sub"
     assert result["release_type"] == result["media_type"]

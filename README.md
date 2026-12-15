@@ -313,6 +313,8 @@ Como o Qobuz bloqueou logins diretos por senha para aplicativos de terceiros, vo
 
 **Mesmo visual do tidal-dl-ultra.** Todos os modos usam o desenho único do núcleo `ultra-core`: painel de 72 colunas, `Rótulo: valor` com só o rótulo/comando na cor de destaque (`accent_color`) e explicações na cor padrão do terminal, bloco por item (`[+]`/`[-]`/`[!]`), resumo explicado e comando sugerido em destaque — inclusive no a-Shell, onde a largura se adapta sem estourar a tela. O resumo final do download segue o mesmo desenho: itens resumidos (primeiros 5 + `… e mais N faixas`, falhas e puladas sempre todas), qualidade e diagnóstico em frase única e decimais com vírgula. Sem login, o programa mostra uma linha limpa e sugere `qobuz-dl login`, sem traceback.
 
+**Qualidade real em tudo.** A qualidade mostrada é sempre a real de cada faixa (probe do arquivo ou stream entregue), nunca o teto do nível configurado: o cabeçalho do álbum mostra a qualidade pedida e o máximo do catálogo rotulado (`nem todas as faixas` quando o álbum é misto), o resumo agrupa por qualidade com contagem e a pasta termina com bits e taxa — `[FLAC 24/96]` uniforme, `[FLAC 24/192 · 24/96]` misto. Playlist não leva qualidade na pasta. Sem fonte confiável, o programa diz `qualidade desconhecida` em vez de inventar.
+
 **Tags sem apagar o que já existe.** Regravar tags nunca apaga um valor existente com vazio — só substitui quando há valor novo (numeração, capa e linhas suas no comentário são preservadas). As exceções são deliberadas: `EXPLICIT`/`COMPILATION` somem quando a faixa não é explícita/coletânea, e desligar uma tag com `--no-*-tag` (ou no `config.ini`) remove essa tag do arquivo.
 
 ```text

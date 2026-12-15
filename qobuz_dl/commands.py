@@ -254,12 +254,13 @@ CHAVES_PASTA = (
     "album_id, album_url, album_title, album_title_base, album_artist, "
     "album_genre, album_composer, label, copyright, upc, barcode, "
     "release_date, year, release_type, media_type, format, bit_depth, "
-    "sampling_rate, album_version, disc_count, track_count"
+    "sampling_rate, quality_tag, quality, album_version, disc_count, track_count"
 )
 CHAVES_FAIXA = (
     "album_title, album_title_base, album_artist, track_id, track_artist, "
     "track_composer, track_number, isrc, bit_depth, sampling_rate, "
-    "track_title, track_title_base, version, year, disc_number, release_date"
+    "track_title, track_title_base, version, year, disc_number, release_date, "
+    "quality_tag, quality, format"
 )
 NOTA_RELEASE_TYPE = (
     "release_type (Album/EP/Single/Compilation/Live) é calculado com correção "

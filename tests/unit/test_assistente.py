@@ -66,7 +66,7 @@ def test_fluxo_completo_pulando_login(tmp_path, monkeypatch, capsys):
         "[ ETAPA 3 DE 6 · PASTA DE DOWNLOADS ]",
         "[ ETAPA 4 DE 6 · QUALIDADE ]",
         "[ ETAPA 5 DE 6 · NOMES DAS PASTAS E FAIXAS ]",
-        "Exemplo: Album/Pink Floyd - The Wall (1979) [FLAC 24]",
+        "Exemplo: Album/Pink Floyd - The Wall (1979) [FLAC 24/96]",
         "[ ETAPA 6 DE 6 · PREFERÊNCIAS ]",
         "genius.com/api-clients",
         "RESUMO",

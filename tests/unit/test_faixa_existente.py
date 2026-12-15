@@ -14,6 +14,7 @@ import sqlite3
 import pytest
 
 from qobuz_dl import faixa_existente as fe
+from qobuz_dl.qualidade_real import QualidadeReal
 from qobuz_dl import playlist_links as pl
 
 pytestmark = pytest.mark.unit
@@ -103,7 +104,12 @@ async def test_mesma_qualidade_com_tag_certa_nao_baixa_de_novo(tmp_path):
 
     achou = await fe.localizar_faixa_ja_baixada(db, 100, 27, tmp_path)
 
-    assert achou == fe.FaixaExistente(arq, 27, "tag")
+    assert achou == fe.FaixaExistente(
+        arq,
+        27,
+        "tag",
+        qualidade_real=QualidadeReal(formato="FLAC", bits=24, taxa_hz=96000),
+    )
 
 
 async def test_qualidade_maxima_serve_para_qualquer_pedido(tmp_path):
@@ -193,7 +199,12 @@ async def test_arquivo_movido_e_achado_pela_tag_e_o_banco_e_corrigido(tmp_path):
 
     achou = await fe.localizar_faixa_ja_baixada(db, "100", 27, tmp_path)
 
-    assert achou == fe.FaixaExistente(novo, 27, "biblioteca")
+    assert achou == fe.FaixaExistente(
+        novo,
+        27,
+        "biblioteca",
+        qualidade_real=QualidadeReal(formato="FLAC", bits=24, taxa_hz=96000),
+    )
     assert _caminho_no_banco(db, "100", 27) == novo
 
 
@@ -235,7 +246,12 @@ async def test_faixa_so_no_disco_e_reconhecida_e_registrada_sozinha(tmp_path):
 
     achou = await fe.localizar_faixa_ja_baixada(db, "100", 7, tmp_path)
 
-    assert achou == fe.FaixaExistente(arq, 7, "biblioteca")  # 24/96 = nível 7
+    assert achou == fe.FaixaExistente(
+        arq,
+        7,
+        "biblioteca",
+        qualidade_real=QualidadeReal(formato="FLAC", bits=24, taxa_hz=96000),
+    )  # 24/96 = nível 7
     conn = sqlite3.connect(db)
     linha = conn.execute(
         "SELECT quality, saved_path, bit_depth, sampling_rate, status, file_format "
@@ -271,7 +287,12 @@ async def test_faixa_no_disco_que_ja_e_o_maximo_do_qobuz_nao_e_baixada(tmp_path)
         db, "100", 27, tmp_path, consultar_maximo=_maximo((24, 96.0), chamadas)
     )
 
-    assert achou == fe.FaixaExistente(arq, 27, "biblioteca")
+    assert achou == fe.FaixaExistente(
+        arq,
+        27,
+        "biblioteca",
+        qualidade_real=QualidadeReal(formato="FLAC", bits=24, taxa_hz=96000),
+    )
     assert chamadas == ["100"]
     conn = sqlite3.connect(db)
     assert conn.execute("SELECT quality FROM downloads WHERE id='100'").fetchall() == [
@@ -294,7 +315,12 @@ async def test_faixa_so_em_cd_no_qobuz_com_pedido_maximo_nao_e_baixada(tmp_path)
         db, "100", 27, tmp_path, consultar_maximo=_maximo((16, 44.1))
     )
 
-    assert achou == fe.FaixaExistente(arq, 27, "biblioteca")
+    assert achou == fe.FaixaExistente(
+        arq,
+        27,
+        "biblioteca",
+        qualidade_real=QualidadeReal(formato="FLAC", bits=16, taxa_hz=44100),
+    )
 
 
 async def test_arquivo_abaixo_do_maximo_do_qobuz_deixa_baixar_o_upgrade(tmp_path):

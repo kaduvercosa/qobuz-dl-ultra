@@ -101,14 +101,30 @@ class TestFlacQualidadeReal:
         assert "Qualidade: FLAC 24-bit / 96 kHz / Estéreo" in comentario
         assert "Máx. no Qobuz" not in comentario
 
-    def test_sem_leitura_do_arquivo_cai_no_valor_do_catalogo(
+    def test_sem_leitura_do_arquivo_nao_afirma_catalogo_como_real(
         self, monkeypatch, tmp_path
     ):
-        # Sem leitura confiável do arquivo: cai no máximo do catálogo.
+        # Sem leitura confiável do arquivo: qualidade desconhecida,
+        # com o máximo do catálogo rotulado à parte -- nunca o
+        # catálogo disfarçado de qualidade entregue.
         monkeypatch.setattr(metadata, "_flac_real_quality", lambda audio: (None, None))
         comentario = _comentario_flac(tmp_path)
+        assert "Qualidade: qualidade desconhecida / Estéreo" in comentario
+        assert "Máx. no Qobuz: 24-bit / 96 kHz" in comentario
+        assert "Qualidade: FLAC 24-bit" not in comentario
+
+    def test_sem_leitura_preserva_qualidade_real_ja_gravada(
+        self, monkeypatch, tmp_path
+    ):
+        # Regra de preservação: probe falhando não apaga a qualidade
+        # real que já estava no COMMENT.
+        monkeypatch.setattr(metadata, "_flac_real_quality", lambda audio: (None, None))
+        comentario = _comentario_flac(
+            tmp_path,
+            comentario_antigo="Fonte: Qobuz\nQualidade: FLAC 24-bit / 96 kHz / Estéreo",
+        )
         assert "Qualidade: FLAC 24-bit / 96 kHz / Estéreo" in comentario
-        assert "Máx. no Qobuz" not in comentario
+        assert "desconhecida" not in comentario
 
 
 class TestMp3QualidadeReal:
@@ -118,10 +134,13 @@ class TestMp3QualidadeReal:
         assert esperado in comentario
         assert "24b/96kHz" not in comentario
 
-    def test_mp3_sem_leitura_usa_o_valor_do_catalogo(self, monkeypatch, tmp_path):
+    def test_mp3_sem_leitura_nao_afirma_catalogo_como_real(self, monkeypatch, tmp_path):
         comentario = _comentario_mp3(monkeypatch, tmp_path, None)
-        # COMMENT do MP3 no mesmo formato do FLAC: "Hi-res: Sim/Não"
-        assert "Qualidade: 24b/96kHz / Estéreo\nHi-res: Não" in comentario
+        # Sem bitrate real: desconhecida + máximo rotulado, nunca
+        # "24b/96kHz" como se fosse o MP3 entregue.
+        assert "Qualidade: MP3 · qualidade desconhecida / Estéreo" in comentario
+        assert "Máx. no Qobuz: 24-bit / 96 kHz" in comentario
+        assert "24b/96kHz" not in comentario
 
     def test_comentario_do_mp3_tem_uma_linha_por_item(self, monkeypatch, tmp_path):
         comentario = _comentario_mp3(monkeypatch, tmp_path, 320)

@@ -23,6 +23,13 @@ from ultra_core.biblioteca.nomes import (
 )
 
 from qobuz_dl import ui
+from qobuz_dl.qualidade_real import (
+    agregar_qualidades,
+    qualidade_de_registro,
+    qualidade_do_arquivo,
+    valores_template_agregado,
+    valores_template_faixa,
+)
 from qobuz_dl.download_utils import (
     format_release_type,
     process_folder_format_with_subdirs,
@@ -156,7 +163,16 @@ def metadata_for_file(path: str) -> dict[str, Any]:
     album_id = _first(tags, "QOBUZALBUMID", "QOBUZ ALBUM ID", "ALBUM_ID")
     track_id = _first(tags, "QOBUZTRACKID", "QOBUZ TRACK ID", "TRACK_ID")
     barcode = _first(tags, "BARCODE", "UPC", "QOBUZUPC")
-    quality_tag = sufixo_qualidade(file_format, bit_depth_text)
+    # Qualidade real do arquivo (probe); quality_tag com bits E taxa
+    # ([FLAC 24/96]). No plano de movimentos, a pasta usa o agregado
+    # da pasta de origem -- álbum misto não se divide por qualidade.
+    _qualidade_arquivo = qualidade_do_arquivo(path) or qualidade_de_registro(
+        file_format, bit_depth_text, sampling_rate
+    )
+    _valores_q = valores_template_faixa(_qualidade_arquivo)
+    quality_tag = _valores_q["quality_tag"] or sufixo_qualidade(
+        file_format, bit_depth_text
+    )
     attrs: dict[str, Any] = {
         "artist": track_artist or album_artist,
         "album": album,
@@ -193,6 +209,8 @@ def metadata_for_file(path: str) -> dict[str, Any]:
         "bit_depth": bit_depth_text,
         "sampling_rate": sampling_rate,
         "quality_tag": quality_tag,
+        "quality": _valores_q["quality"],
+        "_qualidade_real": _qualidade_arquivo,
         "media_type": release_type,
         "release_type": release_type,
         "explicit": marcador_explicito(is_explicit),
@@ -237,15 +255,18 @@ def _formatted_destinations(
     multiple_disc_track_format: str,
     multiple_disc_prefix: str,
     multiple_disc_one_dir: bool,
+    attrs_pasta: dict[str, Any] | None = None,
 ) -> str:
     # Garante erro claro antes de mover qualquer arquivo se o formato contém
-    # um placeholder desconhecido.
-    folder_format.format(**attrs)
+    # um placeholder desconhecido. Pasta usa o agregado do álbum;
+    # faixa, a qualidade real dela.
+    pasta_attrs = attrs_pasta if attrs_pasta is not None else attrs
+    folder_format.format(**pasta_attrs)
     track_format.format(**attrs)
     if multiple_disc_one_dir and _number(str(attrs.get("disc_count", ""))) > 1:
         multiple_disc_track_format.format(**attrs)
     root_dir = process_folder_format_with_subdirs(
-        folder_format, attrs, root, legacy_charmap=legacy_charmap
+        folder_format, pasta_attrs, root, legacy_charmap=legacy_charmap
     )
     track_stem_source = (
         multiple_disc_track_format
@@ -307,12 +328,38 @@ def _plan_moves(
         os.path.normcase(os.path.abspath(os.path.dirname(path))) for path in audio
     }
 
+    # Primeira passada: attrs de todas as faixas, para a pasta de
+    # cada álbum sair do AGREGADO real das faixas da pasta de origem
+    # (misto [FLAC 24/192 · 24/96] numa pasta só, sem dividir).
+    _attrs_por_fonte: dict[str, dict[str, Any]] = {}
+    _qualidades_por_pasta: dict[str, list[Any]] = {}
+    for _fonte in audio:
+        try:
+            _attrs = metadata_for_file(_fonte)
+        except Exception:
+            # A segunda passada relê e registra o erro no plano;
+            # aqui só falta o agregado desta faixa.
+            continue
+        _attrs_por_fonte[os.path.normcase(os.path.abspath(_fonte))] = _attrs
+        _pasta_chave = os.path.normcase(os.path.abspath(os.path.dirname(_fonte)))
+        _qualidades_por_pasta.setdefault(_pasta_chave, []).append(
+            _attrs.get("_qualidade_real")
+        )
+    _agregado_por_pasta = {
+        chave: agregar_qualidades(qualidades)
+        for chave, qualidades in _qualidades_por_pasta.items()
+    }
+
     for source in audio:
         source_dir = os.path.abspath(os.path.dirname(source))
         source_dir_key = os.path.normcase(source_dir)
         source_key = os.path.normcase(os.path.abspath(source))
         try:
-            attrs = metadata_for_file(source)
+            attrs = _attrs_por_fonte.get(source_key) or metadata_for_file(source)
+            attrs_pasta = dict(attrs)
+            _agregado = _agregado_por_pasta.get(source_dir_key)
+            if _agregado is not None and _agregado.distintas:
+                attrs_pasta.update(valores_template_agregado(_agregado))
             if not attrs.get("track_title") or not attrs.get("album_title"):
                 raise ValueError(
                     "tags TITLE/ALBUM ausentes; não é seguro calcular o destino"
@@ -327,9 +374,10 @@ def _plan_moves(
                 multiple_disc_track_format,
                 multiple_disc_prefix,
                 multiple_disc_one_dir,
+                attrs_pasta=attrs_pasta,
             )
             album_dir = process_folder_format_with_subdirs(
-                folder_format, attrs, root, legacy_charmap=legacy_charmap
+                folder_format, attrs_pasta, root, legacy_charmap=legacy_charmap
             )
             folder_target = folder_targets.setdefault(
                 source_dir_key,

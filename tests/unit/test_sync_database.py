@@ -177,7 +177,8 @@ async def test_sem_id_usa_isrc_na_api_e_completa_metadados(tmp_path, _ambiente):
     assert faixa["album"] == "Do Qobuz"
     assert faixa["release_date"] == "2021-05-05"
     assert faixa["bit_depth"] == "24"
-    assert faixa["sampling_rate"] == "192.0"
+    # Qualidade do ARQUIVO (96), não o máximo do catálogo (192).
+    assert faixa["sampling_rate"] == "96.0"
     assert _chamadas(_ambiente, "album")[0]["item_id"] == "ALB9"
 
 

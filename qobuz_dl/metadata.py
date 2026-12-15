@@ -1247,6 +1247,38 @@ def _mp3_real_bitrate_kbps(filename: Any) -> Optional[int]:
     return round(bitrate / 1000)
 
 
+def _maximo_do_catalogo(qobuz_item: Any) -> tuple[Any, Any]:
+    """(bits, taxa kHz) MÁXIMOS do catálogo, ou (None, None) sem o dado.
+
+    Sem default inventado (16/44,1): máximo ausente não vira linha
+    "Máx. no Qobuz" nem qualidade entregue.
+    """
+    item = qobuz_item if isinstance(qobuz_item, dict) else {}
+    bits = item.get("maximum_bit_depth")
+    taxa = item.get("maximum_sampling_rate")
+    try:
+        bits_ok = int(bits) if bits else None
+        taxa_ok = float(taxa) if taxa else None
+    except (TypeError, ValueError):
+        return None, None
+    if not bits_ok or not taxa_ok:
+        return None, None
+    return bits_ok, taxa_ok
+
+
+def _linha_qualidade_existente(partes: Any) -> Optional[str]:
+    """Linha ``Qualidade: ...`` já gravada com valor real, ou None.
+
+    Regra de preservação: se o probe falhar agora, a qualidade real
+    já registrada no COMMENT não é apagada por "desconhecida".
+    """
+    for parte in partes or []:
+        linha = str(parte).strip()
+        if linha.startswith("Qualidade:") and "desconhecida" not in linha:
+            return linha
+    return None
+
+
 def _same_quality(real_bit: Any, real_rate: Any, max_bit: Any, max_rate: Any) -> bool:
     """True quando o arquivo baixado já está na qualidade máxima do catálogo."""
     try:
@@ -1469,10 +1501,11 @@ def tag_flac(
     if not settings.no_disc_total_tag and _tem_valor(qobuz_album.get("media_count")):
         tags["DISCTOTAL"] = str(qobuz_album["media_count"])
 
-    _bit = qobuz_item.get("maximum_bit_depth", 16)
-    _rate = qobuz_item.get("maximum_sampling_rate", 44.1)
+    _bit, _rate = _maximo_do_catalogo(qobuz_item)
 
-    _ch = qobuz_item.get("maximum_channel_count", 2)
+    _ch = getattr(getattr(audio, "info", None), "channels", None) or qobuz_item.get(
+        "maximum_channel_count", 2
+    )
     _ch_map = {1: "Mono", 2: "Estéreo", 4: "4.0", 6: "5.1", 8: "7.1"}
     _channels = _ch_map.get(_ch, f"{_ch}ch")
 
@@ -1507,18 +1540,28 @@ def tag_flac(
     _trk_id = qobuz_item.get("id", "?")
 
     _real_bit, _real_rate = _flac_real_quality(audio)
+    _linha_qualidade = None
     if _real_bit is not None and _real_rate is not None:
         _quality = f"FLAC {_real_bit}-bit / {_khz_label(_real_rate)} kHz"
         _same = _same_quality(_real_bit, _real_rate, _bit, _rate)
     else:
-        _quality = f"FLAC {_bit}-bit / {_khz_label(_rate)} kHz"
-        _same = True
+        # Probe falhou: NUNCA afirmar o máximo do catálogo como
+        # qualidade entregue. Preserva a linha real já gravada; sem
+        # ela, "qualidade desconhecida" + máximo rotulado à parte.
+        _valores_comment = audio.get("COMMENT") or []
+        if isinstance(_valores_comment, str):
+            _valores_comment = [_valores_comment]
+        _linha_qualidade = _linha_qualidade_existente(
+            linha for valor in _valores_comment for linha in str(valor).splitlines()
+        )
+        _quality = "qualidade desconhecida"
+        _same = False
 
     comment_lines = [
         "Fonte: Qobuz",
-        f"Qualidade: {_quality} / {_channels}",
+        _linha_qualidade or f"Qualidade: {_quality} / {_channels}",
     ]
-    if not _same:
+    if not _same and _bit is not None and _rate is not None:
         comment_lines.append(f"Máx. no Qobuz: {_bit}-bit / {_khz_label(_rate)} kHz")
     comment_lines.extend(
         [
@@ -1660,8 +1703,7 @@ def tag_mp3(
     # COVER_SOURCE é decidido junto do COMMENT (abaixo), quando se sabe se
     # há capa de fato para embutir -- igual ao FLAC.
 
-    _bit = qobuz_item.get("maximum_bit_depth", 16)
-    _rate = qobuz_item.get("maximum_sampling_rate", 44.1)
+    _bit, _rate = _maximo_do_catalogo(qobuz_item)
 
     _ch = qobuz_item.get("maximum_channel_count", 2)
     _ch_map = {1: "Mono", 2: "Estéreo", 4: "4.0", 6: "5.1", 8: "7.1"}
@@ -1698,15 +1740,26 @@ def tag_mp3(
     _trk_id = qobuz_item.get("id", "?")
 
     # Comentário técnico: uma linha por item, igual ao FLAC.
+    # Probe falhou: qualidade desconhecida (preservando a linha real
+    # já gravada), nunca o máximo do catálogo como entregue.
     _mp3_kbps = _mp3_real_bitrate_kbps(filename)
+    _linha_maximo = (
+        [f"Máx. no Qobuz: {_bit}-bit / {_khz_label(_rate)} kHz"]
+        if _bit is not None and _rate is not None
+        else []
+    )
     if _mp3_kbps:
         _quality_lines = [
             f"Qualidade: MP3 {_mp3_kbps} kbps / {_channels}",
-            f"Máx. no Qobuz: {_bit}-bit / {_khz_label(_rate)} kHz",
+            *_linha_maximo,
         ]
     else:
+        _linha_antiga = _linha_qualidade_existente(
+            lyrics_comment.split_segments(_id3_comment_text(audio))
+        )
         _quality_lines = [
-            f"Qualidade: {_bit}b/{_rate}kHz / {_channels}",
+            _linha_antiga or f"Qualidade: MP3 · qualidade desconhecida / {_channels}",
+            *_linha_maximo,
             f"Hi-res: {_hires}",
         ]
     comment_lines = [

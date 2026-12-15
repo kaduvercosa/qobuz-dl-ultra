@@ -13,9 +13,10 @@
 # ==============================================================================
 
 # DEFAULT_FOLDER: "{release_type}/{album_artist} - {album_title}
-# ({year}) [{quality_tag}]" -- quality_tag vira "FLAC 24" ou só "MP3"
-# (o Qobuz informa 16 bits p/ MP3; "[MP3 16]" enganaria). Exemplo:
-# "Album/Pink Floyd - The Wall (1979) [FLAC 24]".
+# ({year}) [{quality_tag}]" -- quality_tag é a qualidade REAL do
+# agregado das faixas: "FLAC 24/96" uniforme, "FLAC 24/192 · 24/96"
+# misto, "MP3 320" com bitrate conhecido (nunca bits do PCM de
+# origem). Exemplo: "Album/Pink Floyd - The Wall (1979) [FLAC 24/96]".
 # DEFAULT_TRACK: "{track_number}. {track_title_base} {explicit}" -- só
 # número + título base; o artista já está na pasta.
 # PLAYLIST_FOLDER: playlists em "Playlist/<nome>", como Album/EP/Single.
