@@ -56,12 +56,15 @@ def is_track_streamable(track: dict) -> tuple[bool, str]:
 
 
 def format_track_label(track: dict, media_count: Any = 1, default: int = 0) -> str:
-    """Rótulo de exibição da faixa: "NN" ou, em álbum com vários CDs, "DD.NN".
+    """Rótulo curto da faixa: "NN" ou, em álbum com vários CDs, "DD.NN".
 
     Ex.: álbum de 1 disco -> "03"; álbum de 2+ discos -> "01.03" (disco 1,
-    faixa 3) e "02.01" (disco 2, faixa 1). Só serve pra mostrar/nomear
-    (progresso, mensagens, tracklist, .missing.txt) -- a tag
-    TRACKNUMBER/DISCNUMBER e o relatório continuam com o número puro.
+    faixa 3) e "02.01" (disco 2, faixa 1). NÃO é o índice de exibição do
+    download (árvore/barra/resumo usam ``ui.index_from_meta``, com total:
+    "01/03"/"01.01"/"01/20"); este rótulo fica para o que é gravado ou
+    listado como antes (tracklist, .missing.txt) e como reserva quando
+    falta o número da faixa. A tag TRACKNUMBER/DISCNUMBER e o relatório
+    continuam com o número puro.
     """
 
     def _to_int(value: Any, fallback: int) -> int:
@@ -81,14 +84,14 @@ def format_track_label(track: dict, media_count: Any = 1, default: int = 0) -> s
 def _short_track_name(track_name: str, desc_len: int) -> str:
     """Encurta o nome da faixa pra caber na barra paralela, sem perder o índice.
 
-    O índice ("[01]" / "[01.02]") fica no começo do nome; um corte cego em
-    `desc_len - 3` pode mutilar ele ("[01...") quando o terminal é estreito
-    e o orçamento é pequeno. Se não sobra espaço pra título, mostra só o
-    índice inteiro.
+    O índice ("[01/03]" / "[01.02]" / "[01/20]") fica no começo do nome;
+    um corte cego em `desc_len - 3` pode mutilar ele ("[01/...") quando o
+    terminal é estreito e o orçamento é pequeno. Se não sobra espaço pra
+    título, mostra só o índice inteiro.
     """
     if len(track_name) <= desc_len:
         return track_name
-    m = re.match(r"^\[[\d.]+\]\s*", track_name)
+    m = re.match(r"^\[[\d./]+\]\s*", track_name)
     prefix = m.group(0).rstrip() if m else ""
     if prefix and desc_len - 3 <= len(prefix):
         return prefix

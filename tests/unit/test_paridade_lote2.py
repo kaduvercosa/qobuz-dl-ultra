@@ -57,7 +57,8 @@ def test_resumo_rico_itens_e_qualidade():
         ]
     )
     assert [item.titulo for item in dados["itens"]] == ["A", "B"]
-    assert dados["itens"][0].indice == (1, 2)
+    # Índice pronto com zero à esquerda (não mais a tupla posição/total).
+    assert dados["itens"][0].indice == "01/02"
     assert dados["qualidade"] == "FLAC 24-bit/96 kHz · 2 faixas"
     dados = dados_resumo(
         [{"titulo": "A", "status": "failed", "erro": "rede"}],

@@ -958,14 +958,44 @@ def index_from_meta(
     track_meta: dict[str, Any] | None,
     album_meta: dict[str, Any] | None = None,
     display_index: Any = None,
+    display_total: Any = None,
 ) -> str:
+    """Índice único de exibição da faixa (árvore, barra e resumo).
+
+    Regra aprovada, sempre pelo ``format_index`` do núcleo, com zero à
+    esquerda: álbum de 1 disco ``01/03``, multi-disco ``01.01``, faixa
+    avulsa ``03/12`` com o total conhecido e ``03`` sem total, playlist
+    ``01/20`` (posição com o total da playlist; sem total, ``01``).
+    ``display_index``/``display_total`` são a posição/total na playlist
+    quando a exibição é pela playlist, não pelo álbum da faixa.
+    """
+    if display_index:
+        # Playlist: posição com total. O núcleo, com playlist=True,
+        # omitia o total ([01]); aqui o total entra no format_index.
+        return format_index(display_index, display_total)
     # O Qobuz nem sempre manda tracks_count; sem ele o índice saía [01] em
-    # vez de [01/03] (o tidal sempre tem o total). Completa com a lista.
-    if album_meta and not album_meta.get("tracks_count"):
+    # vez de [01/03] (o tidal sempre tem o total). Completa com o que
+    # houver de total conhecido: tracks_count/track_count do álbum ou do
+    # álbum aninhado na faixa avulsa, ou o tamanho da lista de faixas.
+    album_meta = dict(album_meta or {})
+    aninhado = (track_meta or {}).get("album") or {}
+    if not album_meta.get("tracks_count"):
         itens = (album_meta.get("tracks") or {}).get("items") or []
-        if itens:
-            album_meta = {**album_meta, "tracks_count": len(itens)}
-    return _terminal.index_from_meta(track_meta, album_meta, display_index)
+        itens_aninhados = (aninhado.get("tracks") or {}).get("items") or []
+        total = (
+            aninhado.get("tracks_count")
+            or album_meta.get("track_count")
+            or aninhado.get("track_count")
+            or (len(itens) if itens else None)
+            or (len(itens_aninhados) if itens_aninhados else None)
+        )
+        if total:
+            album_meta["tracks_count"] = total
+    if not album_meta.get("media_count") and not aninhado.get("media_count"):
+        discos = (track_meta or {}).get("media_count")
+        if discos:
+            album_meta["media_count"] = discos
+    return _terminal.index_from_meta(track_meta, album_meta)
 
 
 def set_track_index(value: str | None) -> contextvars.Token[str]:

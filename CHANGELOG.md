@@ -13,6 +13,11 @@ padrão do projeto (`qobuz_dl/__init__.py`).
 Ao mudar algo, acrescente uma linha em **Não lançado** na mesma hora; ao
 publicar, renomeie a seção para a nova versão e a data.
 
+## [2.7.5] - 2026-12-15
+
+### Corrigido
+- **Numeração de disco/faixa com um índice só em toda exibição:** árvore, barra de progresso paralela (transitória) e resumo final mostram o mesmo índice, sempre com zero à esquerda -- álbum de 1 disco `[01/03]`, multi-disco `[01.01]`, faixa avulsa `[03/12]` com total conhecido (`[03]` sem total) e playlist `[01/20]` (posição com o total). Antes a barra mostrava `[01]` em álbum de 1 disco, o resumo perdia o disco e o zero (`[1/6]`, pela posição/total do lote) e a playlist saía `[01]` na árvore e `[1/3]` no resumo; agora o resumo carrega o índice pronto por item. Nome de arquivo, pastas `CD 01`, template de pasta única, tags e tracklist não mudam.
+
 ## [2.7.4] - 2026-12-15
 
 ### Corrigido

@@ -496,8 +496,13 @@ def dados_resumo(itens: list[dict], diagnostico: list[str] | None = None) -> dic
     desenha (largura, respiro, itens resumidos, cores) é o ultra-core.
 
     ``itens``: dicts com titulo/status (ok|existing|skipped|failed) e,
-    quando houver, ``qualidade_real`` (``QualidadeReal`` da faixa:
-    probe/stream entregue), alvo e erro. A seção de qualidade é o
+    quando houver, ``indice`` pronto (o mesmo índice da árvore/barra,
+    de ``ui.index_from_meta``: "01/03" álbum de 1 disco, "01.01"
+    multi-disco, "01/20" playlist, "03/12"/"03" faixa avulsa),
+    ``qualidade_real`` (``QualidadeReal`` da faixa:
+    probe/stream entregue), alvo e erro. Sem ``indice`` pronto, cai
+    para a posição no lote com zero à esquerda ("01/03", nunca
+    "1/3"). A seção de qualidade é o
     AGREGADO real das faixas baixadas/existentes, agrupado pelo
     núcleo: uniforme vira uma linha ("FLAC 24bit/96kHz · 15
     faixas"), misto vira uma linha por qualidade com contagem
@@ -573,12 +578,23 @@ def dados_resumo(itens: list[dict], diagnostico: list[str] | None = None) -> dic
             detalhe = "pulada"
         elif status not in ("ok",):
             detalhe = item.get("erro") or "falhou"
-        # Prefixo histórico "[faixa 01/01]" vira índice (1, 1) -> [01/01].
-        indice: Any = (pos, len(itens))
-        prefixo = str(item.get("prefixo") or "")
-        achado = re.search(r"(\d+)\s*/\s*(\d+)", prefixo)
-        if achado:
-            indice = (int(achado.group(1)), int(achado.group(2)))
+        # Índice pronto por item (o mesmo da árvore/barra): o resumo
+        # não recalcula posição/total do lote, que perdia o disco e o
+        # zero à esquerda ([1/6] em vez de [01.01]). Sem índice
+        # pronto, posição no lote pelo format_index ([01/03]).
+        bruto = item.get("indice")
+        if isinstance(bruto, (tuple, list)) and len(bruto) == 2:
+            indice = ui.format_index(bruto[0], bruto[1])
+        elif bruto:
+            indice = str(bruto).strip().strip("[]").strip()
+        else:
+            # Prefixo histórico "[faixa 01/01]" de chamador antigo.
+            achado = re.search(r"(\d+)\s*/\s*(\d+)", str(item.get("prefixo") or ""))
+            indice = (
+                ui.format_index(int(achado.group(1)), int(achado.group(2)))
+                if achado
+                else ui.format_index(pos, len(itens))
+            )
         itens_resumo.append(
             ui.ItemResumo(
                 titulo=str(item.get("titulo") or "?"),
@@ -600,6 +616,19 @@ def dados_resumo(itens: list[dict], diagnostico: list[str] | None = None) -> dic
             str(linha).strip() for linha in (diagnostico or []) if str(linha).strip()
         ),
     }
+
+
+def _indice_da_faixa(
+    track_meta: dict, playlist_index: Any = None, playlist_total: Any = None
+) -> str:
+    """Índice único de exibição de uma faixa avulsa/playlist/lote.
+
+    Playlist (posição conhecida): "01/20". Sem posição (faixa avulsa,
+    lote, playlist como álbuns): o índice do álbum dela, "03/12" com
+    total conhecido, "01.01" multi-disco, "03" sem total. É o mesmo
+    índice na árvore, na barra de progresso e no resumo.
+    """
+    return ui.index_from_meta(track_meta, track_meta, playlist_index, playlist_total)
 
 
 def _build_letras_report(
@@ -694,7 +723,7 @@ COVER_SOURCE_QOBUZ_LABEL = metadata.COVER_SOURCE_QOBUZ
 _COVER_SOURCES: dict = {}
 
 # Notas curtas (ex.: "capa Apple (HQ)") que a faixa de playlist/lote deixa para a
-# linha "Em Progresso" dela, indexadas pelo mesmo rótulo "[NN] título" que essa
+# linha "Em Progresso" dela, indexadas pelo mesmo rótulo "[índice] título" que essa
 # linha usa. Em playlist/lote a capa não ganha linhas próprias: várias faixas
 # rodam ao mesmo tempo e as linhas de capa se misturariam com as das outras.
 _PROGRESS_NOTES: dict = {}
@@ -766,6 +795,7 @@ class Download:
         download_db: Any = None,
         is_playlist: bool = False,
         playlist_track_number: Optional[int] = None,
+        playlist_total: Optional[int] = None,
         booklet_only: bool = False,
         playlist_as_albums: bool = False,
         playlist_title: Optional[str] = None,
@@ -813,6 +843,8 @@ class Download:
 
         self.is_playlist = is_playlist
         self.playlist_track_number = playlist_track_number
+        # Total da playlist, só para o índice de exibição ([01/20]).
+        self.playlist_total = playlist_total
         self.playlist_as_albums = playlist_as_albums
         self.playlist_title = playlist_title
         self.playlist_id = playlist_id
@@ -928,11 +960,14 @@ class Download:
             _registrar_sentinela(False)
             return False
         async with semaphore:
-            ui.set_track_index(ui.index_from_meta(i, album_meta))
+            # Índice único da faixa ([01/03] / [01.01]): árvore, barra
+            # e resumo mostram o mesmo.
+            _indice = ui.index_from_meta(i, album_meta)
+            ui.set_track_index(_indice)
 
             t_num = str(i.get("track_number", idx + 1)).zfill(2)
             _media_count = album_meta.get("media_count", 1)
-            t_label = format_track_label(i, _media_count, default=idx + 1)
+            t_label = _indice or format_track_label(i, _media_count, default=idx + 1)
             t_title = i.get("title", "Faixa Desconhecida")
 
             streamable, reason = is_track_streamable(i)
@@ -1586,8 +1621,9 @@ class Download:
             )
             for track_meta, result in zip(album_meta["tracks"]["items"], results):
                 if isinstance(result, BaseException):
+                    _indice_erro = ui.index_from_meta(track_meta, album_meta)
                     ui.error(
-                        f"Faixa {track_meta.get('track_number', '?')} -- "
+                        f"Faixa [{_indice_erro or '?'}] -- "
                         f"{track_meta.get('title', 'Faixa Desconhecida')}: "
                         f"{type(result).__name__}: {result}"
                     )
@@ -1957,6 +1993,10 @@ class Download:
                         {
                             "titulo": _get_title(_meta),
                             "status": _status,
+                            # Índice pronto, o mesmo da árvore/barra
+                            # ([01/03] / [01.01]); o resumo não
+                            # recalcula posição/total do lote.
+                            "indice": ui.index_from_meta(_meta, album_meta),
                             "qualidade_real": _qualidade_por_id.get(
                                 str(_meta.get("id"))
                             )
@@ -2142,12 +2182,14 @@ class Download:
             # tag TRACKNUMBER/TRCK. O QOBUZTRACKID (id da faixa) também
             # continua vindo de track_meta["id"], intocado.
             playlist_index = None
+            playlist_total = None
             if (
                 getattr(self, "is_playlist", False)
                 and not getattr(self, "playlist_as_albums", False)
                 and self.playlist_track_number
             ):
                 playlist_index = self.playlist_track_number
+                playlist_total = getattr(self, "playlist_total", None)
 
             track_album = track_meta.get("album", {})
             artist = _artist_label(
@@ -2288,18 +2330,17 @@ class Download:
 
                 # Em playlist/lote várias faixas rodam juntas: a capa não ganha
                 # linhas próprias, vira uma nota na linha "Em Progresso" da faixa
-                # (o rótulo "[NN] título" é o mesmo que essa linha usa).
+                # (o rótulo "[índice] título" é o mesmo que essa linha usa:
+                # "[01/20] título" na playlist, "[03/12] título" no lote).
                 notas_capa: list[str] | None = (
                     [] if getattr(self, "is_playlist", False) else None
                 )
                 rotulo_faixa = ""
                 if notas_capa is not None:
-                    _no = (
-                        f"{int(playlist_index):02d}"
-                        if playlist_index
-                        else format_track_label(
-                            track_meta, track_meta.get("media_count", 1)
-                        )
+                    _no = _indice_da_faixa(
+                        track_meta, playlist_index, playlist_total
+                    ) or format_track_label(
+                        track_meta, track_meta.get("media_count", 1)
                     )
                     rotulo_faixa = f"[{_no}] {_get_title(track_meta)}"
 
@@ -2398,6 +2439,7 @@ class Download:
                         letras_out=letras_info,
                         cover_source=cover_source,
                         display_index=playlist_index,
+                        display_total=playlist_total,
                         suppress_track_summary=suppress_track_summary,
                         outcome_out=_resultado_faixa,
                     )
@@ -2643,7 +2685,7 @@ class Download:
                                 "alvo": _alvo
                                 if (_fallback_faixa or not quality_met)
                                 else None,
-                                "prefixo": "[faixa 01/01]",
+                                "indice": _indice_da_faixa(track_meta),
                             }
                         ],
                         _diagnostico,
@@ -2674,7 +2716,16 @@ class Download:
                 self.settings.pl_success = getattr(self.settings, "pl_success", 0) + 1
             else:
                 self.settings.pl_skipped = getattr(self.settings, "pl_skipped", 0) + 1
-            # Item do resumo rico da playlist/lote (quem orquestra imprime).
+            # Item do resumo rico da playlist/lote (quem orquestra imprime),
+            # com o índice pronto: posição/total na playlist ([01/20]) ou
+            # o índice do álbum no lote ([03/12]) -- o mesmo da árvore e
+            # da barra, mesmo se a faixa terminar fora de ordem.
+            _pos_playlist = (
+                self.playlist_track_number
+                if getattr(self, "is_playlist", False)
+                and not getattr(self, "playlist_as_albums", False)
+                else None
+            )
             _itens = getattr(self.settings, "pl_itens", None)
             if _itens is None:
                 _itens = self.settings.pl_itens = []
@@ -2682,6 +2733,13 @@ class Download:
                 {
                     "titulo": track_title,
                     "status": "ok" if success else "failed",
+                    "indice": _indice_da_faixa(
+                        track_meta,
+                        _pos_playlist,
+                        getattr(self, "playlist_total", None)
+                        if _pos_playlist
+                        else None,
+                    ),
                     "qualidade_real": _qualidade_real_final if success else None,
                     "alvo": (
                         ALVO_QUALIDADE.get(int(self.quality))
@@ -2751,9 +2809,13 @@ class Download:
         display_index = kwargs.get(
             "display_index", args[13] if len(args) > 13 else None
         )
+        display_total = kwargs.get(
+            "display_total", args[14] if len(args) > 14 else None
+        )
         parallel = kwargs.get("is_parallel", args[8] if len(args) > 8 else False)
+        # Índice único da faixa na árvore ([01/03] / [01.01] / [01/20]).
         token = ui.set_track_index(
-            ui.index_from_meta(track_meta, album_meta, display_index)
+            ui.index_from_meta(track_meta, album_meta, display_index, display_total)
         )
         view_token = ui.begin_track_view(parallel)
         try:
@@ -2800,6 +2862,7 @@ class Download:
         letras_out: Optional[dict] = None,
         cover_source: Any = None,
         display_index: Optional[int] = None,
+        display_total: Optional[int] = None,
         _claimed: Optional[list] = None,
         outcome_out: Optional[dict] = None,
     ) -> bool:
@@ -2872,8 +2935,12 @@ class Download:
         candidate_stems = None
         formatted_path = ""
         track_id_str = str(track_metadata.get("id") or "").strip()
-        # Prefixo "[NN] " (posição na playlist) nos avisos de pulo.
-        _skip_pfx = f"[{int(display_index):02d}] " if display_index else ""
+        # Prefixo "[01/20] " (posição/total na playlist) nos avisos de pulo.
+        _skip_pfx = (
+            f"[{ui.format_index(display_index, display_total)}] "
+            if display_index
+            else ""
+        )
 
         if getattr(self, "is_playlist", False) and not getattr(
             self, "playlist_as_albums", False
@@ -3050,12 +3117,18 @@ class Download:
 
         filename = os.path.join(root_dir, f"~tmp_{tmp_count:02}.tmp")
         track_title = _get_title(track_metadata)
-        # Em playlist, o índice exibido é a posição na playlist (display_index);
-        # as tags continuam usando o track_number do álbum em track_metadata.
-        if display_index:
-            track_no = f"{int(display_index):02d}"
-        else:
-            track_no = format_track_label(track_metadata, total_discs)
+        # Índice único de exibição na barra de progresso (transitória,
+        # inclusive no paralelo): o mesmo da árvore e do resumo --
+        # [01/03] álbum de 1 disco, [01.01] multi-disco, [01/20]
+        # playlist, [03/12]/[03] faixa avulsa. Em playlist é a posição
+        # (display_index/display_total); as tags continuam usando o
+        # track_number do álbum em track_metadata.
+        track_no = ui.index_from_meta(
+            track_metadata,
+            album_or_track_metadata,
+            display_index,
+            display_total,
+        ) or format_track_label(track_metadata, total_discs)
         desc = f"[{track_no}] {track_title}"
 
         FALLBACK_TIERS_LOCAL = TIERS_QUALIDADE
