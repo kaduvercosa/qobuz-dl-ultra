@@ -2087,6 +2087,7 @@ class QobuzDL:
         alt_path: str | None = None,
         is_playlist: bool = False,
         playlist_index: Any = None,
+        playlist_total: Any = None,
         is_parallel: bool = False,
         position_pool: Any = None,
         suppress_header: bool = False,
@@ -2156,7 +2157,13 @@ class QobuzDL:
             # Avisa QUAL item foi pulado (com a posição na playlist, quando
             # houver) e o MOTIVO. Antes era um logger.info genérico, que não
             # aparecia no terminal e não dizia qual faixa tinha sido pulada.
-            _pos = f"[{int(playlist_index):02d}] " if playlist_index else ""
+            # Posição/total na playlist ([01/20]), o mesmo índice da
+            # árvore/barra/resumo; sem total, só a posição ([01]).
+            _pos = (
+                f"[{ui.format_index(playlist_index, playlist_total)}] "
+                if playlist_index
+                else ""
+            )
             _nome = title or f"ID {item_id}"
             if existente:
                 ui.skip(
@@ -2194,6 +2201,7 @@ class QobuzDL:
                 self.downloads_db,
                 is_playlist=is_playlist,
                 playlist_track_number=playlist_index,
+                playlist_total=playlist_total,
                 booklet_only=self.booklet_only,
                 playlist_as_albums=self.playlist_as_albums,
             )
@@ -2571,6 +2579,7 @@ class QobuzDL:
                                 new_path,
                                 is_playlist=is_playlist,
                                 playlist_index=idx,
+                                playlist_total=len(items) if is_playlist else None,
                                 suppress_header=is_playlist,
                                 title=item.get("title"),
                             )
@@ -2597,6 +2606,9 @@ class QobuzDL:
                                     new_path,
                                     is_playlist=is_playlist,
                                     playlist_index=idx,
+                                    playlist_total=(
+                                        len(items) if is_playlist else None
+                                    ),
                                     is_parallel=True,
                                     position_pool=position_pool,
                                     suppress_header=is_playlist,
@@ -4193,6 +4205,7 @@ class QobuzDL:
                             alt_path=pl_directory,
                             is_playlist=True,
                             playlist_index=idx,
+                            playlist_total=len(track_ids),
                             is_parallel=False,
                             position_pool=None,
                             suppress_header=True,
@@ -4217,6 +4230,7 @@ class QobuzDL:
                                 alt_path=pl_directory,
                                 is_playlist=True,
                                 playlist_index=idx,
+                                playlist_total=len(track_ids),
                                 is_parallel=True,
                                 position_pool=position_pool,
                                 suppress_header=True,

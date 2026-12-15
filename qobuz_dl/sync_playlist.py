@@ -451,6 +451,7 @@ async def sync_playlist(qobuz_dl, url, folder, auto_confirm=False):
                     alt_path=target_folder,
                     is_playlist=True,
                     playlist_index=playlist_idx,
+                    playlist_total=len(remote_items),
                 )
                 if success:
                     downloaded_count += 1

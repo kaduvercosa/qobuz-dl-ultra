@@ -192,7 +192,9 @@ async def test_playlist_pede_notas_de_capa_e_as_deixa_para_a_linha_de_progresso(
 
     async def fake_download_and_tag(*args, **kwargs):
         # durante o download a nota está disponível para a linha "Em Progresso"
-        visto["nota"] = downloader._PROGRESS_NOTES.get("[01] Track")
+        # Sem posição de playlist, o rótulo é o índice do álbum da
+        # faixa ([01/01]: track_count=1), o mesmo da árvore/barra.
+        visto["nota"] = downloader._PROGRESS_NOTES.get("[01/01] Track")
         return False
 
     monkeypatch.setattr(downloader, "_get_cover_and_embed", fake_cover)
@@ -201,7 +203,7 @@ async def test_playlist_pede_notas_de_capa_e_as_deixa_para_a_linha_de_progresso(
     await obj.download_track()
 
     assert visto["nota"] == "capa Apple (HQ)"
-    assert "[01] Track" not in downloader._PROGRESS_NOTES  # limpa ao terminar
+    assert "[01/01] Track" not in downloader._PROGRESS_NOTES  # limpa ao terminar
 
 
 async def test_faixa_avulsa_nao_usa_notas_de_capa(monkeypatch, tmp_path):
