@@ -16,8 +16,11 @@ import os
 import re
 from typing import Any, Optional
 
-_FOLDER_RE = re.compile(
-    r"\[(FLAC|ALAC|MP3|AAC)(?:\s+(\d+))?\]\s*$",
+# Tag da pasta: antiga [FLAC 24], nova [FLAC 24/96], mista
+# [FLAC 24/192 · 24/96] / [FLAC 24/96 · AAC 320] / [FLAC misto].
+_FOLDER_RE = re.compile(r"\[([^\]]+)\]\s*$")
+_FOLDER_PARTE_RE = re.compile(
+    r"^(?:(FLAC|ALAC|MP3|AAC)(?:\s+|$))?(?:(\d+)(?:/(\d+(?:\.\d+)?))?)?$",
     re.IGNORECASE,
 )
 _CMT_LOSSLESS_RE = re.compile(
@@ -36,13 +39,63 @@ _KHZ_TOLERANCE = 0.05
 
 
 def folder_claim(folder_name: str) -> Optional[dict]:
-    """O que o nome da pasta diz: `[FLAC 24]` -> {"codec": "FLAC", "bits": 24}."""
+    """O que o nome da pasta diz sobre a qualidade.
+
+    `[FLAC 24]` -> {"codec": "FLAC", "bits": 24, "khz": None};
+    `[FLAC 24/96]` idem com khz=96; misto `[FLAC 24/192 · 24/96]`
+    traz ``grupos`` com cada qualidade anunciada (a faixa confere
+    se casa com ALGUM grupo); `[FLAC misto]` anuncia só o codec.
+    Tag que não é de qualidade ([INCOMPLETE], [Deluxe]) -> None.
+    """
     match = _FOLDER_RE.search(folder_name or "")
     if not match:
         return None
-    codec = match.group(1).upper()
-    bits = int(match.group(2)) if match.group(2) else None
-    return {"codec": codec, "bits": bits if codec in _LOSSLESS else None}
+    # No disco a barra da tag vira larga (limpar_nome): [FLAC 24／96].
+    conteudo = match.group(1).strip().replace("／", "/")
+    grupos: list[dict] = []
+    codec_anterior: Optional[str] = None
+    for parte in conteudo.split("·"):
+        parte = parte.strip()
+        if parte.casefold() == "misto":
+            grupos.append(
+                {"codec": codec_anterior, "bits": None, "khz": None, "kbps": None}
+            )
+            continue
+        misto_codec = re.match(r"^(FLAC|ALAC|MP3|AAC)\s+misto$", parte, re.IGNORECASE)
+        if misto_codec:
+            codec_anterior = misto_codec.group(1).upper()
+            grupos.append(
+                {"codec": codec_anterior, "bits": None, "khz": None, "kbps": None}
+            )
+            continue
+        parte_match = _FOLDER_PARTE_RE.match(parte)
+        if not parte_match or not any(parte_match.groups()):
+            return None
+        codec = (parte_match.group(1) or codec_anterior or "").upper() or None
+        if codec not in ("FLAC", "ALAC", "MP3", "AAC"):
+            return None
+        codec_anterior = codec
+        numero = int(parte_match.group(2)) if parte_match.group(2) else None
+        khz = float(parte_match.group(3)) if parte_match.group(3) else None
+        if codec in _LOSSLESS:
+            grupos.append({"codec": codec, "bits": numero, "khz": khz, "kbps": None})
+        else:
+            # Com perda: o número é bitrate ([AAC 320]), não bits.
+            # Tag legada [MP3 16] (bits do PCM de origem) não afirma
+            # bitrate: número pequeno demais é ignorado.
+            kbps = numero if numero and numero >= 64 else None
+            grupos.append({"codec": codec, "bits": None, "khz": None, "kbps": kbps})
+    if not grupos:
+        return None
+    primeiro = grupos[0]
+    return {
+        "codec": primeiro["codec"],
+        "bits": primeiro["bits"],
+        "khz": primeiro["khz"],
+        "kbps": primeiro["kbps"],
+        "grupos": grupos,
+        "rotulo": f"[{conteudo}]",
+    }
 
 
 def comment_claim(text: Optional[str]) -> Optional[dict]:
@@ -125,15 +178,35 @@ def comment_mismatch(claim: Optional[dict], real: dict) -> bool:
 
 
 def folder_mismatch(claim: Optional[dict], real: dict) -> bool:
-    """O nome da pasta descreve uma qualidade diferente da do arquivo?"""
+    """O nome da pasta descreve uma qualidade diferente da do arquivo?
+
+    Pasta mista anuncia vários grupos: a faixa está certa se casa
+    com algum deles (codec/bits/taxa ou bitrate). Grupo só com codec
+    ([FLAC misto]) confere só o codec.
+    """
     if not claim:
         return False
+    grupos = claim.get("grupos") or [claim]
     rcodec = real.get("codec") or ""
-    if rcodec and claim["codec"] != rcodec:
-        return True
-    return bool(claim.get("bits") and real.get("bits")) and (
-        claim["bits"] != real["bits"]
-    )
+    for grupo in grupos:
+        if rcodec and grupo.get("codec") and grupo["codec"] != rcodec:
+            continue
+        if grupo.get("bits") and real.get("bits") and grupo["bits"] != real["bits"]:
+            continue
+        if (
+            grupo.get("khz")
+            and real.get("khz")
+            and abs(grupo["khz"] - real["khz"]) > _KHZ_TOLERANCE
+        ):
+            continue
+        if (
+            grupo.get("kbps")
+            and real.get("kbps")
+            and abs(grupo["kbps"] - real["kbps"]) > _KBPS_TOLERANCE
+        ):
+            continue
+        return False
+    return True
 
 
 def comment_from_tags(tags: dict) -> str:
@@ -145,9 +218,11 @@ def comment_from_tags(tags: dict) -> str:
 
 
 def _folder_label(claim: Optional[dict]) -> str:
-    """`[FLAC 24]` / `[MP3]` como a pasta mostra; vazio sem tag de qualidade."""
+    """Tag como a pasta mostra (`[FLAC 24/96]`, misto); vazio sem tag."""
     if not claim:
         return ""
+    if claim.get("rotulo"):
+        return str(claim["rotulo"])
     bits = f" {claim['bits']}" if claim.get("bits") else ""
     return f"[{claim['codec']}{bits}]"
 

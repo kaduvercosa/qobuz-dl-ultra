@@ -13,13 +13,22 @@ MP3 = {"codec": "MP3", "bits": None, "khz": 44.1, "kbps": 320}
 
 class TestClaims:
     def test_pasta(self):
-        assert qa.folder_claim("Artista - Álbum (2013) [FLAC 24]") == {
-            "codec": "FLAC",
-            "bits": 24,
-        }
-        assert qa.folder_claim("Álbum [MP3 16]") == {"codec": "MP3", "bits": None}
-        assert qa.folder_claim("Álbum [MP3]") == {"codec": "MP3", "bits": None}
+        claim = qa.folder_claim("Artista - Álbum (2013) [FLAC 24]")
+        assert (claim["codec"], claim["bits"], claim["khz"]) == ("FLAC", 24, None)
+        assert qa.folder_claim("Álbum [MP3 16]")["bits"] is None
+        assert qa.folder_claim("Álbum [MP3]")["codec"] == "MP3"
         assert qa.folder_claim("Álbum sem tag") is None
+
+    def test_pasta_com_bits_e_taxa_e_mista(self):
+        claim = qa.folder_claim("Álbum [FLAC 24/96]")
+        assert (claim["codec"], claim["bits"], claim["khz"]) == ("FLAC", 24, 96.0)
+        misto = qa.folder_claim("Álbum [FLAC 24/192 · 24/96]")
+        assert [(g["bits"], g["khz"]) for g in misto["grupos"]] == [
+            (24, 192.0),
+            (24, 96.0),
+        ]
+        assert qa.folder_claim("Álbum [FLAC misto]")["codec"] == "FLAC"
+        assert qa.folder_claim("Álbum [INCOMPLETE]") is None
 
     def test_comentario_flac_e_mp3_novos(self):
         texto = "Fonte: Qobuz\nQualidade: FLAC 24-bit / 96 kHz / Estéreo"
@@ -66,6 +75,11 @@ class TestMismatch:
         # "[MP3 16]" é só o padrão antigo: os 16 bits não significam nada no MP3
         assert qa.folder_mismatch(qa.folder_claim("A [MP3 16]"), MP3) is False
         assert qa.folder_mismatch(None, FLAC16) is False
+        # Pasta mista: casa com algum grupo; fora dos grupos, diverge.
+        mista = qa.folder_claim("A [FLAC 24/192 · 24/96]")
+        assert qa.folder_mismatch(mista, FLAC24) is False
+        assert qa.folder_mismatch(mista, FLAC16) is True
+        assert qa.folder_mismatch(qa.folder_claim("A [FLAC misto]"), FLAC16) is False
 
 
 def _detalhes(codec="FLAC", bits=16, taxa=44100, bitrate=900000, comentario=""):

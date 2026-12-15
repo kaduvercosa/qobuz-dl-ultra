@@ -60,10 +60,10 @@ class TestRamoRicoCamposBasicos:
         # mesmo sem nenhuma tag explícita da API.
         assert meta["type"] == "Album"
 
-    def test_sem_hires_usa_qualidade_padrao(self):
+    def test_sem_hires_sem_dado_nao_inventa_qualidade(self):
         item = {"title": "Faixa", "tracks_count": 1}
         meta = _extrai(item, "track")
-        assert meta["quality"] == "16b/44.1kHz"
+        assert meta["quality"] == "qualidade desconhecida"
 
     def test_duracao_ausente_formata_como_tracos(self):
         item = {"title": "Faixa", "tracks_count": 1}

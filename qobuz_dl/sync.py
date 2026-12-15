@@ -53,12 +53,11 @@ def _read_local_tags(file_path):
         artist_name = (audio.get("ALBUMARTIST") or audio.get("ARTIST") or [""])[0]
         album_name = audio.get("ALBUM", [""])[0]
         release_date = audio.get("DATE", [""])[0]
-        bit_depth = getattr(audio.info, "bits_per_sample", 16)
-        sampling_rate = (
-            getattr(audio.info, "sample_rate", 44100) / 1000.0
-            if getattr(audio.info, "sample_rate", None)
-            else None
-        )
+        # Qualidade REAL do arquivo (probe); sem leitura, None --
+        # nunca default 16/44,1 nem máximo do catálogo.
+        bit_depth = getattr(audio.info, "bits_per_sample", None) or None
+        _taxa_hz = getattr(audio.info, "sample_rate", None)
+        sampling_rate = _taxa_hz / 1000.0 if _taxa_hz else None
 
     elif file_path.lower().endswith(".mp3"):
         audio_id3 = ID3(file_path)
@@ -184,10 +183,9 @@ async def sync_database(directory, db_path, client):
                             release_date = q_track.get("album", {}).get(
                                 "release_date_original", ""
                             )
-                        bit_depth = q_track.get("maximum_bit_depth", bit_depth)
-                        sampling_rate = q_track.get(
-                            "maximum_sampling_rate", sampling_rate
-                        )
+                        # bit_depth/sampling_rate ficam os do ARQUIVO
+                        # local: o máximo do catálogo não é a
+                        # qualidade gravada.
 
                     # # Pequeno intervalo entre chamadas para não sobrecarregar a API durante a varredura.
                     await asyncio.sleep(0.2)

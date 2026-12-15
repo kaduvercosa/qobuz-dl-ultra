@@ -84,6 +84,22 @@ from qobuz_dl.playlist_links import (
     absorb_playlist_copies,
     scan_dest_folder,
 )
+from qobuz_dl.qualidade_real import (
+    QualidadeReal,
+    agregado_para_dict,
+    agregar_qualidades,
+    aplicar_agregado,
+    qualidade_de_registro,
+    qualidade_de_stream,
+    qualidade_do_arquivo,
+    qualidade_do_catalogo,
+    qualidade_limitada_ao_tier,
+    qualidade_para_dict,
+    rotulo_resumo,
+    tier_da_qualidade,
+    valores_template_agregado,
+    valores_template_faixa,
+)
 from qobuz_dl.resilient_http import http_budget, request_async
 from qobuz_dl.reuso import adotar_copia_com_origem, esperado_do_qobuz, pasta_de_origem
 from qobuz_dl.settings import QobuzDLSettings, download_parts_efetivo
@@ -128,16 +144,23 @@ SEGMENTO_ESPERA_MAX_S = 60  # espera máxima entre uma tentativa e a seguinte
 HEAD_LOTE_H2 = 16
 
 
-def _quality_tag(file_format: Any, bit_depth: Any) -> Any:
-    """``{quality_tag}`` da pasta pelo núcleo (``FLAC 24``, só ``MP3``).
+def _quality_tag(file_format: Any, bit_depth: Any, sampling_rate: Any = None) -> Any:
+    """``{quality_tag}`` da pasta: ``FLAC 24/96`` (bits E taxa), só ``MP3``.
 
-    Formato fora de FLAC/MP3 (o ``"Unknown"`` quando a consulta de
-    formato falha) mantém o texto histórico, sem o ``upper()`` do
-    núcleo virar ``UNKNOWN`` na pasta.
+    Qualidade real em tudo (aprovado pelo Eduardo): a pasta carrega
+    bits e taxa reais, não só os bits como antes (``[FLAC 24]``). Sem
+    taxa conhecida sai ``FLAC 24``; sem nada conhecido, ``""`` -- a
+    limpeza do template tira o ``[]`` órfão em vez de prometer o teto
+    do tier. Formato fora de FLAC/MP3 (o ``"Unknown"`` quando a
+    consulta de formato falha) não inventa qualidade.
     """
-    if str(file_format).upper() in ("FLAC", "MP3"):
-        return sufixo_qualidade(file_format, bit_depth)
-    return f"{file_format} {bit_depth}" if bit_depth else file_format
+    fmt = str(file_format or "").strip().upper()
+    if fmt in ("FLAC", "MP3"):
+        qualidade = qualidade_de_registro(fmt, bit_depth, sampling_rate)
+        return qualidade.rotulo_pasta
+    if fmt in ("", "UNKNOWN"):
+        return ""
+    return sufixo_qualidade(file_format, bit_depth)
 
 
 def _flatten_artists(artist_data: Any) -> str:
@@ -329,24 +352,140 @@ def emit_progress_json(settings: Any, event: Any, **fields: Any) -> None:
 
 
 def qualidade_texto(file_format: Any, bit_depth: Any, sampling_rate: Any) -> str:
-    """``FLAC 24-bit/96 kHz`` (ou só o formato, sem inventar dado)."""
-    if bit_depth and sampling_rate:
-        try:
-            taxa = float(sampling_rate)
-            taxa_txt = f"{taxa:g}".replace(".", ",")
-        except (TypeError, ValueError):
-            taxa_txt = str(sampling_rate).replace(".", ",")
-        return f"{file_format} {bit_depth}-bit/{taxa_txt} kHz"
+    """``FLAC 24-bit/96 kHz`` (ou só o formato, sem inventar dado).
+
+    ``sampling_rate`` aceita kHz (API) ou Hz (registros antigos).
+    Sem bits/taxa conhecidos devolve só o formato -- nunca o teto
+    do tier configurado.
+    """
+    qualidade = qualidade_de_registro(file_format, bit_depth, sampling_rate)
+    if qualidade.bits and qualidade.taxa_hz:
+        taxa_txt = f"{qualidade.taxa_hz / 1000:g}".replace(".", ",")
+        return f"{qualidade.formato or file_format} {qualidade.bits}-bit/{taxa_txt} kHz"
     return str(file_format or "?")
 
 
 # Alvo por código de qualidade do Qobuz (o "alvo" do resumo rico).
 ALVO_QUALIDADE = {
     27: "FLAC 24-bit acima de 96 kHz",
-    7: "FLAC 24-bit/96 kHz",
+    7: "FLAC 24-bit até 96 kHz",
     6: "FLAC 16-bit/44,1 kHz",
     5: "MP3 320 kbps",
 }
+
+
+def qualidade_catalogo_album(album_meta: Any) -> QualidadeReal:
+    """Máximo do catálogo do álbum (maior faixa), p/ rotular no cabeçalho.
+
+    É o teto que o catálogo anuncia, NÃO a qualidade do álbum: num
+    álbum misto (14 faixas 24/96 + 1 bônus 24/192) o máximo é 192,
+    mas apresentar isso como qualidade do álbum inteiro era o erro
+    corrigido nesta fatia. Quem chama rotula como "Máx. no catálogo".
+    """
+    meta = album_meta if isinstance(album_meta, dict) else {}
+    faixas = (meta.get("tracks") or {}).get("items") or []
+    candidatas = [
+        qualidade_do_catalogo(faixa) for faixa in faixas if isinstance(faixa, dict)
+    ]
+    candidatas = [q for q in candidatas if q.conhecida]
+    if candidatas:
+        return max(candidatas)
+    return qualidade_do_catalogo(meta)
+
+
+def agregado_catalogo_album(album_meta: Any, tier: Any) -> Any:
+    """Agregado ESTIMADO do álbum pelo catálogo, limitado ao tier pedido.
+
+    Só para a pasta provisória ([IN PROGRESS]) e para saber se o
+    catálogo é misto no cabeçalho. A pasta definitiva e o resumo
+    saem do agregado REAL (probe/stream de cada faixa) no fim --
+    fallback e restrição mudam o entregue sem mudar o catálogo.
+    """
+    meta = album_meta if isinstance(album_meta, dict) else {}
+    faixas = (meta.get("tracks") or {}).get("items") or []
+    qualidades = [
+        qualidade_limitada_ao_tier(qualidade_do_catalogo(faixa), tier)
+        for faixa in faixas
+        if isinstance(faixa, dict)
+    ]
+    if not qualidades:
+        qualidades = [qualidade_limitada_ao_tier(qualidade_do_catalogo(meta), tier)]
+    return agregar_qualidades(qualidades)
+
+
+def _sem_tag_qualidade(nome: str) -> str:
+    """Nome da pasta sem marcador de estado nem ``[tag de qualidade]`` final.
+
+    Para reconhecer a pasta que já existe com a tag antiga (``[FLAC
+    24]``), a provisória ou a corrigida como a MESMA pasta do álbum.
+    """
+    limpo = re.sub(r"^\[(?:IN PROGRESS|INCOMPLETE)\]\s*", "", str(nome or ""))
+    limpo = re.sub(
+        r"\s*\[(?:FLAC|MP3|AAC|ALAC|ATMOS|misto)[^\]]*\]\s*$",
+        "",
+        limpo,
+        flags=re.IGNORECASE,
+    )
+    return limpo.strip().casefold()
+
+
+def _pasta_existente_do_album(base_path: str, folder_name: str) -> Optional[str]:
+    """Pasta irmã que já é este álbum com outra tag de qualidade, ou None.
+
+    Migração ``[FLAC 24]`` -> ``[FLAC 24/96]`` (e misto): sem isto, o
+    download criaria pasta nova e baixaria tudo de novo. Só adota
+    quando há UM candidato inequívoco (mesmo nome sem a tag); com
+    vários, não adivinha -- devolve None e o fluxo normal segue.
+    """
+    alvo = _sem_tag_qualidade(folder_name)
+    if not alvo or not os.path.isdir(base_path):
+        return None
+    candidatos = []
+    try:
+        nomes = os.listdir(base_path)
+    except OSError:
+        return None
+    for nome in nomes:
+        caminho = os.path.join(base_path, nome)
+        if os.path.isdir(caminho) and _sem_tag_qualidade(nome) == alvo:
+            candidatos.append(caminho)
+    if len(candidatos) != 1:
+        return None
+    return candidatos[0]
+
+
+def _renomear_pasta_seguro(origem: str, destino: str) -> str:
+    """Renomeia a pasta sem sobrescrever destino; devolve o caminho final.
+
+    Destino igual à origem: nada a fazer. Destino existente vazio:
+    remove e renomeia. Destino existente com conteúdo: NÃO mescla
+    nem apaga -- mantém a origem e avisa (a qualidade real continua
+    no resumo/sentinela; a pasta fica com o nome anterior).
+    """
+    if not origem or not destino or os.path.abspath(origem) == os.path.abspath(destino):
+        return origem
+    if not os.path.isdir(origem):
+        return origem
+    if os.path.exists(destino):
+        try:
+            if os.path.isdir(destino) and not os.listdir(destino):
+                os.rmdir(destino)
+            else:
+                ui.warn(
+                    "Pasta de destino já existe e não foi sobrescrita: "
+                    f"{os.path.basename(destino)} (mantida "
+                    f"{os.path.basename(origem)})"
+                )
+                return origem
+        except OSError:
+            return origem
+    try:
+        os.makedirs(os.path.dirname(destino) or ".", exist_ok=True)
+        os.rename(origem, destino)
+        return destino
+    except OSError as e:
+        ui.warn(f"Não foi possível corrigir o nome da pasta ({e})")
+        return origem
 
 
 def dados_resumo(itens: list[dict], diagnostico: list[str] | None = None) -> dict:
@@ -357,19 +496,53 @@ def dados_resumo(itens: list[dict], diagnostico: list[str] | None = None) -> dic
     desenha (largura, respiro, itens resumidos, cores) é o ultra-core.
 
     ``itens``: dicts com titulo/status (ok|existing|skipped|failed) e,
-    quando houver, qualidade entregue, alvo e erro. Qualidade uniforme
-    vira a frase da seção ("FLAC 24-bit/44,1 kHz · 15 faixas"); qualidade
-    variada vai como detalhe de cada item. Falhas e puladas saem sempre
-    todas (regra do núcleo), com o motivo no detalhe.
+    quando houver, ``qualidade_real`` (``QualidadeReal`` da faixa:
+    probe/stream entregue), alvo e erro. A seção de qualidade é o
+    AGREGADO real das faixas baixadas/existentes, agrupado pelo
+    núcleo: uniforme vira uma linha ("FLAC 24bit/96kHz · 15
+    faixas"), misto vira uma linha por qualidade com contagem
+    ("FLAC 24bit/192kHz · 1 faixa · FLAC 24bit/96kHz · 14 faixas"),
+    desconhecida entra como grupo próprio -- nunca a maior faixa
+    apresentada como o álbum inteiro. Item ``qualidade`` em texto
+    (chamadores antigos) continua aceito pelo caminho legado.
+    Falhas e puladas saem sempre todas (regra do núcleo), com o
+    motivo no detalhe.
     """
+    reais = [
+        item.get("qualidade_real")
+        for item in itens
+        if item.get("status") in ("ok", "existing")
+        and isinstance(item.get("qualidade_real"), QualidadeReal)
+    ]
+    # Faixa baixada sem qualidade real registrada conta como
+    # desconhecida no agregado (não some do resumo nem ganha a
+    # qualidade das outras).
+    sem_real = sum(
+        1
+        for item in itens
+        if item.get("status") == "ok"
+        and not isinstance(item.get("qualidade_real"), QualidadeReal)
+        and not item.get("qualidade")
+    )
+    agregado = (
+        agregar_qualidades([*reais, *([None] * sem_real)])
+        if reais or sem_real
+        else None
+    )
     entregues = [
         i["qualidade"] for i in itens if i.get("status") == "ok" and i.get("qualidade")
     ]
-    uniforme = (
+    uniforme_legado = (
         len(set(entregues)) == 1
         and all(i.get("status") in ("ok", "existing") for i in itens)
         and len(entregues) == sum(1 for i in itens if i.get("status") == "ok")
         and bool(entregues)
+    )
+    # Detalhe por item só quando a qualidade varia (misto/legado
+    # variado): uniforme já está na seção de qualidade.
+    detalhar = bool(
+        (agregado is not None and not agregado.uniforme and agregado.total)
+        or (agregado is None and entregues and not uniforme_legado)
     )
     status_nucleo = {
         "ok": "ok",
@@ -381,13 +554,21 @@ def dados_resumo(itens: list[dict], diagnostico: list[str] | None = None) -> dic
     for pos, item in enumerate(itens, start=1):
         status = item.get("status")
         detalhe = ""
-        if status == "ok" and not uniforme and item.get("qualidade"):
-            if item.get("alvo") and item["alvo"] != item["qualidade"]:
-                detalhe = f"alvo {item['alvo']} → entregue {item['qualidade']}"
+        qualidade_item = item.get("qualidade_real")
+        texto_item = (
+            rotulo_resumo(qualidade_item)
+            if isinstance(qualidade_item, QualidadeReal)
+            else item.get("qualidade")
+        )
+        if status == "ok" and detalhar and texto_item:
+            if item.get("alvo") and item["alvo"] != texto_item:
+                detalhe = f"alvo {item['alvo']} → entregue {texto_item}"
             else:
-                detalhe = f"entregue {item['qualidade']}"
+                detalhe = f"entregue {texto_item}"
         elif status == "existing":
             detalhe = "já existia"
+            if detalhar and texto_item:
+                detalhe = f"já existia · {texto_item}"
         elif status == "skipped":
             detalhe = "pulada"
         elif status not in ("ok",):
@@ -407,7 +588,9 @@ def dados_resumo(itens: list[dict], diagnostico: list[str] | None = None) -> dic
             )
         )
     qualidade = ""
-    if uniforme:
+    if agregado is not None and agregado.total:
+        qualidade = agregado.texto_resumo()
+    elif uniforme_legado:
         unidade = "faixa" if len(entregues) == 1 else "faixas"
         qualidade = f"{entregues[0]} · {len(entregues)} {unidade}"
     return {
@@ -718,13 +901,27 @@ class Download:
         fininho que repassa pra cá (ver mais abaixo).
         """
 
-        def _registrar_sentinela(success: bool, caminho: Any = None) -> None:
-            # Sucesso REAL + caminho p/ a sentinela (payload único do
-            # núcleo); quem monta o payload é o download_release.
+        def _registrar_sentinela(
+            success: bool,
+            caminho: Any = None,
+            qualidade_real: Any = None,
+            tier_entregue: Any = None,
+            fallback: bool = False,
+        ) -> None:
+            # Sucesso REAL + caminho + qualidade REAL da faixa p/ a
+            # sentinela (payload único do núcleo) e para o agregado
+            # do álbum (resumo/pasta/banco); quem monta o payload é
+            # o download_release.
             if sentinel_tracks is not None:
                 entrada: dict[str, Any] = {"success": success}
                 if caminho:
                     entrada["path"] = os.path.relpath(caminho, dirn)
+                if isinstance(qualidade_real, QualidadeReal):
+                    entrada["qualidade_real"] = qualidade_real
+                if tier_entregue is not None:
+                    entrada["tier_entregue"] = tier_entregue
+                if fallback:
+                    entrada["fallback"] = True
                 sentinel_tracks[str(i.get("id"))] = entrada
 
         if abort_event.is_set():
@@ -764,7 +961,7 @@ class Download:
                     # único no objeto era sobrescrito por outra faixa em
                     # paralelo e, nos caminhos de falha que não o definiam,
                     # deixava valer o resultado da faixa anterior.
-                    resultado_info: dict[str, str] = {}
+                    resultado_info: dict[str, Any] = {}
                     res = await self._download_and_tag(
                         dirn,
                         idx,
@@ -806,9 +1003,19 @@ class Download:
                     )
 
                     await report_track(i, t_num, status, motivo, letras=letras_info)
+                    # Qualidade real da faixa: a que o download
+                    # registrou (probe/stream entregue, fallback
+                    # incluído); sem registro, o stream desta faixa
+                    # -- nunca o máximo do catálogo nem o teto do tier.
+                    _qualidade_faixa = resultado_info.get("qualidade_real")
+                    if not isinstance(_qualidade_faixa, QualidadeReal):
+                        _qualidade_faixa = qualidade_de_stream(parse, self.quality)
                     _registrar_sentinela(
                         outcome in ("downloaded", "existing"),
                         resultado_info.get("path"),
+                        qualidade_real=_qualidade_faixa,
+                        tier_entregue=resultado_info.get("tier_entregue"),
+                        fallback=bool(resultado_info.get("fallback")),
                     )
 
                     if outcome == "existing":
@@ -965,9 +1172,19 @@ class Download:
         )
         release_year = str(album_meta.get("release_date_original", ""))[:4]
 
+        # Qualidade real em tudo: a sondagem da faixa de maior
+        # qualidade (_get_format) é só ESTIMATIVA (quality_met,
+        # espaço, formato provável) -- não é a qualidade do álbum.
+        # A pasta provisória sai do agregado do CATÁLOGO limitado ao
+        # tier pedido (misto já nasce misto) e é corrigida no fim
+        # pelo agregado real das faixas; o cabeçalho mostra a pedida
+        # e o máximo do catálogo rotulado como máximo.
+        _agregado_catalogo = agregado_catalogo_album(album_meta, self.quality)
+        _max_catalogo = qualidade_catalogo_album(album_meta)
         album_attr = self._get_album_attr(
             album_meta, album_title, file_format, bit_depth, sampling_rate
         )
+        album_attr.update(valores_template_agregado(_agregado_catalogo))
 
         self._determine_formats(
             album_meta=album_meta,
@@ -1009,6 +1226,14 @@ class Download:
                     os.rename(incomplete_dirn, working_dirn)
                 elif os.path.exists(target_dirn):
                     os.rename(target_dirn, working_dirn)
+                elif not _pasta_forcada:
+                    # Pasta de versão anterior com outra tag
+                    # ([FLAC 24] -> [FLAC 24/96], misto etc.): é a
+                    # mesma pasta do álbum; adotar evita baixar tudo
+                    # de novo numa pasta nova.
+                    _existente = _pasta_existente_do_album(base_path, folder_name)
+                    if _existente:
+                        os.rename(_existente, working_dirn)
             except OSError as e:
                 ui.warn(
                     "Não foi possível renomear a pasta existente para [IN PROGRESS]. "
@@ -1017,6 +1242,10 @@ class Download:
                 working_dirn = target_dirn
         else:
             working_dirn = target_dirn
+            if not os.path.exists(working_dirn) and not _pasta_forcada:
+                _existente = _pasta_existente_do_album(base_path, folder_name)
+                if _existente:
+                    working_dirn = _renomear_pasta_seguro(_existente, target_dirn)
 
         os.makedirs(working_dirn, exist_ok=True)
         dirn = working_dirn
@@ -1063,12 +1292,26 @@ class Download:
                     ("Gênero", _safe_get(album_meta, "genre", "name", default="")),
                     ("Faixas", _faixas_label),
                     ("Duração", clock_label(_album_duration_seconds(album_meta))),
+                    ("Qualidade pedida", quality_request_label(self.quality)),
                     (
-                        "Qualidade",
+                        "Máx. no catálogo",
                         (
-                            qualidade_texto(file_format, bit_depth, sampling_rate)
-                            if bit_depth
-                            else file_format
+                            qualidade_texto(
+                                _max_catalogo.formato or "FLAC",
+                                _max_catalogo.bits,
+                                (
+                                    _max_catalogo.taxa_hz / 1000
+                                    if _max_catalogo.taxa_hz
+                                    else None
+                                ),
+                            )
+                            + (
+                                " · nem todas as faixas"
+                                if _agregado_catalogo.misto
+                                else ""
+                            )
+                            if _max_catalogo.conhecida and int(self.quality) != 5
+                            else ""
                         ),
                     ),
                     ("Modo", mode_label),
@@ -1104,7 +1347,17 @@ class Download:
 
         try:
             self._generate_tracklist(
-                album_meta, dirn, album_title, file_format, bit_depth, sampling_rate
+                album_meta,
+                dirn,
+                album_title,
+                file_format,
+                bit_depth,
+                sampling_rate,
+                qualidade_rotulo=(
+                    _agregado_catalogo.texto_resumo()
+                    if _agregado_catalogo.distintas
+                    else quality_request_label(self.quality)
+                ),
             )
 
             if self.settings.no_cover:
@@ -1254,11 +1507,21 @@ class Download:
                     "genero": _safe_get(album_meta, "genre", "name", default=""),
                     "upc": album_meta.get("upc", ""),
                     "url": url,
+                    # Pedida e máximo do catálogo rotulados como tais;
+                    # a qualidade entregue (agregado real) entra no
+                    # fim, em `qualidade`/`extra.qualidade_real`.
+                    "qualidade_pedida": quality_request_label(self.quality),
+                    "maximo_catalogo": qualidade_para_dict(_max_catalogo),
                 },
+                # Antes de baixar não há qualidade entregue: bits/
+                # taxa só quando o catálogo limitado ao tier é
+                # uniforme (estimativa), nunca a maior faixa como
+                # se fosse o álbum misto inteiro.
                 qualidade={
-                    "formato": file_format,
-                    "bit_depth": bit_depth,
-                    "sampling_rate": sampling_rate,
+                    "formato": valores_template_agregado(_agregado_catalogo)["format"]
+                    or file_format,
+                    "bit_depth": _agregado_catalogo.bit_depth,
+                    "sampling_rate": _agregado_catalogo.sampling_rate_khz,
                 },
                 faixas_previstas=faixas_previstas,
             )
@@ -1333,26 +1596,8 @@ class Download:
                         track_meta.get("id"),
                         exc_info=(type(result), result, result.__traceback__),
                     )
-            # Histórico: só faixa baixada DE VERDADE (`True`); "existing" e
-            # "skipped" não entram.
-            for faixa_meta, resultado in zip(album_meta["tracks"]["items"], results):
-                if resultado is True:
-                    await self._registrar_historico(
-                        faixa_meta,
-                        _artist_label(
-                            faixa_meta,
-                            fallback=_safe_get(
-                                faixa_meta,
-                                "performer",
-                                "name",
-                                default=report_artist_name,
-                            ),
-                        ),
-                        file_format,
-                        bit_depth,
-                        sampling_rate,
-                        dirn,
-                    )
+            # Histórico: registrado no `finally`, depois da pasta
+            # corrigida, com a qualidade real de cada faixa baixada.
             failed_tracks = sum(
                 res is False or isinstance(res, BaseException) for res in results
             )
@@ -1381,30 +1626,144 @@ class Download:
                 # dá tempo das threads de download terminarem sem congelar o loop
                 await asyncio.sleep(1.5)
 
-            final_dirn = working_dirn
-            if is_standard_album and working_dirn == inprogress_dirn:
-                final_dirn = (
-                    target_dirn
-                    if (results and failed_tracks == 0 and not aborted_by_user)
-                    else incomplete_dirn
+            # ---- Qualidade real do álbum (agregado das faixas) ----
+            # Cada faixa baixada/existente contribui com a qualidade
+            # REAL dela (probe/stream entregue, fallback incluído).
+            # Faixa que não passou pelo _process_track (retomada/
+            # retry/existente) é sondada no disco pela tag. Falha/
+            # pulada não entra: não está na pasta. Desconhecida entra
+            # como desconhecida -- a tag da pasta descreve as
+            # conhecidas e o resumo/sentinela mostram o grupo dela.
+            _items_album = (album_meta.get("tracks") or {}).get("items") or []
+            _qualidades_presentes: list[Any] = []
+            _qualidade_por_id: dict[str, QualidadeReal] = {}
+            _precisa_scan = any(
+                _res is True or _res == "existing"
+                for _t, _res in zip(_items_album, results)
+                if not isinstance(
+                    sentinel_tracks.get(str(_t.get("id")), {}).get("qualidade_real"),
+                    QualidadeReal,
                 )
+                or not sentinel_tracks.get(str(_t.get("id")), {}).get("path")
+            )
+            _no_disco: dict[str, Any] = {}
+            if _precisa_scan and os.path.isdir(working_dirn):
                 try:
-                    os.rename(working_dirn, final_dirn)
-                except OSError as e:
-                    ui.warn(
-                        "Não foi possível renomear a pasta final "
-                        f"(o bloqueio do SO ainda pode estar ativo). ({e})"
+                    _no_disco = await asyncio.to_thread(scan_dest_folder, working_dirn)
+                except Exception:
+                    _no_disco = {}
+            for _t, _res in zip(_items_album, results):
+                if not (_res is True or _res == "existing"):
+                    continue
+                _entrada = sentinel_tracks.get(str(_t.get("id")), {})
+                _q = _entrada.get("qualidade_real")
+                if not isinstance(_q, QualidadeReal) or not _q.conhecida:
+                    _caminho_q = None
+                    if _entrada.get("path"):
+                        _caminho_q = os.path.join(working_dirn, _entrada["path"])
+                    elif _no_disco.get(str(_t.get("id"))):
+                        _caminho_q = _no_disco[str(_t.get("id"))]
+                    _sondada = (
+                        await asyncio.to_thread(qualidade_do_arquivo, _caminho_q)
+                        if _caminho_q
+                        else None
                     )
-                    final_dirn = working_dirn
+                    if _sondada is not None and _sondada.conhecida:
+                        _q = _sondada
+                    elif not isinstance(_q, QualidadeReal):
+                        _q = QualidadeReal()
+                _qualidades_presentes.append(_q)
+                _qualidade_por_id[str(_t.get("id"))] = _q
+                if str(_t.get("id")) not in sentinel_tracks:
+                    sentinel_tracks[str(_t.get("id"))] = {"success": True}
+                sentinel_tracks[str(_t.get("id"))]["qualidade_real"] = _q
+                if _no_disco.get(str(_t.get("id"))) and not sentinel_tracks[
+                    str(_t.get("id"))
+                ].get("path"):
+                    sentinel_tracks[str(_t.get("id"))]["path"] = os.path.relpath(
+                        _no_disco[str(_t.get("id"))], working_dirn
+                    )
+            _agregado_real = agregar_qualidades(_qualidades_presentes)
+            _completo = bool(results) and failed_tracks == 0 and not aborted_by_user
+            _houve_fallback = any(
+                entrada.get("fallback") for entrada in sentinel_tracks.values()
+            )
+            _quality_met_final = bool(quality_met) and not _houve_fallback
+            _valores_agregado = valores_template_agregado(_agregado_real)
+            _formato_agregado = _valores_agregado["format"] or file_format
 
-                if aborted_by_user:
-                    ui.warn(
-                        "Download abortado. Pasta marcada com sucesso como [INCOMPLETE]."
+            # ---- Pasta corrigida pelo agregado real ----
+            # Completo, parcial ou retry: havendo ao menos uma faixa
+            # com qualidade real conhecida, a pasta final carrega a
+            # tag do agregado ([FLAC 24/96], [FLAC 24/192 · 24/96],
+            # [FLAC misto]). Playlist normal não ganha qualidade na
+            # pasta (folder_format é a pasta da playlist).
+            final_dirn = working_dirn
+            _corrigir_pasta = bool(_agregado_real.distintas) and not (
+                getattr(self, "is_playlist", False)
+                and not getattr(self, "playlist_as_albums", False)
+            )
+            if _corrigir_pasta:
+                _renderizado = process_folder_format_with_subdirs(
+                    self.folder_format,
+                    aplicar_agregado(album_attr, _agregado_real),
+                    self.path,
+                    legacy_charmap=legacy_flag,
+                )
+                if _pasta_forcada:
+                    _renderizado = os.path.join(
+                        os.path.dirname(_pasta_forcada),
+                        os.path.basename(_renderizado),
                     )
-                elif failed_tracks > 0:
-                    ui.warn(
-                        f"Álbum baixado parcialmente ({failed_tracks} faixas puladas). "
-                        "Pasta marcada como [INCOMPLETE]."
+                if is_standard_album and not _completo:
+                    _destino_final = os.path.join(
+                        os.path.dirname(_renderizado),
+                        f"[INCOMPLETE] {os.path.basename(_renderizado)}",
+                    )
+                else:
+                    _destino_final = _renderizado
+                final_dirn = _renomear_pasta_seguro(working_dirn, _destino_final)
+                if final_dirn == working_dirn and is_standard_album and not _completo:
+                    # Destino corrigido ocupado: mantém o marcador
+                    # [INCOMPLETE] no nome provisório, sem sobrescrever.
+                    final_dirn = _renomear_pasta_seguro(working_dirn, incomplete_dirn)
+            elif is_standard_album and working_dirn == inprogress_dirn:
+                final_dirn = target_dirn if _completo else incomplete_dirn
+                final_dirn = _renomear_pasta_seguro(working_dirn, final_dirn)
+            dirn = final_dirn
+
+            if aborted_by_user:
+                ui.warn(
+                    "Download abortado. Pasta marcada com sucesso como [INCOMPLETE]."
+                )
+            elif failed_tracks > 0 and is_standard_album:
+                ui.warn(
+                    f"Álbum baixado parcialmente ({failed_tracks} faixas puladas). "
+                    "Pasta marcada como [INCOMPLETE]."
+                )
+
+            # Histórico: só faixa baixada DE VERDADE (`True`), com a
+            # qualidade real dela e a pasta já corrigida.
+            for faixa_meta, resultado in zip(_items_album, results):
+                if resultado is True:
+                    _q_hist = _qualidade_por_id.get(
+                        str(faixa_meta.get("id")), QualidadeReal()
+                    )
+                    await self._registrar_historico(
+                        faixa_meta,
+                        _artist_label(
+                            faixa_meta,
+                            fallback=_safe_get(
+                                faixa_meta,
+                                "performer",
+                                "name",
+                                default=report_artist_name,
+                            ),
+                        ),
+                        _q_hist.formato or file_format,
+                        _q_hist.bits,
+                        _q_hist.taxa_hz / 1000 if _q_hist.taxa_hz else None,
+                        final_dirn,
                     )
 
             if aborted_by_user and not cancelled_by_task:
@@ -1413,21 +1772,23 @@ class Download:
                 # CancelledError, sem ser convertido em KeyboardInterrupt.
                 raise KeyboardInterrupt
 
-            # [FIX] handle_download_id() agora vive DENTRO deste 'if', junto com db_artist/db_album -- antes havia risco (sinalizado em revisao) de essas variaveis nao existirem quando failed_tracks>0/aborted_by_user e o handle_download_id ainda assim tentar rodar.
-            if results and failed_tracks == 0 and not aborted_by_user:
-                db_artist = album_attr.get("album_artist", "Unknown")
-                db_album = album_attr.get("album_title", "Unknown")
-
+            db_artist = album_attr.get("album_artist", "Unknown")
+            db_album = album_attr.get("album_title", "Unknown")
+            if _completo:
+                # Banco: bits/taxa só quando o agregado é uniforme;
+                # misto grava formato comum + quality_met real e o
+                # agregado explícito fica na sentinela (a coluna
+                # única não representa misto sem mentir).
                 await handle_download_id(
                     db_path=self.download_db,
                     item_id=self.item_id,
                     add_id=True,
                     media_type="album",
                     quality=self.quality,
-                    file_format=file_format,
-                    quality_met=quality_met,
-                    bit_depth=bit_depth,
-                    sampling_rate=sampling_rate,
+                    file_format=_formato_agregado,
+                    quality_met=_quality_met_final,
+                    bit_depth=_agregado_real.bit_depth,
+                    sampling_rate=_agregado_real.sampling_rate_khz,
                     saved_path=final_dirn,
                     url=url,
                     release_date=release_date,
@@ -1437,13 +1798,20 @@ class Download:
 
                 await self._absorb_playlist_copies(
                     dest_dir=final_dirn,
-                    file_format=file_format,
-                    quality_met=quality_met,
-                    bit_depth=bit_depth,
-                    sampling_rate=sampling_rate,
+                    file_format=_formato_agregado,
+                    quality_met=_quality_met_final,
+                    bit_depth=_agregado_real.bit_depth,
+                    sampling_rate=_agregado_real.sampling_rate_khz,
                     release_date=release_date,
                     artist=db_artist,
                     album=db_album,
+                    qualidades_por_id={
+                        tid: {
+                            **qualidade_para_dict(q),
+                            "quality": tier_da_qualidade(q) or self.quality,
+                        }
+                        for tid, q in _qualidade_por_id.items()
+                    },
                 )
 
                 # Registrar/Atualizar também no library.db para que qualquer download seja mantido no catálogo local
@@ -1460,8 +1828,8 @@ class Download:
                         db_album,
                         db_artist,
                         track_count=track_count,
-                        bit_depth=bit_depth,
-                        sample_rate=sampling_rate,
+                        bit_depth=_agregado_real.bit_depth,
+                        sample_rate=_agregado_real.sampling_rate_khz,
                         release_date=release_date,
                     )
                     await asyncio.to_thread(
@@ -1475,65 +1843,78 @@ class Download:
                 except Exception as _lib_exc:
                     logger.debug(f"Falha ao registrar no library.db: {_lib_exc}")
 
-                # # Sentinela .streamrip.json (dedup pelo disco). Best-effort: nunca derruba o download.
-                if getattr(self.settings, "write_sentinel", True):
-                    try:
-                        from qobuz_dl import sentinel as _sentinel
+            # Sentinela .streamrip.json (dedup pelo disco), também no
+            # parcial: success/caminho/qualidade REAIS por faixa +
+            # agregado explícito. Best-effort: nunca derruba o download.
+            if (
+                results
+                and not aborted_by_user
+                and _qualidades_presentes
+                and getattr(self.settings, "write_sentinel", True)
+            ):
+                try:
+                    from qobuz_dl import sentinel as _sentinel
 
-                        _items = (album_meta.get("tracks") or {}).get("items") or []
-                        # Payload único do núcleo: success REAL por faixa
-                        # (baixada/já existente = True; pulada = False) +
-                        # path relativo à pasta do álbum. Faixa que não
-                        # passou pelo _process_track (retomada/retry) não
-                        # tem caminho coletado: completa pela tag no disco.
-                        _faixas_sentinela = []
-                        for _t, _res in zip(_items, results):
-                            _entrada = sentinel_tracks.get(str(_t.get("id")), {})
-                            _faixa = {
-                                "id": str(_t.get("id")),
-                                "title": _t.get("title", ""),
-                                "success": _res is True or _res == "existing",
-                            }
-                            if _entrada.get("path"):
-                                _faixa["path"] = _entrada["path"]
-                            _faixas_sentinela.append(_faixa)
-                        if any(
-                            _f["success"] and "path" not in _f
-                            for _f in _faixas_sentinela
-                        ):
-                            _no_disco = await asyncio.to_thread(
-                                scan_dest_folder, final_dirn
-                            )
-                            for _f in _faixas_sentinela:
-                                _caminho = _no_disco.get(_f["id"])
-                                if _caminho and "path" not in _f:
-                                    _f["path"] = os.path.relpath(_caminho, final_dirn)
-                        await asyncio.to_thread(
-                            _sentinel.write_sentinel,
-                            final_dirn,
-                            _sentinel.build_payload(
-                                "qobuz",
-                                self.item_id,
-                                db_album,
-                                db_artist,
-                                album_meta.get("tracks_count") or len(_items),
-                                _faixas_sentinela,
-                                release_date=release_date,
-                                quality=_sentinel.montar_qualidade(
-                                    format=file_format,
-                                    bit_depth=bit_depth,
-                                    sampling_rate=sampling_rate,
+                    _faixas_sentinela = []
+                    for _t, _res in zip(_items_album, results):
+                        _entrada = sentinel_tracks.get(str(_t.get("id")), {})
+                        _faixa: dict[str, Any] = {
+                            "id": str(_t.get("id")),
+                            "title": _t.get("title", ""),
+                            "success": _res is True or _res == "existing",
+                        }
+                        if _entrada.get("path"):
+                            _faixa["path"] = _entrada["path"]
+                        _q_faixa = _qualidade_por_id.get(str(_t.get("id")))
+                        if _q_faixa is not None and _q_faixa.conhecida:
+                            _faixa["qualidade"] = qualidade_para_dict(_q_faixa)
+                        _faixas_sentinela.append(_faixa)
+                    await asyncio.to_thread(
+                        _sentinel.write_sentinel,
+                        final_dirn,
+                        _sentinel.build_payload(
+                            "qobuz",
+                            self.item_id,
+                            db_album,
+                            db_artist,
+                            album_meta.get("tracks_count") or len(_items_album),
+                            _faixas_sentinela,
+                            release_date=release_date,
+                            quality=_sentinel.montar_qualidade(
+                                format=_formato_agregado,
+                                bit_depth=_agregado_real.bit_depth,
+                                sampling_rate=_agregado_real.sampling_rate_khz,
+                                tier=(
+                                    tier_da_qualidade(_agregado_real.distintas[0])
+                                    if _agregado_real.uniforme
+                                    else None
                                 ),
+                                quality_tag=_agregado_real.quality_tag or None,
+                                misto=_agregado_real.misto or None,
+                                agregado=agregado_para_dict(_agregado_real),
                             ),
-                        )
-                    except Exception as _exc:
-                        logger.debug(f"Sentinela nao gravada: {_exc}")
+                        ),
+                    )
+                except Exception as _exc:
+                    logger.debug(f"Sentinela nao gravada: {_exc}")
 
+            if _completo:
                 await postprocess.finalize_report(
                     final_dirn,
-                    completo=(failed_tracks == 0 and not aborted_by_user),
-                    qualidade_atingida=quality_met,
+                    completo=True,
+                    qualidade_atingida=_quality_met_final,
                 )
+                # Agregado real no report (bits/taxa só uniforme).
+                try:
+                    await postprocess.atualizar_qualidade_report(
+                        final_dirn,
+                        formato=_formato_agregado,
+                        bit_depth=_agregado_real.bit_depth,
+                        sampling_rate=_agregado_real.sampling_rate_khz,
+                        agregado=agregado_para_dict(_agregado_real),
+                    )
+                except Exception as _exc:
+                    logger.debug(f"Qualidade do report nao atualizada: {_exc}")
                 if self.download_db:
                     postprocess.generate_index_entry(
                         self.download_db,
@@ -1541,9 +1922,9 @@ class Download:
                         album_title,
                         artist_name,
                         final_dirn,
-                        file_format,
-                        bit_depth,
-                        sampling_rate,
+                        _formato_agregado,
+                        _agregado_real.bit_depth,
+                        _agregado_real.sampling_rate_khz,
                         release_date,
                         url,
                     )
@@ -1556,16 +1937,13 @@ class Download:
             downloaded_count = sum(1 for r in results if r is True)
 
             if not getattr(self, "suppress_album_summary", False):
-                _qualidade = qualidade_texto(file_format, bit_depth, sampling_rate)
                 _alvo = (
                     ALVO_QUALIDADE.get(int(self.quality))
                     if str(self.quality).isdigit()
                     else None
                 )
                 _itens = []
-                for _meta, _res in zip(
-                    (album_meta.get("tracks") or {}).get("items") or [], results
-                ):
+                for _meta, _res in zip(_items_album, results):
                     if _res is True:
                         _status = "ok"
                     elif _res == "existing":
@@ -1574,12 +1952,19 @@ class Download:
                         _status = "skipped"
                     else:
                         _status = "failed"
+                    _entrada_item = sentinel_tracks.get(str(_meta.get("id")), {})
                     _itens.append(
                         {
                             "titulo": _get_title(_meta),
                             "status": _status,
-                            "qualidade": _qualidade if _status == "ok" else None,
-                            "alvo": _alvo if not quality_met else None,
+                            "qualidade_real": _qualidade_por_id.get(
+                                str(_meta.get("id"))
+                            )
+                            if _status in ("ok", "existing")
+                            else None,
+                            "alvo": _alvo
+                            if (_entrada_item.get("fallback") or not quality_met)
+                            else None,
                             "erro": (
                                 f"{type(_res).__name__}: {_res}"
                                 if isinstance(_res, BaseException)
@@ -1587,11 +1972,32 @@ class Download:
                             ),
                         }
                     )
+                # Diagnóstico só com divergência REAL: fallback de
+                # tier ou restrição do Qobuz. Álbum misto do catálogo
+                # ou máximo abaixo do pedido, sem fallback, não é
+                # diagnóstico -- é o conteúdo que existe.
                 _diagnostico = []
-                if not quality_met and downloaded_count:
+                _baixadas_q = [
+                    _qualidade_por_id[str(_meta.get("id"))]
+                    for _meta, _res in zip(_items_album, results)
+                    if _res is True and str(_meta.get("id")) in _qualidade_por_id
+                ]
+                if _houve_fallback and downloaded_count:
+                    _n_fallback = sum(
+                        1
+                        for entrada in sentinel_tracks.values()
+                        if entrada.get("fallback")
+                    )
+                    _diagnostico.append(
+                        f"{_n_fallback} faixa(s) com fallback de qualidade: "
+                        f"alvo {_alvo or '?'} não atingido; entregue "
+                        f"{agregar_qualidades(_baixadas_q).texto_resumo()}"
+                    )
+                elif not quality_met and downloaded_count:
                     _diagnostico.append(
                         f"{downloaded_count} faixa(s): alvo {_alvo or '?'} não "
-                        f"atingido; entregue {_qualidade}"
+                        f"atingido; entregue "
+                        f"{agregar_qualidades(_baixadas_q).texto_resumo()}"
                     )
                 _pares_resumo = (
                     [("Lista das puladas", ".missing.txt", "warn")]
@@ -1620,6 +2026,8 @@ class Download:
                     total=track_count,
                     ja_existentes=existing_count,
                     falhas=real_failed,
+                    qualidade=_agregado_real.texto_resumo() or None,
+                    pasta=final_dirn,
                     bytes=_bytes_baixados or None,
                     tempo_s=round(time.monotonic() - _album_started, 3),
                 )
@@ -1711,6 +2119,13 @@ class Download:
         dirn: str | None = None
         url = ""
         release_date = ""
+        # Qualidade real da faixa: stream entregue (cabeçalho/pasta
+        # provisória) e, no fim, probe do arquivo (fallback incluído).
+        _qualidade_stream = qualidade_de_stream(parse, self.quality)
+        _resultado_faixa: dict[str, Any] = {}
+        _qualidade_real_final: QualidadeReal = _qualidade_stream
+        _tier_entregue: Any = None
+        _fallback_faixa = False
 
         is_sample_only = resposta_e_amostra(parse)
 
@@ -1791,11 +2206,18 @@ class Download:
                         ),
                         ("ISRC", track_meta.get("isrc") or ""),
                         (
+                            "Qualidade pedida",
+                            quality_request_label(self.quality)
+                            if tier_da_qualidade(_qualidade_stream)
+                            not in (None, int(self.quality))
+                            else "",
+                        ),
+                        (
                             "Qualidade",
                             (
                                 qualidade_texto(file_format, bit_depth, sampling_rate)
                                 if bit_depth and sampling_rate is not None
-                                else file_format
+                                else rotulo_resumo(_qualidade_stream)
                             ),
                         ),
                     ],
@@ -1823,6 +2245,10 @@ class Download:
                 track_attr = self._get_track_attr(
                     track_meta, track_title, bit_depth, sampling_rate, file_format
                 )
+                # Pasta provisória pela qualidade do stream DESTA
+                # faixa ([FLAC 24/96]); corrigida no fim pelo probe
+                # se houver fallback.
+                track_attr.update(valores_template_faixa(_qualidade_stream))
                 await self._avisar_isrc_repetido(track_meta)
 
                 self._determine_formats(
@@ -1851,6 +2277,13 @@ class Download:
                     raise ValueError(
                         "Não foi possivel determinar a pasta de destino da faixa."
                     )
+                if not os.path.exists(dirn) and not getattr(self, "is_playlist", False):
+                    # Pasta legada [FLAC 24] é a mesma pasta: adotar
+                    # em vez de criar [FLAC 24/96] e baixar de novo.
+                    _base_pasta, _nome_pasta = os.path.split(dirn)
+                    _existente = _pasta_existente_do_album(_base_pasta, _nome_pasta)
+                    if _existente:
+                        dirn = _renomear_pasta_seguro(_existente, dirn)
                 os.makedirs(dirn, exist_ok=True)
 
                 # Em playlist/lote várias faixas rodam juntas: a capa não ganha
@@ -1966,6 +2399,7 @@ class Download:
                         cover_source=cover_source,
                         display_index=playlist_index,
                         suppress_track_summary=suppress_track_summary,
+                        outcome_out=_resultado_faixa,
                     )
                 finally:
                     _PROGRESS_NOTES.pop(rotulo_faixa, None)
@@ -1976,6 +2410,63 @@ class Download:
                     except OSError:
                         # Limpeza best-effort: o arquivo pode já ter sumido.
                         pass
+
+                if success:
+                    _q_final = _resultado_faixa.get("qualidade_real")
+                    if (
+                        not isinstance(_q_final, QualidadeReal)
+                        or not _q_final.conhecida
+                    ):
+                        _arquivo_final = _resultado_faixa.get("path") or getattr(
+                            self, "last_downloaded_file", None
+                        )
+                        _sondada = (
+                            await asyncio.to_thread(
+                                qualidade_do_arquivo, _arquivo_final
+                            )
+                            if _arquivo_final
+                            else None
+                        )
+                        _q_final = (
+                            _sondada
+                            if _sondada is not None and _sondada.conhecida
+                            else _qualidade_stream
+                        )
+                    _qualidade_real_final = _q_final
+                    _tier_entregue = _resultado_faixa.get("tier_entregue")
+                    _fallback_faixa = bool(_resultado_faixa.get("fallback"))
+                    # Faixa avulsa: pasta corrigida pela qualidade
+                    # real (fallback não fica com a tag do stream
+                    # pedido). Playlist/lote não renomeia pasta
+                    # compartilhada.
+                    if (
+                        not getattr(self, "is_playlist", False)
+                        and not suppress_track_summary
+                        and _qualidade_real_final.conhecida
+                        and track_attr is not None
+                    ):
+                        _attr_real = dict(track_attr)
+                        _attr_real.update(valores_template_faixa(_qualidade_real_final))
+                        _dirn_real = process_folder_format_with_subdirs(
+                            self.folder_format,
+                            _attr_real,
+                            self.path,
+                            legacy_charmap=legacy_flag,
+                        )
+                        if _dirn_real and os.path.abspath(
+                            _dirn_real
+                        ) != os.path.abspath(dirn):
+                            _novo_dirn = _renomear_pasta_seguro(dirn, _dirn_real)
+                            if _novo_dirn != dirn:
+                                _arquivo = getattr(self, "last_downloaded_file", None)
+                                if _arquivo and os.path.abspath(_arquivo).startswith(
+                                    os.path.abspath(dirn) + os.sep
+                                ):
+                                    self.last_downloaded_file = os.path.join(
+                                        _novo_dirn,
+                                        os.path.relpath(_arquivo, dirn),
+                                    )
+                                dirn = _novo_dirn
 
                 # Vale pra faixa avulsa, lote de faixas E faixa de playlist:
                 # a pasta (`dirn`) so existe a partir daqui, entao e aqui que
@@ -2026,17 +2517,33 @@ class Download:
         if success and track_attr is not None and dirn is not None:
             db_artist = track_attr.get("artist", "Unknown")
             db_album = track_attr.get("album", "Unknown")
+            # Banco/histórico com a qualidade REAL entregue: tier do
+            # conteúdo (fallback não fica registrado como o pedido),
+            # bits/taxa do probe/stream.
+            _tier_real = (
+                _tier_entregue
+                or tier_da_qualidade(_qualidade_real_final)
+                or self.quality
+            )
+            _formato_real = _qualidade_real_final.formato or file_format
+            _bits_real = _qualidade_real_final.bits
+            _taxa_real = (
+                _qualidade_real_final.taxa_hz / 1000
+                if _qualidade_real_final.taxa_hz
+                else None
+            )
+            _quality_met_real = bool(quality_met) and not _fallback_faixa
 
             await handle_download_id(
                 db_path=self.download_db,
                 item_id=self.item_id,
                 add_id=True,
                 media_type="track",
-                quality=self.quality,
-                file_format=file_format,
-                quality_met=quality_met,
-                bit_depth=bit_depth,
-                sampling_rate=sampling_rate,
+                quality=_tier_real,
+                file_format=_formato_real,
+                quality_met=_quality_met_real,
+                bit_depth=_bits_real,
+                sampling_rate=_taxa_real,
                 saved_path=getattr(self, "last_downloaded_file", dirn),
                 url=url,
                 release_date=release_date,
@@ -2046,9 +2553,9 @@ class Download:
             await self._registrar_historico(
                 track_meta,
                 db_artist,
-                file_format,
-                bit_depth,
-                sampling_rate,
+                _formato_real,
+                _bits_real,
+                _taxa_real,
                 getattr(self, "last_downloaded_file", dirn),
             )
 
@@ -2058,10 +2565,16 @@ class Download:
             if _file and os.path.isfile(_file):
                 await self._absorb_playlist_copies(
                     dest_files={str(self.item_id): _file},
-                    file_format=file_format,
-                    quality_met=quality_met,
-                    bit_depth=bit_depth,
-                    sampling_rate=sampling_rate,
+                    file_format=_formato_real,
+                    quality_met=_quality_met_real,
+                    bit_depth=_bits_real,
+                    sampling_rate=_taxa_real,
+                    qualidades_por_id={
+                        str(self.item_id): {
+                            **qualidade_para_dict(_qualidade_real_final),
+                            "quality": _tier_real,
+                        }
+                    },
                     release_date=release_date,
                     artist=db_artist,
                     album=db_album,
@@ -2075,16 +2588,39 @@ class Download:
             # Faixa avulsa de verdade (nao playlist, nao lote): esta e a
             # unica faixa daquela pasta, entao ja da pra fechar o report.
             if dirn is not None:
-                await postprocess.finalize_report(dirn, completo=bool(success))
+                await postprocess.finalize_report(
+                    dirn,
+                    completo=bool(success),
+                    qualidade_atingida=bool(quality_met) and not _fallback_faixa
+                    if success
+                    else None,
+                )
+                if success:
+                    try:
+                        await postprocess.atualizar_qualidade_report(
+                            dirn,
+                            formato=_qualidade_real_final.formato or file_format,
+                            bit_depth=_qualidade_real_final.bits,
+                            sampling_rate=(
+                                _qualidade_real_final.taxa_hz / 1000
+                                if _qualidade_real_final.taxa_hz
+                                else None
+                            ),
+                            agregado=agregado_para_dict(
+                                agregar_qualidades([_qualidade_real_final])
+                            ),
+                        )
+                    except Exception as _exc:
+                        logger.debug(f"Qualidade do report nao atualizada: {_exc}")
             try:
-                _qualidade = qualidade_texto(file_format, bit_depth, sampling_rate)
+                _qualidade = rotulo_resumo(_qualidade_real_final)
                 _alvo = (
                     ALVO_QUALIDADE.get(int(self.quality))
                     if str(self.quality).isdigit()
                     else None
                 )
                 _diagnostico = []
-                if success and not quality_met:
+                if success and (_fallback_faixa or not quality_met):
                     _diagnostico.append(
                         f"1 faixa(s): alvo {_alvo or '?'} não atingido; "
                         f"entregue {_qualidade}"
@@ -2101,8 +2637,12 @@ class Download:
                             {
                                 "titulo": track_title,
                                 "status": "ok" if success else "failed",
-                                "qualidade": _qualidade if success else None,
-                                "alvo": _alvo if not quality_met else None,
+                                "qualidade_real": _qualidade_real_final
+                                if success
+                                else None,
+                                "alvo": _alvo
+                                if (_fallback_faixa or not quality_met)
+                                else None,
                                 "prefixo": "[faixa 01/01]",
                             }
                         ],
@@ -2142,9 +2682,11 @@ class Download:
                 {
                     "titulo": track_title,
                     "status": "ok" if success else "failed",
-                    "qualidade": (
-                        qualidade_texto(file_format, bit_depth, sampling_rate)
-                        if success
+                    "qualidade_real": _qualidade_real_final if success else None,
+                    "alvo": (
+                        ALVO_QUALIDADE.get(int(self.quality))
+                        if (_fallback_faixa or not quality_met)
+                        and str(self.quality).isdigit()
                         else None
                     ),
                 }
@@ -2218,7 +2760,21 @@ class Download:
             call_kwargs = dict(kwargs)
             call_kwargs.pop("_claimed", None)
             call_kwargs["_claimed"] = claimed_paths
+            # Outcome sempre coletado: a árvore mostra a qualidade
+            # REAL da faixa ao concluir (rótulo em accent, valor na
+            # cor padrão -- desenho único do núcleo).
+            _outcome = call_kwargs.get("outcome_out")
+            if not isinstance(_outcome, dict):
+                _outcome = {}
+                call_kwargs["outcome_out"] = _outcome
             success = await self._download_and_tag_impl(*args, **call_kwargs)
+            _q_arvore = _outcome.get("qualidade_real")
+            if (
+                success is True
+                and _outcome.get("outcome") == "downloaded"
+                and isinstance(_q_arvore, QualidadeReal)
+            ):
+                ui.anotar_ramo("Qualidade", rotulo_resumo(_q_arvore))
             ui.finish_track_view(_get_title(track_meta), success is True)
             return success
         finally:
@@ -2251,22 +2807,47 @@ class Download:
 
         ``outcome_out``: dict opcional que recebe ``{"outcome": ...}`` com
         "downloaded", "existing" ou "skipped" quando a faixa chega a esse
-        ponto. Sem chave = nenhum resultado registrado (o chamador trata o
-        retorno ``False`` como falha).
+        ponto, mais ``path``, ``qualidade_real`` (probe/stream entregue,
+        fallback incluído), ``tier_entregue`` e ``fallback``. Sem chave
+        = nenhum resultado registrado (o chamador trata o retorno
+        ``False`` como falha).
         """
         extension = ".mp3" if is_mp3 else ".flac"
         loop = asyncio.get_running_loop()
 
         if outcome_out is not None:
-            outcome_out.pop("outcome", None)
-            outcome_out.pop("path", None)
+            for _chave in (
+                "outcome",
+                "path",
+                "qualidade_real",
+                "tier_entregue",
+                "fallback",
+            ):
+                outcome_out.pop(_chave, None)
 
-        def _registrar_resultado(valor: str, caminho: Any = None) -> None:
+        def _registrar_resultado(
+            valor: str,
+            caminho: Any = None,
+            qualidade_real: Any = None,
+            tier_entregue: Any = None,
+            fallback: bool = False,
+        ) -> None:
             if outcome_out is not None:
                 outcome_out["outcome"] = valor
                 if caminho:
                     outcome_out["path"] = caminho
+                if isinstance(qualidade_real, QualidadeReal):
+                    outcome_out["qualidade_real"] = qualidade_real
+                if tier_entregue is not None:
+                    outcome_out["tier_entregue"] = tier_entregue
+                if fallback:
+                    outcome_out["fallback"] = True
 
+        # Qualidade do stream DESTA faixa (não o máximo do catálogo):
+        # placeholders do nome do arquivo saem dela.
+        _qualidade_stream = qualidade_de_stream(
+            track_url_dict, getattr(self, "quality", None)
+        )
         track_artist = _safe_get(track_metadata, "performer", "name")
         filename_attr = self._get_filename_attr(
             track_artist,
@@ -2276,6 +2857,8 @@ class Download:
                 if is_track
                 else album_or_track_metadata
             ),
+            stream=track_url_dict,
+            tier=getattr(self, "quality", None),
         )
 
         legacy_flag = (
@@ -2287,6 +2870,7 @@ class Download:
         # Nomes candidatos (do mais simples ao mais específico) para a pasta
         # única de playlist. Preenchido só nesse modo. Veja `track_identity`.
         candidate_stems = None
+        formatted_path = ""
         track_id_str = str(track_metadata.get("id") or "").strip()
         # Prefixo "[NN] " (posição na playlist) nos avisos de pulo.
         _skip_pfx = f"[{int(display_index):02d}] " if display_index else ""
@@ -2314,31 +2898,39 @@ class Download:
                     track_id_str,
                     sanitize=_safe_name,
                 )
-        elif multiple and self.settings.multiple_disc_one_dir:
-            formatted_path = limpar_nome(
-                self.settings.multiple_disc_track_format.format(**filename_attr),
-                legacy_charmap=legacy_flag,
-            )
-        else:
-            base_formatted = limpar_nome(
-                self.track_format.format(**filename_attr),
-                legacy_charmap=legacy_flag,
-            )
-            total_discs = album_or_track_metadata.get("media_count", 1)
-            if multiple and total_discs > 1:
-                try:
-                    d_num = int(multiple) if not isinstance(multiple, bool) else 1
-                except (ValueError, TypeError):
-                    d_num = 1
-                disc_folder = pasta_disco(
-                    d_num, prefixo=self.settings.multiple_disc_prefix
-                )
-                formatted_path = os.path.join(disc_folder, base_formatted)
-            else:
-                formatted_path = base_formatted
 
-        # Truncamento no meio do núcleo (110...60, limite 180).
-        formatted_path = truncar_nome_faixa(formatted_path)
+        def _formatar_nome_faixa(attr: dict) -> str:
+            """Nome da faixa pelo template (reusado na correção pós-fallback)."""
+            if multiple and self.settings.multiple_disc_one_dir:
+                caminho = limpar_nome(
+                    self.settings.multiple_disc_track_format.format(**attr),
+                    legacy_charmap=legacy_flag,
+                )
+            else:
+                base = limpar_nome(
+                    self.track_format.format(**attr),
+                    legacy_charmap=legacy_flag,
+                )
+                total_discos = album_or_track_metadata.get("media_count", 1)
+                if multiple and total_discos > 1:
+                    try:
+                        d_num = int(multiple) if not isinstance(multiple, bool) else 1
+                    except (ValueError, TypeError):
+                        d_num = 1
+                    disc_folder = pasta_disco(
+                        d_num, prefixo=self.settings.multiple_disc_prefix
+                    )
+                    caminho = os.path.join(disc_folder, base)
+                else:
+                    caminho = base
+            # Truncamento no meio do núcleo (110...60, limite 180).
+            return truncar_nome_faixa(caminho)
+
+        if not (
+            getattr(self, "is_playlist", False)
+            and not getattr(self, "playlist_as_albums", False)
+        ):
+            formatted_path = _formatar_nome_faixa(filename_attr)
 
         final_file = os.path.join(root_dir, formatted_path) + extension
 
@@ -2370,6 +2962,11 @@ class Download:
                     f"{os.path.basename(final_file)}"
                 )
 
+        async def _existente_com_qualidade_real() -> QualidadeReal:
+            """Probe do arquivo que já existe: rótulo é o gravado, sem teto."""
+            sondada = await asyncio.to_thread(qualidade_do_arquivo, final_file)
+            return sondada if sondada is not None else QualidadeReal()
+
         if os.path.exists(final_file):
             if getattr(self.settings, "verify_after_download", False):
                 ok, message = await loop.run_in_executor(
@@ -2397,18 +2994,32 @@ class Download:
                             "Integridade não verificada (ffmpeg indisponível); "
                             "mantendo o arquivo existente."
                         )
+                    _q_existente = await _existente_com_qualidade_real()
                     ui.skip(
-                        f"{_skip_pfx}Pulando: {os.path.basename(final_file)} (Ja existe)"
+                        f"{_skip_pfx}Pulando: {os.path.basename(final_file)} "
+                        f"(Ja existe · {rotulo_resumo(_q_existente)})"
                     )
                     self.last_downloaded_file = final_file
-                    _registrar_resultado("existing", final_file)
+                    _registrar_resultado(
+                        "existing",
+                        final_file,
+                        qualidade_real=_q_existente,
+                        tier_entregue=tier_da_qualidade(_q_existente),
+                    )
                     return True
             else:
+                _q_existente = await _existente_com_qualidade_real()
                 ui.skip(
-                    f"{_skip_pfx}Pulando: {os.path.basename(final_file)} (Ja existe)"
+                    f"{_skip_pfx}Pulando: {os.path.basename(final_file)} "
+                    f"(Ja existe · {rotulo_resumo(_q_existente)})"
                 )
                 self.last_downloaded_file = final_file
-                _registrar_resultado("existing", final_file)
+                _registrar_resultado(
+                    "existing",
+                    final_file,
+                    qualidade_real=_q_existente,
+                    tier_entregue=tier_da_qualidade(_q_existente),
+                )
                 return True
 
         if abort_event.is_set():
@@ -2448,11 +3059,13 @@ class Download:
         desc = f"[{track_no}] {track_title}"
 
         FALLBACK_TIERS_LOCAL = TIERS_QUALIDADE
+        # Nomes dos tiers TENTADOS (teto do nível, rotulado como
+        # tentativa -- a qualidade entregue sai do probe/stream).
         TIER_NAMES = {
-            27: "24-bit/>96kHz",
-            7: "24-bit/96kHz",
-            6: "16-bit/44.1kHz (CD)",
-            5: "MP3 320kbps",
+            27: "24-bit acima de 96 kHz",
+            7: "24-bit até 96 kHz",
+            6: "16-bit/44,1 kHz (CD)",
+            5: "MP3",
         }
 
         qualities_to_try = tiers_para_tentar(
@@ -2460,6 +3073,8 @@ class Download:
         )
         success = False
         final_fmt = int(self.quality)
+        # Stream que realmente entregou (fallback incluído).
+        _stream_entregue: Any = None
 
         # MusicBrainz (opcional) roda junto com o download, sem atrasá-lo. A
         # tarefa nunca levanta exceção; se a faixa for descartada antes da
@@ -2569,6 +3184,7 @@ class Download:
                         )
                         success = True
                         final_fmt = attempt_fmt
+                        _stream_entregue = fresh_track_dict
                         break
                     except _PermanentDownloadError as e:
                         if abort_event.is_set():
@@ -2613,6 +3229,7 @@ class Download:
                                 )
                                 success = True
                                 final_fmt = attempt_fmt
+                                _stream_entregue = fresh_track_dict
                                 break
                             except Exception as seg_e:
                                 # [FIX] Antes esse erro era engolido em silencio pelo
@@ -2870,12 +3487,58 @@ class Download:
             if ok is None:
                 ui.warn(f"Integridade do áudio não verificada: {verify_message}")
 
+        # Qualidade REAL entregue: probe do arquivo final; sem probe,
+        # o stream que entregou (fallback incluído); sem nenhum dos
+        # dois, só o formato do tier entregue -- nunca o pedido.
+        _sondada_final = await asyncio.to_thread(qualidade_do_arquivo, final_file)
+        if _sondada_final is not None and _sondada_final.conhecida:
+            _qualidade_final = _sondada_final
+        elif _stream_entregue is not None:
+            _qualidade_final = qualidade_de_stream(_stream_entregue, final_fmt)
+        elif formato_reaproveitado is not None:
+            _qualidade_final = qualidade_de_stream(track_url_dict, final_fmt)
+        else:
+            _qualidade_final = QualidadeReal(
+                formato="MP3" if final_fmt == 5 else "FLAC"
+            )
+        _tier_entregue_final = tier_da_qualidade(_qualidade_final) or final_fmt
+        _fallback_final = int(final_fmt) < int(self.quality)
+
+        # Nome do arquivo com placeholder de qualidade: se o real
+        # (fallback/probe) difere do stream usado no nome, corrige o
+        # nome sem sobrescrever destino existente.
+        if not candidate_stems and _qualidade_final.conhecida:
+            _attr_real = dict(filename_attr)
+            _attr_real.update(valores_template_faixa(_qualidade_final))
+            try:
+                _novo_nome = os.path.basename(_formatar_nome_faixa(_attr_real))
+            except Exception:
+                _novo_nome = ""
+            _novo_arquivo = os.path.join(
+                os.path.dirname(final_file), _novo_nome + extension
+            )
+            if _novo_nome and os.path.abspath(_novo_arquivo) != os.path.abspath(
+                final_file
+            ):
+                if os.path.exists(_novo_arquivo):
+                    ui.warn(
+                        "Nome corrigido pela qualidade real já existe e não "
+                        f"foi sobrescrito: {os.path.basename(_novo_arquivo)}"
+                    )
+                else:
+                    try:
+                        os.rename(final_file, _novo_arquivo)
+                        final_file = _novo_arquivo
+                    except OSError as e:
+                        logger.debug(f"Renomear pela qualidade real falhou: {e}")
+
         emit_progress_json(
             self.settings,
             "faixa_concluida",
             track_id=self.item_id,
             titulo=_get_title(track_metadata),
             caminho=final_file,
+            qualidade=rotulo_resumo(_qualidade_final),
             bytes=os.path.getsize(final_file) if os.path.isfile(final_file) else None,
         )
 
@@ -2891,18 +3554,37 @@ class Download:
             await asyncio.sleep(delay_time)
 
         self.last_downloaded_file = final_file
-        _registrar_resultado("downloaded", final_file)
+        _registrar_resultado(
+            "downloaded",
+            final_file,
+            qualidade_real=_qualidade_final,
+            tier_entregue=_tier_entregue_final,
+            fallback=_fallback_final,
+        )
         return True
 
     @staticmethod
     def _get_filename_attr(
-        track_artist: Any, track_metadata: dict, album_metadata: dict
+        track_artist: Any,
+        track_metadata: dict,
+        album_metadata: dict,
+        stream: Any = None,
+        tier: Any = None,
     ) -> dict[str, Any]:
-        """Get a filename attribute with fallback chain."""
+        """Atributos do nome da faixa; qualidade pela real dela.
 
+        Com ``stream`` (resposta do get_track_url desta faixa), os
+        placeholders de qualidade são do stream entregue -- não do
+        máximo do catálogo (``maximum_*``), que prometia 24/192 numa
+        faixa baixada em CD. Sem stream (validação de template),
+        saem vazios: nome nenhum é montado a partir daí.
+        """
         album_artist_raw = get_album_artist(album_metadata)
         album_artist_str = (
             _flatten_artists(album_artist_raw) if album_artist_raw else track_artist
+        )
+        _valores_q = valores_template_faixa(
+            qualidade_de_stream(stream, tier) if stream is not None else None
         )
 
         return {
@@ -2917,8 +3599,11 @@ class Download:
             "track_composer": _safe_get(track_metadata, "composer", "name"),
             "track_number": f"{track_metadata.get('track_number', 0):02}",
             "isrc": track_metadata.get("isrc"),
-            "bit_depth": track_metadata.get("maximum_bit_depth"),
-            "sampling_rate": track_metadata.get("maximum_sampling_rate"),
+            "bit_depth": _valores_q["bit_depth"],
+            "sampling_rate": _valores_q["sampling_rate"],
+            "quality_tag": _valores_q["quality_tag"],
+            "format": _valores_q["format"],
+            "quality": _valores_q["quality"],
             "track_title": _get_title(track_metadata),
             "track_title_base": track_metadata.get("title"),
             "version": track_metadata.get("version"),
@@ -2993,7 +3678,11 @@ class Download:
             "format": file_format,
             "bit_depth": bit_depth,
             "sampling_rate": sampling_rate,
-            "quality_tag": _quality_tag(file_format, bit_depth),
+            "quality_tag": _quality_tag(file_format, bit_depth, sampling_rate),
+            "quality": tier_da_qualidade(
+                qualidade_de_registro(file_format, bit_depth, sampling_rate)
+            )
+            or "",
             "album_version": meta.get("version", ""),
             "version_tag": f" - {meta.get('version')}" if meta.get("version") else "",
             "disc_count": meta.get("media_count", ""),
@@ -3051,7 +3740,11 @@ class Download:
             "format": file_format,
             "bit_depth": bit_depth,
             "sampling_rate": sampling_rate,
-            "quality_tag": _quality_tag(file_format, bit_depth),
+            "quality_tag": _quality_tag(file_format, bit_depth, sampling_rate),
+            "quality": tier_da_qualidade(
+                qualidade_de_registro(file_format, bit_depth, sampling_rate)
+            )
+            or "",
             "album_version": meta.get("version", ""),
             "version_tag": f" - {meta.get('version')}" if meta.get("version") else "",
             "disc_count": meta.get("media_count", 1),
@@ -3064,7 +3757,14 @@ class Download:
     async def _get_format(
         self, item_dict: Any, is_track_id: bool = False, track_url_dict: Any = None
     ) -> Any:
-        """Get format string (FLAC/MP3) from quality and stream info."""
+        """Formato/quality_met e ESTIMATIVA de bits/taxa.
+
+        Álbum: sonda a faixa de maior qualidade do catálogo só para
+        ``quality_met`` (restrição), formato provável e estimativa
+        de espaço. Isso NÃO é a qualidade do álbum (misto!) -- quem
+        apresenta usa o agregado do catálogo rotulado e, no fim, o
+        agregado real. Faixa avulsa: stream da própria faixa.
+        """
         if not is_track_id:
             if "tracks" not in item_dict or not item_dict["tracks"].get("items"):
                 raise NonStreamable(
@@ -3207,6 +3907,7 @@ class Download:
         file_format: Any,
         bit_depth: Any,
         sampling_rate: Any,
+        qualidade_rotulo: Any = None,
     ) -> None:
         """Generate a text file listing all tracks in the release.
 
@@ -3242,7 +3943,10 @@ class Download:
             "rotulo": _safe_get(meta, "label", "name", default="Independent"),
             "genero": genre,
             "data_lancamento": meta.get("release_date_original", "Unknown Date"),
-            "qualidade": f"{file_format} ({bit_depth}-Bit / {sampling_rate} kHz)",
+            # Rótulo do agregado do catálogo limitado ao tier (misto
+            # agrupado), nunca a maior faixa como o álbum inteiro.
+            "qualidade": qualidade_rotulo
+            or f"{file_format} ({bit_depth}-Bit / {sampling_rate} kHz)",
             "explicito": bool(meta.get("parental_warning")),
             "total_discos": meta.get("media_count") or 1,
             "descricao": meta.get("description"),
@@ -3421,13 +4125,14 @@ async def _tqdm_download_atomic(
 
 
 def _faixa_de_maior_qualidade(faixas: Any) -> Any:
-    """Faixa do álbum que melhor representa a qualidade do lançamento.
+    """Faixa de maior qualidade do catálogo, p/ sondagem/estimativa.
 
-    Edições mistas (Deluxe com faixa bônus só em CD, por exemplo) fazem a faixa 1
-    enganar: o formato, a estimativa de espaço e o teste "atende à qualidade?"
-    saíam da faixa errada. Escolhe a que pode ser transmitida e tem a maior
-    resolução máxima (bits, depois taxa); em empate fica a mais antiga na lista
-    (a faixa 1, como antes). Só usa metadados que o álbum já traz.
+    Edições mistas fazem a faixa 1 enganar o formato, a estimativa
+    de espaço e o teste "atende à qualidade?". Escolhe a que pode
+    ser transmitida e tem a maior resolução máxima (bits, depois
+    taxa); em empate fica a mais antiga na lista. O resultado é
+    ESTIMATIVA/máximo do catálogo -- nunca apresentado como a
+    qualidade do álbum inteiro (a real é o agregado por faixa).
     """
 
     def chave(faixa: Any) -> tuple[bool, float, float]:

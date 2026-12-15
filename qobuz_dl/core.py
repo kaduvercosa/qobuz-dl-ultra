@@ -2471,6 +2471,12 @@ class QobuzDL:
                         ("Criador", p_owner),
                         ("Faixas", p_count),
                         ("Duração", p_dur),
+                        (
+                            "Qualidade pedida",
+                            downloader.quality_request_label(
+                                getattr(self, "quality", None)
+                            ),
+                        ),
                         ("Modo", mode_label),
                         (
                             "Destino",
@@ -2743,6 +2749,12 @@ class QobuzDL:
                 "LOTE DE FAIXAS",
                 [
                     ("Total de Faixas", str(total_track_urls)),
+                    (
+                        "Qualidade pedida",
+                        downloader.quality_request_label(
+                            getattr(self, "quality", None)
+                        ),
+                    ),
                     ("Modo", mode_label),
                     (
                         "Destino",
@@ -3012,12 +3024,16 @@ class QobuzDL:
 
             rel_type = "EP" if raw_type.lower() == "ep" else raw_type.title()
 
-            if i.get("hires_streamable"):
-                bit_depth = i.get("maximum_bit_depth", 24)
-                sampling_rate = i.get("maximum_sampling_rate", 96.0)
-                quality = f"{bit_depth}b/{sampling_rate}kHz"
+            # Máximo do catálogo, sem default inventado: sem o dado,
+            # só o que se sabe (hi-res ou qualidade desconhecida).
+            _bits_max = i.get("maximum_bit_depth")
+            _taxa_max = i.get("maximum_sampling_rate")
+            if _bits_max and _taxa_max:
+                quality = f"{_bits_max}b/{_taxa_max}kHz"
+            elif i.get("hires_streamable"):
+                quality = "hi-res"
             else:
-                quality = "16b/44.1kHz"
+                quality = "qualidade desconhecida"
 
             album_name = (
                 i.get("album", {}).get("title", "Unknown Album")
@@ -4149,6 +4165,10 @@ class QobuzDL:
             [
                 ("Nome", playlist_name),
                 ("Faixas", str(len(track_ids))),
+                (
+                    "Qualidade pedida",
+                    downloader.quality_request_label(getattr(self, "quality", None)),
+                ),
                 ("Modo", mode_label),
                 (
                     "Destino",

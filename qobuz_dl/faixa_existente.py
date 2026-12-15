@@ -55,8 +55,10 @@ from qobuz_dl.indice_biblioteca import ArquivoIndexado
 logger = logging.getLogger(__name__)
 
 # Ordem de qualidade do Qobuz (format_id): MP3 < CD < 24/96 < 24/192.
+# É só ORDEM para comparar pedido x cópia: o rótulo mostrado é a
+# qualidade REAL gravada (probe/banco), nunca o teto do tier
+# registrado (27 não vira "24-bit/192 kHz" numa faixa 24/96).
 _RANK = {5: 0, 6: 1, 7: 2, 27: 3}
-_NOMES = {5: "MP3 320", 6: "CD 16-bit", 7: "24-bit/96 kHz", 27: "24-bit/192 kHz"}
 
 # Resultado de conferir UM arquivo.
 OK_TAG = "tag"  # a tag do arquivo traz o ID
@@ -72,10 +74,51 @@ class FaixaExistente:
     caminho: str
     qualidade: int  # qualidade com que foi registrada (chave do banco)
     certeza: str  # "tag" | "banco" | "biblioteca"
+    # Qualidade REAL gravada (probe do arquivo ou colunas do banco);
+    # None = desconhecida, e a descrição diz isso em vez de prometer
+    # o teto do tier registrado.
+    qualidade_real: Any = None
 
     @property
     def descricao(self) -> str:
-        return _NOMES.get(self.qualidade, f"qualidade {self.qualidade}")
+        from qobuz_dl.qualidade_real import QualidadeReal, rotulo_resumo
+
+        if isinstance(self.qualidade_real, QualidadeReal):
+            return rotulo_resumo(self.qualidade_real)
+        return "qualidade desconhecida"
+
+
+def _qualidade_da_linha(linha: dict[str, Any]) -> Any:
+    """Qualidade real das colunas do banco (formato/bits/taxa gravados)."""
+    from qobuz_dl.qualidade_real import qualidade_de_registro
+
+    return qualidade_de_registro(
+        linha.get("file_format"), linha.get("bit_depth"), linha.get("sampling_rate")
+    )
+
+
+def _qualidade_do_arquivo_indexado(arq: ArquivoIndexado) -> Any:
+    """Qualidade real medida no arquivo pelo índice da biblioteca."""
+    from qobuz_dl.qualidade_real import qualidade_de_registro
+
+    formato = "FLAC" if arq.formato == "flac" else "MP3"
+    return qualidade_de_registro(
+        formato,
+        arq.bits if formato == "FLAC" else None,
+        arq.taxa_khz if formato == "FLAC" else None,
+    )
+
+
+def _qualidade_sondada(caminho: str, reserva: Any) -> Any:
+    """Probe do arquivo; sem probe, a reserva (banco/índice) se conhecida."""
+    from qobuz_dl.qualidade_real import QualidadeReal, qualidade_do_arquivo
+
+    sondada = qualidade_do_arquivo(caminho)
+    if sondada is not None and sondada.conhecida:
+        return sondada
+    if isinstance(reserva, QualidadeReal) and reserva.conhecida:
+        return reserva
+    return QualidadeReal()
 
 
 def _rank(qualidade: Any) -> int:
@@ -459,7 +502,14 @@ async def _localizar(
         caminho = str(linha.get("saved_path") or "")
         estado = await asyncio.to_thread(_conferir_arquivo, caminho, track_id, linha)
         if estado in (OK_TAG, OK_BANCO):
-            return FaixaExistente(caminho, int(linha["quality"]), estado)
+            return FaixaExistente(
+                caminho,
+                int(linha["quality"]),
+                estado,
+                qualidade_real=await asyncio.to_thread(
+                    _qualidade_sondada, caminho, _qualidade_da_linha(linha)
+                ),
+            )
         if estado == AUSENTE:
             sumidas.append(linha)
 
@@ -483,7 +533,12 @@ async def _localizar(
                     linha["quality"],
                     arq.caminho,
                 )
-                return FaixaExistente(arq.caminho, int(linha["quality"]), "biblioteca")
+                return FaixaExistente(
+                    arq.caminho,
+                    int(linha["quality"]),
+                    "biblioteca",
+                    qualidade_real=_qualidade_do_arquivo_indexado(arq),
+                )
 
     # Sem registro (ou registro que não serve): a faixa está no disco e o banco
     # não sabe. A qualidade é medida no arquivo; se serve, registra sozinho.
@@ -514,7 +569,12 @@ async def _localizar(
                 arq,
                 qualidade_registrada,
             )
-            return FaixaExistente(arq.caminho, qualidade_registrada, "biblioteca")
+            return FaixaExistente(
+                arq.caminho,
+                qualidade_registrada,
+                "biblioteca",
+                qualidade_real=_qualidade_do_arquivo_indexado(arq),
+            )
     return None
 
 

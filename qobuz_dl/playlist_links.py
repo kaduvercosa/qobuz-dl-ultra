@@ -269,16 +269,24 @@ def _db_register_tracks(
             for tid, path in files.items():
                 tid = str(tid)
                 novo = os.path.abspath(path)
+                # Qualidade REAL por faixa quando quem chama a sabe
+                # (álbum misto/fallback): o registro de cada faixa é
+                # o dela, não o agregado nem o tier pedido.
+                _por_id = reg.get("qualidades_por_id") or {}
+                _q = _por_id.get(tid) or {}
+                _quality = _q.get("quality", reg.get("quality", 27))
                 row = c.execute(
                     "SELECT saved_path FROM downloads "
                     "WHERE id=? AND media_type='track' AND quality=?",
-                    (tid, reg.get("quality", 27)),
+                    (tid, _quality),
                 ).fetchone()
                 valores = (
-                    reg.get("file_format", "FLAC"),
+                    _q.get("format")
+                    or _q.get("formato")
+                    or reg.get("file_format", "FLAC"),
                     reg.get("quality_met", 0),
-                    reg.get("bit_depth"),
-                    reg.get("sampling_rate"),
+                    _q.get("bit_depth", reg.get("bit_depth")),
+                    _q.get("sampling_rate", reg.get("sampling_rate")),
                     novo,
                     f"{_WEB_URL}track/{tid}",
                     reg.get("release_date", "") or "",
@@ -291,7 +299,7 @@ def _db_register_tracks(
                         "file_format, quality_met, bit_depth, sampling_rate, "
                         "saved_path, url, release_date, status, artist, album) "
                         "VALUES (?, 'track', ?, ?, ?, ?, ?, ?, ?, ?, 'downloaded', ?, ?)",
-                        (tid, reg.get("quality", 27), *valores),
+                        (tid, _quality, *valores),
                     )
                     n += max(0, cur.rowcount)
                     continue
@@ -312,7 +320,7 @@ def _db_register_tracks(
                         "bit_depth=?, sampling_rate=?, saved_path=?, url=?, "
                         "release_date=?, status='downloaded', artist=?, album=? "
                         "WHERE id=? AND media_type='track' AND quality=?",
-                        (*valores, tid, reg.get("quality", 27)),
+                        (*valores, tid, _quality),
                     )
     except sqlite3.Error as e:
         logger.debug("Falha ao registrar faixas no banco: %s", e)
