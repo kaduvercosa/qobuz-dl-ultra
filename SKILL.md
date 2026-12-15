@@ -5,7 +5,7 @@ description: Guia completo do projeto qobuz-dl-ultra (fork em Python do qobuz-dl
 
 # QOBUZ-DL-ULTRA — guia do projeto (SKILL.md)
 
-> **Última revisão:** versão do pacote `2.7.1` · atualizado em 2026-12-14.
+> **Última revisão:** versão do pacote `2.7.2` · atualizado em 2026-12-14.
 > Idioma do projeto: **português do Brasil** (código-fonte, comentários, mensagens, README, commits e testes).
 
 ---
@@ -398,6 +398,8 @@ Mais recente primeiro. Uma linha por alteração pedida.
 
 | Data | Alteração | Arquivos principais |
 | :--- |:--- |:--- |
+| 2026-12-14 | Release **2.7.2**: bump de versão e CHANGELOG datado, reunindo a paridade de modos com o tidal (`--concurrency`, `completion` exigindo shell, `tags --offline/--limit`, `lyrics --force/--limit`), sem mudança de código nesta fatia | `qobuz_dl/__init__.py`, `CHANGELOG.md`, `SKILL.md` |
+| 2026-12-14 | **Paridade de modos (furo 6 + bônus):** `--concurrency` alias de `--max-workers` (download/fila/tags/lyrics); `completion` exige o shell igual ao tidal (sem argumento = erro); `tags --offline` normaliza local sem rede/login (`retro_tags._normalizar_offline` via núcleo, capa preservada, dispensa assistente) e `tags --limit N`; `lyrics --force` substitui existentes e `lyrics --limit N` | `qobuz_dl/commands.py`, `cli.py`, `retro_tags.py`, `retro_tagger.py`, `tests/unit/test_paridade_modos_qobuz.py`, `docs/COMANDOS.md`, `CHANGELOG.md`, `README.md`, `SKILL.md` |
 | 2026-12-14 | Release **2.7.1**: bump de versão e CHANGELOG datado, reunindo os cinco achados corrigidos e a manutenção de CI do lote barato, sem mudança de código nesta fatia | `qobuz_dl/__init__.py`, `CHANGELOG.md`, `SKILL.md` |
 | 2026-12-14 | **Cinco achados antigos corrigidos:** `dl --dry-run` simula de verdade igual ao tidal (`core._dry_run`: lista e motivos de pular, sem stream/escrita/`[DONE]`/pasta de container); tiers respeitam fallback desligado (`downloader.tiers_para_tentar`); `og_cover` vivo (ligado = Apple HQ primeiro, desligado = só Qobuz, igual ao tidal; `Download` herda das settings); `--sync-db` sai 0 em sucesso; help do `--multi-tags`/`--og-cover` corrigido e `docs/COMANDOS.md` regenerado | `qobuz_dl/core.py`, `downloader.py`, `cli.py`, `commands.py`, `tests/unit/test_cinco_achados.py`, `docs/COMANDOS.md`, `CHANGELOG.md`, `SKILL.md` |
 | 2026-12-14 | **Lote barato de manutenção:** Dependabot fora do `constraints-ashell.txt` (`exclude-paths` no bloco `pip`; o arquivo registra versões observadas/validadas no a-Shell/iPad, PR #44 fechado por mexer nele); piso de cobertura 60% → **75%** (`fail_under` + `--cov-fail-under` juntos, medido ~79,4%); `todo.md` com a contagem de tipagem conferida no código (64/103 módulos estritos, 39 fora) e itens entregues marcados | `.github/dependabot.yml`, `pyproject.toml`, `.github/workflows/tests.yml`, `codecov.yml`, `todo.md`, `CHANGELOG.md`, `SKILL.md` |

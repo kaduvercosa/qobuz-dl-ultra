@@ -988,6 +988,146 @@ def resolve_mode(covers_only: bool = False, tags_only: bool = False) -> str:
     return "covers" if covers_only else "tags" if tags_only else "both"
 
 
+# Campos que a normalização offline regrava: os conhecidos do vocabulário
+# deste programa. Fora da lista = não mencionado = preservado intacto pelo
+# núcleo (inclusive IDs/links de outro serviço, ex.: TIDALTRACKID).
+_CAMPOS_NORMALIZADOS_OFFLINE = frozenset(
+    {
+        "TITLE",
+        "ARTIST",
+        "ALBUMARTIST",
+        "ALBUM",
+        "GENRE",
+        "COMPOSER",
+        "LYRICIST",
+        "PRODUCER",
+        "MIXER",
+        "ENGINEER",
+        "ARRANGER",
+        "CONDUCTOR",
+        "ENSEMBLE",
+        "WORK",
+        "PERFORMER",
+        "LABEL",
+        "COPYRIGHT",
+        "BARCODE",
+        "ISRC",
+        "DATE",
+        "YEAR",
+        "TRACKNUMBER",
+        "TRACKTOTAL",
+        "DISCNUMBER",
+        "DISCTOTAL",
+        "ARTISTSORT",
+        "ALBUMARTISTSORT",
+        "ALBUMSORT",
+        "TITLESORT",
+        "COMPILATION",
+        "EXPLICIT",
+        "RATING",
+        "ITUNESADVISORY",
+        "RELEASETYPE",
+        "MEDIATYPE",
+        "COVER_SOURCE",
+        "COMMENT",
+        "LYRICS",
+        "UNSYNCEDLYRICS",
+        "LYRICS_SOURCE",
+        "LYRICS_LANG",
+        "LYRICS_BILINGUAL",
+        "REPLAYGAIN_TRACK_GAIN",
+        "REPLAYGAIN_TRACK_PEAK",
+        "REPLAYGAIN_ALBUM_GAIN",
+        "REPLAYGAIN_ALBUM_PEAK",
+        "QOBUZTRACKID",
+        "QOBUZALBUMID",
+        "MUSICBRAINZ_TRACKID",
+        "MUSICBRAINZ_ALBUMID",
+        "MUSICBRAINZ_ARTISTID",
+    }
+)
+
+
+def _dicionario_offline(antes, settings):
+    """Dicionário a regravar offline, a partir das tags que já estão lá.
+
+    Campo multivalorado com um valor só vai como texto: quem decide quebrar
+    é `_tags_para_nucleo`/`_valores_multi` (multi-tags ligado), como no
+    download; desligado, o texto único fica. Vários valores já gravados
+    ficam como lista.
+    """
+    from ultra_core.tags import CAMPOS_MULTI_VALOR_PADRAO
+
+    bruto = {}
+    for chave, valores in antes.items():
+        if chave not in _CAMPOS_NORMALIZADOS_OFFLINE or not valores:
+            continue
+        if chave in CAMPOS_MULTI_VALOR_PADRAO and len(valores) == 1:
+            bruto[chave] = valores[0]
+        elif len(valores) == 1:
+            bruto[chave] = valores[0]
+        else:
+            bruto[chave] = list(valores)
+    return metadata._tags_para_nucleo(bruto, None, settings)
+
+
+async def _normalizar_offline(file_path, settings, *, dry_run=False, journal=None):
+    """Normalização local (sem rede) de um arquivo; devolve o desfecho.
+
+    Espelha o caminho offline do tidal: lê as tags, regrava os campos
+    conhecidos pelo núcleo (número/total, link tags do COMMENT e
+    multivalorado conforme `--multi-tags`), preservando capa e vocabulário
+    alheio. Na simulação grava numa cópia temporária e compara.
+    """
+    from ultra_core.tags import gravar_tags, ler_tags
+
+    from qobuz_dl import link_tags
+
+    loop = asyncio.get_running_loop()
+    antes = await loop.run_in_executor(
+        None, lambda: ler_tags(file_path, link_tags.VOCABULARIO)
+    )
+    dicionario = _dicionario_offline(antes, settings)
+    before = await loop.run_in_executor(None, snapshot_tags, file_path)
+    work_path = file_path
+    work_dir = None
+    try:
+        if dry_run:
+            work_dir = tempfile.mkdtemp(prefix="qdl_tags_offline_")
+            work_path = os.path.join(work_dir, os.path.basename(file_path))
+            await loop.run_in_executor(None, shutil.copy2, file_path, work_path)
+        elif journal is not None:
+            await loop.run_in_executor(None, journal.begin, file_path)
+        try:
+            await loop.run_in_executor(
+                None,
+                functools.partial(
+                    gravar_tags,
+                    work_path,
+                    dicionario,
+                    capa=None,
+                    opcoes=metadata._opcoes_tags(settings),
+                    vocabulario=link_tags.VOCABULARIO,
+                ),
+            )
+        finally:
+            if journal is not None and not dry_run:
+                await loop.run_in_executor(None, journal.finish, file_path)
+        after = await loop.run_in_executor(None, snapshot_tags, work_path)
+    finally:
+        if work_dir:
+            shutil.rmtree(work_dir, ignore_errors=True)
+    before_text = before.get("text", before)
+    after_text = after.get("text", after)
+    changed = changed_tag_keys(before_text, after_text)
+    return {
+        "changed": bool(changed),
+        "changed_keys": changed,
+        "before_text": before_text,
+        "after_text": after_text,
+    }
+
+
 async def retag_directory(
     directory_path,
     client,
@@ -998,6 +1138,8 @@ async def retag_directory(
     journal=None,
     progress=None,
     force_covers=False,
+    offline=False,
+    limit=None,
 ):
     """Reescreve tags e tenta substituir capas por versoes Apple/iTunes.
 
@@ -1025,6 +1167,11 @@ async def retag_directory(
     ja processados (e inalterados desde entao) sao pulados; cada arquivo
     concluido e marcado para `--resume`/`--incremental`. Na simulacao o
     progresso so e lido, nunca gravado.
+
+    offline=True: nao consulta o Qobuz nem a Apple (``client`` pode ser
+    None): so normaliza as tags locais, como o ``--offline`` do tidal; a
+    capa nao e pesquisada. limit=N: processa no maximo N arquivos (depois
+    do filtro de progresso), como o ``--limit`` do tidal.
     """
     mode = resolve_mode(covers_only, tags_only)
     covers_only, tags_only = mode == "covers", mode == "tags"
@@ -1047,7 +1194,12 @@ async def retag_directory(
             f"{YELLOW} • SIMULAÇÃO   :{RESET} nada será gravado na sua pasta "
             "(as alterações abaixo são o que SERIA feito)"
         )
-    if covers_only:
+    if offline:
+        ui.emit_wrapped(
+            f"{CYAN} • Modo        :{RESET} normalizar local "
+            "(--offline, sem rede; capa não pesquisada)"
+        )
+    elif covers_only:
         ui.emit_wrapped(
             f"{CYAN} • Modo        :{RESET} SOMENTE CAPAS "
             "(metadados preservados; links Apple no COMMENT podem ser atualizados)"
@@ -1059,7 +1211,9 @@ async def retag_directory(
                 "(a capa não é pesquisada nem alterada)"
             )
         ui.emit_wrapped(f"{CYAN} • Multi-tags  :{RESET} {multi_tags_label(settings)}")
-    if tags_only:
+    if offline:
+        ui.emit_wrapped(f"{CYAN} • Capas Apple :{RESET} não pesquisadas (modo offline)")
+    elif tags_only:
         ui.emit_wrapped(f"{CYAN} • Capas Apple :{RESET} desligadas (modo só tags)")
     else:
         ui.emit_wrapped(
@@ -1075,6 +1229,8 @@ async def retag_directory(
 
     all_files = await asyncio.to_thread(find_audio_files, directory_path)
     files = [f for f in all_files if not (progress and progress.is_done(f))]
+    if limit and int(limit) > 0:
+        files = files[: int(limit)]
     stats: RetagStats = {
         "total": len(all_files),
         "skipped_done": len(all_files) - len(files),
@@ -1157,6 +1313,73 @@ async def retag_directory(
             nonlocal last_album_key
             label = f"[{index:0{width}d}/{len(files)}]"
             name = os.path.basename(file_path)
+
+            if offline:
+                # Sem rede e sem login: normaliza o que já está no arquivo
+                # (capa preservada; --covers-only não tem o que fazer aqui).
+                if covers_only:
+                    stats["unchanged"] += 1
+                    ui.emit("")
+                    ui.skip(
+                        f"{label} {name} (offline: capa não pesquisada, "
+                        "nada a fazer no modo só capas)"
+                    )
+                    if track_progress:
+                        track_progress.mark(file_path, "not_searched")
+                    return
+                journal_locked_offline = False
+                try:
+                    if journal is not None and not dry_run:
+                        await journal_lock.acquire()
+                        journal_locked_offline = True
+                    resultado = await _normalizar_offline(
+                        file_path,
+                        settings,
+                        dry_run=dry_run,
+                        journal=journal if not dry_run else None,
+                    )
+                except Exception as exc:
+                    stats["errors"] += 1
+                    ui.emit("")
+                    ui.error(f"{label} {name} (erro ao normalizar: {exc})")
+                    return
+                finally:
+                    if journal_locked_offline:
+                        journal_lock.release()
+                changed_keys = resultado["changed_keys"]
+                if resultado["changed"]:
+                    stats["updated"] += 1
+                    for changed_key in changed_keys:
+                        stats["field_changes"][changed_key] += 1
+                else:
+                    stats["unchanged"] += 1
+                columns = ui.report_width()
+                state_color, state_text = _file_state(bool(changed_keys), False, False)
+                if dry_run:
+                    state_text += " [simulação]"
+                ui.emit("")
+                ui.emit_wrapped(f"{state_color}{label} {name}{OFF}")
+                ui.emit_wrapped(f"   {state_color}• {state_text}{OFF}")
+                tags_text = (
+                    f"normalizadas ({len(changed_keys)} campo"
+                    f"{'s' if len(changed_keys) != 1 else ''})"
+                    if changed_keys
+                    else "já estavam normalizadas"
+                )
+                for line in ui.labeled_lines("Tags", tags_text, columns):
+                    ui.emit(f"{state_color}{line}{OFF}")
+                if changed_keys:
+                    for diff_line in format_tag_diff(
+                        resultado["before_text"], resultado["after_text"]
+                    ):
+                        ui.emit_wrapped(f"          {diff_line}")
+                for line in ui.labeled_lines(
+                    "Capa", "não pesquisada (modo offline)", columns
+                ):
+                    ui.emit(f"{MUTED}{line}{OFF}")
+                if track_progress:
+                    track_progress.mark(file_path, "not_searched")
+                return
 
             track_id = await loop.run_in_executor(
                 None,
@@ -1681,7 +1904,7 @@ async def retag_directory(
             ),
             ("Erros", "errors", RED, "falhas ao consultar o Qobuz ou gravar tags"),
         ):
-            if tags_only and key.startswith("apple_"):
+            if (tags_only or offline) and key.startswith("apple_"):
                 continue  # sem etapa Apple neste modo
             if key == "skipped_done" and not counts[key]:
                 continue  # só aparece quando houve arquivos pulados
@@ -1699,10 +1922,10 @@ async def retag_directory(
             ):
                 ui.emit(row)
 
-        for summary_line in _summary_detail_lines(stats, tags_only, dry_run):
+        for summary_line in _summary_detail_lines(stats, tags_only or offline, dry_run):
             ui.emit_wrapped(summary_line)
 
-        if stats["no_id"]:
+        if stats["no_id"] and not offline:
             ui.emit_wrapped(
                 f"{YELLOW}[i] Arquivos sem ID Qobuz não podem ser corrigidos "
                 f"automaticamente.{OFF}"

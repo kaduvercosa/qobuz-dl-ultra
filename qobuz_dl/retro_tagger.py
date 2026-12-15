@@ -704,6 +704,8 @@ async def process_retroactive_lyrics_async(
     journal: Any = None,
     progress: Any = None,
     refazer_pausas: bool = False,
+    force: bool = False,
+    limit: Any = None,
 ) -> Any:
     """
     Varre a biblioteca e decide se cada faixa precisa de letra, traducao ou correcao.
@@ -760,6 +762,11 @@ async def process_retroactive_lyrics_async(
     if n_workers > 1:
         ui.emit_wrapped(f"{CYAN} • Em paralelo :{RESET} {n_workers} faixas por vez")
     _avisar_modo_refazer(refazer_pausas)
+    if force and not refazer_pausas:
+        ui.emit_wrapped(
+            f"{YELLOW} • FORÇADO     :{RESET} letras já existentes serão "
+            "substituídas (--force, igual ao tidal-dl-ultra)"
+        )
     if dry_run:
         ui.emit_wrapped(
             f"{YELLOW} • SIMULAÇÃO   :{RESET} nada será gravado (nem letra, nem "
@@ -782,6 +789,8 @@ async def process_retroactive_lyrics_async(
             files_to_check, pulados = await asyncio.to_thread(
                 progress.filter_pending, files_to_check
             )
+        if limit and int(limit) > 0:
+            files_to_check = files_to_check[: int(limit)]
         total = len(files_to_check)
 
         # Contadores usados no resumo final; cada caminho de decisao incrementa um deles.
@@ -997,6 +1006,7 @@ async def process_retroactive_lyrics_async(
 
             if (
                 not refazer_pausas
+                and not force
                 and has_lyrics
                 and lyrics_state.get("is_synced")
                 and fonte_qobuz
@@ -1250,6 +1260,10 @@ async def process_retroactive_lyrics_async(
                     msg_igual = "Arquivo já possui letra bilíngue completa"
 
                 precisa_trocar, motivo = _decidir_troca(lyrics_state, melhor, esperado)
+                if force and has_lyrics:
+                    # --force: substitui mesmo a letra já correta (a trava
+                    # do ID não confiável continua valendo abaixo).
+                    precisa_trocar = True
 
                 if not has_lyrics:
                     res = await _injetar(qobuz_orig_json, trans)
@@ -1319,13 +1333,16 @@ async def process_retroactive_lyrics_async(
                         status = "NÃO ENCONTRADO"
                         desc = "Nenhuma letra sincronizada encontrada no Qobuz nem nos fallbacks"
                 elif track_id_is_trusted and (
-                    rank_atual == RANK_PLAIN
+                    force
+                    or rank_atual == RANK_PLAIN
                     or (rank_atual is not None and rank_atual > RANK_BINILYRICS)
                 ):
                     # Texto simples (qualquer fonte vence) ou fonte inferior
                     # (Musixmatch/LRCLIB): so troca por uma fonte MELHOR.
                     plano = rank_atual == RANK_PLAIN
-                    res = await _injetar(None, None, None if plano else rank_atual)
+                    res = await _injetar(
+                        None, None, None if (plano or force) else rank_atual
+                    )
                     if res.get("success"):
                         stats["updated_fallback"] += 1
                         if plano:
@@ -1599,6 +1616,8 @@ async def inject_lyrics_retroactively(
     journal: Any = None,
     progress: Any = None,
     refazer_pausas: bool = False,
+    force: bool = False,
+    limit: Any = None,
 ) -> None:
     """
     Entrada publica: resolve a pasta configurada e inicia o processamento retroativo.
@@ -1642,6 +1661,10 @@ async def inject_lyrics_retroactively(
         if progress is not None:
             extra["progress"] = progress
         extra.update(_extras_do_modo(refazer_pausas))
+        if force:
+            extra["force"] = True
+        if limit:
+            extra["limit"] = limit
         await process_retroactive_lyrics_async(
             directory_path=directory_path,
             client=client,
