@@ -120,6 +120,8 @@ def test_tags_e_lyrics_aceitam_o_atalho_no_ios(nuvem, tmp_path, monkeypatch):
 
 def test_cli_usa_o_atalho_no_dl_e_na_config():
     codigo = CLI.read_text(encoding="utf-8")
-    assert "directory_to_use = expandir(directory_to_use)" in codigo
-    assert "cfg.default_folder = expandir_se_possivel(cfg.default_folder)" in codigo
+    # corrigir_caminho_ios expande o atalho icloud: e, no iOS, corrige
+    # ~/... para Documents (ver test_directory_ios.py).
+    assert "directory_to_use = corrigir_caminho_ios(directory_to_use)" in codigo
+    assert "expandir_se_possivel(cfg.default_folder)" in codigo
     assert "directory_to_use = os.path.expanduser(directory_to_use)" not in codigo

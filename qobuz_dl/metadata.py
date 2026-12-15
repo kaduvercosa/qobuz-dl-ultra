@@ -1209,7 +1209,7 @@ def _embed_id3_img(root_dir: Any, audio: id3.ID3, cover_override: Any = None) ->
 
 # # Aplica tags Vorbis, comentário técnico, capa e salva o FLAC final.
 def _khz_label(rate: Any) -> str:
-    """Taxa de amostragem em kHz sem casa decimal inutil: 96.0 -> '96'."""
+    """Taxa em kHz no COMMENT: 96.0 -> '96'; 44.1 -> '44,1' (pt-BR)."""
     try:
         if float(rate).is_integer():
             return str(int(float(rate)))
@@ -1217,7 +1217,7 @@ def _khz_label(rate: Any) -> str:
         # A taxa pode vir ausente ou em formato não numérico; nesse caso,
         # preservamos sua representação original em vez de interromper as tags.
         pass
-    return str(rate)
+    return str(rate).replace(".", ",")
 
 
 def _flac_real_quality(audio: Any) -> tuple[Optional[int], Optional[float]]:
@@ -1270,12 +1270,13 @@ def _linha_qualidade_existente(partes: Any) -> Optional[str]:
     """Linha ``Qualidade: ...`` já gravada com valor real, ou None.
 
     Regra de preservação: se o probe falhar agora, a qualidade real
-    já registrada no COMMENT não é apagada por "desconhecida".
+    já registrada no COMMENT não é apagada por "desconhecida". Linha
+    antiga com ponto decimal (44.1 kHz) sai normalizada (44,1 kHz).
     """
     for parte in partes or []:
         linha = str(parte).strip()
         if linha.startswith("Qualidade:") and "desconhecida" not in linha:
-            return linha
+            return re.sub(r"(\d)\.(\d+ kHz)", r"\1,\2", linha)
     return None
 
 

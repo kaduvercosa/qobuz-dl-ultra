@@ -13,6 +13,11 @@ padrão do projeto (`qobuz_dl/__init__.py`).
 Ao mudar algo, acrescente uma linha em **Não lançado** na mesma hora; ao
 publicar, renomeie a seção para a nova versão e a data.
 
+## [Não lançado]
+
+### Corrigido
+- **`directory = ~/...` no iOS/a-Shell não cai mais na raiz do container (EPERM):** o `$HOME` do Python no a-Shell é a raiz do container do app, um nível acima de `Documents` e não gravável. Agora, no iOS, `~/...` e caminho absoluto dentro do container sem `/Documents` (inclusive o de um container antigo, de antes de reinstalar o app) resolvem para dentro de `~/Documents` preservando as subpastas, em todos os comandos (`dl`, `tags`, `lyrics`, `library`, `organize`, `duplicates`, `cleanup`, `doctor` e o assistente de primeira configuração) — a mesma regra do tidal-dl-ultra. Pasta externa usável (iCloud/Arquivos) continua onde está. `directory` vazio ou `/` no `config.ini` (ou `-d /`) é recusado com erro claro. A pré-verificação de espaço (`check_storage`) virou best-effort: pasta ainda inexistente ou `disk_usage` falhando no sandbox não derruba mais o download. Pasta do álbum/faixa que não pode ser criada vira falha daquele item, com a causa na tela, em vez de exceção genérica. No `COMMENT`, a taxa sai com vírgula (`44,1 kHz`, antes `44.1 kHz`), inclusive na linha de qualidade antiga preservada.
+
 ## [2.7.5] - 2026-12-15
 
 ### Corrigido

@@ -566,9 +566,14 @@ def verify_audio_integrity(
 
 def create_and_return_dir(directory: Any) -> Any:
     # Cria (se necessário) e devolve o caminho absoluto de um diretório,
-    # expandindo "~" quando presente.
+    # expandindo "~" quando presente. No iOS/a-Shell, "~/..." e absoluto
+    # dentro do container sem Documents são corrigidos para Documents
+    # (a raiz do container não é gravável: EPERM); vazio/raiz são
+    # recusados com erro claro em vez de traceback de makedirs.
     """Create directory if it doesn't exist and return the path."""
-    fix = os.path.abspath(os.path.expanduser(directory))
+    from qobuz_dl.paths import corrigir_caminho_ios, validar_directory
+
+    fix = os.path.abspath(corrigir_caminho_ios(validar_directory(directory)))
     os.makedirs(fix, exist_ok=True)
     return fix
 
