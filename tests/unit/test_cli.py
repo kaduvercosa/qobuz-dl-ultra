@@ -188,9 +188,9 @@ class TestGarantirAssinaturaAtiva:
         # A linha de "Plano" precisa ter formatado offer/periodicity de
         # verdade (não travado antes de chegar lá, nem imprimido a
         # representação de uma exceção).
-        linha_plano = next(l for l in capturar_ui if "Plano:" in l)
-        assert "studio" in linha_plano
-        assert "Monthly" in linha_plano  # .capitalize() aplicado
+        texto = " ".join(" ".join(capturar_ui).split())
+        assert "Plano : studio" in texto
+        assert "Periodicidade : Monthly" in texto  # .capitalize() aplicado
 
     async def test_campos_ausentes_caem_no_fallback_na_para_todos_os_dados(
         self, capturar_ui, monkeypatch
@@ -206,8 +206,8 @@ class TestGarantirAssinaturaAtiva:
         resultado = await cli._garantir_assinatura_ativa(qobuz)
 
         assert resultado is False
-        linha_plano = next(l for l in capturar_ui if "Plano:" in l)
-        assert "N/A" in linha_plano
+        texto = " ".join(" ".join(capturar_ui).split())
+        assert "Plano : N/A" in texto
 
     async def test_usuario_atualiza_credenciais_e_conta_fica_ativa_sai_do_laco(
         self, capturar_ui, monkeypatch
@@ -357,9 +357,9 @@ class TestAuthCommandExibicao:
         resultado = await cli._auth_command(config_com_token, update_credentials=False)
 
         assert resultado is True
-        linha_plano = next(l for l in capturar_ui if "Plano / Oferta:" in l)
-        assert "N/A" in linha_plano
-        assert not any("AVISO DE ASSINATURA INATIVA" in l for l in capturar_ui)
+        texto = " ".join(" ".join(capturar_ui).split())
+        assert "Plano / oferta: N/A" in texto
+        assert "Assinatura inativa" not in texto
 
     async def test_assinatura_inativa_pergunta_e_usuario_recusa_trocar(
         self, capturar_ui, monkeypatch, cliente_qobuz_falso, config_com_token
@@ -380,4 +380,4 @@ class TestAuthCommandExibicao:
         resultado = await cli._auth_command(config_com_token, update_credentials=False)
 
         assert resultado is False
-        assert any("AVISO DE ASSINATURA INATIVA" in l for l in capturar_ui)
+        assert any("Assinatura inativa" in l for l in capturar_ui)

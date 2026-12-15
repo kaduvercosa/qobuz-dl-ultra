@@ -117,15 +117,15 @@ def test_arquivo_direto_mostra_todas_as_secoes(biblioteca, capsys):
     codigo, saida = _rodar(biblioteca["completo"], capsys)
     assert codigo == 0
     for secao in (
-        "🔍 INSPETOR DE ÁUDIO",
-        "🎼 IDENTIFICAÇÃO",
-        "🔢 FAIXA E DISCO",
-        "🏷️  CÓDIGOS E SELOS",
-        "🆔 IDS DO QOBUZ",
-        "🖼️  CAPAS EMBUTIDAS (1)",
-        "🎤 LETRAS",
-        "🩺 DIAGNÓSTICO",
-        "🔬 AUTENTICIDADE",
+        "INSPETOR DE ÁUDIO",
+        "IDENTIFICAÇÃO",
+        "FAIXA E DISCO",
+        "CÓDIGOS E SELOS",
+        "IDS DO QOBUZ",
+        "CAPAS EMBUTIDAS (1)",
+        "LETRAS",
+        "DIAGNÓSTICO",
+        "AUTENTICIDADE",
     ):
         assert secao in saida, secao
     assert "Dua Lipa" in saida and "0060075" in saida and "600x600" in saida
@@ -152,7 +152,7 @@ def test_arquivo_ilegivel_devolve_erro_e_nao_quebra(biblioteca, capsys):
 
 def test_completo_acrescenta_integridade_e_volume(biblioteca, capsys):
     _, saida = _rodar(biblioteca["completo"], capsys, completo=True)
-    assert "🧪 INTEGRIDADE E VOLUME" in saida
+    assert "INTEGRIDADE E VOLUME" in saida
     assert "Áudio íntegro" in saida and "LUFS" in saida and "dBFS" in saida
 
 
@@ -209,16 +209,16 @@ def test_json_de_pasta_traz_totais_e_faixas(biblioteca, capsys):
 def test_resumo_da_pasta(biblioteca, capsys):
     codigo, saida = _rodar(biblioteca["pasta"], capsys, resumo=True)
     assert codigo == 0
-    assert "📚 RESUMO DA PASTA" in saida and "ARQUIVOS DE ÁUDIO" in saida
+    assert "RESUMO DA PASTA" in saida and "Arquivos de áudio" in saida
     # \u2014 = travessão (o separador artista/título do resumo). Escrito como
     # escape ASCII para nenhum editor/teclado trocar o caractere por "--".
     assert "Dua Lipa \u2014 Completo" in saida and "capa 600x600" in saida
     assert "sem capa" in saida
     assert "04 ruim.flac" in saida and "não foi possível ler" in saida
-    assert "📊 TOTAIS" in saida and "FAIXAS LIDAS" in saida
+    assert "TOTAIS" in saida and "Faixas lidas" in saida
     assert "O QUE FALTA CORRIGIR" in saida and "tags --report" in saida
     # o arquivo com problema é identificado pelo nome
-    assert "arquivo: 02 pobre.flac" in saida
+    assert "02 pobre.flac" in saida
 
 
 def test_resumo_de_pasta_vazia_avisa(tmp_path, capsys):
@@ -229,7 +229,7 @@ def test_resumo_de_pasta_vazia_avisa(tmp_path, capsys):
 def test_resumo_completo_marca_o_que_nao_decodifica(biblioteca, capsys):
     _, saida = _rodar(biblioteca["pasta"], capsys, resumo=True, completo=True)
     assert "CORROMPIDO" not in saida.split("04 ruim.flac")[0]  # os bons estão íntegros
-    assert "ÁUDIO CORROMPIDO" in saida
+    assert "Áudio corrompido" in saida
 
 
 def test_resumo_de_pasta_sem_problemas(biblioteca, tmp_path, capsys):
@@ -495,7 +495,7 @@ def test_sem_caminho_abre_o_navegador_e_mostra_o_relatorio_novo(
     codigo, saida = _rodar(biblioteca["pasta"], capsys, resumo=False)
     # (com um ARQUIVO nunca navega; com uma PASTA sem --resumo, navega)
     assert codigo == 0 and escolhido["pasta"] == biblioteca["pasta"]
-    assert "🩺 DIAGNÓSTICO" in saida and "🎤 LETRAS" in saida
+    assert "DIAGNÓSTICO" in saida and "LETRAS" in saida
 
 
 def test_navegador_cancelado_nao_gera_relatorio(biblioteca, monkeypatch, capsys):

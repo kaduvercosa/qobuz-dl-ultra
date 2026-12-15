@@ -283,7 +283,7 @@ def test_simulacao_nao_toca_na_biblioteca_e_mostra_o_diff(
     assert os.stat(arquivo).st_mtime_ns == mtime
     assert stats["updated"] == 1 and stats["errors"] == 0
     texto = "\n".join(linhas)
-    assert "SIMULAÇÃO" in texto and "Tyler, The Creator" in texto
+    assert "Simulação" in texto and "Tyler, The Creator" in texto
     # nenhum temporário da simulação sobra na pasta
     assert sorted(os.listdir(pasta)) == [os.path.basename(arquivo)]
 

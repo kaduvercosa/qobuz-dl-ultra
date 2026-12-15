@@ -122,14 +122,18 @@ async def cmd_scan(
     lib = lib or LibraryDB(library_db_path())
     dry = bool(getattr(args, "dry_run", False))
 
-    cabecalho = ui.Painel("🔍 SCAN DA BIBLIOTECA")
+    if not os.path.isdir(root):
+        ui.error(f"Pasta não encontrada: {root}")
+        return 1
+
+    cabecalho = ui.Painel("SCAN DA BIBLIOTECA")
     cabecalho.kv("Pasta", root)
-    cabecalho.kv("Modo", "SIMULAÇÃO (nada será gravado)" if dry else "aplicar")
+    cabecalho.kv("Modo", "simulação (nada será gravado)" if dry else "aplicar")
     if not lib.get_albums(SOURCE):
         cabecalho.warn(
-            "O catálogo está vazio. Rode `qobuz-dl sync-favorites` antes para o scan "
-            "poder casar pastas com seus favoritos (pastas com tag QOBUZALBUMID "
-            "ainda serão adotadas)."
+            "O catálogo está vazio: rode qobuz-dl sync-favorites antes para "
+            "o scan poder casar pastas com seus favoritos (pastas com tag "
+            "QOBUZALBUMID ainda serão adotadas)."
         )
     cabecalho.emit()
 
@@ -153,7 +157,7 @@ async def cmd_scan(
         ui.error(f"Pasta não encontrada: {root}")
         return 1
 
-    resultado = ui.Painel("📊 RESULTADO")
+    resultado = ui.Painel("RESULTADO")
     resultado.kv("Pastas analisadas", report["scanned"])
     resultado.kv("Já tinham sentinela", report["sentinel_skipped"])
     resultado.kv("Marcadas (match certo)", len(report["auto_matched"]))
@@ -187,13 +191,19 @@ async def cmd_scan(
         await asyncio.to_thread(_gravar_json, json_path, report)
         ui.ok(f"Relatório salvo em {json_path}")
     elif report["review"] and not _interactive():
-        ui.info("Dica: use --json ARQUIVO para salvar os itens de revisão.")
+        ap = ui.apresentacao()
+        ap.emitir(
+            ap.comando_sugerido(
+                "--json ARQUIVO",
+                rotulo="Para salvar os itens de revisão",
+            )
+        )
     return 0
 
 
 async def _review_loop(lib: LibraryDB, report: dict, *, sentinel: bool) -> None:
     total = len(report["review"])
-    ui.Painel(f"🧐 REVISÃO MANUAL ({total} pastas)").info(
+    ui.Painel(f"REVISÃO MANUAL ({total} pastas)").info(
         "número = confirmar candidato · s = pular · q = sair da revisão"
     ).emit(lead=False)
     for n, item in enumerate(report["review"], start=1):
@@ -262,10 +272,10 @@ async def cmd_library(
                 }
             )
             return 0
-        painel = ui.Painel("📚 BIBLIOTECA")
+        painel = ui.Painel("BIBLIOTECA")
         rows = lib.status_counts()
         if not rows:
-            painel.warn("Catálogo vazio. Rode `qobuz-dl sync-favorites`.").emit()
+            painel.warn("Catálogo vazio: rode qobuz-dl sync-favorites.").emit()
             return 0
         for r in rows:
             painel.kv(f"{r['source']} / {r['download_status']}", r["cnt"])
@@ -275,8 +285,8 @@ async def cmd_library(
             painel.rule()
         if stuck:
             painel.warn(
-                f"{len(stuck)} álbum(ns) presos em queued/downloading (resto de uma "
-                "execução interrompida). Use `qobuz-dl library reset-stuck`."
+                f"{len(stuck)} álbum(ns) presos em queued/downloading (resto "
+                "de uma execução interrompida): qobuz-dl library reset-stuck"
             )
         if nofolder:
             painel.info(f"{len(nofolder)} álbum(ns) 'complete' sem pasta registrada.")
@@ -372,7 +382,7 @@ async def cmd_library(
                 }
             )
             return 1 if rep["invalid"] else 0
-        painel = ui.Painel("🔁 RECONCILIAÇÃO")
+        painel = ui.Painel("RECONCILIAÇÃO")
         painel.kv("Sentinelas vistas", rep["scanned"])
         painel.kv("Reconciliadas", len(rep["reconciled"]))
         painel.kv("Inválidas", len(rep["invalid"]))
@@ -415,8 +425,8 @@ _LISTA_MAX = 20  # álbuns listados por painel; o resto vira "... e mais N"
 
 def _painel_resumo_download(resultado: dict) -> ui.Painel:
     """Painel "RESUMO DO DOWNLOAD" (baixados e falhas) de um lote de favoritos."""
-    painel = ui.Painel("📥 RESUMO DO DOWNLOAD")
-    painel.kv("Baixados com sucesso", resultado["downloaded"])
+    painel = ui.Painel("RESUMO DO DOWNLOAD")
+    painel.kv("Baixados", resultado["downloaded"])
     painel.kv("Falhas", resultado["failed"])
     return painel
 
@@ -475,17 +485,17 @@ async def cmd_sync_favorites(
             return 1
 
         r = res["refresh"]
-        sync = ui.Painel("⭐ SINCRONIZAÇÃO DE FAVORITOS")
-        sync.kv("Total de favoritos na conta", r["total"])
-        sync.kv("Novos adicionados nesta sync", r["new"])
+        sync = ui.Painel("SINCRONIZAÇÃO DE FAVORITOS")
+        sync.kv("Favoritos na conta", r["total"])
+        sync.kv("Novos", r["new"])
         sync.kv(
-            "Removidos da conta Qobuz",
+            "Removidos da conta",
             r["removed"] if r["complete"] else "n/d (paginação incompleta)",
         )
         sync.emit()
 
         if r["new_albums"]:
-            novos = ui.Painel(f"✨ ÁLBUNS NOVOS ADICIONADOS ({len(r['new_albums'])})")
+            novos = ui.Painel(f"ÁLBUNS NOVOS ADICIONADOS ({len(r['new_albums'])})")
             for a in r["new_albums"][:_LISTA_MAX]:
                 novos.ok(_label(a))
             if len(r["new_albums"]) > _LISTA_MAX:
@@ -494,7 +504,7 @@ async def cmd_sync_favorites(
 
         if r["removed_albums"]:
             removidos = ui.Painel(
-                f"🗑️  ÁLBUNS REMOVIDOS DA CONTA ({len(r['removed_albums'])})"
+                f"ÁLBUNS REMOVIDOS DA CONTA ({len(r['removed_albums'])})"
             )
             for a in r["removed_albums"][:_LISTA_MAX]:
                 removidos.warn(_label(a))
@@ -508,7 +518,7 @@ async def cmd_sync_favorites(
             _painel_resumo_download(res["download"]).emit(lead=False)
 
         if dry:
-            ui.Painel("🧪 SIMULAÇÃO").info(
+            ui.Painel("SIMULAÇÃO").info(
                 "Modo simulação: nenhuma alteração foi gravada."
             ).emit(lead=False)
             return 0
@@ -529,7 +539,7 @@ async def cmd_sync_favorites(
             )
 
             if missing_targets or new_targets:
-                menu = ui.Painel("⬇️  OPÇÕES DE DOWNLOAD DOS FAVORITOS")
+                menu = ui.Painel("OPÇÕES DE DOWNLOAD DOS FAVORITOS")
                 menu.text("Deseja realizar o download agora?")
                 menu.rule()
                 if new_targets:
@@ -585,8 +595,9 @@ async def cmd_sync_favorites(
         return await once()
 
     minutes = max(1, int(watch))
-    ui.info(
-        f"Modo contínuo (--every): sincronizando a cada {minutes} min. CTRL+C para sair."
+    ui.step(
+        f"Modo contínuo (--every): sincronizando a cada {minutes} min. "
+        "CTRL+C para sair."
     )
     while True:
         await once()

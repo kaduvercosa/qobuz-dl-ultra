@@ -417,7 +417,7 @@ class TestHandleTagsUndo:
         def _grava(*args, **_kwargs):
             linhas.append(str(args[0]) if args else "")
 
-        for nome in ("emit", "warn", "error", "step"):
+        for nome in ("emit", "emit_always", "warn", "error", "step"):
             monkeypatch.setattr(cli.ui, nome, _grava)
         return linhas
 
@@ -460,7 +460,9 @@ class TestHandleTagsUndo:
         _, _, diario = self._execucao(base, pasta)
         assert cli._handle_tags_undo(self._args(undo_list=True), str(base)) == 0
         texto = "\n".join(tela)
-        assert diario.run_id in texto and "modo=both" in texto and str(pasta) in texto
+        compacto = "".join(texto.replace("│", "").split())
+        assert diario.run_id in texto and "modo both" in texto
+        assert str(pasta) in compacto
 
     def test_desfaz_a_mais_recente_e_devolve_o_arquivo_original(self, tela, tmp_path):
         base = tmp_path / "cfg"
@@ -469,7 +471,7 @@ class TestHandleTagsUndo:
         caminho, original, _ = self._execucao(base, pasta)
         assert cli._handle_tags_undo(self._args(undo="last"), str(base)) == 0
         assert caminho.read_bytes() == original
-        assert any("restaurados        : 1" in t for t in tela)
+        assert any("Restaurados" in t and ": 1" in t for t in tela)
 
     def test_simulacao_do_desfazer_nao_altera_o_arquivo(self, tela, tmp_path):
         base = tmp_path / "cfg"
@@ -481,7 +483,7 @@ class TestHandleTagsUndo:
             cli._handle_tags_undo(self._args(undo="last", dry_run=True), str(base)) == 0
         )
         assert caminho.read_bytes() == depois != original
-        assert any("seriam restaurados : 1" in t for t in tela)
+        assert any("Seriam restaurados" in t and ": 1" in t for t in tela)
 
     def test_id_desconhecido_e_erro_com_dica(self, tela, tmp_path):
         base = tmp_path / "cfg"

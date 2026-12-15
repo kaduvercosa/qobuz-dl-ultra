@@ -18,10 +18,7 @@ from typing import Any
 from watchdog.events import FileSystemEventHandler
 from watchdog.observers import Observer
 
-from qobuz_dl.color import INFO as CYAN
-from qobuz_dl.color import OFF
-from qobuz_dl.color import SUCCESS as GREEN
-from qobuz_dl.color import WARNING as YELLOW
+from qobuz_dl import ui
 from qobuz_dl.retro_tagger import inject_lyrics_retroactively
 
 logger = logging.getLogger(__name__)
@@ -105,9 +102,16 @@ async def watch_directory(
     observer.schedule(handler, directory, recursive=True)
     observer.start()
 
-    logger.info(
-        f"{GREEN}[*] Observando '{directory}' -- retro-tagging automático "
-        f"ativado. Ctrl+C para parar.{OFF}"
+    ap = ui.apresentacao()
+    ap.emitir(
+        ap.painel(
+            "OBSERVANDO PASTA",
+            pares=[
+                ui.Par("Pasta", directory),
+                ui.Par("Modo", "retro-tagging automático ao chegar áudio novo"),
+                ui.Par("Para parar", "Ctrl+C"),
+            ],
+        )
     )
 
     pending_dirs = set()
@@ -130,9 +134,9 @@ async def watch_directory(
                 except asyncio.TimeoutError:
                     break
 
-            logger.info(
-                f"{CYAN}[*] Atividade detectada em {len(pending_dirs)} "
-                f"pasta(s) -- rodando retro-tagging...{OFF}"
+            ui.step(
+                f"Atividade detectada em {len(pending_dirs)} "
+                "pasta(s): rodando retro-tagging..."
             )
             for target_dir in sorted(pending_dirs):
                 try:
@@ -143,9 +147,8 @@ async def watch_directory(
                         settings=settings,
                     )
                 except Exception as e:
-                    logger.error(
-                        f"{YELLOW}[!] Falha no retro-tagging automático de "
-                        f"'{target_dir}': {e}{OFF}"
+                    ui.error(
+                        f"Falha no retro-tagging automático de '{target_dir}': {e}"
                     )
             pending_dirs.clear()
     finally:

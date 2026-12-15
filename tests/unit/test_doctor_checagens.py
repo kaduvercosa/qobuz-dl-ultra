@@ -71,9 +71,10 @@ def test_check_binaries(monkeypatch):
         doctor.shutil, "which", lambda n: "/usr/bin/ffmpeg" if n == "ffmpeg" else None
     )
     r = doctor.check_binaries()
-    assert r[0] == Check(PASS, "ffmpeg", "/usr/bin/ffmpeg")
+    assert r[0].level == PASS and r[0].name == "ffmpeg"
+    assert r[0].detail.startswith("/usr/bin/ffmpeg")
     assert [c.level for c in r[1:]] == [WARN, WARN]
-    assert "PATH" in r[1].detail
+    assert "ausente" in r[1].detail
 
 
 def test_check_config_inexistente(tmp_path):
@@ -133,16 +134,13 @@ def test_check_config_sintaxe_invalida(tmp_path):
     assert r[-1].level == FAIL
 
 
-def test_check_config_campos_vazios_reprovam(tmp_path, keyring_falso):
+def test_check_config_sem_login_avisa_sem_reprovar(tmp_path, keyring_falso):
     keyring_falso()
     r = doctor.check_config(_cfg(tmp_path, "[qobuz]\nemail =\n"))
-    falhas = {c.name for c in r if c.level == FAIL}
-    assert falhas == {
-        "config: email",
-        "config: app_id",
-        "config: secrets",
-        "config: default_quality",
-    }
+    assert not [c for c in r if c.level == FAIL]
+    niveis = _niveis(r)
+    assert niveis["Valores do config"] == PASS
+    assert niveis["Login"] == WARN
 
 
 def test_check_config_secao_default(tmp_path, keyring_falso):
@@ -157,15 +155,17 @@ def test_check_config_token_em_texto_puro(tmp_path):
         CONFIG_OK.format(directory="/x") + "disable_keyring = true\nauth_token = t\n"
     )
     r = doctor.check_config(_cfg(tmp_path, texto))
+    # Há login (token antigo), mas ele está em texto puro: aviso no Token.
+    assert _niveis(r)["Login"] == PASS
     assert _niveis(r)["Token"] == WARN
-    assert "t" not in {c.detail for c in r if c.name == "Token"}
+    assert "t" not in {c.detail for c in r if c.name in ("Login", "Token")}
 
 
 def test_check_config_keyring_desativado_sem_token_nao_checa_backend(tmp_path):
     texto = CONFIG_OK.format(directory="/x") + "disable_keyring = yes\n"
     names = _niveis(doctor.check_config(_cfg(tmp_path, texto)))
     # Sem login salvo o doctor avisa (lote 7), mas não checa backend.
-    assert names["Token"] == WARN
+    assert names["Login"] == WARN
     assert "Keyring" not in names
 
 

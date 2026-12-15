@@ -202,15 +202,15 @@ def test_nenhuma_tag_se_perde_nos_grupos(audios, ext):
 
 def test_faixa_mostra_o_total(audios):
     grupos = dict(inspect_data.ler_arquivo(audios["flac"])["grupos"])
-    assert ("Faixa", "3 de 12") in grupos["🔢 FAIXA E DISCO"]
-    assert ("Disco", "1 de 2") in grupos["🔢 FAIXA E DISCO"]
+    assert ("Faixa", "3 de 12") in grupos["FAIXA E DISCO"]
+    assert ("Disco", "1 de 2") in grupos["FAIXA E DISCO"]
 
 
 def test_ids_do_qobuz_vao_para_o_grupo_proprio(audios):
     dados = inspect_data.ler_arquivo(audios["completo"])
     grupos = dict(dados["grupos"])
-    assert ("ID da faixa", "555") in grupos["🆔 IDS DO QOBUZ"]
-    assert ("ID do álbum", "0060075") in grupos["🆔 IDS DO QOBUZ"]
+    assert ("ID da faixa", "555") in grupos["IDS DO QOBUZ"]
+    assert ("ID do álbum", "0060075") in grupos["IDS DO QOBUZ"]
     assert not any(p["codigo"] in ("no_track_id", "no_album_id")
                    for p in dados["problemas"])  # fmt: skip
 

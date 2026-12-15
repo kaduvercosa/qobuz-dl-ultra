@@ -102,7 +102,7 @@ async def test_cmd_sem_mover_so_lista(tmp_path, capsys):
     assert os.path.exists(sobra)
     assert not (tmp_path / "_duplicatas").exists()
     saida = capsys.readouterr().out
-    assert "fica: a.flac" in saida and "sobra: b.mp3" in saida
+    assert "a.flac" in saida and "Sobra: b.mp3" in saida and "Fica" in saida
 
 
 async def test_cmd_mover_e_depois_desfazer(tmp_path):

@@ -31,8 +31,12 @@ def test_config_completo_e_permissao(tmp_path):
 def test_config_sem_campos_obrigatorios(tmp_path):
     cfg = tmp_path / "config.ini"
     cfg.write_text("[qobuz]\nemail=a\n")
-    falhas = [r.name for r in doctor.check_config(str(cfg)) if r.level == doctor.FAIL]
-    assert "config: app_id" in falhas and "config: secrets" in falhas
+    res = doctor.check_config(str(cfg))
+    # Sem login é aviso (igual ao tidal), não falha de campo.
+    assert not any(r.level == doctor.FAIL for r in res)
+    login = [r for r in res if r.name == "Login"]
+    assert login and login[0].level == doctor.WARN
+    assert "não logado" in login[0].detail
 
 
 def test_config_nao_vaza_segredo(tmp_path):

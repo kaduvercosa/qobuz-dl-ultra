@@ -40,6 +40,16 @@ from collections.abc import Iterable, Iterator
 from typing import Any
 
 from ultra_core.ui import terminal as _terminal_nucleo
+from ultra_core.ui.apresentacao import (
+    Apresentacao as Apresentacao,
+    BlocoItem as BlocoItem,
+    DiffCampo as DiffCampo,
+    LinhaResumo as LinhaResumo,
+    Par as Par,
+    colorir_rotulo as colorir_rotulo,
+    juntar_blocos as juntar_blocos,
+    parece_rotulo as parece_rotulo,
+)
 from ultra_core.ui.cor import (
     AMARELO,
     CINZA,
@@ -91,6 +101,15 @@ from qobuz_dl.color import (
 )
 
 __all__ = [
+    "Apresentacao",
+    "BlocoItem",
+    "DiffCampo",
+    "LinhaResumo",
+    "Par",
+    "apresentacao",
+    "colorir_rotulo",
+    "juntar_blocos",
+    "parece_rotulo",
     "begin_track_view",
     "end_track_view",
     "finish_track_view",
@@ -686,54 +705,106 @@ _terminal = _TerminalQobuz(
 # Instância padrão (mesmo nome do tidal: ui.padrao).
 padrao = _terminal
 print_lock = _terminal.print_lock
+
+
+def apresentacao(largura: int | None = None) -> Apresentacao:
+    """A apresentação unificada (ultra-core 0.6) ligada a este terminal.
+
+    É o desenho único de todos os modos (painel com conteúdo, pares
+    ``rótulo: valor`` com accent só no rótulo, legenda, bloco por item,
+    resumo explicado), o mesmo do tidal-dl-ultra.
+    """
+    return Apresentacao(_terminal, largura=largura)
+
+
 _track_index = _terminal._indice
 _track_view = _terminal._vista
 
 
 class Painel(_PainelNucleo):
-    def __bool__(self) -> bool:
-        return super().__bool__()  # vazio = False (não imprime nada)
+    """Painel de relatório no desenho único (``Apresentacao.painel``).
 
-    """Caixa de relatório do núcleo, ligada ao terminal do programa."""
+    Mesma API histórica (``kv``/``ok``/``warn``/``error``/``info``/
+    ``text``/``detail``/``rule`` encadeáveis + ``emit``), desenho novo:
+    título sem emoji (não desalinha a caixa), pares ``Rótulo: valor``
+    com accent só no rótulo, mensagens com marcador ``[+]``/``[!]``/
+    ``[i]`` colorido e explicação na cor padrão -- igual ao tidal.
+    """
+
+    # tom histórico -> (marcador, cor do marcador)
+    _MARCADORES = {
+        "ok": ("+", "SUCCESS"),
+        "warn": ("!", "WARNING"),
+        "err": ("!", "ERROR"),
+        "info": ("i", ""),
+    }
 
     def __init__(self, title: Any, cols: int | None = None) -> None:
-        super().__init__(title, cols=cols, terminal=_terminal)
+        # Emoji no título desalinhava a caixa (largura varia por
+        # terminal); o desenho único dispensa o glifo.
+        limpo = re.sub(r"^[^\w\[]+", "", str(title), flags=re.UNICODE).strip()
+        super().__init__(limpo or str(title), cols=cols, terminal=_terminal)
 
-    def lines(self) -> list:
-        # Linhas do núcleo, medidas com _cell_width histórico (✔ = 1).
-        terminal = self.terminal
-        interno = terminal.largura_caixa(self.cols) - 4
-        reset = terminal.c(globals()["RESET"])
-        largura_rotulo = max(
-            (_cell_width(item[1]) for item in self._items if item[0] == "kv"),
-            default=0,
+    def __bool__(self) -> bool:
+        return bool(self._items)
+
+    def _internas(self) -> list[Any]:
+        # Largura única da apresentação, sem passar do terminal estreito.
+        ap = apresentacao(largura=_terminal.largura_caixa(self.cols))
+        interno = ap.largura - 4
+        largura_rotulo = min(
+            30,
+            max(
+                (_cell_width(item[1]) for item in self._items if item[0] == "kv"),
+                default=0,
+            ),
         )
-        saida: list = []
+        internas: list[Any] = []
         for item in self._items:
             tipo = item[0]
             if tipo == "kv":
-                saida.extend(
-                    terminal._linhas_kv([(item[1], item[2])], interno, largura_rotulo)
+                # Par do desenho único (rótulo accent com ":", valor padrão),
+                # alinhado com os demais kv do painel.
+                internas += ap._linhas_par(
+                    Par(str(item[1]), item[2]), interno, "", largura_rotulo
                 )
             elif tipo == "msg":
-                bonito, ascii_, cor = terminal._tons_resumo().get(
-                    item[1], terminal._tons_resumo()["info"]
+                marcador, nome_cor = self._MARCADORES.get(item[1], ("i", ""))
+                cor = (
+                    _terminal.c(globals()[nome_cor])
+                    if nome_cor
+                    else _terminal.accent.escape
                 )
-                marca = f"{terminal.c(cor)}{terminal._glifo(bonito, ascii_)}{reset}"
-                partes = _wrap_lines(item[2], interno - 2)
-                saida.append(f"{marca} {partes[0]}")
-                saida.extend("  " + p for p in partes[1:])
-            elif tipo == "text":
-                recuo = " " * item[1]
-                saida.extend(recuo + p for p in _wrap_lines(item[2], interno - item[1]))
-            elif tipo == "detail":
-                saida.extend(
-                    f"{' ' * item[1]}{terminal.c(globals()['GRAY'])}{p}{reset}"
-                    for p in _wrap_lines(item[2], interno - item[1])
+                reset = _terminal.c(globals()["RESET"])
+                partes = quebrar_linhas(str(item[2]), max(10, interno - 4)) or [""]
+                internas.append(f"{cor}[{marcador}]{reset} {partes[0]}")
+                internas.extend("    " + parte for parte in partes[1:])
+            elif tipo in ("text", "detail"):
+                recuo = " " * int(item[1])
+                partes = quebrar_linhas(
+                    str(item[2]), max(10, interno - len(recuo))
+                ) or [""]
+                internas.extend(
+                    colorir_rotulo(recuo + parte, _terminal) for parte in partes
                 )
             else:
-                saida.append(BOX_RULE)
-        return saida
+                internas.append(BOX_RULE)
+        return internas
+
+    def render(self) -> list[str]:
+        if not self._items:
+            return []
+        ap = apresentacao(largura=_terminal.largura_caixa(self.cols))
+        return _terminal.caixa(self.titulo, self._internas(), largura_exata=ap.largura)
+
+    def lines(self) -> list:
+        return self._internas() if self._items else []
+
+    def emit(self, lead: bool = True) -> None:
+        if not self._items:
+            return
+        inicio = "\n" if lead else ""
+        _terminal.emit(inicio + "\n".join(self.render()) + "\n")
 
 
 class TqdmLoggingHandler(_terminal_nucleo._HandlerTerminal):
@@ -931,6 +1002,12 @@ def index_from_meta(
     album_meta: dict[str, Any] | None = None,
     display_index: Any = None,
 ) -> str:
+    # O Qobuz nem sempre manda tracks_count; sem ele o índice saía [01] em
+    # vez de [01/03] (o tidal sempre tem o total). Completa com a lista.
+    if album_meta and not album_meta.get("tracks_count"):
+        itens = (album_meta.get("tracks") or {}).get("items") or []
+        if itens:
+            album_meta = {**album_meta, "tracks_count": len(itens)}
     return _terminal.index_from_meta(track_meta, album_meta, display_index)
 
 

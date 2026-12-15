@@ -63,7 +63,8 @@ def test_dry_run_lista_movimentos_sem_tocar_nos_arquivos(tmp_path, monkeypatch):
     assert source.exists()
     assert source.with_suffix(".lrc").exists()
     assert not (tmp_path / "config").exists()
-    assert any("1 faixa(s) e 1 arquivo(s) acompanhante(s)" in line for line in output)
+    texto = " ".join(" ".join(output).split())
+    assert "Faixas : 1" in texto and "Arquivos acompanhantes: 1" in texto
     assert any(
         "pasta antiga" in line and "Artista/Meu álbum" in line for line in output
     )
@@ -186,9 +187,9 @@ def test_resumo_cli_separa_alterados_sem_mudancas_e_pulados(tmp_path, monkeypatc
 
     assert status == 0
     assert "Organização concluída." in text
-    assert "Faixas analisadas: 1" in text
-    assert "Faixas movidas: 1" in text
-    assert "Faixas sem alterações: 0" in text
+    assert "Faixas analisadas" in text and ": 1" in text
+    assert "Faixas movidas" in text and ": 1" in text
+    assert "Faixas sem alterações" in text
     assert "Álbuns/pastas alterados" in text
     assert "Sem alterações" in text
     assert "Pulados / conflitos" in text

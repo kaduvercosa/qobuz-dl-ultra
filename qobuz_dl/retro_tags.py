@@ -34,8 +34,7 @@ import mutagen.id3 as id3
 from mutagen.flac import FLAC
 
 from qobuz_dl import lyrics_comment, metadata, ui
-from qobuz_dl.color import GRAY, GREEN, OFF, RED, RESET
-from qobuz_dl.color import INFO as CYAN
+from qobuz_dl.color import GRAY, GREEN, OFF
 from qobuz_dl.color import WARNING as YELLOW
 from qobuz_dl.http_download import make_client
 
@@ -363,6 +362,56 @@ def format_tag_diff(
         extra = len(out) - max_lines
         out = out[:max_lines] + [f"… (+{extra} linhas de diferença)"]
     return out
+
+
+def diff_campos(before_text, after_text, max_value: int = 100) -> list:
+    """Diff por campo no desenho único (``ui.DiffCampo`` do ultra-core).
+
+    Mesma seleção de campos do ``format_tag_diff`` (só o que mudou de
+    verdade); valores multi-linha mostram só o que saiu/entrou.
+    """
+    before_text = before_text if isinstance(before_text, dict) else {}
+    after_text = after_text if isinstance(after_text, dict) else {}
+    diffs = []
+    for key in sorted(set(before_text) | set(after_text), key=str):
+        in_before, in_after = key in before_text, key in after_text
+        if (
+            in_before
+            and in_after
+            and not _tags_diferem(key, before_text[key], after_text[key])
+        ):
+            continue
+        old = _linhas_da_tag(key, before_text[key]) if in_before else []
+        new = _linhas_da_tag(key, after_text[key]) if in_after else []
+        if in_before and in_after and len(old) + len(new) > 2:
+            if _chave_de_comentario(key):
+                old, new = _sem_ordem(old, new)
+            else:
+                matcher = difflib.SequenceMatcher(None, old, new, autojunk=False)
+                saiu, entrou = [], []
+                for op, a0, a1, b0, b1 in matcher.get_opcodes():
+                    if op in ("replace", "delete"):
+                        saiu.extend(old[a0:a1])
+                    if op in ("replace", "insert"):
+                        entrou.extend(new[b0:b1])
+                old, new = saiu, entrou
+        diffs.append(
+            ui.DiffCampo(
+                str(key),
+                antigos=[_short_vs(v, new, max_value) for v in old],
+                novos=[_short_vs(v, old, max_value) for v in new],
+            )
+        )
+    return diffs
+
+
+def _status_do_estado(tags_changed: bool, cover_changed: bool, attention: bool) -> str:
+    """Status semântico do bloco por item (independe de ANSI ligado)."""
+    if (tags_changed or cover_changed) and attention:
+        return "atencao"
+    if tags_changed or cover_changed:
+        return "alterado"
+    return "inalterado"
 
 
 def multi_tags_label(settings) -> str:
@@ -855,27 +904,26 @@ def _cover_line(outcome: str, cover_changed: bool, cover_source: Optional[str]):
 
 
 def _cover_detail_lines(outcome: str, cover_source, detail: str, width: int) -> list:
-    """Linhas de explicação (cinza) abaixo da linha de capa."""
-    indent = 10
+    """Textos de explicação abaixo da linha de capa (cor padrão).
+
+    ``width`` fica por compatibilidade: quem quebra é o bloco por item
+    da apresentação unificada.
+    """
     lines = []
     if outcome == "replaced":
-        text = f"Fonte: {cover_source or 'Apple/iTunes'} | {detail}"
-        lines.extend(ui.wrap_indented(text, indent, width))
+        lines.append(f"Fonte: {cover_source or 'Apple/iTunes'} | {detail}")
     elif outcome == "not_found":
         for label, body in split_apple_diagnostic(detail):
             if label == "Exemplos":
-                lines.extend(ui.wrap_indented("Exemplos:", indent, width))
-                for example in body.split(" | "):
-                    wrapped = ui.wrap_indented(example, indent + 4, width)
-                    wrapped[0] = " " * (indent + 2) + "• " + wrapped[0].lstrip()
-                    lines.extend(wrapped)
+                lines.append("Exemplos:")
+                lines.extend(f"• {example}" for example in body.split(" | "))
             else:
-                lines.extend(ui.wrap_indented(f"{label}: {body}", indent, width))
+                lines.append(f"{label}: {body}")
     elif (
         outcome in ("download_failed", "embed_failed", "error", "no_compare") and detail
     ):
-        lines.extend(ui.wrap_indented(detail, indent, width))
-    return [f"{MUTED}{line}{OFF}" for line in lines]
+        lines.append(detail)
+    return lines
 
 
 def _album_header_rows(album: dict, decision) -> list:
@@ -907,14 +955,18 @@ def _album_header_rows(album: dict, decision) -> list:
 
 
 def _legend_lines() -> list:
-    return [
-        f"{CYAN} Legenda das cores:{RESET}",
-        f"   {GREEN}•{OFF} verde     alteração aplicada (tags e/ou capa)",
-        f"   {YELLOW}•{OFF} amarelo   atenção: algo ficou pendente (ex.: capa não "
-        f"achada) ou tag removida",
-        f"   {MUTED}•{OFF} cinza     nada a alterar",
-        f"   {RED}•{OFF} vermelho  erro",
-    ]
+    """Legenda de cores do desenho único (palavra colorida, resto padrão)."""
+    return ui.apresentacao().legenda_cores(
+        [
+            ("verde", "alteração aplicada (tags e/ou capa)"),
+            (
+                "amarelo",
+                "atenção: algo ficou pendente (ex.: capa não achada) ou tag removida",
+            ),
+            ("cinza", "nada a alterar"),
+            ("vermelho", "erro"),
+        ]
+    )
 
 
 # Largura da coluna de rótulos do resumo: cabe o maior rótulo ("Capas Apple não
@@ -922,14 +974,14 @@ def _legend_lines() -> list:
 _SUMMARY_LABEL_WIDTH = 28
 
 _COVER_OUTCOME_LABELS = (
-    ("replaced", "capa trocada", GREEN),
-    ("kept", "mantida (a atual já era igual ou maior)", MUTED),
-    ("kept_shape", "mantida (a da Apple não é quadrada)", MUTED),
-    ("no_compare", "mantida (não deu para comparar resoluções)", YELLOW),
-    ("not_found", "não encontrada na Apple", YELLOW),
-    ("download_failed", "achada, mas o download falhou", YELLOW),
-    ("embed_failed", "baixada, mas não deu para embutir", YELLOW),
-    ("error", "erro na etapa da Apple", YELLOW),
+    ("replaced", "capa trocada", "verde"),
+    ("kept", "mantida (a atual já era igual ou maior)", "cinza"),
+    ("kept_shape", "mantida (a da Apple não é quadrada)", "cinza"),
+    ("no_compare", "mantida (não deu para comparar resoluções)", "amarelo"),
+    ("not_found", "não encontrada na Apple", "amarelo"),
+    ("download_failed", "achada, mas o download falhou", "amarelo"),
+    ("embed_failed", "baixada, mas não deu para embutir", "amarelo"),
+    ("error", "erro na etapa da Apple", "amarelo"),
 )
 
 
@@ -937,48 +989,37 @@ def _summary_detail_lines(
     stats: RetagStats, tags_only: bool, dry_run: bool, top: int = 10
 ):
     """Linhas extras do resumo: campos mais alterados e destino das capas."""
-    lines = []
+    ap = ui.apresentacao()
+    blocos = []
     fields: Mapping[str, int] = stats.get("field_changes") or {}
     if fields:
         ranked = sorted(fields.items(), key=lambda kv: (-kv[1], kv[0]))
-        lines.append("")
-        lines.append(
-            f"{CYAN} Campos {'que seriam alterados' if dry_run else 'alterados'}"
-            f" (faixas por campo):{RESET}"
+        bloco = ap.titulo_secao(
+            f"Campos {'que seriam alterados' if dry_run else 'alterados'} "
+            "(faixas por campo)"
         )
-        for key, count in ranked[:top]:
-            lines.extend(
-                ui.resumo_linhas(
-                    str(key),
-                    count,
-                    cor_rotulo=CYAN,
-                    cor_valor=GREEN,
-                    reset=OFF,
-                    larg_rotulo=_SUMMARY_LABEL_WIDTH,
-                )
-            )
+        bloco += ap.pares(
+            [
+                ui.LinhaResumo(str(key), count, tom="verde")
+                for key, count in ranked[:top]
+            ]
+        )
         if len(ranked) > top:
-            lines.append(f"{MUTED}   … e mais {len(ranked) - top} campo(s){OFF}")
+            bloco += ap.texto(f"… e mais {len(ranked) - top} campo(s)", recuo=3)
+        blocos.append(bloco)
     outcomes: Mapping[str, int] = stats.get("cover_outcomes") or {}
     if outcomes and not tags_only:
-        lines.append("")
-        lines.append(f"{CYAN} Capas (o que houve em cada faixa):{RESET}")
-        for outcome, text, color in _COVER_OUTCOME_LABELS:
-            count = outcomes.get(outcome, 0)
-            if count:
-                lines.extend(
-                    ui.resumo_linhas(
-                        text,
-                        count,
-                        cor_rotulo=CYAN,
-                        cor_valor=color,
-                        reset=OFF,
-                        larg_rotulo=max(
-                            len(label) for _o, label, _c in _COVER_OUTCOME_LABELS
-                        ),
-                    )
-                )
-    return lines
+        linhas = [
+            ui.LinhaResumo(text, outcomes[outcome], tom=tom)
+            for outcome, text, tom in _COVER_OUTCOME_LABELS
+            if outcomes.get(outcome, 0)
+        ]
+        if linhas:
+            bloco = ap.titulo_secao("Capas (o que houve em cada faixa)")
+            bloco += ap.pares(linhas)
+            blocos.append(bloco)
+    texto = ui.juntar_blocos(*blocos)
+    return texto.split("\n") if texto else []
 
 
 def resolve_mode(covers_only: bool = False, tags_only: bool = False) -> str:
@@ -1181,51 +1222,13 @@ async def retag_directory(
         requested_workers = 1
     worker_count = max(1, min(requested_workers, MAX_TAGS_WORKERS))
 
+    ap = ui.apresentacao()
     if not os.path.isdir(directory_path):
-        ui.emit_wrapped(
-            f"{RED}[!] A pasta não existe no dispositivo: '{directory_path}'{OFF}"
+        ap.emitir(
+            ap.conclusao(f"Pasta não encontrada: {directory_path}", status="erro"),
+            sempre=True,
         )
         return None
-
-    ui.emit_wrapped(f"\n{CYAN}[*] Iniciando correção retroativa de tags...{OFF}")
-    ui.emit_wrapped(f"{CYAN} • Pasta raiz  :{RESET} {directory_path}")
-    if dry_run:
-        ui.emit_wrapped(
-            f"{YELLOW} • SIMULAÇÃO   :{RESET} nada será gravado na sua pasta "
-            "(as alterações abaixo são o que SERIA feito)"
-        )
-    if offline:
-        ui.emit_wrapped(
-            f"{CYAN} • Modo        :{RESET} normalizar local "
-            "(--offline, sem rede; capa não pesquisada)"
-        )
-    elif covers_only:
-        ui.emit_wrapped(
-            f"{CYAN} • Modo        :{RESET} SOMENTE CAPAS "
-            "(metadados preservados; links Apple no COMMENT podem ser atualizados)"
-        )
-    else:
-        if tags_only:
-            ui.emit_wrapped(
-                f"{CYAN} • Modo        :{RESET} SOMENTE TAGS "
-                "(a capa não é pesquisada nem alterada)"
-            )
-        ui.emit_wrapped(f"{CYAN} • Multi-tags  :{RESET} {multi_tags_label(settings)}")
-    if offline:
-        ui.emit_wrapped(f"{CYAN} • Capas Apple :{RESET} não pesquisadas (modo offline)")
-    elif tags_only:
-        ui.emit_wrapped(f"{CYAN} • Capas Apple :{RESET} desligadas (modo só tags)")
-    else:
-        ui.emit_wrapped(
-            f"{CYAN} • Capas Apple :{RESET} procurando e substituindo quando validada"
-        )
-    if worker_count > 1:
-        ui.emit_wrapped(
-            f"{CYAN} • Paralelismo :{RESET} {worker_count} arquivos ao mesmo tempo"
-        )
-    ui.emit("")
-    for legend_line in _legend_lines():
-        ui.emit_wrapped(legend_line)
 
     all_files = await asyncio.to_thread(find_audio_files, directory_path)
     files = [f for f in all_files if not (progress and progress.is_done(f))]
@@ -1247,22 +1250,76 @@ async def retag_directory(
         "cover_outcomes": collections.Counter(),
     }
 
+    # Cabeçalho no desenho único: painel com conteúdo + legenda.
+    pares = [ui.Par("Pasta", directory_path), ui.Par("Arquivos", len(all_files))]
+    if dry_run:
+        pares.append(
+            ui.Par(
+                "Simulação",
+                "nada será gravado na sua pasta "
+                "(as alterações abaixo são o que SERIA feito)",
+                tom_rotulo="amarelo",
+            )
+        )
+    if offline:
+        pares.append(
+            ui.Par(
+                "Modo",
+                "normalizar local (--offline, sem rede; capa não pesquisada)",
+            )
+        )
+    elif covers_only:
+        pares.append(
+            ui.Par(
+                "Modo",
+                "somente capas (metadados preservados; links Apple no "
+                "COMMENT podem ser atualizados)",
+            )
+        )
+    else:
+        if tags_only:
+            pares.append(
+                ui.Par("Modo", "somente tags (a capa não é pesquisada nem alterada)")
+            )
+        pares.append(ui.Par("Multi-tags", multi_tags_label(settings)))
+    if offline:
+        pares.append(ui.Par("Capas Apple", "não pesquisadas (modo offline)"))
+    elif tags_only:
+        pares.append(ui.Par("Capas Apple", "desligadas (modo só tags)"))
+    else:
+        pares.append(ui.Par("Capas Apple", "procurando e substituindo quando validada"))
+    pares.append(
+        ui.Par(
+            "Paralelismo",
+            f"{worker_count} arquivos ao mesmo tempo"
+            if worker_count > 1
+            else "1 arquivo por vez",
+        )
+    )
+    ap.emitir(ap.painel("TAGS RETROATIVAS", pares=pares), _legend_lines())
+
     if not all_files:
-        ui.emit_wrapped(
-            f"{YELLOW}[!] Nenhum arquivo .flac/.mp3 encontrado na pasta.{OFF}"
+        ui.emit("")
+        ap.emitir(
+            ap.conclusao(
+                "Nenhum arquivo .flac/.mp3 encontrado na pasta.",
+                status="atencao",
+            )
         )
         return stats
 
     if stats["skipped_done"]:
-        ui.emit_wrapped(
-            f"{CYAN}[i] {stats['skipped_done']} arquivo(s) já processados e sem "
-            f"alteração serão pulados (rode sem --incremental/--resume para "
-            f"refazer tudo).{OFF}"
+        ui.emit("")
+        ap.emitir(
+            ap.texto(
+                f"{stats['skipped_done']} arquivo(s) já processados e sem "
+                "alteração serão pulados (rode sem --incremental/--resume "
+                "para refazer tudo)."
+            )
         )
     if not files:
-        ui.emit_wrapped(
-            f"{GREEN}[+] Nada a fazer: todos os arquivos já foram processados.{OFF}"
-        )
+        ui.emit("")
+        ap.emitir(ap.conclusao("Nada a fazer: todos os arquivos já foram processados."))
         if progress and not dry_run:
             progress.start(keep_done=True)
             progress.finish()
@@ -1287,6 +1344,21 @@ async def retag_directory(
         return locks.setdefault(str(key), asyncio.Lock())
 
     width = len(str(len(files)))
+
+    def _bloco(index, name, status, detalhes=(), diffs=()):
+        """Bloco por faixa do desenho único, com um respiro antes."""
+        ui.emit("")
+        ap.emitir(
+            ap.bloco_item(
+                ui.BlocoItem(
+                    name,
+                    status=status,
+                    detalhes=list(detalhes),
+                    diffs=list(diffs),
+                    indice=(index, len(files)),
+                )
+            )
+        )
 
     http_session = make_client(
         follow_redirects=True,
@@ -1319,10 +1391,17 @@ async def retag_directory(
                 # (capa preservada; --covers-only não tem o que fazer aqui).
                 if covers_only:
                     stats["unchanged"] += 1
-                    ui.emit("")
-                    ui.skip(
-                        f"{label} {name} (offline: capa não pesquisada, "
-                        "nada a fazer no modo só capas)"
+                    _bloco(
+                        index,
+                        name,
+                        "inalterado",
+                        [
+                            ui.Par(
+                                "Resultado",
+                                "sem alterações (offline: capa não "
+                                "pesquisada, nada a fazer no modo só capas)",
+                            )
+                        ],
                     )
                     if track_progress:
                         track_progress.mark(file_path, "not_searched")
@@ -1340,8 +1419,12 @@ async def retag_directory(
                     )
                 except Exception as exc:
                     stats["errors"] += 1
-                    ui.emit("")
-                    ui.error(f"{label} {name} (erro ao normalizar: {exc})")
+                    _bloco(
+                        index,
+                        name,
+                        "erro",
+                        [ui.Par("Erro", f"ao normalizar: {exc}")],
+                    )
                     return
                 finally:
                     if journal_locked_offline:
@@ -1353,30 +1436,30 @@ async def retag_directory(
                         stats["field_changes"][changed_key] += 1
                 else:
                     stats["unchanged"] += 1
-                columns = ui.report_width()
                 state_color, state_text = _file_state(bool(changed_keys), False, False)
                 if dry_run:
                     state_text += " [simulação]"
-                ui.emit("")
-                ui.emit_wrapped(f"{state_color}{label} {name}{OFF}")
-                ui.emit_wrapped(f"   {state_color}• {state_text}{OFF}")
                 tags_text = (
                     f"normalizadas ({len(changed_keys)} campo"
                     f"{'s' if len(changed_keys) != 1 else ''})"
                     if changed_keys
                     else "já estavam normalizadas"
                 )
-                for line in ui.labeled_lines("Tags", tags_text, columns):
-                    ui.emit(f"{state_color}{line}{OFF}")
-                if changed_keys:
-                    for diff_line in format_tag_diff(
-                        resultado["before_text"], resultado["after_text"]
-                    ):
-                        ui.emit_wrapped(f"          {diff_line}")
-                for line in ui.labeled_lines(
-                    "Capa", "não pesquisada (modo offline)", columns
-                ):
-                    ui.emit(f"{MUTED}{line}{OFF}")
+                _bloco(
+                    index,
+                    name,
+                    _status_do_estado(bool(changed_keys), False, False),
+                    [
+                        ui.Par("Resultado", state_text),
+                        ui.Par("Tags", tags_text),
+                        ui.Par("Capa", "não pesquisada (modo offline)"),
+                    ],
+                    diffs=(
+                        diff_campos(resultado["before_text"], resultado["after_text"])
+                        if changed_keys
+                        else ()
+                    ),
+                )
                 if track_progress:
                     track_progress.mark(file_path, "not_searched")
                 return
@@ -1389,8 +1472,12 @@ async def retag_directory(
 
             if not track_id:
                 stats["no_id"] += 1
-                ui.emit("")
-                ui.skip(f"{label} {name} (sem ID Qobuz nas tags)")
+                _bloco(
+                    index,
+                    name,
+                    "atencao",
+                    [ui.Par("Resultado", "sem ID Qobuz nas tags")],
+                )
                 return
 
             album_id = await loop.run_in_executor(
@@ -1411,14 +1498,27 @@ async def retag_directory(
                     )
             except Exception as exc:
                 stats["errors"] += 1
-                ui.emit("")
-                ui.error(f"{label} {name} (erro ao consultar o Qobuz: {exc})")
+                _bloco(
+                    index,
+                    name,
+                    "erro",
+                    [ui.Par("Erro", f"ao consultar o Qobuz: {exc}")],
+                )
                 return
 
             if not resolved:
                 stats["not_found"] += 1
-                ui.emit("")
-                ui.skip(f"{label} {name} (faixa {track_id} não encontrada no Qobuz)")
+                _bloco(
+                    index,
+                    name,
+                    "atencao",
+                    [
+                        ui.Par(
+                            "Resultado",
+                            f"faixa {track_id} não encontrada no Qobuz",
+                        )
+                    ],
+                )
                 return
 
             item, album, istrack = resolved
@@ -1699,7 +1799,12 @@ async def retag_directory(
 
             except Exception as exc:
                 stats["errors"] += 1
-                ui.error(f"{label} {name} (erro ao gravar tags: {exc})")
+                _bloco(
+                    index,
+                    name,
+                    "erro",
+                    [ui.Par("Erro", f"ao gravar tags: {exc}")],
+                )
                 logger.debug("Falha ao gravar tags", exc_info=True)
                 return
 
@@ -1762,63 +1867,60 @@ async def retag_directory(
             if not tags_only:
                 stats["cover_outcomes"][cover_outcome] += 1
 
-            columns = ui.report_width()
             state_color, state_text = _file_state(
                 tags_changed, cover_changed, cover_outcome in _COVER_ATTENTION
             )
             if dry_run:
                 state_text += " [simulação]"
 
-            # Caixa do álbum (a mesma `ui.header` do `lyrics`): uma vez, quando
-            # o álbum muda. Ela já termina com uma linha em branco.
-            header_printed = False
+            # Painel do álbum no desenho único: uma vez, quando o álbum muda.
             if album_key and album_key != last_album_key:
                 header_rows = _album_header_rows(album, album_decisions.get(album_key))
                 if header_rows:
-                    ui.header("ÁLBUM", header_rows, cols=ui.ALBUM_BOX_COLS, fit=True)
-                    header_printed = True
+                    ui.emit("")
+                    ap.emitir(ap.painel("ÁLBUM", pares=header_rows))
                 last_album_key = album_key
 
-            # Um bloco por faixa, separado por linha em branco. Cor: verde =
-            # alterou, amarelo = atenção, cinza = nada a alterar.
-            if not header_printed:
-                ui.emit("")
-            ui.emit_wrapped(f"{state_color}{label} {name}{OFF}")
-            ui.emit_wrapped(f"   {state_color}• {state_text}{OFF}")
-
             if covers_only:
-                tags_color, tags_text = MUTED, "não tocadas (modo só capas)"
+                tags_text = "não tocadas (modo só capas)"
             elif tags_changed:
                 changed = len(changed_keys)
-                tags_color = GREEN
                 tags_text = (
                     f"alteradas ({changed} campo{'s' if changed != 1 else ''})"
                     if changed
                     else "alteradas"
                 )
             elif only_format:
-                tags_color = MUTED
                 tags_text = "já estavam corretas (só a ordem das linhas foi ajustada)"
             else:
-                tags_color, tags_text = MUTED, "já estavam corretas"
-            for line in ui.labeled_lines("Tags", tags_text, columns):
-                ui.emit(f"{tags_color}{line}{OFF}")
-            if tags_changed and not covers_only:
-                for diff_line in format_tag_diff(before_text, after_text):
-                    ui.emit_wrapped(f"          {diff_line}")
-
+                tags_text = "já estavam corretas"
             if tags_only:
-                cover_color, cover_text = MUTED, "não tocada (modo só tags)"
+                cover_text = "não tocada (modo só tags)"
             else:
-                cover_color, cover_text = _cover_line(
+                _cover_color, cover_text = _cover_line(
                     cover_outcome, cover_changed, cover_source
                 )
-            for line in ui.labeled_lines("Capa", cover_text, columns):
-                ui.emit(f"{cover_color}{line}{OFF}")
-            for line in _cover_detail_lines(
-                cover_outcome, cover_source, cover_status, columns
-            ):
-                ui.emit(line)
+            detalhes = [
+                ui.Par("Resultado", state_text),
+                ui.Par("Tags", tags_text),
+                ui.Par("Capa", cover_text),
+            ]
+            detalhes += _cover_detail_lines(
+                cover_outcome, cover_source, cover_status, ap.largura
+            )
+            _bloco(
+                index,
+                name,
+                _status_do_estado(
+                    tags_changed, cover_changed, cover_outcome in _COVER_ATTENTION
+                ),
+                detalhes,
+                diffs=(
+                    diff_campos(before_text, after_text)
+                    if tags_changed and not covers_only
+                    else ()
+                ),
+            )
 
             if track_progress:
                 track_progress.mark(file_path, None if tags_only else cover_outcome)
@@ -1837,7 +1939,12 @@ async def retag_directory(
                     raise
                 except Exception as exc:
                     stats["errors"] += 1
-                    ui.error(f"{label} {name} (erro inesperado ao processar: {exc})")
+                    _bloco(
+                        index,
+                        name,
+                        "erro",
+                        [ui.Par("Erro", f"inesperado ao processar: {exc}")],
+                    )
                     logger.exception("Falha inesperada ao processar %s", file_path)
 
         await asyncio.gather(*(process_worker() for _ in range(worker_count)))
@@ -1845,47 +1952,49 @@ async def retag_directory(
         if track_progress:
             track_progress.finish()
 
-        ui.emit("")
-        if dry_run:
-            ui.emit_wrapped(
-                f"{GREEN}[+] Simulação concluída -- nenhum arquivo foi alterado.{OFF}"
-            )
-        else:
-            ui.emit_wrapped(f"{GREEN}[+] Correção de tags concluída.{OFF}")
-        ui.emit("")
-        ui.emit_wrapped(f"{CYAN} Resumo{' da simulação' if dry_run else ''}:{RESET}")
         counts: Mapping[str, object] = stats
-        for text_label, key, color_on, explanation in (
+        linhas_resumo = []
+        for text_label, key, tom, explanation in (
             (
                 "Arquivos analisados",
                 "total",
-                None,
+                "cinza",
                 "faixas .flac/.mp3 encontradas na pasta",
             ),
             (
                 "Seriam atualizados" if dry_run else "Atualizados",
                 "updated",
-                GREEN,
+                "verde",
                 "faixas com tags e/ou capa alteradas",
             ),
-            ("Já corretos", "unchanged", None, "faixas que já estavam como deveriam"),
+            (
+                "Já corretos",
+                "unchanged",
+                "cinza",
+                "faixas que já estavam como deveriam",
+            ),
             (
                 "Pulados (já feitos)",
                 "skipped_done",
-                None,
+                "cinza",
                 "processados antes e sem alteração (--incremental/--resume)",
             ),
             (
                 "Sem ID Qobuz",
                 "no_id",
-                YELLOW,
+                "amarelo",
                 "sem ID nas tags: não dá para corrigir sozinho",
             ),
-            ("Não encontrados", "not_found", YELLOW, "ID não encontrado na Qobuz"),
+            (
+                "Não encontrados",
+                "not_found",
+                "amarelo",
+                "ID não encontrado na Qobuz",
+            ),
             (
                 "Capas que seriam trocadas" if dry_run else "Capas Apple embutidas",
                 "apple_embedded",
-                GREEN,
+                "verde",
                 "faixas que receberiam a capa da Apple"
                 if dry_run
                 else "faixas que receberam a capa da Apple",
@@ -1893,61 +2002,86 @@ async def retag_directory(
             (
                 "Capas Apple não encontradas",
                 "apple_not_found",
-                YELLOW,
+                "amarelo",
                 "sem capa válida na Apple (capa atual mantida)",
             ),
             (
                 "Falhas na etapa Apple",
                 "apple_failed",
-                YELLOW,
+                "amarelo",
                 "capa achada, mas o download/gravação falhou",
             ),
-            ("Erros", "errors", RED, "falhas ao consultar o Qobuz ou gravar tags"),
+            (
+                "Erros",
+                "errors",
+                "vermelho",
+                "falhas ao consultar o Qobuz ou gravar tags",
+            ),
         ):
             if (tags_only or offline) and key.startswith("apple_"):
                 continue  # sem etapa Apple neste modo
             if key == "skipped_done" and not counts[key]:
                 continue  # só aparece quando houve arquivos pulados
             value = counts[key]
-            value_color = color_on if (color_on and value) else MUTED
-            for row in ui.resumo_linhas(
-                text_label,
-                value,
-                explanation,
-                cor_rotulo=CYAN,
-                cor_valor=value_color,
-                cor_explicacao=MUTED,
-                reset=OFF,
-                larg_rotulo=_SUMMARY_LABEL_WIDTH,
-            ):
-                ui.emit(row)
-
-        for summary_line in _summary_detail_lines(stats, tags_only or offline, dry_run):
-            ui.emit_wrapped(summary_line)
-
-        if stats["no_id"] and not offline:
-            ui.emit_wrapped(
-                f"{YELLOW}[i] Arquivos sem ID Qobuz não podem ser corrigidos "
-                f"automaticamente.{OFF}"
+            linhas_resumo.append(
+                ui.LinhaResumo(
+                    text_label,
+                    value,
+                    explanation,
+                    tom=tom if value else "cinza",
+                )
             )
 
-        if journal is not None and not dry_run:
-            if journal.recorded:
-                ui.emit_wrapped(
-                    f"{CYAN}[i] Para desfazer esta execução:{RESET} "
-                    f"qobuz-dl tags --undo {journal.run_id}   "
-                    f"{MUTED}({journal.recorded} arquivo"
-                    f"{'s' if journal.recorded != 1 else ''} com backup){OFF}"
-                )
-            if journal.unbacked:
-                ui.emit_wrapped(
-                    f"{YELLOW}[!] {journal.unbacked} arquivo(s) de formato não "
-                    f"reconhecido ficaram sem backup para desfazer.{OFF}"
-                )
+        comando = ""
+        rotulo_comando = "Para aplicar de verdade"
+        sufixo_comando = ""
+        if journal is not None and not dry_run and journal.recorded:
+            comando = f"qobuz-dl tags --undo {journal.run_id}"
+            rotulo_comando = "Para desfazer"
+            sufixo_comando = (
+                f"({journal.recorded} arquivo"
+                f"{'s' if journal.recorded != 1 else ''} com backup)"
+            )
         elif dry_run and stats["updated"]:
-            ui.emit_wrapped(
-                f"{CYAN}[i] Para aplicar de verdade, rode o mesmo comando sem "
-                f"--dry-run.{RESET}"
+            comando = "mesmo comando, sem --dry-run"
+
+        ui.emit("")
+        ap.emitir(
+            ap.resumo(
+                f"Resumo{' da simulação' if dry_run else ''}",
+                linhas_resumo,
+                conclusao=(
+                    "Simulação concluída -- nenhum arquivo foi alterado."
+                    if dry_run
+                    else "Correção de tags concluída."
+                ),
+                comando=comando,
+                rotulo_comando=rotulo_comando,
+                sufixo_comando=sufixo_comando,
+            )
+        )
+
+        detalhes_resumo = _summary_detail_lines(stats, tags_only or offline, dry_run)
+        if detalhes_resumo:
+            ui.emit("")
+            ap.emitir(detalhes_resumo)
+
+        if stats["no_id"] and not offline:
+            ui.emit("")
+            ap.emitir(
+                ap.conclusao(
+                    "Arquivos sem ID Qobuz não podem ser corrigidos automaticamente.",
+                    status="atencao",
+                )
+            )
+        if journal is not None and not dry_run and journal.unbacked:
+            ui.emit("")
+            ap.emitir(
+                ap.conclusao(
+                    f"{journal.unbacked} arquivo(s) de formato não "
+                    "reconhecido ficaram sem backup para desfazer.",
+                    status="atencao",
+                )
             )
 
         return stats

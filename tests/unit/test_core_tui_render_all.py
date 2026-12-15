@@ -121,14 +121,14 @@ async def test_renderers_fallback_largura_e_texto_longo(monkeypatch):
 @pytest.mark.parametrize(
     ("category", "sub_filter", "expected"),
     [
-        ("track", None, 'FAIXAS · RESULTADOS PARA "Baco Exu"'),
-        ("album", None, 'ÁLBUNS · RESULTADOS PARA "Baco Exu"'),
-        ("album", ["single"], 'SINGLES · RESULTADOS PARA "Baco Exu"'),
-        ("artist", None, 'ARTISTAS · RESULTADOS PARA "Baco Exu"'),
-        ("playlist", None, 'PLAYLISTS · RESULTADOS PARA "Baco Exu"'),
+        ("track", None, "RESULTADOS: Baco Exu"),
+        ("album", None, "RESULTADOS: Baco Exu"),
+        ("album", ["single"], "RESULTADOS: Baco Exu"),
+        ("artist", None, "RESULTADOS: Baco Exu"),
+        ("playlist", None, "RESULTADOS: Baco Exu"),
     ],
 )
-def test_titulo_de_resultados_identifica_categoria(category, sub_filter, expected):
+def test_titulo_de_resultados_igual_ao_tidal(category, sub_filter, expected):
     assert core._search_results_title("Baco Exu", category, sub_filter) == expected
 
 

@@ -4,7 +4,6 @@ busca remota paginada, limpeza de pastas e os ramos de sync_playlist
 exclusões). Sem rede, sem áudio real e sem lixeira real.
 """
 
-import logging
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -163,13 +162,12 @@ async def test_url_invalida_retorna_false(tmp_path):
     assert await sp.sync_playlist(_app(), "isto nao e url", str(tmp_path)) is False
 
 
-async def test_url_que_nao_e_playlist_retorna_false(tmp_path, caplog):
-    with caplog.at_level(logging.ERROR):
-        ok = await sp.sync_playlist(
+async def test_url_que_nao_e_playlist_retorna_false(tmp_path, capsys):
+    ok = await sp.sync_playlist(
             _app(), "https://play.qobuz.com/album/abc", str(tmp_path)
         )
     assert ok is False
-    assert "não é uma playlist" in caplog.text
+    assert "não é uma playlist" in capsys.readouterr().out
 
 
 async def test_playlist_remota_vazia_retorna_false(tmp_path, ambiente):
@@ -208,7 +206,7 @@ async def test_nome_da_playlist_e_sanitizado_na_subpasta(tmp_path, ambiente):
     assert app.chamadas[0][1]["alt_path"] == str(tmp_path / "A_B")
 
 
-@pytest.mark.parametrize("resposta", ["n", "", "s"])
+@pytest.mark.parametrize("resposta", ["n", "", "x"])
 async def test_confirmacao_negada_cancela_sem_baixar(
     tmp_path, ambiente, monkeypatch, resposta
 ):

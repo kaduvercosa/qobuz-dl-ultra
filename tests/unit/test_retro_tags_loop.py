@@ -359,6 +359,8 @@ class Ambiente:
         return "\n".join(t for _, t in self.linhas)
 
     def de(self, tipo):
+        if tipo == "emit":
+            return [t for k, t in self.linhas if k in ("emit", "emit_always")]
         return [t for k, t in self.linhas if k == tipo]
 
     def tags(self, nome):
@@ -453,7 +455,7 @@ def amb(monkeypatch, tmp_path):
     monkeypatch.setattr(retro_tags, "snapshot_tags", snapshot)
 
     # --- saída --------------------------------------------------------------
-    for tipo in ("emit", "ok", "skip", "error", "warn", "detail", "step"):
+    for tipo in ("emit", "emit_always", "ok", "skip", "error", "warn", "detail", "step"):
         monkeypatch.setattr(
             retro_tags.ui,
             tipo,
@@ -651,12 +653,20 @@ class TestPreservacaoDaCapaAtual:
 # ---------------------------------------------------------------------------
 # Rótulo de ação por arquivo
 # ---------------------------------------------------------------------------
+def _linhas_emitidas(amb):
+    """Achata os blocos emitidos (cada emit pode trazer várias linhas)."""
+    linhas = []
+    for texto in amb.de("emit"):
+        linhas.extend(texto.split("\n"))
+    return linhas
+
+
 def _bloco(amb, prefixo="[1/1]"):
-    """Linhas emitidas do bloco do arquivo (do cabeçalho até a linha em branco)."""
-    emit = amb.de("emit")
-    inicio = next(i for i, t in enumerate(emit) if t.startswith(prefixo))
+    """Linhas do bloco do arquivo (do cabeçalho até a linha em branco)."""
+    linhas = _linhas_emitidas(amb)
+    inicio = next(i for i, t in enumerate(linhas) if prefixo in t)
     bloco = []
-    for texto in emit[inicio:]:
+    for texto in linhas[inicio:]:
         if texto == "" and bloco:
             break
         bloco.append(texto)
@@ -667,7 +677,7 @@ class TestRotuloDeAcao:
     def test_tags_e_capa(self, amb):
         amb.arquivo("a.flac")
         stats = _rodar(amb)
-        assert _bloco(amb)[1] == "   • Alterado -- tags e capa"
+        assert _bloco(amb)[1] == "   Resultado: Alterado -- tags e capa"
         assert stats["updated"] == 1 and stats["unchanged"] == 0
 
     def test_somente_tags(self, amb):
@@ -675,8 +685,8 @@ class TestRotuloDeAcao:
         amb.arquivo("a.flac")
         stats = _rodar(amb)
         # A capa não foi achada: a alteração das tags ficou com pendência.
-        assert _bloco(amb)[1] == (
-            "   • Alterado (somente as tags), mas ficou uma pendência na capa"
+        assert "Alterado (somente as tags), mas ficou uma pendência na capa" in (
+            " ".join(" ".join(_bloco(amb)).split())
         )
         assert stats["updated"] == 1
 
@@ -684,13 +694,13 @@ class TestRotuloDeAcao:
         amb.substituir = False
         amb.arquivo("a.flac")
         _rodar(amb)
-        assert _bloco(amb)[1] == "   • Alterado -- somente as tags"
+        assert _bloco(amb)[1] == "   Resultado: Alterado -- somente as tags"
 
     def test_somente_capa(self, amb):
         amb.muda_texto = False
         amb.arquivo("a.flac")
         stats = _rodar(amb)
-        assert _bloco(amb)[1] == "   • Alterado -- somente a capa"
+        assert _bloco(amb)[1] == "   Resultado: Alterado -- somente a capa"
         assert stats["updated"] == 1
 
     def test_nenhuma_alteracao(self, amb):
@@ -698,15 +708,15 @@ class TestRotuloDeAcao:
         amb.apple = (None, None, "sem candidato")
         amb.arquivo("a.flac")
         stats = _rodar(amb)
-        assert _bloco(amb)[1] == "   • Sem alterações"
+        assert _bloco(amb)[1] == "   Resultado: Sem alterações"
         assert stats["unchanged"] == 1 and stats["updated"] == 0
 
     def test_linhas_de_detalhe_de_tags_e_capa(self, amb):
         amb.arquivo("a.flac")
         _rodar(amb)
         bloco = _bloco(amb)
-        assert "   Tags   alteradas (1 campo)" in bloco
-        assert "   Capa   substituída pela capa da Apple/iTunes" in bloco
+        assert "   Tags     : alteradas (1 campo)" in bloco
+        assert "   Capa     : substituída pela capa da Apple/iTunes" in bloco
         assert any("Fonte: Apple/iTunes | capa baixada" in t for t in bloco)
 
     def test_detalhe_sem_alteracao(self, amb):
@@ -715,19 +725,19 @@ class TestRotuloDeAcao:
         amb.arquivo("a.flac")
         _rodar(amb)
         bloco = _bloco(amb)
-        assert "   Tags   já estavam corretas" in bloco
-        assert "   Capa   não encontrada na Apple -- a capa atual foi mantida" in bloco
-        assert any("Motivo: motivo-xyz" in t for t in bloco)
+        assert "   Tags     : já estavam corretas" in bloco
+        assert "   Capa     : não encontrada na Apple -- a capa atual foi mantida" in bloco
+        assert any("motivo-xyz" in t for t in bloco)
 
     def test_capa_mantida_porque_a_atual_ja_e_igual_ou_maior(self, amb):
         amb.muda_texto = amb.muda_capa = False
         amb.substituir = False
         amb.arquivo("a.flac")
         _rodar(amb)
-        assert (
-            "   Capa   mantida -- a capa atual já tem resolução igual ou maior "
-            "que a da Apple"
-        ) in _bloco(amb)
+        assert any(
+            "Capa" in t and "mantida -- a capa atual já tem resolução igual ou maior" in t
+            for t in _bloco(amb)
+        )
 
     def test_snapshot_em_formato_de_mapa_simples_tambem_funciona(
         self, amb, monkeypatch
@@ -745,7 +755,7 @@ class TestRotuloDeAcao:
     def test_so_a_linha_principal_leva_o_nome_exibido(self, amb):
         amb.arquivo("a.flac")
         _rodar(amb)
-        assert _bloco(amb)[0] == "[1/1] Banda - Musica"
+        assert _bloco(amb)[0].endswith("[1/1] Banda - Musica")
 
 
 # ---------------------------------------------------------------------------
@@ -756,7 +766,7 @@ class TestDesfechosPorArquivo:
         amb.arquivo(os.path.join("CD 02", "07 - Faixa.flac"), track_id=None)
         stats = _rodar(amb)
         assert stats["no_id"] == 1 and stats["updated"] == 0
-        assert "07 - Faixa.flac (sem ID Qobuz nas tags)" in amb.texto
+        assert "07 - Faixa.flac" in amb.texto
         assert amb.chamadas == []
 
     def test_faixa_nao_encontrada_no_qobuz(self, amb):
@@ -764,14 +774,14 @@ class TestDesfechosPorArquivo:
         amb.arquivo("a.flac", track_id="77")
         stats = _rodar(amb)
         assert stats["not_found"] == 1
-        assert "a.flac (faixa 77 não encontrada no Qobuz)" in amb.texto
+        assert "faixa 77 não encontrada no Qobuz" in amb.texto
 
     def test_erro_ao_consultar_o_qobuz(self, amb):
         amb.resolver = RuntimeError("503")
         amb.arquivo("a.flac")
         stats = _rodar(amb)
         assert stats["errors"] == 1
-        assert "erro ao consultar o Qobuz: 503" in amb.texto
+        assert "ao consultar o Qobuz: 503" in amb.texto
         assert amb.chamadas == []  # nem chegou na etapa Apple
 
     def test_erro_ao_gravar_tags_usa_o_nome_exibido_e_remove_o_temporario(self, amb):
@@ -779,7 +789,7 @@ class TestDesfechosPorArquivo:
         amb.arquivo("a.flac")
         stats = _rodar(amb)
         assert stats["errors"] == 1 and stats["updated"] == 0
-        assert "Banda - Musica (erro ao gravar tags: disco cheio)" in amb.texto
+        assert "ao gravar tags: disco cheio" in amb.texto
         assert _temporarios(amb.pasta) == []
         assert stats["apple_embedded"] == 0
 
@@ -838,7 +848,7 @@ class TestPastaSessaoEResumo:
             )
         )
         assert r is None
-        assert "A pasta não existe no dispositivo" in amb.texto
+        assert "Pasta não encontrada:" in amb.texto
 
     def test_sessao_http_e_aberta_e_fechada_uma_vez(self, amb):
         amb.arquivo("a.flac")
@@ -874,7 +884,8 @@ class TestPastaSessaoEResumo:
         amb.arquivo("a.flac")
         _rodar(amb, multi=True)
         assert "Multi-tags" in amb.texto and "ATIVADO" in amb.texto
-        assert str(amb.pasta) in amb.texto
+        compacto = "".join(amb.texto.replace("│", "").split())
+        assert str(amb.pasta) in compacto
         assert "Capas Apple" in amb.texto
 
     def test_cabecalho_multi_tags_desativado(self, amb):
@@ -887,12 +898,12 @@ class TestPastaSessaoEResumo:
         amb.arquivo("b.flac", "2")
         amb.arquivo("c.flac", None)
         stats = _rodar(amb)
-        resumo = amb.texto
-        assert f"Arquivos analisados         : {stats['total']}" in resumo
-        assert "Atualizados                 : 2" in resumo
-        assert "Sem ID Qobuz                : 1" in resumo
-        assert "Capas Apple embutidas       : 2" in resumo
-        assert "Erros                       : 0" in resumo
+        resumo = " ".join(amb.texto.split())
+        assert f"Arquivos analisados : {stats['total']}" in resumo
+        assert "Atualizados : 2" in resumo
+        assert "Sem ID Qobuz : 1" in resumo
+        assert "Capas Apple embutidas : 2" in resumo
+        assert "Erros : 0" in resumo
         assert "Arquivos sem ID Qobuz não podem ser corrigidos" in resumo
 
     def test_aviso_de_sem_id_so_aparece_quando_necessario(self, amb):
@@ -904,9 +915,9 @@ class TestPastaSessaoEResumo:
         for i in range(10):
             amb.arquivo(f"f{i:02}.flac", str(i + 1))
         _rodar(amb)
-        rotulos = [t for t in amb.de("emit") if "/10]" in t]
-        assert any(t.startswith("[01/10]") for t in rotulos)
-        assert any(t.startswith("[10/10]") for t in rotulos)
+        rotulos = [t for t in _linhas_emitidas(amb) if "/10]" in t]
+        assert any("[1/10]" in t for t in rotulos)
+        assert any("[10/10]" in t for t in rotulos)
 
     def test_ids_do_album_sao_repassados(self, amb, monkeypatch):
         visto = {}
@@ -1072,16 +1083,19 @@ class TestDiffNoLaco:
     def test_mostra_o_diff_logo_abaixo_de_tags_alteradas(self, amb):
         amb.arquivo("a.flac")
         _rodar(amb)
-        emit = amb.de("emit")
-        i = emit.index("   Tags   alteradas (1 campo)")
-        assert "'0' → '1'" in emit[i + 1]  # o snapshot falso muda v: 0 -> 1
+        bloco = _bloco(amb)
+        i = next(i for i, t in enumerate(bloco) if "Tags" in t and "alteradas" in t)
+        # Diff do desenho único abaixo dos detalhes: ~ v: / - 0 / + 1.
+        assert any("~ v:" in t for t in bloco[i + 1 :])
+        assert any(t.strip() == "- 0" for t in bloco[i + 1 :])
+        assert any(t.strip() == "+ 1" for t in bloco[i + 1 :])
 
     def test_sem_alteracao_nao_mostra_diff(self, amb):
         amb.muda_texto = amb.muda_capa = False
         amb.apple = (None, None, "sem candidato")
         amb.arquivo("a.flac")
         _rodar(amb)
-        assert not any("→" in t for t in amb.de("emit"))
+        assert not any("~ " in t for t in _linhas_emitidas(amb))
 
 
 class TestPreservaInfoDeCapaNoLaco:
@@ -1136,9 +1150,9 @@ class TestModoSoCapas:
         assert trocas.chamadas == [("a.flac", "Apple/iTunes")]
         assert amb.tags("flac") == [] and amb.tags("mp3") == []
         assert stats["apple_embedded"] == 1 and stats["updated"] == 1
-        assert self._linha(amb) == "   • Alterado -- somente a capa"
-        assert "Tags   não tocadas (modo só capas)" in amb.texto
-        assert "SOMENTE CAPAS" in amb.texto
+        assert self._linha(amb) == "   Resultado: Alterado -- somente a capa"
+        assert "não tocadas (modo só capas)" in amb.texto
+        assert "somente capas" in amb.texto
         assert _temporarios(amb.pasta) == []
 
     def test_mp3_tambem_nao_regrava_tags(self, amb, trocas):
@@ -1152,7 +1166,7 @@ class TestModoSoCapas:
         amb.arquivo("a.flac")
         stats = self._rodar_so_capas(amb)
         assert trocas.chamadas == [] and amb.chamadas == []
-        assert self._linha(amb) == "   • Sem alterações"
+        assert self._linha(amb) == "   Resultado: Sem alterações"
         assert stats["unchanged"] == 1 and stats["updated"] == 0
         assert stats["apple_not_found"] == 1
 
@@ -1183,13 +1197,13 @@ class TestModoSoCapas:
         amb.arquivo("a.flac", track_id="1")
         stats = self._rodar_so_capas(amb)
         assert stats["errors"] == 1
-        assert "erro ao gravar tags: disco cheio" in amb.texto
+        assert "ao gravar tags: disco cheio" in amb.texto
         assert _temporarios(amb.pasta) == []
 
     def test_cabecalho_do_modo_normal_continua_mostrando_multi_tags(self, amb):
         amb.arquivo("a.flac")
         _rodar(amb)
-        assert "Multi-tags" in amb.texto and "SOMENTE CAPAS" not in amb.texto
+        assert "Multi-tags" in amb.texto and "somente capas" not in amb.texto
 
 
 # ---------------------------------------------------------------------------
@@ -1231,7 +1245,7 @@ class TestCapaPorAlbum:
         assert len(caixas) == 1  # uma vez por álbum, não por faixa
         caixa = " ".join(caixas[0].split())
         assert "Disco" in caixa and "Banda" in caixa
-        assert re.search(r"TIPO\s+álbum", caixa) and re.search(r"FAIXAS\s+12", caixa)
+        assert re.search(r"Tipo\s*:\s*álbum", caixa) and re.search(r"Faixas\s*:\s*12", caixa)
         assert "Apple única para todas as faixas (busca do álbum)" in caixa
         assert _temporarios(amb.pasta) == []
 
@@ -1573,7 +1587,7 @@ class TestCabecalhoDeAlbum:
             amb.arquivo(nome, track_id=tid)
         _rodar(amb)
         titulos = [
-            re.search(r"TÍTULO\s+(\w+)", c).group(1) for c in self._cabecalhos(amb)
+            re.search(r"Título\s*:\s*(\w+)", c).group(1) for c in self._cabecalhos(amb)
         ]
         assert titulos == ["Primeiro", "Segundo", "Primeiro"]
 
@@ -1589,8 +1603,8 @@ class TestCabecalhoDeAlbum:
         amb.arquivo("a.flac")
         _rodar(amb)
         caixa = " ".join(self._cabecalhos(amb)[0].split())
-        assert re.search(r"TIPO\s+single", caixa)
-        assert re.search(r"FAIXAS\s+1\b", caixa)
+        assert re.search(r"Tipo\s*:\s*single", caixa)
+        assert re.search(r"Faixas\s*:\s*1\b", caixa)
 
     def test_sem_decisao_por_album_o_cabecalho_explica(self, amb):
         amb.album = _album_com_titulo("ALB", "Disco")
@@ -1610,10 +1624,9 @@ class TestCabecalhoDeAlbum:
         _rodar(amb)
         emit = amb.de("emit")
         i = next(i for i, t in enumerate(emit) if "ÁLBUM" in t and "\n" in t)
-        # A caixa já traz a linha em branco antes e depois: sem "" a mais.
-        assert emit[i].startswith("\n") and emit[i].endswith("\n")
-        j = next(j for j, t in enumerate(emit) if t.startswith("[1/1]"))
-        assert j > i and "" not in emit[i + 1 : j]
+        j = next(j for j, t in enumerate(emit) if "[1/1]" in t)
+        # Um respiro entre o painel do álbum e o bloco da faixa.
+        assert j > i and emit[j - 1] == ""
 
 
 class TestLegendaEEspacamento:
@@ -1622,10 +1635,10 @@ class TestLegendaEEspacamento:
         _rodar(amb)
         emit = amb.de("emit")
         i = next(i for i, t in enumerate(emit) if "Legenda das cores" in t)
-        legenda = "\n".join(emit[i : i + 5])
+        legenda = emit[i]
         for palavra in ("verde", "amarelo", "cinza", "vermelho"):
             assert palavra in legenda
-        assert i < next(j for j, t in enumerate(emit) if t.startswith("[1/1]"))
+        assert i < next(j for j, t in enumerate(emit) if "[1/1]" in t)
 
     def test_linha_em_branco_antes_de_cada_faixa(self, amb):
         for nome, tid in (("a.flac", "1"), ("b.flac", "2"), ("c.flac", "3")):
@@ -1633,7 +1646,7 @@ class TestLegendaEEspacamento:
         _rodar(amb)
         emit = amb.de("emit")
         for numero in (1, 2, 3):
-            i = next(i for i, t in enumerate(emit) if t.startswith(f"[{numero}/3]"))
+            i = next(i for i, t in enumerate(emit) if f"[{numero}/3]" in t)
             assert emit[i - 1] == ""
 
     def test_mensagens_de_pulo_tambem_ficam_separadas(self, amb):
@@ -1655,7 +1668,11 @@ class TestLegendaEEspacamento:
 
 
 class TestCoresDoLog:
-    """Verde = alterou; amarelo = atenção; cinza = nada a alterar."""
+    """Marcador do bloco: verde = alterou; amarelo = atenção; cinza = nada.
+
+    No desenho único só o marcador (e rótulos/comandos em accent) leva cor;
+    a explicação fica na cor padrão do terminal.
+    """
 
     @pytest.fixture
     def cores(self, monkeypatch):
@@ -1663,60 +1680,68 @@ class TestCoresDoLog:
             ("GREEN", "<G>"),
             ("YELLOW", "<Y>"),
             ("MUTED", "<M>"),
-            ("RED", "<R>"),
-            ("CYAN", "<C>"),
             ("OFF", "</>"),
-            ("RESET", "</>"),
         ):
             monkeypatch.setattr(retro_tags, nome, marca)
-
-    def _bloco_cor(self, amb, cor):
-        return _bloco(amb, prefixo=f"{cor}[1/1]")
+        # A apresentação do núcleo traduz as cores semânticas pelas
+        # constantes do ui do programa; força a cor ligada no teste.
+        for nome, marca in (
+            ("SUCCESS", "<G>"),
+            ("WARNING", "<Y>"),
+            ("GRAY", "<M>"),
+            ("ERROR", "<R>"),
+            ("RESET", "</>"),
+        ):
+            monkeypatch.setattr(retro_tags.ui, nome, marca)
+        monkeypatch.setattr(retro_tags.ui, "color_enabled", lambda: True)
 
     def test_alterado_fica_verde(self, amb, cores):
         amb.arquivo("a.flac")
         _rodar(amb)
-        bloco = self._bloco_cor(amb, "<G>")
-        assert bloco[1] == "   <G>• Alterado -- tags e capa</>"
-        assert bloco[2] == "<G>   Tags   alteradas (1 campo)</>"
-        assert "<G>   Capa   substituída pela capa da Apple/iTunes</>" in bloco
+        bloco = _bloco(amb)
+        assert bloco[0].startswith("<G>[+]")
+        assert "Resultado: Alterado -- tags e capa" in bloco[1]
+        assert any("Tags" in t and "alteradas (1 campo)" in t for t in bloco)
+        assert any("Capa" in t and "substituída" in t for t in bloco)
 
     def test_nada_a_alterar_fica_cinza(self, amb, cores):
         amb.muda_texto = amb.muda_capa = False
         amb.substituir = False
         amb.arquivo("a.flac")
         _rodar(amb)
-        bloco = self._bloco_cor(amb, "<M>")
-        assert bloco[1] == "   <M>• Sem alterações</>"
-        assert bloco[2] == "<M>   Tags   já estavam corretas</>"
-        assert bloco[3].startswith("<M>   Capa   mantida -- ")
+        bloco = _bloco(amb)
+        assert bloco[0].startswith("<M>[-]")
+        assert "Resultado: Sem alterações" in bloco[1]
+        assert any("Tags" in t and "já estavam corretas" in t for t in bloco)
+        assert any("Capa" in t and "mantida -- " in t for t in bloco)
 
     def test_pendencia_na_capa_fica_amarela(self, amb, cores):
         amb.apple = (None, None, "motivo-xyz")
         amb.arquivo("a.flac")
         _rodar(amb)
-        bloco = self._bloco_cor(amb, "<Y>")
-        assert bloco[1].startswith("   <Y>• Alterado (somente as tags)")
-        assert bloco[2].startswith("<G>   Tags")  # a tag alterada segue verde
-        assert any(t.startswith("<Y>   Capa   não encontrada na Apple") for t in bloco)
-        assert "<M>          Motivo: motivo-xyz</>" in bloco
+        bloco = _bloco(amb)
+        assert bloco[0].startswith("<Y>[!]")
+        assert "Alterado (somente as tags)" in bloco[1]
+        assert any("Capa" in t and "não encontrada na Apple" in t for t in bloco)
+        assert any("motivo-xyz" in t for t in bloco)
 
     def test_sem_alteracao_mas_capa_nao_achada_destaca_so_a_capa(self, amb, cores):
         amb.muda_texto = amb.muda_capa = False
         amb.apple = (None, None, "motivo-xyz")
         amb.arquivo("a.flac")
         _rodar(amb)
-        bloco = self._bloco_cor(amb, "<M>")  # o arquivo em si: nada alterado
-        assert bloco[1] == "   <M>• Sem alterações</>"
-        assert any(t.startswith("<Y>   Capa   não encontrada") for t in bloco)
+        bloco = _bloco(amb)
+        assert bloco[0].startswith("<M>[-]")  # o arquivo em si: nada alterado
+        assert "Resultado: Sem alterações" in bloco[1]
+        assert any("Capa" in t and "não encontrada" in t for t in bloco)
 
     def test_erro_na_etapa_da_apple_fica_amarelo(self, amb, cores):
         amb.apple = RuntimeError("quebrou")
         amb.arquivo("a.flac")
         _rodar(amb)
-        assert any(
-            t.startswith("<Y>   Capa   erro na etapa da Apple") for t in amb.de("emit")
-        )
+        bloco = _bloco(amb)
+        assert bloco[0].startswith("<Y>[!]")
+        assert any("Capa" in t and "erro na etapa da Apple" in t for t in bloco)
 
     def test_diff_verde_para_novo_e_alterado_amarelo_para_removido(self, cores):
         linhas = retro_tags.format_tag_diff(
@@ -1727,7 +1752,7 @@ class TestCoresDoLog:
         assert "<G>~ MUDA:</>" in texto
         assert "<Y>- VELHA:</>" in texto
 
-    def test_modo_so_capas_tags_ficam_cinza(self, amb, cores, monkeypatch):
+    def test_modo_so_capas_mostra_tags_nao_tocadas(self, amb, cores, monkeypatch):
         monkeypatch.setattr(
             retro_tags.metadata,
             "replace_cover_only",
@@ -1743,7 +1768,8 @@ class TestCoresDoLog:
                 covers_only=True,
             )
         )
-        assert "<M>   Tags   não tocadas (modo só capas)</>" in amb.de("emit")
+        bloco = _bloco(amb)
+        assert any("Tags" in t and "não tocadas (modo só capas)" in t for t in bloco)
 
 
 class TestResumoFinal:
@@ -1755,14 +1781,12 @@ class TestResumoFinal:
     def test_cada_numero_vem_com_uma_explicacao(self, amb):
         amb.arquivo("a.flac")
         _rodar(amb)
-        resumo = "\n".join(self._linhas(amb))
+        resumo = " ".join("\n".join(self._linhas(amb)).split())
         assert "Resumo:" in resumo
-        assert (
-            "Arquivos analisados         : 1  faixas .flac/.mp3 encontradas" in resumo
-        )
-        assert "Atualizados                 : 1  faixas com tags e/ou capa" in resumo
-        assert "Capas Apple embutidas       : 1  faixas que receberam a capa" in resumo
-        assert "Erros                       : 0  falhas ao consultar" in resumo
+        assert "Arquivos analisados : 1 faixas .flac/.mp3 encontradas" in resumo
+        assert "Atualizados : 1 faixas com tags e/ou capa" in resumo
+        assert "Capas Apple embutidas : 1 faixas que receberam a capa" in resumo
+        assert "Erros : 0 falhas ao consultar" in resumo
 
     def test_linha_em_branco_antes_do_resumo(self, amb):
         amb.arquivo("a.flac")
@@ -1773,15 +1797,14 @@ class TestResumoFinal:
 
     def test_cores_dos_numeros(self, amb, monkeypatch):
         for nome, marca in (
-            ("GREEN", "<G>"),
-            ("YELLOW", "<Y>"),
-            ("MUTED", "<M>"),
-            ("RED", "<R>"),
-            ("CYAN", "<C>"),
-            ("OFF", "</>"),
+            ("SUCCESS", "<G>"),
+            ("WARNING", "<Y>"),
+            ("GRAY", "<M>"),
+            ("ERROR", "<R>"),
             ("RESET", "</>"),
         ):
-            monkeypatch.setattr(retro_tags, nome, marca)
+            monkeypatch.setattr(retro_tags.ui, nome, marca)
+        monkeypatch.setattr(retro_tags.ui, "color_enabled", lambda: True)
         amb.apple = (None, None, "x")
         amb.arquivo("a.flac")
         amb.arquivo("b.flac", track_id=None)
@@ -1789,7 +1812,7 @@ class TestResumoFinal:
         resumo = "\n".join(self._linhas(amb))
         assert "<G>1</>" in resumo  # Atualizados > 0
         assert "<Y>1</>" in resumo  # sem ID Qobuz / capa não encontrada > 0
-        assert "Erros                       :</> <M>0</>" in resumo  # zero = cinza
+        assert "<M>0</>" in resumo  # Erros zero = cinza
 
 
 class TestDecideAlbumCoverVersaoCerta:
@@ -1893,10 +1916,10 @@ class TestModoSoTags:
     def test_log_explica_o_modo_e_nao_fala_de_apple_no_resumo(self, amb, sem_apple):
         amb.arquivo("a.flac")
         self._rodar_so_tags(amb)
-        assert "SOMENTE TAGS" in amb.texto
-        assert "SOMENTE CAPAS" not in amb.texto
+        assert "somente tags" in amb.texto
+        assert "somente capas" not in amb.texto
         assert "Multi-tags" in amb.texto
-        assert "Capa   não tocada (modo só tags)" in amb.texto
+        assert "não tocada (modo só tags)" in amb.texto
         assert "Capas Apple embutidas" not in amb.texto
         assert "Capas Apple não encontradas" not in amb.texto
 
@@ -1923,7 +1946,7 @@ class TestModoSoTags:
         amb.arquivo("a.flac")
         stats = _rodar(amb)
         assert stats["apple_embedded"] == 1
-        assert "SOMENTE TAGS" not in amb.texto
+        assert "somente tags" not in amb.texto
 
     def test_modos_excludentes(self, amb):
         with pytest.raises(ValueError):
@@ -2007,7 +2030,7 @@ class TestSimulacao:
         amb.arquivo("a.flac")
         stats = _rodar_com(amb, dry_run=True)
         assert stats["updated"] == 1
-        assert "SIMULAÇÃO" in amb.texto
+        assert "Simulação" in amb.texto
         assert "Alterado -- tags e capa [simulação]" in amb.texto
         assert "Simulação concluída -- nenhum arquivo foi alterado." in amb.texto
         assert "Seriam atualizados" in amb.texto

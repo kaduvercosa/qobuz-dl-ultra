@@ -178,7 +178,7 @@ def cmd_update(
         )
         return CODIGO_HA_VERSAO_NOVA if (nova and so_conferir) else 0
 
-    painel = ui.Painel("⬆️  ATUALIZAÇÃO")
+    painel = ui.Painel("ATUALIZAÇÃO")
     painel.kv("Instalada", instalada)
     painel.kv("Mais nova no PyPI", remota)
     painel.kv("Instalação", modo)

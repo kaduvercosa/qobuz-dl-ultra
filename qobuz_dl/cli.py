@@ -38,17 +38,11 @@ from qobuz_dl.config_padroes import valor_bool, valor_texto
 from qobuz_dl.bundle import Bundle
 from qobuz_dl.color import (
     ANSI_BOLD,
-    ANSI_CLEAR_LINE,
-    BG,
-    GREEN,
     MUTED,
     OFF,
-    RED,
     RESET,
 )
 from qobuz_dl.color import HIGHLIGHT as ACCENT
-from qobuz_dl.color import INFO as CYAN
-from qobuz_dl.color import WARNING as YELLOW
 from qobuz_dl.commands import qobuz_dl_args
 from qobuz_dl.core import QobuzDL
 from qobuz_dl.constants import DEFAULT_MULTIPLE_DISC_TRACK
@@ -431,7 +425,7 @@ def _handle_tags_suggest_names(target_dir: str, settings: Any) -> int:
     from qobuz_dl.metadata import _nomes_protegidos
 
     if not os.path.isdir(target_dir):
-        ui.error(f"A pasta não existe no dispositivo: '{target_dir}'")
+        ui.error(f"Pasta não encontrada: {target_dir}")
         return 1
     ui.step(f"Procurando artistas com vírgula no nome em {target_dir} (só leitura)...")
 
@@ -442,21 +436,38 @@ def _handle_tags_suggest_names(target_dir: str, settings: Any) -> int:
     suggestions = name_suggest.suggest_from_lists(
         scanned, protected=_nomes_protegidos(settings=settings)
     )
+    ap = ui.apresentacao()
     if not suggestions:
-        ui.ok("Nenhum artista com vírgula faltando: nada para adicionar ao config.ini.")
-        return 0
-    ui.step("Possíveis artistas com vírgula no nome (revise antes de usar):")
-    for item in suggestions:
-        ui.emit(f"  • {item['name']}  ({item['files']} faixas)")
-    ui.emit(
-        "  Eles aparecem sempre lado a lado, como se fossem um nome só. Se for o "
-        "caso, adicione na seção [qobuz] do config.ini:"
-    )
-    ui.emit(
-        "  "
-        + name_suggest.config_line(
-            getattr(settings, "artists_with_comma", ()) or (), suggestions
+        ap.emitir(
+            ap.conclusao(
+                "Nenhum artista com vírgula faltando: nada para adicionar "
+                "ao config.ini."
+            )
         )
+        return 0
+    ap.emitir(
+        ap.painel(
+            "ARTISTAS COM VÍRGULA NO NOME",
+            pares=[
+                ui.Par(item["name"], f"{item['files']} faixa(s)")
+                for item in suggestions
+            ],
+        ),
+        ap.texto(
+            "Eles aparecem sempre lado a lado, como se fossem um nome só. "
+            "Revise e, se for o caso, adicione na seção [qobuz] do config.ini:"
+        ),
+        ap.pares(
+            [
+                ui.Par(
+                    "Linha",
+                    name_suggest.config_line(
+                        getattr(settings, "artists_with_comma", ()) or (),
+                        suggestions,
+                    ),
+                )
+            ]
+        ),
     )
     return 0
 
@@ -562,7 +573,7 @@ def _handle_tags_report(target_dir: str, destination: str) -> int:
     from qobuz_dl import library_report
 
     if not os.path.isdir(target_dir):
-        ui.error(f"A pasta não existe no dispositivo: '{target_dir}'")
+        ui.error(f"Pasta não encontrada: {target_dir}")
         return 1
     ui.step(f"Analisando a biblioteca em {target_dir} (só leitura)...")
 
@@ -582,12 +593,31 @@ def _handle_tags_report(target_dir: str, destination: str) -> int:
         )
         return 1
     summary = library_report.summarize(records)
-    ui.ok(
-        f"{summary['total']} faixas analisadas, {summary['with_issues']} com problemas."
+    ap = ui.apresentacao()
+    ap.emitir(
+        ap.resumo(
+            "RELATÓRIO DA BIBLIOTECA",
+            [
+                ui.LinhaResumo(
+                    "Faixas analisadas",
+                    str(summary["total"]),
+                    "arquivos .flac/.mp3 lidos na pasta",
+                ),
+                ui.LinhaResumo(
+                    "Com problemas",
+                    str(summary["with_issues"]),
+                    "faixas com algum aviso do diagnóstico",
+                    tom="atencao" if summary["with_issues"] else "inalterado",
+                ),
+                *[
+                    ui.LinhaResumo(library_report.ISSUES[code][0], str(count))
+                    for code, count in summary["per_issue"].most_common(5)
+                ],
+                ui.LinhaResumo("Relatório", str(written), "arquivo gravado"),
+            ],
+            conclusao="Relatório pronto.",
+        )
     )
-    for code, count in summary["per_issue"].most_common(5):
-        ui.emit(f"  • {library_report.ISSUES[code][0]}: {count}")
-    ui.ok(f"Relatório salvo em: {written}")
     return 0
 
 
@@ -601,15 +631,29 @@ def _handle_tags_undo(arguments: Any, base_dir: str) -> int:
         if not runs:
             ui.warn("Nenhuma execução do tags guardada para desfazer.")
             return 0
-        ui.step("Execuções do tags que podem ser desfeitas (da mais recente):")
-        for run in runs:
-            note = " (interrompida no meio da gravação)" if run["pending"] else ""
-            ui.emit(
-                f"  {run['id']}  modo={run['mode']}  "
-                f"{run['files']} arquivo(s)  pasta={run['root']}{note}"
-            )
-        ui.emit(
-            "  Para desfazer: qobuz-dl tags --undo [ID]   (sem ID = a mais recente)"
+        ap = ui.apresentacao()
+        ap.emitir(
+            ap.painel(
+                "EXECUÇÕES DO TAGS PARA DESFAZER",
+                pares=[
+                    ui.Par(
+                        str(run["id"]),
+                        f"modo {run['mode']}, {run['files']} arquivo(s), "
+                        f"pasta {run['root']}"
+                        + (
+                            " (interrompida no meio da gravação)"
+                            if run["pending"]
+                            else ""
+                        ),
+                    )
+                    for run in runs
+                ],
+            ),
+            ap.comando_sugerido(
+                "qobuz-dl tags --undo [ID]",
+                rotulo="Para desfazer",
+                sufixo="(sem ID = a mais recente)",
+            ),
         )
         return 0
 
@@ -645,16 +689,44 @@ def _handle_tags_undo(arguments: Any, base_dir: str) -> int:
         )
         return 1
 
-    ui.emit("")
-    ui.emit(f"Execução {result['run']}:")
-    if dry_run:
-        ui.emit(f"  seriam restaurados : {result['would_restore']}")
-    else:
-        ui.emit(f"  restaurados        : {result['restored']}")
-    ui.emit(f"  alterados depois   : {result['changed_since']}")
-    ui.emit(f"  não encontrados    : {result['missing']}")
-    ui.emit(f"  falhas             : {result['errors'] + result['verify_failed']}")
-    return 1 if (result["errors"] or result["verify_failed"]) else 0
+    ap = ui.apresentacao()
+    falhas = result["errors"] + result["verify_failed"]
+    ap.emitir(
+        ap.resumo(
+            "DESFAZER DO TAGS",
+            [
+                ui.LinhaResumo("Execução", str(result["run"])),
+                ui.LinhaResumo(
+                    "Seriam restaurados" if dry_run else "Restaurados",
+                    str(result["would_restore"] if dry_run else result["restored"]),
+                    "arquivos voltando ao estado anterior",
+                ),
+                ui.LinhaResumo(
+                    "Alterados depois",
+                    str(result["changed_since"]),
+                    "pulados para não apagar edição mais nova",
+                    tom="atencao" if result["changed_since"] else "inalterado",
+                ),
+                ui.LinhaResumo(
+                    "Não encontrados",
+                    str(result["missing"]),
+                    tom="atencao" if result["missing"] else "inalterado",
+                ),
+                ui.LinhaResumo(
+                    "Erros",
+                    str(falhas),
+                    tom="erro" if falhas else "inalterado",
+                ),
+            ],
+            conclusao=(
+                "Simulação do desfazer pronta (nada foi gravado)."
+                if dry_run
+                else "Desfazer concluído."
+            ),
+            status_conclusao="erro" if falhas else "alterado",
+        )
+    )
+    return 1 if falhas else 0
 
 
 _LYRICS_UNDO_STATUS_TEXT = {
@@ -680,15 +752,29 @@ def _handle_lyrics_undo(arguments: Any, base_dir: str) -> int:
         if not runs:
             ui.warn("Nenhuma execução do lyrics guardada para desfazer.")
             return 0
-        ui.step("Execuções do lyrics que podem ser desfeitas (da mais recente):")
-        for run in runs:
-            note = " (interrompida no meio da gravação)" if run["pending"] else ""
-            ui.emit(
-                f"  {run['id']}  {run['files']} arquivo(s) de áudio + "
-                f"{run['lrc']} .lrc  pasta={run['root']}{note}"
-            )
-        ui.emit(
-            "  Para desfazer: qobuz-dl lyrics --undo [ID]   (sem ID = a mais recente)"
+        ap = ui.apresentacao()
+        ap.emitir(
+            ap.painel(
+                "EXECUÇÕES DO LYRICS PARA DESFAZER",
+                pares=[
+                    ui.Par(
+                        str(run["id"]),
+                        f"{run['files']} arquivo(s) de áudio + {run['lrc']} .lrc, "
+                        f"pasta {run['root']}"
+                        + (
+                            " (interrompida no meio da gravação)"
+                            if run["pending"]
+                            else ""
+                        ),
+                    )
+                    for run in runs
+                ],
+            ),
+            ap.comando_sugerido(
+                "qobuz-dl lyrics --undo [ID]",
+                rotulo="Para desfazer",
+                sufixo="(sem ID = a mais recente)",
+            ),
         )
         return 0
 
@@ -724,24 +810,50 @@ def _handle_lyrics_undo(arguments: Any, base_dir: str) -> int:
         )
         return 1
 
-    ui.emit("")
-    ui.emit(f"Execução {result['run']}:")
-    if dry_run:
-        ui.emit(
-            f"  seriam restaurados : {result['would_restore']} áudio(s), "
-            f"{result['lrc_would_restore']} .lrc"
-        )
-    else:
-        ui.emit(
-            f"  restaurados        : {result['restored']} áudio(s), "
-            f"{result['lrc_restored']} .lrc"
-        )
-    ui.emit(
-        f"  alterados depois   : {result['changed_since'] + result['lrc_changed_since']}"
-    )
-    ui.emit(f"  não encontrados    : {result['missing'] + result['lrc_missing']}")
+    ap = ui.apresentacao()
     falhas = result["errors"] + result["verify_failed"] + result["lrc_errors"]
-    ui.emit(f"  falhas             : {falhas}")
+    restaurados = (
+        f"{result['would_restore']} áudio(s), {result['lrc_would_restore']} .lrc"
+        if dry_run
+        else f"{result['restored']} áudio(s), {result['lrc_restored']} .lrc"
+    )
+    ap.emitir(
+        ap.resumo(
+            "DESFAZER DO LYRICS",
+            [
+                ui.LinhaResumo("Execução", str(result["run"])),
+                ui.LinhaResumo(
+                    "Seriam restaurados" if dry_run else "Restaurados",
+                    restaurados,
+                    "arquivos voltando ao estado anterior",
+                ),
+                ui.LinhaResumo(
+                    "Alterados depois",
+                    str(result["changed_since"] + result["lrc_changed_since"]),
+                    "pulados para não apagar edição mais nova",
+                    tom="atencao"
+                    if result["changed_since"] + result["lrc_changed_since"]
+                    else "inalterado",
+                ),
+                ui.LinhaResumo(
+                    "Não encontrados",
+                    str(result["missing"] + result["lrc_missing"]),
+                    tom="atencao"
+                    if result["missing"] + result["lrc_missing"]
+                    else "inalterado",
+                ),
+                ui.LinhaResumo(
+                    "Erros", str(falhas), tom="erro" if falhas else "inalterado"
+                ),
+            ],
+            conclusao=(
+                "Simulação do desfazer pronta (nada foi gravado)."
+                if dry_run
+                else "Desfazer concluído."
+            ),
+            status_conclusao="erro" if falhas else "alterado",
+        )
+    )
     return 1 if falhas else 0
 
 
@@ -857,7 +969,7 @@ def _imprimir_campos_extras(
     extras = {k: v for k, v in dados.items() if k not in ja_mostrados}
     if not extras:
         return
-    ui.emit(f"\n {CYAN}[{titulo}]{OFF}")
+    ui.emit(f"\n {ACCENT}[{titulo}]{OFF}")
     for chave, valor in extras.items():
         if isinstance(valor, dict):
             if not valor:
@@ -881,6 +993,24 @@ def _imprimir_campos_extras(
                     ui.emit(f"{indent} - {_formatar_valor(item)}")
         else:
             ui.emit(f"{indent}• {chave}: {_formatar_valor(valor)}")
+
+
+def _erro_nao_logado() -> None:
+    """Guarda única "não logado": uma linha limpa + comando sugerido.
+
+    Mesmo desenho do tidal: nada de traceback nem "[*] Logando..." colado.
+    """
+    ap = ui.apresentacao()
+    ap.emitir(
+        ap.conclusao("Você não está logado.", status="erro"),
+        ap.comando_sugerido("qobuz-dl login", rotulo="Para entrar"),
+        sempre=True,
+    )
+
+
+def _tem_credenciais(email: str, password: str, token: str) -> bool:
+    """Há algo para tentar o login (token ou e-mail+senha)?"""
+    return bool(token) or bool(email and password)
 
 
 async def _oauth_auth_command(
@@ -910,7 +1040,7 @@ async def _oauth_auth_command(
     from qobuz_dl.oauth import login as oauth_login
 
     try:
-        ui.emit("\nIniciando autenticação OAuth oficial do Qobuz...")
+        ui.step("Iniciando autenticação OAuth oficial do Qobuz...")
         creds = await oauth_login(no_browser=no_browser, confirm=confirm)
         token = creds["user_auth_token"]
         app_id = creds["app_id"]
@@ -1013,8 +1143,16 @@ async def _oauth_auth_command(
             "foi preservado."
         )
         return False
-    ui.detail(
-        "Token salvo em: " + ("keyring do sistema" if onde == "keyring" else onde)
+    ap = ui.apresentacao()
+    ap.emitir(
+        ap.pares(
+            [
+                ui.Par(
+                    "Token salvo em",
+                    "keyring do sistema" if onde == "keyring" else onde,
+                )
+            ]
+        )
     )
 
     display_name = (
@@ -1086,9 +1224,7 @@ async def _auth_command(
     from qobuz_dl.qopy import Client
 
     if not os.path.isfile(config_file):
-        ui.error(
-            "Arquivo de configuração não encontrado. Execute 'qobuz-dl -r' primeiro."
-        )
+        _erro_nao_logado()
         return False
 
     config = configparser.ConfigParser(interpolation=None)
@@ -1112,15 +1248,36 @@ async def _auth_command(
         ui.warn(f"Aviso: {migracao.erro}")
     token = migracao.credenciais.user_auth_token
 
-    if update_credentials or not token:
-        ui.emit(f"\n{CYAN}{BG}[ QOBUZ-DL - ATUALIZAÇÃO DE CREDENCIAIS ]{OFF}\n")
-        new_email = input(f"E-mail atual [{email}]:\n- ").strip()
+    if not update_credentials and not token:
+        _erro_nao_logado()
+        return False
+
+    if update_credentials:
+        ap = ui.apresentacao()
+        ap.emitir(
+            ap.painel(
+                "ATUALIZAÇÃO DE CREDENCIAIS",
+                pares=[ui.Par("E-mail atual", email or "não informado")],
+            )
+        )
+        ui.emit(ui.colorir_rotulo("E-mail novo (Enter mantém o atual):"))
+        try:
+            new_email = input("- ").strip()
+        except (EOFError, KeyboardInterrupt):
+            ui.warn("Atualização cancelada. Nada foi alterado.")
+            return False
         if new_email:
             email = new_email
             config.set(section, "email", email)
 
-        ui.emit(f"\n{CYAN}[!] Cole o novo Token de autenticação do seu navegador:{OFF}")
-        new_token = input("- ").strip()
+        ui.emit(
+            ui.colorir_rotulo("Token de autenticação do navegador:") + " cole abaixo"
+        )
+        try:
+            new_token = input("- ").strip()
+        except (EOFError, KeyboardInterrupt):
+            ui.warn("Atualização cancelada. Nada foi alterado.")
+            return False
 
         if not new_token:
             ui.warn("Token vazio. Operação cancelada.")
@@ -1147,9 +1304,7 @@ async def _auth_command(
                 ui.detail(type(exc).__name__)
                 return False
     else:
-        ui.emit(
-            f"\n\r{CYAN}[*] Consultando dados da conta e assinatura no Qobuz...{OFF}{ANSI_CLEAR_LINE}"
-        )
+        ui.step("Consultando dados da conta e assinatura no Qobuz...")
 
     try:
         client = await Client.create(
@@ -1177,7 +1332,13 @@ async def _auth_command(
         except httpx.HTTPStatusError as exc:
             if exc.response.status_code == 401:
                 ui.error("Token de autenticação inválido, expirado ou revogado.")
-                ui.detail("Informe um novo token: python3 -m qobuz_dl auth -l")
+                ap = ui.apresentacao()
+                ap.emitir(
+                    ap.comando_sugerido(
+                        "qobuz-dl auth -l", rotulo="Para informar um novo token"
+                    ),
+                    sempre=True,
+                )
             else:
                 ui.error(
                     "Falha ao consultar o perfil no Qobuz "
@@ -1237,29 +1398,7 @@ async def _auth_command(
         sf = user_info.get("store_features") or {}
         cred = user_info.get("credential") or {}
         last_update = user_info.get("last_update") or {}
-        status_color = GREEN if sub_info.get("is_active") else RED
-
-        ui.emit("\n" + "=" * 68)
-        ui.emit(f" {CYAN}{BG}🎵 QOBUZ // INFORMAÇÕES DA CONTA E ASSINATURA{OFF}")
-        ui.emit("=" * 68)
-
-        ui.emit(f"\n {CYAN}[👤 PERFIL DO USUÁRIO]{OFF}")
-        nome_completo = (
-            f"{user_info.get('firstname', '')} {user_info.get('lastname', '')}"
-        ).strip() or "N/A"
-        ui.emit(f" • Nome Completo: {nome_completo}")
-        ui.emit(f" • Display Name: {user_info.get('display_name', 'N/A')}")
-        ui.emit(f" • E-mail: {user_info.get('email', 'N/A')}")
-        ui.emit(f" • Login: {user_info.get('login', 'N/A')}")
-        ui.emit(
-            f" • ID do Usuário: {user_info.get('id', 'N/A')} [Public ID: {user_info.get('publicId', 'N/A')}]"
-        )
-        ui.emit(
-            f" • País / Zona: {user_info.get('country', 'N/A')} / {user_info.get('zone', 'N/A')}"
-        )
-        ui.emit(
-            f" • Loja / Idioma: {user_info.get('store', 'N/A')} ({user_info.get('language_code', 'N/A')})"
-        )
+        ativa = bool(sub_info.get("is_active"))
 
         def format_date_br(d_str: Any) -> str:
             if not d_str:
@@ -1271,78 +1410,148 @@ async def _auth_command(
             except Exception:
                 return str(d_str)
 
-        ui.emit(
-            f" • Nascimento / Idade: {format_date_br(user_info.get('birthdate'))} ({user_info.get('age', 'N/A')} anos, {user_info.get('genre', 'N/A')})"
-        )
-        ui.emit(f" • Conta Criada em: {format_date_br(user_info.get('creation_date'))}")
+        def sim_nao(valor: Any) -> str:
+            return "disponível" if valor else "indisponível"
 
-        ui.emit(f"\n {CYAN}[💳 STATUS DA SUBSCRIÇÃO (ASSINATURA)]{OFF}")
-        ui.emit(
-            f" • Status Atual: {status_color}● {str(sub_info.get('status')).upper()}{OFF}"
-        )
-        ui.emit(f" • Plano / Oferta: {sub_info.get('offer', 'N/A')}")
-        ui.emit(
-            f" • Periodicidade: {str(sub_info.get('periodicity', 'N/A')).capitalize()}"
-        )
-        ui.emit(f" • Data de Início: {sub_info.get('start_date') or 'N/A'}")
-        ui.emit(f" • Data de Término: {sub_info.get('end_date') or 'N/A'}")
-        ui.emit(
-            f" • Cancelamento: {'Sim (Cancelada pelo usuário)' if sub_info.get('is_canceled') else 'Não'}"
-        )
-        ui.emit(f" • Vagas Família: {sub_info.get('household_size_max')} membro(s)")
-
-        ui.emit(f"\n {CYAN}[🎛️ CREDENCIAL & RECURSOS DA CONTA]{OFF}")
-        ui.emit(f" • Tipo de Membro: {cred.get('description', 'Membro Qobuz')}")
-        ui.emit(
-            f" • Streaming: {'Disponível' if sf.get('streaming') else 'Indisponível'}"
-        )
-        ui.emit(
-            f" • Letras (Lyrics): {'Disponível' if sf.get('lyrics') else 'Indisponível'}"
-        )
-        ui.emit(
-            f" • Importação de Músicas: {'Disponível' if sf.get('music_import') else 'Indisponível'}"
-        )
-        ui.emit(
-            f" • Rádio / Club / Q: {'Disponível' if sf.get('radio') or sf.get('club') else 'Indisponível'}"
-        )
-
+        nome_completo = (
+            f"{user_info.get('firstname', '')} {user_info.get('lastname', '')}"
+        ).strip() or "N/A"
+        ap = ui.apresentacao()
+        blocos = [
+            ap.painel(
+                "CONTA E ASSINATURA",
+                pares=[
+                    ui.Par("Nome completo", nome_completo),
+                    ui.Par(
+                        "Nome de exibição", str(user_info.get("display_name", "N/A"))
+                    ),
+                    ui.Par("E-mail", str(user_info.get("email", "N/A"))),
+                    ui.Par("Login", str(user_info.get("login", "N/A"))),
+                    ui.Par(
+                        "ID do usuário",
+                        f"{user_info.get('id', 'N/A')} "
+                        f"(público: {user_info.get('publicId', 'N/A')})",
+                    ),
+                    ui.Par(
+                        "País / zona",
+                        f"{user_info.get('country', 'N/A')} / "
+                        f"{user_info.get('zone', 'N/A')}",
+                    ),
+                    ui.Par(
+                        "Loja / idioma",
+                        f"{user_info.get('store', 'N/A')} "
+                        f"({user_info.get('language_code', 'N/A')})",
+                    ),
+                    ui.Par(
+                        "Nascimento / idade",
+                        f"{format_date_br(user_info.get('birthdate'))} "
+                        f"({user_info.get('age', 'N/A')} anos, "
+                        f"{user_info.get('genre', 'N/A')})",
+                    ),
+                    ui.Par(
+                        "Conta criada em",
+                        format_date_br(user_info.get("creation_date")),
+                    ),
+                ],
+            ),
+            ap.painel(
+                "ASSINATURA",
+                pares=[
+                    ui.Par(
+                        "Status",
+                        str(sub_info.get("status") or "N/A"),
+                        tom="alterado" if ativa else "erro",
+                    ),
+                    ui.Par("Plano / oferta", str(sub_info.get("offer", "N/A"))),
+                    ui.Par(
+                        "Periodicidade",
+                        str(sub_info.get("periodicity", "N/A")).capitalize(),
+                    ),
+                    ui.Par("Início", str(sub_info.get("start_date") or "N/A")),
+                    ui.Par("Término", str(sub_info.get("end_date") or "N/A")),
+                    ui.Par(
+                        "Cancelamento",
+                        "sim (cancelada pelo usuário)"
+                        if sub_info.get("is_canceled")
+                        else "não",
+                    ),
+                    ui.Par(
+                        "Vagas família",
+                        f"{sub_info.get('household_size_max')} membro(s)",
+                    ),
+                ],
+            ),
+            ap.painel(
+                "CREDENCIAL E RECURSOS",
+                pares=[
+                    ui.Par(
+                        "Tipo de membro", str(cred.get("description", "Membro Qobuz"))
+                    ),
+                    ui.Par("Streaming", sim_nao(sf.get("streaming"))),
+                    ui.Par("Letras", sim_nao(sf.get("lyrics"))),
+                    ui.Par("Importação de músicas", sim_nao(sf.get("music_import"))),
+                    ui.Par(
+                        "Rádio / Club / Q",
+                        sim_nao(sf.get("radio") or sf.get("club")),
+                    ),
+                ],
+            ),
+        ]
         if last_update:
-            ui.emit(f"\n {CYAN}[📊 ATIVIDADES & ÚLTIMAS ATUALIZAÇÕES]{OFF}")
-            ui.emit(f" • Playlists: {_format_timestamp(last_update.get('playlist'))}")
-            ui.emit(
-                f" • Álbuns Favoritos: {_format_timestamp(last_update.get('favorite_album'))}"
-            )
-            ui.emit(
-                f" • Faixas Favoritas: {_format_timestamp(last_update.get('favorite_track'))}"
-            )
-            ui.emit(
-                f" • Artistas Favoritos: {_format_timestamp(last_update.get('favorite_artist'))}"
-            )
-            ui.emit(
-                f" • Compras na Loja: {_format_timestamp(last_update.get('purchase'))}"
-            )
-
-        if not sub_info.get("is_active"):
-            ui.warn("⚠️ AVISO DE ASSINATURA INATIVA:")
-            ui.detail(
-                f"Sua assinatura expirou em {sub_info.get('end_date')}. Para baixar álbuns e faixas completas em alta resolução, é necessário possuir uma conta ativa."
-            )
-
-            if not update_credentials:
-                trocar = (
-                    input(
-                        f"\n{CYAN}[?] Deseja alterar o e-mail e o user_token agora? (s/N): {OFF}"
-                    )
-                    .strip()
-                    .lower()
+            blocos.append(
+                ap.painel(
+                    "ÚLTIMAS ATUALIZAÇÕES",
+                    pares=[
+                        ui.Par(
+                            "Playlists", _format_timestamp(last_update.get("playlist"))
+                        ),
+                        ui.Par(
+                            "Álbuns favoritos",
+                            _format_timestamp(last_update.get("favorite_album")),
+                        ),
+                        ui.Par(
+                            "Faixas favoritas",
+                            _format_timestamp(last_update.get("favorite_track")),
+                        ),
+                        ui.Par(
+                            "Artistas favoritos",
+                            _format_timestamp(last_update.get("favorite_artist")),
+                        ),
+                        ui.Par(
+                            "Compras na loja",
+                            _format_timestamp(last_update.get("purchase")),
+                        ),
+                    ],
                 )
+            )
+        ap.emitir(*blocos)
+
+        if not ativa:
+            ap.emitir(
+                ap.conclusao(
+                    "Assinatura inativa"
+                    + (
+                        f" (expirou em {sub_info.get('end_date')})"
+                        if sub_info.get("end_date")
+                        else ""
+                    )
+                    + ". Para baixar faixas completas em alta resolução, "
+                    "é preciso uma conta ativa.",
+                    status="erro",
+                )
+            )
+            if not update_credentials:
+                try:
+                    trocar = (
+                        input("Atualizar e-mail e token agora? [s/N]: ").strip().lower()
+                    )
+                except (EOFError, KeyboardInterrupt):
+                    trocar = ""
                 if trocar in ("s", "sim", "y", "yes"):
                     await client.close()
                     return await _auth_command(
                         config_file, update_credentials=True, show_json=show_json
                     )
-
-        ui.emit("=" * 68 + "\n")
 
         return sub_info.get("is_active", False)
     finally:
@@ -1354,33 +1563,52 @@ async def _garantir_assinatura_ativa(qobuz: QobuzDL) -> bool:
     sub_info = qobuz.client.check_subscription()
 
     while not sub_info.get("is_active"):
-        ui.error("CONTA SEM ASSINATURA ATIVA NO QOBUZ")
-        ui.emit(f" {CYAN}•{OFF} Status Atual: {RED}{sub_info.get('status')}{OFF}")
-        ui.emit(
-            f" {CYAN}•{OFF} Plano: {sub_info.get('offer', 'N/A')} ({str(sub_info.get('periodicity', 'N/A')).capitalize()})"
+        ap = ui.apresentacao()
+        ap.emitir(
+            ap.conclusao("Conta sem assinatura ativa no Qobuz.", status="erro"),
+            ap.painel(
+                "ASSINATURA",
+                pares=[
+                    ui.Par("Status", str(sub_info.get("status") or "N/A"), tom="erro"),
+                    ui.Par("Plano", str(sub_info.get("offer", "N/A"))),
+                    ui.Par(
+                        "Periodicidade",
+                        str(sub_info.get("periodicity", "N/A")).capitalize(),
+                    ),
+                    ui.Par(
+                        "Validade / término", str(sub_info.get("end_date") or "N/A")
+                    ),
+                    ui.Par(
+                        "Cancelamento",
+                        "sim (cancelada)" if sub_info.get("is_canceled") else "não",
+                    ),
+                ],
+            ),
+            ap.texto(
+                "Sem uma assinatura ativa, a API do Qobuz não permite baixar "
+                "faixas completas. Informe o e-mail e o token de uma conta "
+                "com assinatura ativa para continuar."
+            ),
         )
-        ui.emit(
-            f" {CYAN}•{OFF} Validade / Término: {sub_info.get('end_date') or 'N/A'}"
-        )
-        ui.emit(
-            f" {CYAN}•{OFF} Cancelamento: {'Sim (Cancelada)' if sub_info.get('is_canceled') else 'Não'}"
-        )
-        ui.warn(
-            "ℹ️ Sem uma assinatura ativa, a API da Qobuz não permite o download de faixas completas. É obrigatório informar o e-mail e o user_token de uma conta com assinatura ativa para continuar."
-        )
-
-        resp = (
-            input(
-                f"\n{CYAN}[?] Atualizar e-mail/user_token agora? (Enter = atualizar, 'cancelar' = sair): {OFF}"
+        try:
+            resp = (
+                input(
+                    "Atualizar e-mail/token agora? [Enter = atualizar, cancelar = sair]: "
+                )
+                .strip()
+                .lower()
             )
-            .strip()
-            .lower()
-        )
+        except (EOFError, KeyboardInterrupt):
+            resp = "cancelar"
         if resp in ("cancelar", "cancel", "sair", "n", "nao", "não"):
-            ui.error(
-                "Operação cancelada. Nenhum comando de download roda sem assinatura ativa."
+            ap.emitir(
+                ap.conclusao(
+                    "Operação cancelada. Nenhum download roda sem assinatura ativa.",
+                    status="erro",
+                ),
+                ap.comando_sugerido("qobuz-dl auth", rotulo="Para ver a conta"),
+                sempre=True,
             )
-            ui.detail(f"Para ver os detalhes da conta, use: {GREEN}qobuz-dl auth{OFF}")
             return False
 
         await _auth_command(CONFIG_FILE, update_credentials=True)
@@ -1400,7 +1628,7 @@ async def _garantir_assinatura_ativa(qobuz: QobuzDL) -> bool:
             await qobuz.initialize_client(new_email, new_token, app_id, secrets)
             sub_info = qobuz.client.check_subscription()
         except Exception as e:
-            ui.error(f"Falha ao validar a nova conta: {e}")
+            ui.error(f"Falha ao validar a nova conta ({type(e).__name__}).")
             sub_info = {
                 "is_active": False,
                 "status": "erro de autenticação",
@@ -1568,14 +1796,14 @@ def _print_logo(cols: int) -> None:
         pad1 = " " * max((cols - art_width) // 2, 0)
         pad2 = " " * max((cols - len(line2[0])) // 2, 0)
         for row in line1:
-            ui.emit_always(f"{CYAN}{pad1}{row}{OFF}")
+            ui.emit_always(f"{ACCENT}{pad1}{row}{OFF}")
         for row in line2:
-            ui.emit_always(f"{CYAN}{pad2}{row}{OFF}")
+            ui.emit_always(f"{ACCENT}{pad2}{row}{OFF}")
     else:
         line_short = _render_logo_word("QDL")
         pad_short = " " * max((cols - len(line_short[0])) // 2, 0)
         for row in line_short:
-            ui.emit_always(f"{CYAN}{pad_short}{row}{OFF}")
+            ui.emit_always(f"{ACCENT}{pad_short}{row}{OFF}")
 
 
 def _extract_subcommands(
@@ -1697,17 +1925,17 @@ def _session_lines() -> list[tuple[str, str, bool]]:
         or cfg.get(secao, "user_auth_token", fallback="").strip()
         or cfg.get(secao, "auth_token", fallback="").strip()
     )
-    rows.append(("Login", "configurado" if tem_login else "não configurado", tem_login))
+    rows.append(("Login", "logado" if tem_login else "não logado", tem_login))
     qualidade = (
         cfg.get(secao, "quality", fallback="")
         or cfg.get(secao, "default_quality", fallback="")
         or "27"
     ).strip()
     rotulos = {
-        "5": "MP3 320kbps",
-        "6": "16-bit/44.1kHz (CD)",
-        "7": "24-bit/96kHz",
-        "27": "24-bit/>96kHz",
+        "5": "MP3 320 kbps",
+        "6": "FLAC 16-bit/44,1 kHz",
+        "7": "FLAC 24-bit/96 kHz",
+        "27": "FLAC 24-bit acima de 96 kHz",
     }
     rows.append(("Qualidade", f"{qualidade} = {rotulos.get(qualidade, '?')}", True))
     pasta = (
@@ -1735,8 +1963,7 @@ def _print_welcome_screen() -> None:
     cols = ui.width()
     ui.emit_always("")
     _print_logo(cols)
-    version_line = f"v{__version__}"
-    pad_version = " " * max((cols - len(version_line)) // 2, 0)
+    version_line = f"qobuz-dl v{__version__}"
     nova_versao = esperar_update()
     aviso = ""
     if nova_versao:
@@ -1752,7 +1979,11 @@ def _print_welcome_screen() -> None:
             negrito=negrito_aviso,
             comando=update_check.COMANDO_ATUALIZAR,
         )
-    ui.emit_always(f"{RESET}{pad_version}{version_line}{aviso}\n")
+    ui.emit_always(
+        f"{ui.colorir_rotulo(version_line.split(' v')[0])} v{__version__}{aviso}"
+    )
+    # A linha "Uso:" vem do render_home do núcleo (não duplicar aqui).
+    ui.emit_always("")
     parser = qobuz_dl_args()
 
     comandos = []
@@ -1773,6 +2004,37 @@ def _print_welcome_screen() -> None:
                 "uso": usage,
             }
         )
+
+    # Mesma ordem de comandos do tidal (conta, baixar, manutenção...).
+    _ordem = [
+        "auth",
+        "logout",
+        "dl",
+        "search",
+        "lucky",
+        "sync-favorites",
+        "retry",
+        "sync-playlist",
+        "import-playlist",
+        "scan",
+        "library",
+        "doctor",
+        "stats",
+        "lyrics",
+        "inspect",
+        "tags",
+        "duplicates",
+        "cleanup",
+        "organize",
+        "config",
+        "fila",
+        "completion",
+        "update",
+        "artists",
+        "sync-db",
+        "watch",
+    ]
+    comandos.sort(key=lambda c: _ordem.index(c["nome"]) if c["nome"] in _ordem else 99)
 
     flags = []
     for flag_str, dest, help_text in _extract_global_flags(parser):
@@ -1991,6 +2253,11 @@ def _dispensa_assistente(argv: list) -> bool:
 
 async def _initial_checks() -> None:
     argv = sys.argv[1:]
+    # Erro de uso (comando/flag desconhecidos, argumento faltando) sai com
+    # código 2 antes de qualquer assistente: sem config, um comando errado
+    # não abre a 1ª configuração. O parse de verdade acontece depois, igual.
+    if argv and not _pede_reset(argv) and not any(a in ("-h", "--help") for a in argv):
+        qobuz_dl_args().parse_args(argv)
     if not os.path.isdir(CONFIG_PATH) or not os.path.isfile(CONFIG_FILE):
         os.makedirs(CONFIG_PATH, exist_ok=True)
         if not _pede_reset(argv) and not _dispensa_assistente(argv):
@@ -2603,9 +2870,13 @@ async def async_main() -> None:
             )
         )
         if not arguments.reset and not oauth_primeiro_login:
-            sys.exit(
-                f"{RED}Configuração inválida ou corrompida ({error}).\n{RESET}{YELLOW}Execute 'python -m qobuz_dl -r' para consertar isto.{RESET}"
+            ui.error(f"Configuração inválida ou corrompida ({error}).")
+            ap = ui.apresentacao()
+            ap.emitir(
+                ap.comando_sugerido("qobuz-dl -r", rotulo="Para consertar"),
+                sempre=True,
             )
+            sys.exit(1)
 
     # Nomes usados no resto da função (mantidos para não mexer no fluxo abaixo).
     section = cfg.section
@@ -2744,12 +3015,15 @@ async def async_main() -> None:
             )
             sys.exit(0 if success else 1)
 
-        await _auth_command(
-            CONFIG_FILE,
-            update_credentials=manual,
-            show_json=getattr(arguments, "json", False),
+        sys.exit(
+            0
+            if await _auth_command(
+                CONFIG_FILE,
+                update_credentials=manual,
+                show_json=getattr(arguments, "json", False),
+            )
+            else 1
         )
-        sys.exit(0)
 
     binaries_started = time.perf_counter()
     checar_binarios_externos(
@@ -2762,15 +3036,23 @@ async def async_main() -> None:
         from qobuz_dl.qopy import Client
         from qobuz_dl.sync import sync_database
 
+        if not _tem_credenciais(email, password, token):
+            _erro_nao_logado()
+            sys.exit(1)
         create_db(QOBUZ_DB)
-        sync_client = await Client.create(
-            email,
-            password,
-            app_id,
-            secrets,
-            user_auth_token=token,
-            force_english=force_english,
-        )
+        try:
+            sync_client = await Client.create(
+                email,
+                password,
+                app_id,
+                secrets,
+                user_auth_token=token,
+                force_english=force_english,
+            )
+        except Exception as exc:
+            ui.error(f"Não foi possível entrar na conta ({type(exc).__name__}).")
+            ui.detail(auth_failure_hint(exc))
+            sys.exit(1)
         sync_dir = _pasta_da_biblioteca(
             None if arguments.sync_db == "DEFAULT" else arguments.sync_db,
             default_folder,
@@ -2782,21 +3064,51 @@ async def async_main() -> None:
             await sync_client.close()
         # sys.exit("texto") sai com código 1 mesmo em sucesso: imprime
         # a mensagem e sai 0, como os outros comandos.
-        print(f"\n{GREEN}Sincronização do banco de dados concluída com sucesso.{OFF}")
+        ui.ok("Sincronização do banco de dados concluída.")
         sys.exit(0)
 
     if getattr(arguments, "find_duplicates", None):
         try:
             from qobuz_dl.sync import find_duplicate_tracks
         except ImportError as e:
-            sys.exit(
-                f"{RED}[!] --find-duplicates precisa do pacote extra 'duplicates'.{RESET}\n Instale com: pip install 'qobuz-dl-ultra[duplicates]'\n E instale o Chromaprint: apt install libchromaprint-tools\n (Detalhe técnico: {e})"
+            ui.error("--find-duplicates precisa do pacote extra 'duplicates'.")
+            ap = ui.apresentacao()
+            ap.emitir(
+                ap.comando_sugerido(
+                    "pip install 'qobuz-dl-ultra[duplicates]'",
+                    rotulo="Para instalar",
+                    sufixo="(e o Chromaprint: apt install libchromaprint-tools)",
+                ),
+                sempre=True,
             )
+            sys.exit(1)
         dup_arg = arguments.find_duplicates
         dup_dir = _pasta_da_biblioteca(
             None if dup_arg == "DEFAULT" else dup_arg, default_folder, avisar=True
         )
-        await find_duplicate_tracks(dup_dir)
+        grupos = await find_duplicate_tracks(dup_dir)
+        ap = ui.apresentacao()
+        if not grupos:
+            ap.emitir(
+                ap.conclusao("Nenhuma faixa duplicada encontrada."),
+                sempre=True,
+            )
+        else:
+            redundantes = sum(len(v) - 1 for v in grupos.values())
+            ap.emitir(
+                ap.resumo(
+                    "FAIXAS DUPLICADAS",
+                    [
+                        ui.LinhaResumo("Grupos", str(len(grupos))),
+                        ui.LinhaResumo("Arquivos redundantes", str(redundantes)),
+                    ],
+                    conclusao="Duplicatas encontradas.",
+                    status_conclusao="atencao",
+                    comando="qobuz-dl duplicates --mover",
+                    rotulo_comando="Para tirar as sobras do caminho",
+                ),
+                sempre=True,
+            )
         sys.exit(0)
 
     watch_target = _watch_target(arguments)
@@ -2804,9 +3116,15 @@ async def async_main() -> None:
         try:
             from qobuz_dl.watcher import watch_directory
         except ImportError as e:
-            sys.exit(
-                f"{RED}[!] --watch precisa do pacote extra 'watch'.{RESET}\n Instale com: pip install 'qobuz-dl-ultra[watch]'\n (Detalhe técnico: {e})"
+            ui.error("--watch precisa do pacote extra 'watch'.")
+            ap = ui.apresentacao()
+            ap.emitir(
+                ap.comando_sugerido(
+                    "pip install 'qobuz-dl-ultra[watch]'", rotulo="Para instalar"
+                ),
+                sempre=True,
             )
+            sys.exit(1)
         from qobuz_dl.qopy import Client
 
         watch_dir = _pasta_da_biblioteca(
@@ -2828,6 +3146,8 @@ async def async_main() -> None:
         )
         watch_client = None
         try:
+            if not _tem_credenciais(email, password, token):
+                raise RuntimeError("sem credenciais")
             watch_client = await Client.create(
                 email,
                 password,
@@ -2908,6 +3228,8 @@ async def async_main() -> None:
         )
         lyrics_client = None
         try:
+            if not _tem_credenciais(email, password, token):
+                raise RuntimeError("sem credenciais")
             lyrics_client = await Client.create(
                 email,
                 password,
@@ -2953,6 +3275,9 @@ async def async_main() -> None:
         from qobuz_dl.qopy import Client
 
         alvo = os.path.expanduser(getattr(arguments, "caminho", None) or "")
+        if not _tem_credenciais(email, password, token):
+            _erro_nao_logado()
+            sys.exit(1)
         if not os.path.isfile(alvo):
             ui.error(
                 "--comparar precisa de um ARQUIVO: qobuz-dl inspect ARQUIVO --comparar"
@@ -3011,6 +3336,10 @@ async def async_main() -> None:
         if not tags_offline:
             _choose_tags_mode(arguments)
         tags_client = None
+        if not tags_offline and not _tem_credenciais(email, password, token):
+            _erro_nao_logado()
+            ui.detail("Para corrigir só com os dados locais, use --offline.")
+            sys.exit(1)
         if not tags_offline:
             try:
                 tags_client = await Client.create(
@@ -3088,8 +3417,9 @@ async def async_main() -> None:
                 "A última execução desta pasta foi interrompida. Para continuar "
                 "de onde parou, rode de novo com --resume."
             )
+        tags_resultado = None
         try:
-            await retag_directory(
+            tags_resultado = await retag_directory(
                 target_dir,
                 tags_client,
                 tags_settings,
@@ -3115,7 +3445,8 @@ async def async_main() -> None:
         finally:
             if tags_client is not None:
                 await tags_client.close()
-        sys.exit(0)
+        # Pasta inexistente (None) ou erros por arquivo: saída 1, como o tidal.
+        sys.exit(1 if tags_resultado is None or tags_resultado.get("errors") else 0)
 
     directory_to_use = (
         arguments.directory
@@ -3207,17 +3538,32 @@ async def async_main() -> None:
         "me",
         "info",
     ):
+        if not _tem_credenciais(email, password, token):
+            _partida.parar()
+            _erro_nao_logado()
+            sys.exit(1)
         _partida.fase("entrando na conta")
-        await _initialize_client_with_auth_recovery(
-            qobuz,
-            CONFIG_FILE,
-            email,
-            password,
-            app_id,
-            secrets,
-            token,
-            force_english,
-        )
+        try:
+            await _initialize_client_with_auth_recovery(
+                qobuz,
+                CONFIG_FILE,
+                email,
+                password,
+                app_id,
+                secrets,
+                token,
+                force_english,
+            )
+        except Exception as exc:
+            _partida.parar()
+            ui.error(f"Não foi possível entrar na conta ({type(exc).__name__}).")
+            ui.detail(auth_failure_hint(exc))
+            ap = ui.apresentacao()
+            ap.emitir(
+                ap.comando_sugerido("qobuz-dl login", rotulo="Para entrar de novo"),
+                sempre=True,
+            )
+            sys.exit(1)
         # Biblioteca inteira (não é de uma faixa): indexa logo abaixo de "Logado"
         # e "Qualidade máxima", antes do primeiro download. Só nos comandos que
         # baixam; o resultado vale para a execução toda.

@@ -99,7 +99,8 @@ def test_nome_invalido_na_linha_de_comando_e_recusado(capsys):
     with pytest.raises(SystemExit) as saida:
         _parse("lyrics", "--provedor", "genius")
     assert saida.value.code == 2
-    assert "provedor de letra desconhecido" in capsys.readouterr().err
+    erro = capsys.readouterr().err
+    assert "provedor de letra" in erro and "desconhecido" in erro
 
 
 def test_a_opcao_esta_no_lyrics_e_no_download():

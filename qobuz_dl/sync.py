@@ -11,9 +11,7 @@ from mutagen import File
 from mutagen.flac import FLAC
 from mutagen.id3 import ID3
 
-from qobuz_dl.color import GREEN, OFF, RED
-from qobuz_dl.color import INFO as CYAN
-from qobuz_dl.color import WARNING as YELLOW
+from qobuz_dl import ui
 from qobuz_dl.db import handle_download_id
 
 logger = logging.getLogger(__name__)
@@ -125,22 +123,19 @@ async def sync_database(directory, db_path, client):
         db_path (str): The local path to the target SQLite database file.
         client (Client): The initialized Qobuz API client for fallback ISRC lookups.
     """
-    logger.info(
-        f"\n{YELLOW}[*] Iniciando Sincronização do Banco de Dados Local...{OFF}"
-    )
-    logger.info(f"{YELLOW}[*] Escaneando diretório: {directory}{OFF}")
+    ui.step("Iniciando sincronização do banco de dados local...")
+    ui.step(f"Escaneando diretório: {directory}")
 
     # # Caminho absoluto evita problemas com nomes contendo colchetes ou variação de maiúsculas.
     all_files = await asyncio.to_thread(_list_audio_files, directory)
 
     if not all_files:
-        logger.info(
-            f"{YELLOW}[!] Nenhum arquivo de áudio encontrado em {directory}.{OFF}"
-        )
+        ui.warn(f"Nenhum arquivo de áudio encontrado em {directory}.")
         return
 
-    logger.info(
-        f"{YELLOW}[*] {len(all_files)} arquivos de áudio encontrados. Processando tags e metadados...{OFF}"
+    ui.step(
+        f"{len(all_files)} arquivos de áudio encontrados. "
+        "Processando tags e metadados..."
     )
 
     added_tracks = 0
@@ -174,9 +169,7 @@ async def sync_database(directory, db_path, client):
 
                 # # Arquivos antigos sem ID embutido são recuperados via busca por ISRC na API.
                 if not track_id and isrc:
-                    logger.info(
-                        f"{CYAN}[*] ID local ausente. Buscando via API (ISRC: {isrc})...{OFF}"
-                    )
+                    ui.step(f"ID local ausente. Buscando via API (ISRC: {isrc})...")
                     res = await client.search_tracks(isrc, limit=1)
                     if res and "tracks" in res and res["tracks"]["items"]:
                         q_track = res["tracks"]["items"][0]
@@ -238,18 +231,16 @@ async def sync_database(directory, db_path, client):
                     added_albums.add(album_id)
 
             except Exception as e:
-                logger.error(f"{RED}[!] Erro ao processar {file_path}: {e}{OFF}")
+                ui.error(f"Erro ao processar {file_path}: {e}")
 
     except KeyboardInterrupt:
-        logger.warning(
-            f"\n{YELLOW}[!] Sincronização interrompida forçadamente pelo usuário!{OFF}"
-        )
-        logger.warning(
-            f"{YELLOW}[!] Não se preocupe, todo o progresso até aqui foi salvo com segurança.{OFF}"
-        )
+        ui.warn("Sincronização interrompida pelo usuário!")
+        ui.warn("Todo o progresso até aqui foi salvo com segurança.")
 
-    logger.info(
-        f"{GREEN}[+] Sincronização concluída! Restauradas {added_tracks} faixas e {len(added_albums)} álbuns no banco de dados local com metadados completos.{OFF}"
+    ui.ok(
+        f"Sincronização concluída! Restauradas {added_tracks} faixas e "
+        f"{len(added_albums)} álbuns no banco de dados local com "
+        "metadados completos."
     )
 
 
@@ -327,22 +318,18 @@ async def find_duplicate_tracks(directory):
     No celular/iPad, usa o Fallback de Metadados (Artista + Título + Duração)
     para comparar os arquivos.
     """
-    logger.info(
-        f"\n{YELLOW}[*] Escaneando '{directory}' por faixas duplicadas "
-        f"(híbrido: AcoustID / Metadados)...{OFF}"
+    ui.step(
+        f"Escaneando '{directory}' por faixas duplicadas "
+        "(híbrido: AcoustID / Metadados)..."
     )
 
     all_files = await asyncio.to_thread(_list_audio_files, directory)
 
     if not all_files:
-        logger.info(
-            f"{YELLOW}[!] Nenhum arquivo de áudio encontrado em {directory}.{OFF}"
-        )
+        ui.warn(f"Nenhum arquivo de áudio encontrado em {directory}.")
         return {}
 
-    logger.info(
-        f"{YELLOW}[*] Processando as assinaturas de {len(all_files)} arquivo(s)...{OFF}"
-    )
+    ui.step(f"Processando as assinaturas de {len(all_files)} arquivo(s)...")
 
     loop = asyncio.get_running_loop()
     fingerprints: dict[str, list[str]] = {}
@@ -356,30 +343,14 @@ async def find_duplicate_tracks(directory):
         fingerprints.setdefault(fp, []).append(filepath)
 
         if idx % 25 == 0 or idx == len(all_files):
-            logger.info(f"{CYAN}    [{idx}/{len(all_files)}] processados...{OFF}")
+            ui.step(f"[{idx}/{len(all_files)}] processados...")
 
     # # Só sobra no resultado quem tiver mais de um arquivo com a mesma fingerprint.
     duplicates = {fp: paths for fp, paths in fingerprints.items() if len(paths) > 1}
 
     if skipped:
-        logger.info(
-            f"{YELLOW}[!] {skipped} arquivo(s) ignorado(s) (falha total de leitura).{OFF}"
-        )
+        ui.warn(f"{skipped} arquivo(s) ignorado(s) (falha total de leitura).")
 
-    if not duplicates:
-        logger.info(f"{GREEN}[✓] Nenhuma faixa duplicada encontrada.{OFF}")
-        return {}
-
-    total_redundant = sum(len(paths) - 1 for paths in duplicates.values())
-    logger.info(
-        f"{RED}[!] {len(duplicates)} grupo(s) de duplicatas encontrados "
-        f"({total_redundant} arquivo(s) redundante(s)):{OFF}"
-    )
-    for paths in duplicates.values():
-        logger.info(
-            f"{YELLOW}  Grupo idêntico detectado (mesma assinatura de áudio/metadado):{OFF}"
-        )
-        for p in paths:
-            logger.info(f"    - {p}")
-
+    # Quem apresenta os grupos é o comando (painel + bloco por grupo);
+    # aqui nada de repetir a lista num bloco colorido antes do painel.
     return duplicates

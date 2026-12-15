@@ -164,6 +164,6 @@ class TestRunRetry:
         assert await retry_missing.run_retry(app, str(tmp_path)) == 0
         assert app.chamadas == []
 
-    async def test_pasta_inexistente_devolve_2(self, tmp_path):
+    async def test_pasta_inexistente_devolve_1(self, tmp_path):
         codigo = await retry_missing.run_retry(FakeApp(), str(tmp_path / "nao_existe"))
-        assert codigo == 2
+        assert codigo == 1

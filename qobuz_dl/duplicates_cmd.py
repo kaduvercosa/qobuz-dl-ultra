@@ -161,20 +161,38 @@ def desfazer_movimentos(diretorio: str) -> tuple[int, list[str]]:
 
 
 def _painel_plano(plano: list[tuple[str, list[str]]], diretorio: str) -> None:
+    """Painel de resumo + um bloco por grupo (desenho único, sem duplicar)."""
     sobras = sum(len(s) for _f, s in plano)
-    painel = ui.Painel("🔁 FAIXAS DUPLICADAS")
-    painel.kv("Pasta", diretorio)
-    painel.kv("Grupos", str(len(plano)))
-    painel.kv("Cópias a mais", str(sobras))
-    painel.emit()
-    for fica, outras in plano[:_LISTA_MAX]:
-        grupo = ui.Painel(os.path.basename(fica))
-        grupo.ok(f"fica: {os.path.relpath(fica, diretorio)}")
-        for caminho in outras:
-            grupo.warn(f"sobra: {os.path.relpath(caminho, diretorio)}")
-        grupo.emit(lead=False)
+    ap = ui.apresentacao()
+    ap.emitir(
+        ap.painel(
+            "FAIXAS DUPLICADAS",
+            pares=[
+                ui.Par("Pasta", diretorio),
+                ui.Par("Grupos", len(plano)),
+                ui.Par("Cópias a mais", sobras),
+            ],
+        )
+    )
+    blocos = [
+        ui.BlocoItem(
+            os.path.basename(fica),
+            status="atencao",
+            detalhes=[ui.Par("Fica", os.path.relpath(fica, diretorio))]
+            + [
+                ui.Par("Sobra", os.path.relpath(caminho, diretorio))
+                for caminho in outras
+            ],
+            indice=(n, len(plano)),
+        )
+        for n, (fica, outras) in enumerate(plano[:_LISTA_MAX], start=1)
+    ]
+    if blocos:
+        ui.emit("")
+        ap.emitir(ap.blocos_itens(blocos))
     if len(plano) > _LISTA_MAX:
-        ui.emit_always(f"   … e mais {len(plano) - _LISTA_MAX} grupo(s).")
+        ui.emit("")
+        ap.emitir(ap.texto(f"… e mais {len(plano) - _LISTA_MAX} grupo(s).", recuo=3))
 
 
 def _duracao(segundos: float) -> str:
@@ -209,20 +227,38 @@ def _linha_versao(v: dict[str, Any]) -> str:
 
 
 def _painel_versoes(diretorio: str, grupos: list[dict[str, Any]]) -> None:
-    resumo = ui.Painel("🎼 MESMA MÚSICA, VERSÕES DIFERENTES").kv("Pasta", diretorio)
-    resumo.kv("Músicas com mais de uma versão", str(len(grupos)))
+    ap = ui.apresentacao()
+    linhas: list = []
     if not grupos:
-        resumo.ok("Nenhuma música aparece em versões diferentes.")
-    resumo.emit()
-    for grupo in grupos[:_LISTA_MAX]:
-        painel = ui.Painel(_cortar(grupo["obra"], 60))
-        for v in grupo["versoes"]:
-            painel.info(_linha_versao(v))
-        painel.emit(lead=False)
+        linhas.append("[+] Nenhuma música aparece em versões diferentes.")
+    ap.emitir(
+        ap.painel(
+            "MESMA MÚSICA, VERSÕES DIFERENTES",
+            pares=[
+                ui.Par("Pasta", diretorio),
+                ui.Par("Músicas com mais de uma versão", len(grupos)),
+            ],
+            linhas=linhas,
+        )
+    )
+    blocos = [
+        ui.BlocoItem(
+            _cortar(grupo["obra"], 60),
+            status="info",
+            detalhes=[_linha_versao(v) for v in grupo["versoes"]],
+            indice=(n, len(grupos)),
+        )
+        for n, grupo in enumerate(grupos[:_LISTA_MAX], start=1)
+    ]
+    if blocos:
+        ui.emit("")
+        ap.emitir(ap.blocos_itens(blocos))
     if len(grupos) > _LISTA_MAX:
-        ui.emit_always(f"   … e mais {len(grupos) - _LISTA_MAX} música(s).")
+        ui.emit("")
+        ap.emitir(ap.texto(f"… e mais {len(grupos) - _LISTA_MAX} música(s).", recuo=3))
     if grupos:
-        ui.info("Só informativo: versões diferentes nunca são movidas.")
+        ui.emit("")
+        ap.emitir(ap.texto("Só informativo: versões diferentes nunca são movidas."))
 
 
 async def _mostrar_versoes(
@@ -291,23 +327,40 @@ def _mostrar_historico(db_path: Optional[str], como_json: bool) -> int:
         )
         return 0
 
-    painel = ui.Painel("🕘 HISTÓRICO DE FAIXAS")
-    painel.kv("Baixadas mais de uma vez", str(total))
-    painel.kv("ISRC igual, ID diferente", str(mesmo_isrc))
+    ap = ui.apresentacao()
+    linhas: list = []
     if not historico.tem_historico(db_path):
-        painel.info("Ainda não há histórico: ele é gravado a cada download.")
+        linhas.append("[i] Ainda não há histórico: ele é gravado a cada download.")
     elif not total:
-        painel.ok("Nenhuma faixa foi baixada mais de uma vez.")
-    painel.emit()
+        linhas.append("[+] Nenhuma faixa foi baixada mais de uma vez.")
+    ap.emitir(
+        ap.painel(
+            "HISTÓRICO DE FAIXAS",
+            pares=[
+                ui.Par("Baixadas mais de uma vez", total),
+                ui.Par("ISRC igual, ID diferente", mesmo_isrc),
+            ],
+            linhas=linhas,
+        )
+    )
     if itens:
-        ui.emit_always(ui.dim(f"{'FAIXA':<24} {'VEZES':>5}  ÚLTIMA"))
-        for i in itens:
-            ui.emit_always(
-                f"{_cortar(i.titulo or i.track_id, 24):<24} {i.vezes:>4}x"
-                f"  {historico.dia_e_mes(i.ultima)}"
-            )
+        ui.emit("")
+        ap.emitir(
+            ap.titulo_secao("Faixas repetidas"),
+            ap.pares(
+                [
+                    ui.Par(
+                        _cortar(i.titulo or i.track_id, 30),
+                        f"{i.vezes}x",
+                        f"última em {historico.dia_e_mes(i.ultima)}",
+                    )
+                    for i in itens
+                ]
+            ),
+        )
         if total > len(itens):
-            ui.emit_always(f"   … e mais {total - len(itens)} faixa(s).")
+            ui.emit("")
+            ap.emitir(ap.texto(f"… e mais {total - len(itens)} faixa(s).", recuo=3))
     return 0
 
 
@@ -331,7 +384,7 @@ async def cmd_duplicates(
 
     if getattr(args, "desfazer", False):
         devolvidos, avisos = desfazer_movimentos(diretorio)
-        painel = ui.Painel("↩️  DUPLICATAS DEVOLVIDAS")
+        painel = ui.Painel("DUPLICATAS DEVOLVIDAS")
         painel.kv("Arquivos devolvidos", str(devolvidos))
         for aviso in avisos:
             painel.warn(aviso)
@@ -345,7 +398,7 @@ async def cmd_duplicates(
 
     grupos = await _buscar_grupos(args, diretorio, buscar, leitor)
     if not grupos:
-        ui.Painel("🔁 FAIXAS DUPLICADAS").kv("Pasta", diretorio).ok(
+        ui.Painel("FAIXAS DUPLICADAS").kv("Pasta", diretorio).ok(
             "Nenhuma duplicata encontrada."
         ).emit()
         return 0
@@ -359,17 +412,34 @@ async def cmd_duplicates(
 
     if not getattr(args, "mover", False):
         if not como_json:
-            ui.info("Nada foi alterado. Para tirar as sobras do caminho: --mover")
+            ap = ui.apresentacao()
+            ui.emit("")
+            ap.emitir(
+                ap.texto("Nada foi alterado."),
+                ap.comando_sugerido(
+                    "qobuz-dl duplicates --mover",
+                    rotulo="Para tirar as sobras do caminho",
+                ),
+            )
         return 0
 
     movidos, erros = mover_sobras(diretorio, plano)
-    resumo = ui.Painel("📦 SOBRAS MOVIDAS")
-    resumo.kv("Movidas", str(movidos))
-    resumo.kv("Para", os.path.join(diretorio, PASTA_SOBRAS))
-    resumo.info("Para devolver tudo: qobuz-dl duplicates --desfazer")
-    for erro in erros[:_LISTA_MAX]:
-        resumo.error(erro)
-    resumo.emit()
+    ap = ui.apresentacao()
+    ui.emit("")
+    ap.emitir(
+        ap.painel(
+            "SOBRAS MOVIDAS",
+            pares=[
+                ui.Par("Movidas", movidos),
+                ui.Par("Para", os.path.join(diretorio, PASTA_SOBRAS)),
+                ui.Par("Erros", len(erros)),
+            ],
+            linhas=[f"[!] {erro}" for erro in erros[:_LISTA_MAX]],
+        ),
+        ap.comando_sugerido(
+            "qobuz-dl duplicates --desfazer", rotulo="Para devolver tudo"
+        ),
+    )
     return 1 if erros else 0
 
 

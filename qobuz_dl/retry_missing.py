@@ -139,12 +139,16 @@ async def retry_album_folder(app: QobuzDL, pending: PendingAlbum) -> dict[str, i
     Devolve contagens: baixadas, indisponiveis (seguem puladas), falhas.
     """
     started = time.monotonic()
-    ui.header(
-        "REPETIR PULADAS",
-        [
-            ("Pasta", os.path.basename(pending.folder.rstrip("/\\"))),
-            ("Pendentes", str(len(pending.tracks))),
-        ],
+    ap = ui.apresentacao()
+    ap.emitir(
+        ap.painel(
+            "REPETIR PULADAS",
+            pares=[
+                ui.Par("Álbum", pending.title),
+                ui.Par("Pasta", os.path.basename(pending.folder.rstrip("/\\"))),
+                ui.Par("Pendentes", str(len(pending.tracks))),
+            ],
+        )
     )
     ids = [t.id for t in pending.tracks]
     await app.retry_album(pending.album_id, album_folder_for_retry(pending.folder), ids)
@@ -157,7 +161,8 @@ async def retry_album_folder(app: QobuzDL, pending: PendingAlbum) -> dict[str, i
     still = {t.id: t for t in (after.tracks if after else [])}
 
     counts = {"baixadas": 0, "indisponiveis": 0, "falhas": 0}
-    for track in pending.tracks:
+    blocos = []
+    for pos, track in enumerate(pending.tracks, start=1):
         label = f"{track.numero}. {track.titulo}".strip(". ")
         remaining = still.get(track.id)
         if remaining is None:
@@ -165,30 +170,49 @@ async def retry_album_folder(app: QobuzDL, pending: PendingAlbum) -> dict[str, i
             await asyncio.to_thread(
                 remove_missing_placeholder, folder_now, track.titulo
             )
-            ui.ok(f"{label} (baixada)")
+            status, resultado = "alterado", "baixada"
         elif remaining.situacao == "falha":
             counts["falhas"] += 1
-            ui.error(f"{label} ({_STATUS_LABEL['falha']})")
+            status, resultado = "erro", _STATUS_LABEL["falha"]
         else:
             counts["indisponiveis"] += 1
-            ui.skip(f"{label} ({_STATUS_LABEL.get(remaining.situacao, 'pendente')})")
-
-    rows = [
-        (
+            status = "atencao"
+            resultado = _STATUS_LABEL.get(remaining.situacao, "pendente")
+        blocos.append(
+            ui.BlocoItem(
+                label,
+                status=status,
+                detalhes=[ui.Par("Resultado", resultado)],
+                indice=(pos, len(pending.tracks)),
+            )
+        )
+    ap.emitir(ap.blocos_itens(blocos))
+    linhas = [
+        ui.LinhaResumo(
             "Baixadas",
             f"{counts['baixadas']}/{len(pending.tracks)}",
-            "ok" if counts["baixadas"] else ("err" if counts["falhas"] else "info"),
-        )
+            "faixas pendentes que agora estão no disco",
+            tom="alterado" if counts["baixadas"] else "inalterado",
+        ),
+        ui.LinhaResumo(
+            "Seguem indisponíveis",
+            str(counts["indisponiveis"]),
+            tom="atencao" if counts["indisponiveis"] else "inalterado",
+        ),
+        ui.LinhaResumo(
+            "Erros",
+            str(counts["falhas"]),
+            tom="erro" if counts["falhas"] else "inalterado",
+        ),
+        ui.LinhaResumo("Tempo total", f"{time.monotonic() - started:.1f} s"),
     ]
-    if counts["indisponiveis"]:
-        rows.append(("Seguem indisponíveis", str(counts["indisponiveis"]), "warn"))
-    if counts["falhas"]:
-        rows.append(("Falhas", str(counts["falhas"]), "err"))
-    ui.summary(
-        "RESUMO DAS PENDENTES",
-        rows,
-        subtitle=pending.title,
-        elapsed=time.monotonic() - started,
+    ap.emitir(
+        ap.resumo(
+            "RESUMO DAS PENDENTES",
+            linhas,
+            conclusao=f"Álbum: {pending.title}.",
+            status_conclusao="erro" if counts["falhas"] else "alterado",
+        )
     )
     return counts
 
@@ -198,7 +222,7 @@ async def run_retry(app: QobuzDL, root: str) -> int:
     root = os.path.expanduser(root)
     if not os.path.isdir(root):
         ui.error(f"Pasta não encontrada: {root}")
-        return 2
+        return 1
     albums = await asyncio.to_thread(find_pending, root)
     if not albums:
         ui.ok("Nenhuma faixa pendente encontrada nesta pasta.")

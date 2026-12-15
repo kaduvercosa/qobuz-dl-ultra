@@ -49,13 +49,13 @@ REQUIRED_MODULES = [
     "keyring",
 ]
 OPTIONAL_MODULES = {
-    "rapidfuzz": "match fuzzy mais rápido",
+    "rapidfuzz": "match fuzzy mais rápido no scan",
     "brotli": "respostas HTTP comprimidas",
     "PIL": "recompactar capas acima de 16MB (extra 'covers'; no a-Shell usa o já instalado)",
-    "watchdog": "--watch",
-    "acoustid": "--find-duplicates",
+    "watchdog": "observar a pasta e injetar letras em arquivos novos (--watch)",
+    "acoustid": "fingerprint de áudio no --find-duplicates (extra duplicates; precisa também do programa fpcalc)",
     "lyricsgenius": "letras via Genius",
-    "numpy": "análise espectral no inspect",
+    "numpy": "análise espectral no inspect (extra analyze)",
 }
 
 
@@ -113,16 +113,25 @@ def check_modules() -> list[Check]:
 def check_binaries() -> list[Check]:
     out = []
     for name, why, level in (
-        ("ffmpeg", "verificação de integridade", WARN),
-        ("ffprobe", "análise de arquivos", WARN),
-        ("fpcalc", "--find-duplicates (Chromaprint)", WARN),
+        (
+            "ffmpeg",
+            "opcional: verificação de integridade e inspect --completo/espectral",
+            WARN,
+        ),
+        ("ffprobe", "opcional: análise de arquivos", WARN),
+        (
+            "fpcalc",
+            "instale o Chromaprint só se for usar --find-duplicates; "
+            "sem ele a flag degrada para MD5/ID/metadados",
+            WARN,
+        ),
     ):
         path = shutil.which(name)
-        out.append(
-            Check(PASS, name, path)
-            if path
-            else Check(level, name, f"não está no PATH ({why})")
-        )
+        if path:
+            detalhe = f"{path} ({why})" if name == "ffmpeg" else path
+            out.append(Check(PASS, name, detalhe))
+        else:
+            out.append(Check(level, name, f"ausente ({why})"))
     return out
 
 
@@ -155,15 +164,36 @@ def check_config(config_file: str) -> list[Check]:
     except configparser.Error as exc:
         return out + [Check(FAIL, "Sintaxe do config", str(exc))]
     section = "qobuz" if cfg.has_section("qobuz") else "DEFAULT"
-    for key in ("email", "app_id", "secrets", "default_quality"):
-        if not cfg.get(section, key, fallback=""):
-            out.append(
-                Check(FAIL, f"config: {key}", "vazio ou ausente (rode `qobuz-dl -r`)")
+    from qobuz_dl.config_padroes import valor_texto
+
+    qualidade = (valor_texto(cfg, section, "quality") or "").strip()
+    if qualidade and qualidade not in ("5", "6", "7", "27"):
+        out.append(
+            Check(
+                FAIL,
+                "Valores do config",
+                f"quality = {qualidade} não existe (use 5, 6, 7 ou 27)",
             )
+        )
+    else:
+        out.append(Check(PASS, "Valores do config", "válidos"))
     from qobuz_dl import auth as _auth
 
     disable_kr = _auth.resolver_disable_keyring(cfg, section)
     segredos_ini = _auth.segredos_do_ini(cfg, section)
+    # Um único check "Login": token/senha antigos no ini, credentials.json
+    # ou e-mail com keyring ligado (o segredo mora no keyring; o doctor não
+    # o lê). Com keyring desligado e sem segredo salvo, não há login.
+    tem_login = bool(
+        segredos_ini.token
+        or segredos_ini.password
+        or os.path.isfile(_auth.caminho_credentials(config_file))
+        or (cfg.get(section, "email", fallback="").strip() and not disable_kr)
+    )
+    if tem_login:
+        out.append(Check(PASS, "Login", "configurado"))
+    else:
+        out.append(Check(WARN, "Login", "não logado (rode `qobuz-dl login`)"))
     if segredos_ini.algum:
         out.append(
             Check(
@@ -207,8 +237,6 @@ def check_config(config_file: str) -> list[Check]:
                 out.append(Check(PASS, "Keyring", name))
         except Exception as exc:
             out.append(Check(WARN, "Keyring", f"indisponível: {exc}"))
-    elif not segredos_ini.algum:
-        out.append(Check(WARN, "Token", "nenhum login salvo (rode `qobuz-dl login`)"))
     return out
 
 
@@ -401,7 +429,12 @@ def apply_fixes(*, config_file: str, directory: Optional[str]) -> list[Fix]:
 def run_checks(
     *, config_file: str, downloads_db: str, library_db: str, directory: Optional[str]
 ) -> list[Check]:
-    results: list[Check] = [check_python()]
+    import platform
+
+    results: list[Check] = [
+        check_python(),
+        Check(PASS, "Plataforma", platform.system().lower() or "desconhecida"),
+    ]
     results += check_modules()
     results += check_binaries()
     results += check_config(config_file)
@@ -438,9 +471,9 @@ _ACOES = (
         "Sintaxe do config",
         "corrija a linha indicada no config.ini ou rode: qobuz-dl -r",
     ),
-    ("config:", "rode: qobuz-dl -r e preencha o campo"),
+    ("Valores do config", "corrija o valor no config.ini (qobuz-dl config show)"),
     ("Permissão do config", "restrinja o acesso: chmod 600 no config.ini"),
-    ("Token", "rode: qobuz-dl login (o token sai do config.ini sozinho)"),
+    ("Login", "rode `qobuz-dl login`"),
     (
         "Keyring",
         "use disable_keyring = true no config.ini ou instale um backend (keyrings.alt)",
@@ -498,7 +531,7 @@ def render(results: list[Check]) -> int:
         resumo = f"Nenhuma falha. {warns} aviso(s) informativo(s)."
 
     texto = render_checks(
-        "Doctor · saúde do ambiente",
+        "Doctor",
         [(r.level, r.name, r.detail) for r in results],
         acoes=acoes,
         resumo=resumo,
@@ -526,7 +559,7 @@ def render_fixes(fixes: list[Fix]) -> None:
     """Painel com o que o ``--fix`` fez (nada, se não havia o que corrigir)."""
     from qobuz_dl import ui
 
-    painel = ui.Painel("🔧 CORREÇÕES")
+    painel = ui.Painel("CORREÇÕES")
     if not fixes:
         painel.ok("Nada a corrigir automaticamente.")
     for fix in fixes:

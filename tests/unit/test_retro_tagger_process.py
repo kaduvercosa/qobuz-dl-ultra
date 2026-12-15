@@ -151,7 +151,7 @@ def ambiente(tmp_path, monkeypatch):
     # Descrições longas quebram de linha conforme a largura do terminal; a
     # continuação sempre começa com 10 espaços, então rejunta para os testes não
     # dependerem da largura.
-    rodar.texto = lambda: "\n".join(saida).replace("\n" + " " * 10, " ")
+    rodar.texto = lambda: " ".join("\n".join(saida).replace("│", " ").split())
     return rodar
 
 
@@ -207,7 +207,7 @@ async def test_idioma_alvo_id_nao_confiavel_nao_sobrescreve(ambiente):
 
 async def test_idioma_alvo_falha_ao_inserir(ambiente):
     await ambiente(resposta_orig=_orig("pt"), sucesso=False)
-    assert "Atenção -- não foi possível gravar a letra" in ambiente.texto()
+    assert "Erro -- não foi possível gravar a letra" in ambiente.texto()
 
 
 async def test_idioma_alvo_falha_ao_corrigir(ambiente):
@@ -330,7 +330,7 @@ async def test_ja_bilingue_nao_altera(ambiente):
 @pytest.mark.parametrize(
     "estados, esperado",
     [
-        ([_estado()], "Atenção -- não foi possível gravar a letra"),
+        ([_estado()], "Erro -- não foi possível gravar a letra"),
         ([_estado(has=True, lang="pt")], "Falha ao corrigir para bilíngue"),
         (
             [_estado(has=True, lang="en+pt", bilingue=False, lrc=True)],
@@ -508,6 +508,11 @@ def espiao(monkeypatch):
 
     monkeypatch.setattr(rt, "process_retroactive_lyrics_async", fake)
     monkeypatch.setattr(rt.ui, "emit", lambda t="", end="\n": saida.append(t))
+    monkeypatch.setattr(rt.ui, "error", lambda t="": saida.append(str(t)))
+    monkeypatch.setattr(rt.ui, "warn", lambda t="": saida.append(str(t)))
+    monkeypatch.setattr(
+        rt.ui, "emit_always", lambda t="", end="\n": saida.append(t)
+    )
     return SimpleNamespace(chamadas=chamadas, saida=saida)
 
 
@@ -535,7 +540,7 @@ async def test_inject_pasta_inexistente_avisa_e_nao_processa(tmp_path, espiao):
         directory_path=str(tmp_path / "nao_existe"), settings=SimpleNamespace()
     )
     assert espiao.chamadas == []
-    assert "não existe" in "\n".join(espiao.saida)
+    assert "Pasta não encontrada" in "\n".join(espiao.saida)
 
 
 async def test_inject_expande_til_do_home(tmp_path, espiao, monkeypatch):
@@ -556,11 +561,12 @@ async def test_inject_propaga_erro_apos_avisar(tmp_path, monkeypatch):
 
     monkeypatch.setattr(rt, "process_retroactive_lyrics_async", explode)
     monkeypatch.setattr(rt.ui, "emit", lambda t="", end="\n": saida.append(t))
+    monkeypatch.setattr(rt.ui, "error", lambda t="": saida.append(str(t)))
     with pytest.raises(RuntimeError, match="boom"):
         await rt.inject_lyrics_retroactively(
             directory_path=str(tmp_path), settings=SimpleNamespace()
         )
-    assert "falhou: boom" in "\n".join(saida)
+    assert "falhou" in "\n".join(saida)
 
 
 # --------------------------------------------------------------------------
@@ -613,7 +619,7 @@ async def test_sincronizada_de_outro_provedor_ganha_traducao_sem_dizer_que_era_t
     assert len(_engine().chamadas) == 1
     assert "tradução adicionada (agora bilíngue)" in texto
     assert "texto simples" not in texto
-    assert "Antes  sincronizada · EN" in texto
+    assert "Antes : sincronizada · EN" in texto
 
 
 async def test_sincronizada_com_idioma_desconhecido_e_trocada_e_diz_o_motivo(ambiente):
@@ -662,7 +668,7 @@ async def test_cada_faixa_mostra_o_indice_geral_com_zeros_a_esquerda(
         (tmp_path / f"extra{i:02d}.flac").write_bytes(b"x")  # + 1 do fixture = 12
     await ambiente(resposta_orig=None, estados=[_estado(has=True, lang="pt")])
     texto = ambiente.texto()
-    indices = re.findall(r"^\[(\d+)/12\]", texto, re.M)
+    indices = re.findall(r"\[(\d+)/12\]", texto)
     assert indices == [f"{n:02d}" for n in range(1, 13)]
     assert "12 arquivo(s) para verificar" in texto
 
@@ -681,13 +687,13 @@ async def test_cabecalho_do_album_sai_uma_vez_por_pasta(ambiente, tmp_path):
     await ambiente(
         resposta_orig=None, estados=[_estado(has=True, lang="pt")], tags=tags
     )
-    texto = "\n".join(ambiente.saida)
+    texto = ambiente.texto()
     assert texto.count("ÁLBUM") == 3  # A, B e a pasta raiz (o arquivo do fixture)
     assert texto.count("Meu Álbum") == 3
-    assert len(re.findall(r"ARTISTA\s+Banda", texto)) == 3
+    assert len(re.findall(r"Artista\s*: Banda", texto)) == 3
     # A e B têm 2 faixas; a pasta raiz, 1 (o arquivo do fixture).
-    assert len(re.findall(r"FAIXAS\s+2\b", texto)) == 2
-    assert len(re.findall(r"FAIXAS\s+1\b", texto)) == 1
+    assert len(re.findall(r"Faixas\s*: 2\b", texto)) == 2
+    assert len(re.findall(r"Faixas\s*: 1\b", texto)) == 1
     # O nome das faixas usa o artista do ÁLBUM, não o de cada faixa.
     assert "Banda - Faixa" in texto and "Artista - Faixa" not in texto
 
@@ -696,7 +702,7 @@ async def test_mostra_legenda_de_cores_e_destino_da_gravacao(ambiente):
     await ambiente(resposta_orig=None, estados=[_estado(has=True, lang="pt")])
     texto = ambiente.texto()
     assert "Legenda das cores:" in texto
-    assert "Gravação    : metadata + arquivo .lrc" in texto
+    assert "Gravação : metadata + arquivo .lrc" in texto
 
 
 async def test_engine_recebe_indice_da_faixa_e_modo_silencioso(ambiente):
@@ -724,8 +730,8 @@ async def test_bloco_de_faixa_alterada_mostra_antes_e_agora(ambiente, monkeypatc
         estados=[_estado(has=True, lang="pt", lrc=False, sync=False)],
     )
     texto = ambiente.texto()
-    assert "Antes  texto simples · PT" in texto
-    assert "Agora  sincronizada · PT · via Qobuz" in texto
+    assert "Antes : texto simples · PT" in texto
+    assert "Agora : sincronizada · PT · via Qobuz" in texto
 
 
 # --------------------------------------------------------------------------

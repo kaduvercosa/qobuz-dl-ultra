@@ -24,7 +24,6 @@ from collections.abc import Iterator, Mapping
 from typing import Any, Protocol, TypedDict, cast
 
 from qobuz_dl import inspect_data, link_tags, quality_audit, ui
-from qobuz_dl.color import GRAY, HIGHLIGHT, RESET
 from qobuz_dl.utils import encontrar_binario, format_duration
 
 logger = logging.getLogger(__name__)
@@ -1109,7 +1108,7 @@ def _gerar_grafico_html(caminho_audio: Any, genuinidade: Any) -> Any:
 
 def _mostrar_autenticidade(caminho: Any, genuinidade: Any) -> None:
     """Painel "AUTENTICIDADE": veredito da heurística espectral + gráfico em HTML."""
-    painel = ui.Painel("🔬 AUTENTICIDADE (heurística espectral)")
+    painel = ui.Painel("AUTENTICIDADE (heurística espectral)")
     if genuinidade is None:
         painel.warn("Análise espectral ignorada (--sem-espectro).")
     elif not genuinidade["disponivel"]:
@@ -1140,7 +1139,7 @@ def _mostrar_autenticidade(caminho: Any, genuinidade: Any) -> None:
 
 
 def _mostrar_capas(capas: Any) -> None:
-    painel = ui.Painel(f"🖼️  CAPAS EMBUTIDAS ({len(capas)})")
+    painel = ui.Painel(f"CAPAS EMBUTIDAS ({len(capas)})")
     if not capas:
         painel.warn("Nenhuma capa embutida no arquivo.")
     for capa in capas:
@@ -1168,7 +1167,7 @@ def _mostrar_capas(capas: Any) -> None:
 
 
 def _mostrar_letras(letras: Any) -> None:
-    painel = ui.Painel("🎤 LETRAS")
+    painel = ui.Painel("LETRAS")
     if letras["embutida"]:
         tipo = "sincronizada" if letras["sincronizada"] else "sem sincronia"
         extra = f" · {letras['linhas']} linhas" if letras["linhas"] else ""
@@ -1190,7 +1189,7 @@ def _mostrar_letras(letras: Any) -> None:
 
 
 def _mostrar_diagnostico(problemas: Any) -> None:
-    painel = ui.Painel("🩺 DIAGNÓSTICO (mesmos avisos do `tags --report`)")
+    painel = ui.Painel("DIAGNÓSTICO")
     if not problemas:
         painel.ok("Nada a corrigir: tags, IDs do Qobuz e capa estão completos.")
     else:
@@ -1198,14 +1197,13 @@ def _mostrar_diagnostico(problemas: Any) -> None:
             painel.warn(problema["rotulo"])
             painel.detail(problema["dica"], indent=2)
         painel.detail(
-            "Para corrigir em lote: qobuz-dl tags --dry-run PASTA (simula) e "
-            "depois sem --dry-run."
+            "Comando: qobuz-dl tags --dry-run PASTA (simula; depois sem --dry-run)"
         )
     painel.emit(lead=False)
 
 
 def _mostrar_ffmpeg(detalhes: Any) -> None:
-    painel = ui.Painel("🧪 INTEGRIDADE E VOLUME (ffmpeg)")
+    painel = ui.Painel("INTEGRIDADE E VOLUME (ffmpeg)")
     integ = detalhes.get("integridade") or {}
     if integ.get("ok") is True:
         painel.ok("Áudio íntegro: decodificado por inteiro, sem erros.")
@@ -1251,17 +1249,17 @@ def _mostrar_links(links: list) -> None:
     """
     if not links:
         return
+    ap = ui.apresentacao()
     ui.emit("")
-    ui.emit(f"{ui.c(HIGHLIGHT)}🔗 LINKS{ui.c(RESET)}")
+    ap.emitir(ap.titulo_secao("Links"))
     for rotulo, url in links:
-        ui.emit(f"{ui.c(GRAY)}{rotulo}{ui.c(RESET)}")
+        ui.emit(ui.colorir_rotulo(f"{rotulo}:", ui.padrao))
         ui.emit(str(url).strip())
-    ui.emit("")
 
 
 def _mostrar_detalhes(detalhes: Any) -> None:
     """Relatório completo organizado em painéis (tags por assunto, capas, letras...)."""
-    arquivo = ui.Painel("🔍 INSPETOR DE ÁUDIO")
+    arquivo = ui.Painel("INSPETOR DE ÁUDIO")
     for chave, valor in detalhes["tecnico"].items():
         arquivo.kv(chave, valor)
     arquivo.kv("Campos de tag", len(detalhes["tags"]))
@@ -1270,7 +1268,7 @@ def _mostrar_detalhes(detalhes: Any) -> None:
     # álbum) saem sem caixa para não serem quebrados no meio.
     links: list = []
     for titulo, itens in detalhes["grupos"]:
-        if titulo.startswith("🔗"):
+        if "LINKS" in titulo:
             links.extend(itens)
             _mostrar_links(links)
             links = []
@@ -1286,9 +1284,7 @@ def _mostrar_detalhes(detalhes: Any) -> None:
     if links:
         _mostrar_links(links)
     if not detalhes["tags"]:
-        ui.Painel("🏷️  TAGS").detail("(nenhuma tag encontrada no arquivo)").emit(
-            lead=False
-        )
+        ui.Painel("TAGS").detail("(nenhuma tag encontrada no arquivo)").emit(lead=False)
     _mostrar_capas(detalhes["capas"])
     _mostrar_letras(detalhes["letras"])
     _mostrar_diagnostico(detalhes["problemas"])
@@ -1309,12 +1305,12 @@ def _mostrar_relatorio(
         _mostrar_autenticidade(caminho, genuinidade)
         return
 
-    arquivo = ui.Painel("🔍 INSPETOR DE ÁUDIO")
+    arquivo = ui.Painel("INSPETOR DE ÁUDIO")
     for chave, valor in dados["tecnico"].items():
         arquivo.kv(chave, valor)
     arquivo.emit(lead=True)
 
-    tags = ui.Painel(f"🏷️  TAGS ({len(dados['tags'])} campos)")
+    tags = ui.Painel(f"TAGS ({len(dados['tags'])} campos)")
     if dados["tags"]:
         for chave, valor in dados["tags"].items():
             tags.kv(str(chave), valor)
@@ -1323,7 +1319,7 @@ def _mostrar_relatorio(
     tags.emit(lead=False)
 
     if dados["capas"]:
-        capas = ui.Painel(f"🖼️  CAPAS EMBUTIDAS ({len(dados['capas'])})")
+        capas = ui.Painel(f"CAPAS EMBUTIDAS ({len(dados['capas'])})")
         for capa in dados["capas"]:
             capas.text(capa)
         capas.emit(lead=False)
@@ -1429,7 +1425,7 @@ def _inspecionar_pasta(
         _imprimir_json(saida_pasta)
         return 0
 
-    resumo = ui.Painel("📚 RESUMO DA PASTA")
+    resumo = ui.Painel("RESUMO DA PASTA")
     resumo.kv("Pasta", os.path.abspath(pasta))
     resumo.kv("Arquivos de áudio", len(arquivos))
     if not arquivos:
@@ -1438,11 +1434,10 @@ def _inspecionar_pasta(
         return 0
     resumo.emit(lead=True)
 
-    lista = ui.Painel("🎵 FAIXAS")
-    for registro in registros:
+    ap = ui.apresentacao()
+    blocos = []
+    for n, registro in enumerate(registros, start=1):
         quem = " — ".join(x for x in (registro["artista"], registro["titulo"]) if x)
-        numero = f"{registro['faixa']}. " if registro["faixa"] else ""
-        lista.text(f"{numero}{quem or registro['arquivo']}")
         qualidade = registro["qualidade"]
         tecnico = " · ".join(
             x
@@ -1454,22 +1449,50 @@ def _inspecionar_pasta(
             )
             if x
         )
-        lista.detail(tecnico, indent=2)
         corrompido = registro.get("integridade", {}).get("ok") is False
+        detalhes_faixa: list = [ui.Par("Formato", tecnico)]
         if corrompido or registro["problemas"]:
-            lista.detail(f"arquivo: {registro['caminho']}", indent=2)
+            detalhes_faixa.append(ui.Par("Arquivo", registro["caminho"]))
         if corrompido:
-            lista.error(f"CORROMPIDO: {registro['integridade']['mensagem'][:120]}")
+            detalhes_faixa.append(
+                ui.Par(
+                    "Erro", f"corrompido: {registro['integridade']['mensagem'][:120]}"
+                )
+            )
         if registro["problemas"]:
             rotulos = ", ".join(
                 inspect_data.ISSUES[c][0] for c in registro["problemas"]
             )
-            lista.detail(f"atenção: {rotulos}", indent=2)
+            detalhes_faixa.append(ui.Par("Atenção", rotulos))
+        blocos.append(
+            ui.BlocoItem(
+                quem or registro["arquivo"],
+                status=(
+                    "erro"
+                    if corrompido
+                    else "atencao"
+                    if registro["problemas"]
+                    else "inalterado"
+                ),
+                detalhes=detalhes_faixa,
+                indice=(n, len(arquivos)),
+            )
+        )
     for caminho, erro in ilegiveis:
-        lista.error(f"{os.path.relpath(caminho, pasta)}: não foi possível ler ({erro})")
-    lista.emit(lead=False)
+        blocos.append(
+            ui.BlocoItem(
+                os.path.relpath(caminho, pasta),
+                status="erro",
+                detalhes=[ui.Par("Erro", f"não foi possível ler ({erro})")],
+            )
+        )
+    if blocos:
+        ap.emitir(ap.titulo_secao("Faixas"))
+        ui.emit("")
+        ap.emitir(ap.blocos_itens(blocos))
+        ui.emit("")
 
-    painel_totais = ui.Painel("📊 TOTAIS")
+    painel_totais = ui.Painel("TOTAIS")
     painel_totais.kv("Faixas lidas", f"{len(registros)} de {len(arquivos)}")
     painel_totais.kv("Duração total", inspect_data.formatar_duracao(duracao_total))
     painel_totais.kv("Tamanho total", inspect_data.formatar_tamanho(tamanho_total))
@@ -1481,10 +1504,10 @@ def _inspecionar_pasta(
         painel_totais.ok("Nenhum problema encontrado nas tags desta pasta.")
     painel_totais.emit(lead=False)
     if problemas:
-        faltas = ui.Painel("🩺 O QUE FALTA CORRIGIR")
+        faltas = ui.Painel("O QUE FALTA CORRIGIR")
         for codigo, qtd in problemas.most_common():
             faltas.kv(inspect_data.ISSUES[codigo][0], f"{qtd} faixa(s)")
-        faltas.detail("Relatório completo: qobuz-dl tags --report PASTA")
+        faltas.detail("Comando: qobuz-dl tags --report PASTA")
         faltas.emit(lead=False)
     if auditoria is not None:
         _mostrar_auditoria(pasta, auditoria)
@@ -1509,11 +1532,11 @@ def _mostrar_auditoria(pasta: Any, auditoria: Any) -> None:
         lead=False,
     )
     if not erradas and not comentarios:
-        ui.Painel("🔎 DETALHES DA AUDITORIA").ok(
+        ui.Painel("DETALHES DA AUDITORIA").ok(
             "Pasta e comentários batem com o áudio."
         ).emit(lead=False)
         return
-    detalhes = ui.Painel("🔎 DETALHES DA AUDITORIA")
+    detalhes = ui.Painel("DETALHES DA AUDITORIA")
     for item in erradas:
         detalhes.error(f"Pasta: {item['pasta_diz']} ({item['pasta'] or '.'})")
         detalhes.detail(f"áudio real: {item['real']}", indent=2)
@@ -1522,7 +1545,7 @@ def _mostrar_auditoria(pasta: Any, auditoria: Any) -> None:
         detalhes.detail(f"comentário: {item['comentario']}", indent=2)
         detalhes.detail(f"áudio real: {item['real']}", indent=2)
     if comentarios:
-        detalhes.detail("corrigir comentários: qobuz-dl tags PASTA")
+        detalhes.detail("Comando: qobuz-dl tags PASTA")
     detalhes.emit(lead=False)
 
 
@@ -1576,9 +1599,13 @@ async def run_inspector(
     """
     # Se nenhum diretório foi informado, detecta a pasta padrão de música
     # de acordo com o dispositivo/SO (ver _detectar_pasta_padrao acima).
+    informado = bool(diretorio_inicial)
     if not diretorio_inicial:
         diretorio_inicial = _detectar_pasta_padrao()
     diretorio_inicial = os.path.expanduser(str(diretorio_inicial))
+    if informado and not os.path.exists(diretorio_inicial):
+        ui.error(f"Caminho não encontrado: {diretorio_inicial}")
+        return 1
 
     if abrir:
         return abrir_link_do_arquivo(diretorio_inicial, str(abrir))

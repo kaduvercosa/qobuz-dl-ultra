@@ -16,9 +16,6 @@ from mutagen.flac import FLAC
 from mutagen.mp3 import MP3
 
 from qobuz_dl import lyrics_comment, ui
-from qobuz_dl.color import GREEN, MUTED, OFF, RED, RESET
-from qobuz_dl.color import INFO as CYAN
-from qobuz_dl.color import WARNING as YELLOW
 from qobuz_dl.concurrency import run_bounded
 from qobuz_dl.executors import MAX_LYRICS_WORKERS
 from qobuz_dl.lyrics_engine import (
@@ -466,13 +463,15 @@ def _curto(texto: str, limite: int) -> str:
 
 
 def _legenda_lyrics() -> list:
-    return [
-        f"{CYAN} Legenda das cores:{RESET}",
-        f"   {GREEN}•{OFF} verde     letra inserida ou alterada",
-        f"   {YELLOW}•{OFF} amarelo   atenção: letra não encontrada ou falha ao gravar",
-        f"   {MUTED}•{OFF} cinza     nada a alterar",
-        f"   {RED}•{OFF} vermelho  erro",
-    ]
+    """Legenda de cores do desenho único (palavra colorida, resto padrão)."""
+    return ui.apresentacao().legenda_cores(
+        [
+            ("verde", "letra inserida ou alterada"),
+            ("amarelo", "atenção: letra não encontrada ou falha ao gravar"),
+            ("cinza", "nada a alterar"),
+            ("vermelho", "erro"),
+        ]
+    )
 
 
 def _descrever_letra(estado: dict) -> str:
@@ -622,34 +621,36 @@ def _bloco_faixa(
     largura: int,
     simulado: bool = False,
 ) -> list:
-    """Linhas do bloco de uma faixa (cor: verde / cinza / amarelo)."""
+    """Bloco de uma faixa no desenho único (``bloco_item`` do núcleo)."""
     if status.startswith(_STATUS_ALTERADOS):
-        tipo, cor = "alterada", GREEN
+        tipo = "alterado"
         prefixo = "Seria alterada" if simulado else "Alterada"
         estado = f"{prefixo} -- {_STATUS_TEXTO.get(status, status.lower())}"
     elif status == "SEM ALTERAÇÃO":
-        tipo, cor = "igual", MUTED
+        tipo = "inalterado"
         estado = "Sem alterações"
+    elif status == "FALHA":
+        tipo = "erro"
+        estado = f"Erro -- {_STATUS_TEXTO.get(status, status.lower())}"
     else:
-        tipo, cor = "atencao", YELLOW
+        tipo = "atencao"
         estado = f"Atenção -- {_STATUS_TEXTO.get(status, status.lower())}"
 
-    linhas = [f"{cor}{rotulo} {nome}{OFF}", f"   {cor}• {estado}{OFF}"]
-    if tipo == "alterada":
-        for linha in ui.labeled_lines("Antes", antes, largura):
-            linhas.append(f"{MUTED}{linha}{OFF}")
+    detalhes: list = [ui.Par("Resultado", estado)]
+    if tipo == "alterado":
+        detalhes.append(ui.Par("Antes", antes))
         if depois:
-            for linha in ui.labeled_lines("Agora", depois, largura):
-                linhas.append(f"{GREEN}{linha}{OFF}")
+            detalhes.append(ui.Par("Agora", depois))
     else:
-        for linha in ui.labeled_lines("Atual", antes, largura):
-            linhas.append(f"{MUTED}{linha}{OFF}")
+        detalhes.append(ui.Par("Atual", antes))
     if nota_id:
-        for linha in ui.labeled_lines("ID", nota_id, largura):
-            linhas.append(f"{YELLOW}{linha}{OFF}")
-    for linha in ui.labeled_lines("Motivo", desc, largura):
-        linhas.append(f"{MUTED}{linha}{OFF}")
-    return linhas
+        detalhes.append(ui.Par("ID", nota_id))
+    if desc:
+        detalhes.append(ui.Par("Motivo", desc))
+    ap = ui.apresentacao()
+    return ap.bloco_item(
+        ui.BlocoItem(nome, status=tipo, detalhes=detalhes, indice=rotulo)
+    )
 
 
 def _ler_album_e_artista(file_path: str) -> Any:
@@ -670,14 +671,15 @@ def _ler_album_e_artista(file_path: str) -> Any:
     return str(album or ""), str(artista or "")
 
 
-def _avisar_modo_refazer(refazer_pausas: bool) -> None:
-    """Linha de cabeçalho do `lyrics --refazer-pausas` (nada nos outros modos)."""
+def _avisar_modo_refazer(refazer_pausas: bool) -> ui.Par | None:
+    """Par de cabeçalho do `lyrics --refazer-pausas` (None nos outros)."""
     if refazer_pausas:
-        ui.emit_wrapped(
-            f"{CYAN} • Modo        :{RESET} refazer pausas ♪ ♪ ♪ "
-            "(só letras do Qobuz que já têm o símbolo; nada mais é inserido "
-            "nem trocado)"
+        return ui.Par(
+            "Modo",
+            "refazer pausas ♪ ♪ ♪ (só letras do Qobuz que já têm o "
+            "símbolo; nada mais é inserido nem trocado)",
         )
+    return None
 
 
 def _progresso_do_modo(progress: Any, refazer_pausas: bool) -> Any:
@@ -741,40 +743,58 @@ async def process_retroactive_lyrics_async(
         destino = "nada (metadata e .lrc desligados)"
     n_workers = _lyrics_workers(settings)
 
-    ui.emit_wrapped(
-        f"\n{CYAN}[*] Iniciando verificação e atualização de letras no Qobuz...{OFF}"
-    )
-    ui.emit_wrapped(f"{CYAN} • Pasta raiz  :{RESET} {directory_path}")
-    ui.emit_wrapped(f"{CYAN} • Idioma alvo :{RESET} {lang_display}")
-    ui.emit_wrapped(f"{CYAN} • Gravação    :{RESET} {destino}")
+    # Cabeçalho no desenho único: painel com conteúdo + legenda.
+    ap = ui.apresentacao()
+    pares = [
+        ui.Par("Pasta", directory_path),
+        ui.Par("Idioma alvo", lang_display),
+        ui.Par("Gravação", destino),
+    ]
     so_estas = tuple(getattr(settings, "lyrics_providers", ()) or ())
     if so_estas:
-        ui.emit_wrapped(
-            f"{CYAN} • Provedor    :{RESET} só "
-            + ", ".join(PROVEDORES_ROTULOS.get(n, n) for n in so_estas)
-            + " (--provedor); as outras fontes não serão consultadas"
+        pares.append(
+            ui.Par(
+                "Provedor",
+                "só "
+                + ", ".join(PROVEDORES_ROTULOS.get(n, n) for n in so_estas)
+                + " (--provedor); as outras fontes não serão consultadas",
+            )
         )
     else:
-        ui.emit_wrapped(
-            f"{CYAN} • Prioridade  :{RESET} Qobuz bilíngue > Qobuz > BiniLyrics > "
-            "Musixmatch > LRCLIB (só letra sincronizada)"
+        pares.append(
+            ui.Par(
+                "Prioridade",
+                "Qobuz bilíngue > Qobuz > BiniLyrics > Musixmatch > "
+                "LRCLIB (só letra sincronizada)",
+            )
         )
-    if n_workers > 1:
-        ui.emit_wrapped(f"{CYAN} • Em paralelo :{RESET} {n_workers} faixas por vez")
-    _avisar_modo_refazer(refazer_pausas)
+    pares.append(
+        ui.Par(
+            "Paralelismo",
+            f"{n_workers} faixas por vez" if n_workers > 1 else "1 faixa por vez",
+        )
+    )
+    modo_refazer = _avisar_modo_refazer(refazer_pausas)
+    if modo_refazer is not None:
+        pares.append(modo_refazer)
     if force and not refazer_pausas:
-        ui.emit_wrapped(
-            f"{YELLOW} • FORÇADO     :{RESET} letras já existentes serão "
-            "substituídas (--force, igual ao tidal-dl-ultra)"
+        pares.append(
+            ui.Par(
+                "Forçado",
+                "letras já existentes serão substituídas (--force)",
+                tom_rotulo="amarelo",
+            )
         )
     if dry_run:
-        ui.emit_wrapped(
-            f"{YELLOW} • SIMULAÇÃO   :{RESET} nada será gravado (nem letra, nem "
-            ".lrc, nem progresso); as fontes de letra são consultadas normalmente"
+        pares.append(
+            ui.Par(
+                "Simulação",
+                "nada será gravado (nem letra, nem .lrc, nem progresso); "
+                "as fontes de letra são consultadas normalmente",
+                tom_rotulo="amarelo",
+            )
         )
-    ui.emit("")
-    for linha_legenda in _legenda_lyrics():
-        ui.emit_wrapped(linha_legenda)
+    ap.emitir(ap.painel("LETRAS RETROATIVAS", pares=pares), _legenda_lyrics())
 
     engine = LyricsEngine(genius_token=genius_token, settings=settings)
 
@@ -816,23 +836,29 @@ async def process_retroactive_lyrics_async(
         status_counts: collections.Counter = collections.Counter()
 
         if not files_to_check:
+            ui.emit("")
             if pulados:
-                ui.emit_wrapped(
-                    f"\n{GREEN}[+] Nada a fazer: os {pulados} arquivo(s) já estavam "
-                    f"em dia. Rode sem --resume/--incremental para refazer tudo.{OFF}"
+                ap.emitir(
+                    ap.conclusao(
+                        f"Nada a fazer: os {pulados} arquivo(s) já estavam "
+                        "em dia. Rode sem --resume/--incremental para "
+                        "refazer tudo."
+                    )
                 )
                 if progress is not None and not dry_run:
                     await asyncio.to_thread(progress.finish)
             else:
-                ui.emit_wrapped(
-                    f"\n{YELLOW}[!] Nenhum arquivo .flac/.mp3 encontrado na pasta.{OFF}"
+                ap.emitir(
+                    ap.conclusao(
+                        "Nenhum arquivo .flac/.mp3 encontrado na pasta.",
+                        status="atencao",
+                    )
                 )
             return stats
 
         nota_pulados = f" ({pulados} já em dia, pulados)" if pulados else ""
-        ui.emit_wrapped(
-            f"\n{CYAN}[i] {total} arquivo(s) para verificar{nota_pulados}.{OFF}"
-        )
+        ui.emit("")
+        ap.emitir(ap.texto(f"{total} arquivo(s) para verificar{nota_pulados}."))
 
         largura = ui.report_width()
         digitos = len(str(total))
@@ -1416,16 +1442,12 @@ async def process_retroactive_lyrics_async(
                         if artista_album.strip():
                             linhas_album.append(("Artista", artista_album.strip()))
                         linhas_album.append(("Faixas", str(por_pasta[pasta])))
-                        ui.header(
-                            "ÁLBUM",
-                            linhas_album,
-                            cols=ui.ALBUM_BOX_COLS,
-                            fit=True,
-                        )
+                        ui.emit("")
+                        ap.emitir(ap.painel("ÁLBUM", pares=linhas_album))
                         apos_caixa = True
-                    # A caixa já termina com uma linha em branco.
-                    for linha_bloco in bloco if apos_caixa else ["", *bloco]:
-                        ui.emit_wrapped(linha_bloco)
+                    # Um respiro antes de cada bloco de faixa.
+                    ui.emit("")
+                    ap.emitir(bloco)
                     apos_caixa = False
                     proximo_indice += 1
 
@@ -1478,10 +1500,7 @@ async def process_retroactive_lyrics_async(
 
             duracao = time.monotonic() - inicio
             if duracao >= 10.0:
-                linhas = [
-                    *linhas,
-                    f"{MUTED}   Tempo  {duracao:.0f}s{OFF}",
-                ]
+                linhas = [*linhas, *ap.pares([ui.Par("Tempo", f"{duracao:.0f}s")])]
 
             await _emitir(index, file_path, status, linhas)
 
@@ -1518,57 +1537,64 @@ async def process_retroactive_lyrics_async(
             + stats["unchanged_pausas"]
         )
 
-        ui.emit("")
-        if dry_run:
-            ui.emit_wrapped(f"{GREEN}[+] Simulação concluída: nada foi gravado.{OFF}")
-        else:
-            ui.emit_wrapped(f"{GREEN}[+] Verificação de letras concluída.{OFF}")
-        ui.emit("")
-        ui.emit_wrapped(f"{CYAN} Resumo:{RESET}")
-        for texto, valor, cor_ativa, explicacao in (
+        linhas_resumo = []
+        for texto, valor, tom, explicacao in (
             (
                 "Arquivos analisados",
                 stats["total"],
-                None,
+                "cinza",
                 "faixas .flac/.mp3 encontradas na pasta",
             ),
             (
                 "Atualizados",
                 total_updates,
-                GREEN,
+                "verde",
                 "faixas com letra inserida ou alterada",
             ),
             (
                 "Sem alterações",
                 sem_alteracao,
-                None,
+                "cinza",
                 "faixas cuja letra já estava como deveria",
             ),
             (
                 "Sem letra / com falha",
                 stats["not_found"],
-                YELLOW,
+                "amarelo",
                 "nenhuma fonte tinha letra ou a gravação falhou",
             ),
             (
                 "Adiadas (Qobuz)",
                 stats["deferred"],
-                YELLOW,
+                "amarelo",
                 "o Qobuz recusou ou não respondeu; rode de novo",
             ),
+            (
+                "Erros",
+                status_counts.get("FALHA", 0),
+                "vermelho",
+                "falhas ao processar a faixa",
+            ),
         ):
-            cor_valor = cor_ativa if (cor_ativa and valor) else MUTED
-            for linha_resumo in ui.resumo_linhas(
-                texto,
-                valor,
-                explicacao,
-                cor_rotulo=CYAN,
-                cor_valor=cor_valor,
-                cor_explicacao=MUTED,
-                reset=OFF,
-                larg_rotulo=26,
-            ):
-                ui.emit(linha_resumo)
+            linhas_resumo.append(
+                ui.LinhaResumo(texto, valor, explicacao, tom=tom if valor else "cinza")
+            )
+        ui.emit("")
+        ap.emitir(
+            ap.resumo(
+                "Resumo",
+                linhas_resumo,
+                conclusao=(
+                    "Simulação concluída: nada foi gravado."
+                    if dry_run
+                    else "Verificação de letras concluída."
+                ),
+                comando=(
+                    "mesmo comando, sem --dry-run" if dry_run and total_updates else ""
+                ),
+                rotulo_comando="Para aplicar de verdade",
+            )
+        )
 
         detalhes = [
             (rotulo_status, sum(status_counts[s] for s in nomes))
@@ -1576,25 +1602,26 @@ async def process_retroactive_lyrics_async(
         ]
         if any(qtd for _, qtd in detalhes):
             ui.emit("")
-            ui.emit_wrapped(f"{CYAN} Letras (o que houve em cada faixa):{RESET}")
-            for rotulo_status, qtd in detalhes:
-                if qtd:
-                    for linha_resumo in ui.resumo_linhas(
-                        rotulo_status,
-                        qtd,
-                        cor_rotulo=CYAN,
-                        cor_valor=GREEN,
-                        reset=OFF,
-                        larg_rotulo=36,
-                    ):
-                        ui.emit(linha_resumo)
+            ap.emitir(
+                ap.titulo_secao("Letras (o que houve em cada faixa)"),
+                ap.pares(
+                    [
+                        ui.LinhaResumo(rotulo_status, qtd, tom="verde")
+                        for rotulo_status, qtd in detalhes
+                        if qtd
+                    ]
+                ),
+            )
 
         if stats["deferred"]:
             ui.emit("")
-            ui.emit_wrapped(
-                f"{YELLOW}[!] {stats['deferred']} faixa(s) adiada(s): o Qobuz recusou "
-                "as consultas. Rode o lyrics de novo mais tarde ou reduza "
-                f"--max-workers.{OFF}"
+            ap.emitir(
+                ap.conclusao(
+                    f"{stats['deferred']} faixa(s) adiada(s): o Qobuz "
+                    "recusou as consultas. Rode o lyrics de novo mais "
+                    "tarde ou reduza --max-workers.",
+                    status="atencao",
+                )
             )
 
         return stats
@@ -1644,11 +1671,15 @@ async def inject_lyrics_retroactively(
 
     # Nao cria uma biblioteca vazia automaticamente: informa o usuario e encerra.
     if not os.path.isdir(directory_path):
-        ui.emit_wrapped(
-            f"{RED}[!] Erro: O diretório de downloads configurado não existe: '{directory_path}'{OFF}"
-        )
-        ui.emit_wrapped(
-            f"{YELLOW}[*] Dica: Baixe algum álbum primeiro ou configure a pasta com 'qobuz-dl -r'.{OFF}"
+        ap = ui.apresentacao()
+        ap.emitir(
+            ap.conclusao(f"Pasta não encontrada: {directory_path}", status="erro"),
+            ap.comando_sugerido(
+                "qobuz-dl -r",
+                rotulo="Para configurar a pasta",
+                sufixo="(ou baixe algum álbum primeiro)",
+            ),
+            sempre=True,
         )
         return
 
@@ -1678,5 +1709,5 @@ async def inject_lyrics_retroactively(
             e,
             exc_info=True,
         )
-        ui.emit(f"{RED}[!] O processamento retroativo falhou: {e}{OFF}")
+        ui.error(f"O processamento retroativo falhou: {e}")
         raise

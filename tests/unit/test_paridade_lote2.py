@@ -60,7 +60,7 @@ def test_resumo_rico_itens_e_qualidade():
     )
     assert notas[0] == "Itens:"
     assert notas[1] == "• [faixa 01/02] A"
-    assert notas[-1] == "Qualidade entregue: FLAC 24bit/96kHz (2 faixa(s))"
+    assert notas[-1] == "Qualidade: FLAC 24bit/96kHz · 2 faixas"
     notas = notas_resumo(
         [{"titulo": "A", "status": "failed", "erro": "rede"}],
         ["1 faixa(s): alvo não atingido"],

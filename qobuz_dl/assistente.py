@@ -431,14 +431,15 @@ def escolher_cor(atual: str = "") -> str:
                 ui.emit_always(f" {idx:2}. {PRESETS_ACCENT[idx - 1].nome}")
             elif limpa.startswith("Cor salva:"):
                 # A linha final histórica, em verde com a amostra da cor.
-                from qobuz_dl.color import ACCENT_PRESETS, GREEN, OFF
+                from qobuz_dl.color import ACCENT_PRESETS, OFF
 
                 nome, _rgb, escape = ACCENT_PRESETS[escolha.get("idx", 1) - 1]
                 if _rgb is None:  # personalizada: escape do RGB digitado
                     r, g, b = escolha.get("rgb", "95;168;211").split(";")
                     escape = ui.c(f"\033[38;2;{r};{g};{b}m")
-                ui.emit_always("")
-                ui.emit_always(f" {GREEN}Cor salva: {escape}━━ {nome.strip()}{OFF}")
+                ui.emit_always(
+                    f" {ui.colorir_rotulo('Cor salva:')} {escape}━━ {nome.strip()}{OFF}"
+                )
             else:
                 ui.emit_always(linha)
 

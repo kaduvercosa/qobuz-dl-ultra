@@ -114,14 +114,17 @@ EXEMPLOS = {
 }
 
 INICIO_RAPIDO = [
-    ("1", f"{PROG} -r", "configura conta, pasta e qualidade (só na primeira vez)"),
-    ("2", f'{PROG} dl "<URL>"', "baixa um álbum, faixa, artista ou playlist"),
-    ("3", f"{PROG} search", "ou procure pelo menu, sem copiar URL"),
+    ("1", f"{PROG} login", "entra na conta Qobuz"),
+    ("2", f"{PROG} dl <URL do Qobuz>", "baixa"),
+    ("3", f"{PROG} doctor", "se algo não funcionar"),
 ]
 
 DICAS = [
-    (f"{PROG} <comando> -h", "ajuda completa de um comando e de todas as suas opções"),
-    (f"{PROG} doctor", "se algo der errado, diagnostica config, banco e ambiente"),
+    (f"{PROG} <comando> --help", "todas as opções do comando"),
+    (
+        f"{PROG} config get quality",
+        "lê uma chave do config.ini (set/completar também)",
+    ),
 ]
 
 SEP = None  # marcador de linha horizontal dentro de um painel (histórico)

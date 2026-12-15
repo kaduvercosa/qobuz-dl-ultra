@@ -121,6 +121,27 @@ def proximo_criterio(atual: str) -> str:
     ]
 
 
+def _qualidade_exibida(ql: str) -> str:
+    """Qualidade no formato único: ``FLAC 24-bit/96 kHz`` (era ``24b/96kHz``)."""
+    m = re.search(r"(\d+)\s*b(?:it)?\s*/\s*(\d+(?:[.,]\d+)?)\s*kHz", ql or "", re.I)
+    if m:
+        taxa = m.group(2).replace(".", ",")
+        return f"FLAC {m.group(1)}-bit/{taxa} kHz"
+    if "mp3" in (ql or "").lower():
+        return "MP3 320 kbps"
+    return ql or ""
+
+
+def _qualidade_curta(ql: str) -> str:
+    """Selo do cartão, igual ao tidal: ``FLAC 24-bit`` / ``MP3 320``."""
+    m = re.search(r"(\d+)\s*b(?:it)?\s*/", ql or "", re.I)
+    if m:
+        return f"FLAC {m.group(1)}-bit"
+    if "mp3" in (ql or "").lower():
+        return "MP3 320"
+    return ql or ""
+
+
 def _navegacao_de_atalhos(item_category: str) -> str:
     """Trecho [n]/[b]/[m] da legenda do rodapé, conforme a categoria da lista."""
     if item_category == "filter":
@@ -208,6 +229,16 @@ def _linha_unica_de_atalhos(
             " [↑↓]Mover [↵]OK",
             " ↑↓ ↵",
         )
+    if columns >= 60:
+        # Legenda completa, cortada com " ..." se não couber (igual ao tidal),
+        # em vez de encolher para a versão só de símbolos.
+        completa = variants[0].replace("] [", "]  [")
+        if get_cwidth(completa) <= columns - 1:
+            return completa
+        corte = completa
+        while corte and get_cwidth(corte + " ...") > columns - 1:
+            corte = corte.rsplit(" ", 1)[0]
+        return corte + " ..."
     footer_msg = next(
         (v for v in variants if get_cwidth(v) <= columns - 1), variants[-1]
     )
@@ -269,20 +300,10 @@ def _grupos_de_atalhos(
 
 
 def _search_results_title(
-    query: str, category: str, sub_filter: list[str] | None = None
+    query: str, _category: str, sub_filter: list[str] | None = None
 ) -> str:
-    """Inclui no título dos resultados o tipo de busca escolhido."""
-    if category == "track":
-        category_label = "FAIXAS"
-    elif category == "album":
-        category_label = "SINGLES" if sub_filter == ["single"] else "ÁLBUNS"
-    elif category == "artist":
-        category_label = "ARTISTAS"
-    elif category == "playlist":
-        category_label = "PLAYLISTS"
-    else:
-        category_label = "RESULTADOS"
-    return f'{category_label} · RESULTADOS PARA "{query}"'
+    """Título dos resultados, igual ao tidal: ``RESULTADOS: <busca>``."""
+    return f"RESULTADOS: {query}"
 
 
 # ANTES: o tema visual (pt_style/prompt_style) e os helpers _shade/
@@ -1089,7 +1110,7 @@ async def _tui_select(
                             )
                     else:
                         l1 = [(tit_st, f"{prefix}{tit_str}")]
-                        ql_str = f"[{ql}]"
+                        ql_str = f"[{_qualidade_curta(ql)}]"
                         pad_len = inner_w - get_cwidth(l1[0][1]) - get_cwidth(ql_str)
                         if pad_len > 0:
                             l1.append(("", " " * pad_len))
@@ -1102,26 +1123,20 @@ async def _tui_select(
                         )
 
                         if hovered:
-                            add_card_line(
-                                [(row_st, f"   👤 {art}")],
-                                hovered=hovered,
-                                is_checked=checked,
-                                border_style=border_st,
+                            # Uma linha de metadados, igual ao tidal.
+                            meta_linha = " · ".join(
+                                parte
+                                for parte in (
+                                    f"👤 {art}" if art else "",
+                                    f"📅 {yr}" if yr else "",
+                                    f"🎭 {display_typ}" if display_typ else "",
+                                    f"🎚 {_qualidade_exibida(ql)}" if ql else "",
+                                    f"{fx} faixas" if fx else "",
+                                )
+                                if parte
                             )
                             add_card_line(
-                                [(row_st, f"   💿 {display_typ} · {yr}")],
-                                hovered=hovered,
-                                is_checked=checked,
-                                border_style=border_st,
-                            )
-                            add_card_line(
-                                [(row_st, f"   🎵 {fx} faixas")],
-                                hovered=hovered,
-                                is_checked=checked,
-                                border_style=border_st,
-                            )
-                            add_card_line(
-                                [(row_st, f"   🎚 {ql}")],
+                                [(row_st, f"  {meta_linha}")],
                                 hovered=hovered,
                                 is_checked=checked,
                                 border_style=border_st,
@@ -1288,45 +1303,23 @@ async def _tui_select(
                             )
 
                         if hovered:
-                            if compact_mobile:
-                                # Duas linhas no celular: artista/álbum e tipo/duração.
-                                add_card_line(
-                                    [(row_st, f"   👤 {art} · 💿 {alb}")],
-                                    hovered=hovered,
-                                    is_checked=checked,
-                                    border_style=border_st,
+                            meta_linha = " · ".join(
+                                parte
+                                for parte in (
+                                    f"👤 {art}" if art else "",
+                                    f"💿 {alb}" if alb else "",
+                                    f"🎭 {role_full}" if role_full else "",
+                                    f"📅 {year}" if year else "",
+                                    f"🎚 {_qualidade_exibida(ql)}" if ql else "",
                                 )
-                                add_card_line(
-                                    [(row_st, f"   🎭 {role_full} · 📅 {year}")],
-                                    hovered=hovered,
-                                    is_checked=checked,
-                                    border_style=border_st,
-                                )
-                            else:
-                                add_card_line(
-                                    [(row_st, f"   👤 {art}")],
-                                    hovered=hovered,
-                                    is_checked=checked,
-                                    border_style=border_st,
-                                )
-                                add_card_line(
-                                    [(row_st, f"   💿 {alb}")],
-                                    hovered=hovered,
-                                    is_checked=checked,
-                                    border_style=border_st,
-                                )
-                                add_card_line(
-                                    [(row_st, f"   🎭 {role_full} · 📅 {year}")],
-                                    hovered=hovered,
-                                    is_checked=checked,
-                                    border_style=border_st,
-                                )
-                                add_card_line(
-                                    [(row_st, f"   🎚 {ql}")],
-                                    hovered=hovered,
-                                    is_checked=checked,
-                                    border_style=border_st,
-                                )
+                                if parte
+                            )
+                            add_card_line(
+                                [(row_st, f"  {meta_linha}")],
+                                hovered=hovered,
+                                is_checked=checked,
+                                border_style=border_st,
+                            )
                         else:
                             add_card_line(
                                 [
@@ -1379,19 +1372,7 @@ async def _tui_select(
                         )
                         if hovered:
                             add_card_line(
-                                [(row_st, f"   👤 {o}")],
-                                hovered=hovered,
-                                is_checked=checked,
-                                border_style=border_st,
-                            )
-                            add_card_line(
-                                [(row_st, f"   🎵 {c} faixas")],
-                                hovered=hovered,
-                                is_checked=checked,
-                                border_style=border_st,
-                            )
-                            add_card_line(
-                                [(row_st, f"   ⏱ {dur}")],
+                                [(row_st, f"  👤 {o} · 🎵 {c} faixas · ⏱ {dur}")],
                                 hovered=hovered,
                                 is_checked=checked,
                                 border_style=border_st,
@@ -1522,7 +1503,11 @@ async def _tui_select(
                 )
             else:
                 res.append(
-                    ("class:meta", f" Item {cursor_pos + 1} de {len(options_dicts)}\n")
+                    (
+                        "class:meta",
+                        f" Item {cursor_pos + 1} de {len(options_dicts)}"
+                        f" · ordem: {_criterio_atual[0]} · layout: {layout}\n",
+                    )
                 )
 
         if compact_mobile:
@@ -1770,11 +1755,11 @@ class QobuzDL:
                         for line in f
                         if line.strip() and not line.startswith("#")
                     ]
-                logger.info(
-                    f"{YELLOW}[*] Blacklist loaded: {len(self.blacklist_patterns)} patterns active.{OFF}"
+                ui.step(
+                    f"Blacklist carregada: {len(self.blacklist_patterns)} padrão(ões) ativo(s)."
                 )
             except Exception as e:
-                logger.error(f"{RED}[!] Failed to load blacklist: {e}{OFF}")
+                ui.error(f"Não foi possível carregar a blacklist ({type(e).__name__}).")
 
     async def initialize_client(
         self, email: str, pwd: str, app_id: str, secrets: Any
@@ -1859,9 +1844,11 @@ class QobuzDL:
             dloader.suppress_album_summary = True
             return bool(await dloader.download_id_by_type(False, suppress_header=True))
         except (httpx.HTTPError, NonStreamable) as e:
-            logger.error(f"{RED}Erro ao repetir o álbum {album_id}: {e}{OFF}")
+            ui.error(f"Erro ao repetir o álbum {album_id} ({type(e).__name__}).")
         except Exception as e:
-            logger.error(f"{RED}Erro inesperado repetindo o álbum {album_id}: {e}{OFF}")
+            ui.error(
+                f"Erro inesperado repetindo o álbum {album_id} ({type(e).__name__})."
+            )
             logger.debug("Detalhes do erro inesperado", exc_info=True)
         return False
 
@@ -1995,8 +1982,8 @@ class QobuzDL:
                     self.settings.pl_failed = getattr(self.settings, "pl_failed", 0) + 1
             return ok
         except Exception as e:
-            logger.error(
-                f"{RED}Erro no --tag-only do item {item_id}: {e}. Pulando...{OFF}"
+            ui.error(
+                f"Erro no --tag-only do item {item_id} ({type(e).__name__}). Pulando..."
             )
             logger.debug("Detalhes do erro inesperado", exc_info=True)
             if is_playlist:
@@ -2030,7 +2017,9 @@ class QobuzDL:
                     fallback=(album_meta.get("artist") or {}).get("name", ""),
                 )
                 titulo = downloader._get_title(album_meta)
-                ui.info(f"[dry-run] Álbum: {artista} - {titulo}")
+                ui.emit(
+                    ui.colorir_rotulo("[dry-run]") + f" Álbum: {artista} - {titulo}"
+                )
                 motivo = None
                 if not album_meta.get("streamable", True):
                     motivo = "não disponível para streaming"
@@ -2048,11 +2037,14 @@ class QobuzDL:
                         f"{since or '...'} a {before or '...'})"
                     )
                 if motivo:
-                    ui.info(f"[dry-run] pularia: {motivo}")
+                    ui.emit(ui.colorir_rotulo("[dry-run]") + f" pularia: {motivo}")
                     return True
-                ui.info(f"[dry-run] pasta: {destino}")
+                ui.emit(ui.colorir_rotulo("[dry-run]") + f" pasta: {destino}")
                 for item in album_meta.get("tracks", {}).get("items", []):
-                    ui.info(f"[dry-run]   faixa: {downloader._get_title(item)}")
+                    ui.emit(
+                        ui.colorir_rotulo("[dry-run]")
+                        + f"   faixa: {downloader._get_title(item)}"
+                    )
                 return True
             track_meta = await self.client.get_track_meta(item_id)
             album_meta = track_meta.get("album", {}) or {}
@@ -2061,26 +2053,27 @@ class QobuzDL:
                 fallback=(track_meta.get("performer") or {}).get("name", ""),
             )
             titulo = title or downloader._get_title(track_meta)
-            ui.info(
-                f"[dry-run] Faixa: {artista} - {titulo} "
+            ui.emit(
+                ui.colorir_rotulo("[dry-run]") + f" Faixa: {artista} - {titulo} "
                 f"(álbum: {downloader._get_title(album_meta) if album_meta else '--'})"
             )
             data = album_meta.get("release_date_original") or track_meta.get(
                 "release_date_original"
             )
             if not data_no_intervalo(data, since, before):
-                ui.info(
-                    "[dry-run] pularia: fora do intervalo de datas "
+                ui.emit(
+                    ui.colorir_rotulo("[dry-run]")
+                    + " pularia: fora do intervalo de datas "
                     f"({data or 'sem data'}; {since or '...'} a {before or '...'})"
                 )
                 return True
-            ui.info(f"[dry-run] pasta: {destino}")
+            ui.emit(ui.colorir_rotulo("[dry-run]") + f" pasta: {destino}")
             if is_playlist:
                 self.settings.pl_success = getattr(self.settings, "pl_success", 0) + 1
             return True
         except Exception as e:
-            logger.error(
-                f"{RED}Erro no --dry-run do item {item_id}: {e}. Pulando...{OFF}"
+            ui.error(
+                f"Erro no --dry-run do item {item_id} ({type(e).__name__}). Pulando..."
             )
             logger.debug("Detalhes do erro inesperado", exc_info=True)
             if is_playlist:
@@ -2218,22 +2211,20 @@ class QobuzDL:
             if status == 404:
                 tipo = "album" if album else "track"
                 provavel_url = f"{WEB_URL}/{tipo}/{item_id}"
-                logger.warning(
-                    f"{YELLOW}! Item {item_id} não encontrado (404). Verifique a URL: {provavel_url}{OFF}"
+                ui.warn(
+                    f"Item {item_id} não encontrado (404). Verifique a URL: {provavel_url}"
                 )
             else:
-                logger.error(
-                    f"{RED}Erro HTTP {status} no item {item_id}. Pulando...{OFF}"
-                )
+                ui.error(f"Erro HTTP {status} no item {item_id}. Pulando...")
             if is_playlist:
                 self.settings.pl_failed = getattr(self.settings, "pl_failed", 0) + 1
         except (httpx.RequestError, NonStreamable) as e:
-            logger.error(f"{RED}Erro na liberação: {e}. Pulando...{OFF}")
+            ui.error(f"Erro na liberação ({type(e).__name__}). Pulando...")
             if is_playlist:
                 self.settings.pl_failed = getattr(self.settings, "pl_failed", 0) + 1
         except Exception as e:
-            logger.error(
-                f"{RED}Erro inesperado baixando item {item_id}: {e}. Pulando...{OFF}"
+            ui.error(
+                f"Erro inesperado baixando item {item_id} ({type(e).__name__}). Pulando..."
             )
             logger.debug("Detalhes do erro inesperado", exc_info=True)
             if is_playlist:
@@ -2241,8 +2232,8 @@ class QobuzDL:
 
         delay = getattr(self, "delay", 0)
         if delay > 0:
-            logger.info(
-                f"{YELLOW}[*] Sleeping for {delay} seconds to prevent rate limiting...{OFF}"
+            ui.step(
+                f"Aguardando {delay} segundo(s) para evitar limite de requisições..."
             )
             await asyncio.sleep(delay)
         return success
@@ -2291,9 +2282,7 @@ class QobuzDL:
         except (KeyError, IndexError, AttributeError):
             # AttributeError: get_url_info não reconheceu o formato da URL
             # (outro site, página de artista da loja etc.).
-            logger.info(
-                f'{RED}Invalid url: "{url}". Use urls from https://play.qobuz.com!'
-            )
+            ui.error(f'URL inválida: "{url}". Use URLs de https://play.qobuz.com.')
             return False
 
         if type_dict["func"]:
@@ -2302,8 +2291,8 @@ class QobuzDL:
                 content.append(chunk)
 
             if not content:
-                logger.warning(
-                    f"{YELLOW}[!] Skipped URL: Content empty or unavailable (Geo-blocked/Removed). URL: {url}{OFF}"
+                ui.warn(
+                    f"URL pulada: conteúdo vazio ou indisponível (bloqueio regional/removido). URL: {url}"
                 )
                 return False
             content_name = content[0]["name"]
@@ -2329,9 +2318,9 @@ class QobuzDL:
                 total, matching = filter_chunks_by_label(
                     content, type_dict["iterable_key"], filter_label
                 )
-                logger.info(
-                    f"{YELLOW}[*] Filtro de gravadora: {matching} de {total} "
-                    f'lançamentos casam com "{filter_label}"{OFF}'
+                ui.step(
+                    f"Filtro de gravadora: {matching} de {total} "
+                    f'lançamentos casam com "{filter_label}".'
                 )
 
             # --- --since/--before: descarta já na listagem (artista,
@@ -2344,9 +2333,9 @@ class QobuzDL:
                 total, matching = filter_chunks_by_date(
                     content, type_dict["iterable_key"], _since, _before
                 )
-                logger.info(
-                    f"{YELLOW}[*] Filtro de data: {matching} de {total} "
-                    f"itens entre {_since or '...'} e {_before or '...'}{OFF}"
+                ui.step(
+                    f"Filtro de data: {matching} de {total} "
+                    f"itens entre {_since or '...'} e {_before or '...'}."
                 )
 
             if self.smart_discography and url_type == "artist":
@@ -2396,9 +2385,9 @@ class QobuzDL:
                 )
                 logger.debug(f"Items in first chunk: {len(_first_items)}")
             if getattr(self, "allowed_release_types", None) is not None:
-                logger.info(
-                    f"{YELLOW}[*] Evaluating {len(items)} releases "
-                    f"(unwanted types will be skipped silently)...{OFF}"
+                ui.step(
+                    f"Avaliando {len(items)} lançamento(s) "
+                    "(tipos não desejados serão pulados)."
                 )
 
             is_playlist = url_type == "playlist"
@@ -2556,9 +2545,7 @@ class QobuzDL:
                                 break
 
                         if is_blacklisted:
-                            logger.info(
-                                f"{YELLOW}[!] Skipped (Blacklisted): {display_name}{OFF}"
-                            )
+                            ui.skip(f"Pulado (blacklist): {display_name}")
                             continue
 
                     if is_playlist and str(item.get("id", "")) in resumable_ids:
@@ -2696,7 +2683,9 @@ class QobuzDL:
                     else:
                         f.write(line)
         except Exception as e:
-            logger.error(f"{RED}Failed to update text file status: {e}{OFF}")
+            ui.error(
+                f"Não foi possível atualizar o arquivo de texto ({type(e).__name__})."
+            )
 
     async def download_list_of_urls(
         self, urls: list[str], txt_file: str | None = None
@@ -2711,7 +2700,7 @@ class QobuzDL:
         descrito no cabeçalho do arquivo). Álbuns/playlists/artistas mantêm
         seu próprio paralelismo interno dentro de handle_url()."""
         if not urls or not isinstance(urls, list):
-            logger.info(f"{OFF}Nothing to download")
+            ui.warn("Nada para baixar.")
             return
 
         batch_workers = max(1, int(getattr(self.settings, "max_workers", 1)))
@@ -2888,17 +2877,14 @@ class QobuzDL:
                         logger.debug(f"Skipping invalid URL line: {line}")
 
         except Exception as e:
-            logger.error(f"{RED}Invalid text file: {e}{OFF}")
+            ui.error(f"Arquivo de texto inválido ({type(e).__name__}).")
             return
 
         if not valid_urls:
-            logger.info(f"{OFF}No new valid URLs found in file: {txt_file}")
+            ui.warn(f"Nenhuma URL nova e válida no arquivo: {txt_file}")
             return
 
-        logger.info(
-            f"{YELLOW}qobuz-dl will download {len(valid_urls)}"
-            f" urls from file: {txt_file}{OFF}"
-        )
+        ui.step(f"Baixando {len(valid_urls)} URL(s) do arquivo: {txt_file}")
         await self.download_list_of_urls(valid_urls, txt_file=txt_file)
 
     async def lucky_mode(self, query: str, download: bool = True) -> Any:
@@ -2906,13 +2892,28 @@ class QobuzDL:
         (album/track/artist/playlist) e baixa os primeiros
         self.lucky_limit resultados, sem passar por nenhuma seleção manual."""
         if len(query) < 3:
-            logger.info(f"{RED}Your search query is too short or invalid")
+            ui.error("Busca muito curta ou inválida (mínimo de 3 caracteres).")
             return
 
-        logger.info(
-            f'{YELLOW}Searching {self.lucky_type}s for "{query}".\n'
-            f"{YELLOW}qobuz-dl will attempt to download the first "
-            f"{self.lucky_limit} results."
+        tipos = {
+            "album": "álbuns",
+            "track": "faixas",
+            "artist": "artistas",
+            "playlist": "playlists",
+        }
+        ap = ui.apresentacao()
+        ap.emitir(
+            ap.painel(
+                "BUSCA DIRETA (LUCKY)",
+                pares=[
+                    ui.Par("Busca", query),
+                    ui.Par("Tipo", tipos.get(self.lucky_type, self.lucky_type)),
+                    ui.Par(
+                        "Resultados",
+                        f"baixar os {self.lucky_limit} primeiros",
+                    ),
+                ],
+            )
         )
         results = await self.search_by_type(
             query, self.lucky_type, self.lucky_limit, True
@@ -3112,7 +3113,7 @@ class QobuzDL:
         limit = int(limit)
 
         if item_type != "favorites" and (not query or len(query) < 2):
-            logger.info(f"{RED}A pesquisa deve ter pelo menos 2 caracteres.{OFF}")
+            ui.error("A pesquisa deve ter pelo menos 2 caracteres.")
             return []
 
         possibles = {
@@ -3284,7 +3285,7 @@ class QobuzDL:
             return item_list
 
         except Exception as e:
-            logger.info(f"{RED}Erro na busca: {e}{OFF}")
+            ui.error(f"Erro na busca ({type(e).__name__}).")
             return []
 
     async def interactive(self, download: bool = True) -> Any:
@@ -3428,9 +3429,8 @@ class QobuzDL:
                 """Evita adicionar uma discografia extensa sem confirmação."""
                 if added_count <= 20:
                     return True
-                ui.emit(
-                    f"{YELLOW}Discografia de {artist_name}: "
-                    f"{added_count} álbuns encontrados.{RESET}"
+                ui.step(
+                    f"Discografia de {artist_name}: {added_count} álbuns encontrados."
                 )
                 result = await _tui_select(
                     "Adicionar toda essa discografia à fila?",
@@ -3516,9 +3516,7 @@ class QobuzDL:
 
                     selected_fav = favorite_subtype
 
-                    logger.info(
-                        f"{YELLOW}Buscando seus favoritos ({display_name})...{RESET}"
-                    )
+                    ui.step(f"Buscando seus favoritos ({display_name})...")
                     options = await self.search_by_type(
                         None,
                         selected_type,
@@ -3540,9 +3538,9 @@ class QobuzDL:
                         """Prompt simples de antes (usado se a caixa falhar)."""
                         cols = min(ui.raw_width(), 80)
                         bar = "━" * cols
-                        ui.emit(f"\n{CYAN}{bar}{RESET}")
-                        ui.emit(f"{CYAN}  🔎 {GREEN}NOVA PESQUISA{RESET}")
-                        ui.emit(f"{CYAN}{bar}{RESET}\n")
+                        ui.emit("")
+                        ui.emit(ui.colorir_rotulo("NOVA PESQUISA"))
+                        ui.emit("")
                         prompt_message = FormattedText(
                             [
                                 ("class:prompt_text", " O que você deseja ouvir? "),
@@ -3572,7 +3570,7 @@ class QobuzDL:
                     if comando_busca in {"/novo", ":novo", "nova pesquisa"}:
                         continue
 
-                    ui.emit(f"\n{YELLOW}Pesquisando por '{query}'...{RESET}")
+                    ui.step(f"Pesquisando por '{query}'...")
                     options = await self.search_by_type(
                         query,
                         selected_type,
@@ -3597,7 +3595,7 @@ class QobuzDL:
                         empty_message = (
                             "Nenhum resultado válido encontrado ou erro na busca."
                         )
-                    ui.emit(f"\n{RED}{empty_message}{RESET}")
+                    ui.warn(empty_message)
                     retry_label = (
                         "🔄 Atualizar lista"
                         if selected_type == "favorites"
@@ -3683,8 +3681,8 @@ class QobuzDL:
                                 art_name = item[0]["meta"]["name"]
 
                                 if "Top Tracks" in action:
-                                    logger.info(
-                                        f"{YELLOW}Buscando faixas populares de {art_name}...{RESET}"
+                                    ui.step(
+                                        f"Buscando faixas populares de {art_name}..."
                                     )
                                     # get_artist_meta() pagina álbuns; para faixas,
                                     # usar explicitamente artist/get com extra=tracks.
@@ -3693,8 +3691,8 @@ class QobuzDL:
                                     )
 
                                     if not top_tracks:
-                                        logger.info(
-                                            f"{RED}Nenhuma faixa encontrada para {art_name}.{OFF}"
+                                        ui.warn(
+                                            f"Nenhuma faixa encontrada para {art_name}."
                                         )
                                         continue
 
@@ -3729,8 +3727,8 @@ class QobuzDL:
                                             )
 
                                 elif "Discografia" in action:
-                                    logger.info(
-                                        f"{YELLOW}Buscando toda a discografia de {art_name}...{RESET}"
+                                    ui.step(
+                                        f"Buscando toda a discografia de {art_name}..."
                                     )
                                     before_count = len(final_url_list)
                                     async for chunk in self.client.get_artist_meta(
@@ -3753,9 +3751,7 @@ class QobuzDL:
                                         del final_url_list[before_count:]
 
                                 else:
-                                    logger.info(
-                                        f"{YELLOW}Buscando catálogo de {art_name}...{RESET}"
-                                    )
+                                    ui.step(f"Buscando catálogo de {art_name}...")
                                     content = []
                                     async for chunk in self.client.get_artist_meta(
                                         art_id
@@ -3765,8 +3761,8 @@ class QobuzDL:
                                         )
 
                                     if not content:
-                                        logger.info(
-                                            f"{RED}Nenhum álbum encontrado para {art_name}.{OFF}"
+                                        ui.warn(
+                                            f"Nenhum álbum encontrado para {art_name}."
                                         )
                                         continue
 
@@ -3833,8 +3829,8 @@ class QobuzDL:
                                                     _item_label(album_item, art_name),
                                                 )
                                     else:
-                                        logger.info(
-                                            f"{YELLOW}Nenhum lançamento desse tipo encontrado.{OFF}"
+                                        ui.warn(
+                                            "Nenhum lançamento desse tipo encontrado."
                                         )
                             if navigation_action == "home":
                                 selected_type = None
@@ -3873,7 +3869,7 @@ class QobuzDL:
                         if "Não" in y_n:
                             break
                 else:
-                    logger.info(f"{YELLOW}Ok, vamos tentar de novo...{RESET}")
+                    ui.step("Ok, vamos tentar de novo...")
                     if selected_type == "favorites":
                         selected_type = None
                         sub_filter = None
@@ -3885,10 +3881,10 @@ class QobuzDL:
                     album_count = sum("/album/" in url for url in final_url_list)
                     track_count = sum("/track/" in url for url in final_url_list)
                     playlist_count = sum("/playlist/" in url for url in final_url_list)
-                    ui.emit(
-                        f"{CYAN}Fila pronta: {len(final_url_list)} item(ns) único(s) "
+                    ui.step(
+                        f"Fila pronta: {len(final_url_list)} item(ns) único(s) "
                         f"— {album_count} álbum(ns), {track_count} faixa(s), "
-                        f"{playlist_count} playlist(s).{RESET}"
+                        f"{playlist_count} playlist(s)."
                     )
                     queue_action = await _tui_select(
                         "O que deseja fazer com a fila?",
@@ -3939,7 +3935,7 @@ class QobuzDL:
 
         except KeyboardInterrupt:
             sys.stdout.write(ANSI_CLEAR_SCREEN)
-            logger.info(f"{YELLOW}Operação cancelada pelo usuário.{OFF}")
+            ui.warn("Operação cancelada pelo usuário.")
             return
 
     # O RESTANTE DAS FUNCÕES PODE SER MANTIDO IGUAL AO ANTERIOR...
@@ -3968,78 +3964,78 @@ class QobuzDL:
         if is_url:
             from qobuz_dl.platform_fetcher import fetch_playlist_from_url
 
-            logger.info(f"{CYAN}[*] Buscando playlist de: {source}{OFF}")
+            ui.step(f"Buscando playlist de: {source}")
             try:
                 playlist_data = await fetch_playlist_from_url(source)
             except ValueError as e:
-                logger.info(f"{RED}[!] {e}{OFF}")
+                ui.error(str(e))
                 return
             platform_label = playlist_data["platform"].replace("_", " ").title()
             tracks_list = playlist_data["tracks"]
             playlist_name = name or playlist_data["name"]
-            logger.info(
-                f"{GREEN}[+] Playlist encontrada ({platform_label}): "
-                f"'{playlist_name}' -- {len(tracks_list)} faixas{OFF}"
+            ui.ok(
+                f"Playlist encontrada ({platform_label}): "
+                f"'{playlist_name}' -- {len(tracks_list)} faixas"
             )
         else:
             from qobuz_dl.playlist_import import parse_playlist_file
 
-            logger.info(f"{CYAN}[*] Lendo arquivo: {source}{OFF}")
+            ui.step(f"Lendo arquivo: {source}")
             try:
                 tracks_list = parse_playlist_file(source)
             except (FileNotFoundError, ValueError) as e:
-                logger.info(f"{RED}[!] {e}{OFF}")
+                ui.error(str(e))
                 return
             playlist_name = name or os.path.splitext(os.path.basename(source))[0]
-            logger.info(f"{GREEN}[+] {len(tracks_list)} faixas encontradas.{OFF}")
+            ui.ok(f"{len(tracks_list)} faixas encontradas.")
 
         if not tracks_list:
-            logger.info(f"{YELLOW}[!] Nenhuma faixa encontrada.{OFF}")
+            ui.warn("Nenhuma faixa encontrada.")
             return
 
-        cols = min(ui.raw_width(), 90)
-        bar = "━" * cols
-        ui.emit(f"\n{CYAN}{bar}{OFF}")
-        ui.emit(f"{ui.c(ANSI_BOLD)}{CYAN}{'  O QUE DESEJA FAZER?':^{cols}}{OFF}")
-        ui.emit(f"{CYAN}{bar}{OFF}\n")
-        ui.emit(
-            f"  {CYAN}[1]{OFF} Baixar faixas             (matching Qobuz → download)"
+        ap = ui.apresentacao()
+        ui.emit("")
+        ap.emitir(
+            ap.painel(
+                "IMPORTAR PLAYLIST",
+                pares=[
+                    ui.Par("Playlist", playlist_name),
+                    ui.Par("Origem", platform_label),
+                    ui.Par("Faixas", len(tracks_list)),
+                ],
+                linhas=[
+                    None,
+                    "O que deseja fazer?",
+                    "[1] Baixar faixas (matching no Qobuz → download)",
+                    "[2] Copiar para o Qobuz (cria playlist na sua conta)",
+                    "[3] As duas (baixar + criar playlist no Qobuz)",
+                    "[0] Cancelar",
+                ],
+            )
         )
-        ui.emit(
-            f"  {CYAN}[2]{OFF} Copiar para o Qobuz       (cria playlist na sua conta)"
-        )
-        ui.emit(
-            f"  {CYAN}[3]{OFF} As duas                   (baixar + criar playlist no Qobuz)"
-        )
-        ui.emit(f"  {CYAN}[0]{OFF} Cancelar")
-        ui.emit()
+        ui.emit("")
 
         while True:
             choice = input("  Escolha (0-3): ").strip()
             if choice in ("0", "1", "2", "3"):
                 break
-            ui.emit(f"  {YELLOW}Por favor, escolha entre 0 e 3.{OFF}")
+            ui.warn("Por favor, escolha entre 0 e 3.")
 
         if choice == "0":
-            logger.info(f"{YELLOW}[*] Cancelado.{OFF}")
+            ui.warn("Cancelado.")
             return
 
         do_download = choice in ("1", "3")
         do_copy_qobuz = choice in ("2", "3")
 
-        logger.info(
-            f"\n{CYAN}[*] Fazendo matching de {len(tracks_list)} faixas no Qobuz...{OFF}"
-        )
+        ui.step(f"Fazendo matching de {len(tracks_list)} faixas no Qobuz...")
         track_ids = await self.client.get_track_ids_from_list(tracks_list)
 
         if not track_ids:
-            logger.info(f"{RED}[!] Nenhuma faixa encontrada no Qobuz. Encerrando.{OFF}")
+            ui.error("Nenhuma faixa encontrada no Qobuz. Encerrando.")
             return
 
-        logger.info(
-            f"{GREEN}[+] {len(track_ids)} de {len(tracks_list)} "
-            f"faixas encontradas no Qobuz.{OFF}"
-        )
+        ui.ok(f"{len(track_ids)} de {len(tracks_list)} faixas encontradas no Qobuz.")
 
         if do_download:
             await self.download_from_playlist_file(
@@ -4050,9 +4046,7 @@ class QobuzDL:
             )
 
         if do_copy_qobuz:
-            logger.info(
-                f"\n{CYAN}[*] Criando playlist '{playlist_name}' no Qobuz...{OFF}"
-            )
+            ui.step(f"Criando playlist '{playlist_name}' no Qobuz...")
             pl_id = await self.client.create_qobuz_playlist(
                 name=playlist_name,
                 description=f"Importada de {platform_label} via qobuz-dl-ultra",
@@ -4061,14 +4055,12 @@ class QobuzDL:
             if pl_id:
                 ok = await self.client.add_tracks_to_qobuz_playlist(pl_id, track_ids)
                 if ok:
-                    logger.info(
-                        f"{GREEN}[+] {len(track_ids)} faixas adicionadas à playlist "
-                        f"'{playlist_name}' no Qobuz!{OFF}"
+                    ui.ok(
+                        f"{len(track_ids)} faixas adicionadas à playlist "
+                        f"'{playlist_name}' no Qobuz!"
                     )
                 else:
-                    logger.info(
-                        f"{YELLOW}[!] Algumas faixas podem não ter sido adicionadas.{OFF}"
-                    )
+                    ui.warn("Algumas faixas podem não ter sido adicionadas.")
 
     async def download_from_playlist_file(
         self,
@@ -4096,22 +4088,20 @@ class QobuzDL:
             pl_directory = pasta_playlist(self.directory, playlist_name, self.settings)
         else:
             if file_path is None:
-                logger.info(
-                    f"{RED}[!] Caminho do arquivo da playlist não informado.{OFF}"
-                )
+                ui.error("Caminho do arquivo da playlist não informado.")
                 return
-            logger.info(f"{CYAN}[*] Importando playlist: {file_path}{OFF}")
+            ui.step(f"Importando playlist: {file_path}")
             try:
                 tracks_list = parse_playlist_file(file_path)
             except (FileNotFoundError, ValueError) as e:
-                logger.info(f"{RED}[!] Erro ao ler o arquivo: {e}{OFF}")
+                ui.error(f"Erro ao ler o arquivo ({type(e).__name__}).")
                 return
             if not tracks_list:
-                logger.info(f"{YELLOW}[!] Nenhuma faixa encontrada no arquivo.{OFF}")
+                ui.warn("Nenhuma faixa encontrada no arquivo.")
                 return
-            logger.info(
-                f"{CYAN}[*] {len(tracks_list)} entradas encontradas. "
-                f"Iniciando matching no Qobuz...{OFF}"
+            ui.step(
+                f"{len(tracks_list)} entradas encontradas. "
+                "Procurando as faixas no Qobuz..."
             )
             playlist_name = name or os.path.splitext(os.path.basename(file_path))[0]
             pl_directory = pasta_playlist(self.directory, playlist_name, self.settings)
@@ -4119,13 +4109,10 @@ class QobuzDL:
             source_count = len(tracks_list)
 
         if not track_ids:
-            logger.info(f"{RED}[!] Nenhuma faixa encontrada no Qobuz. Encerrando.{OFF}")
+            ui.error("Nenhuma faixa encontrada no Qobuz. Encerrando.")
             return
 
-        logger.info(
-            f"{GREEN}[+] {len(track_ids)} de {source_count} faixas "
-            f"encontradas no Qobuz.{OFF}"
-        )
+        ui.ok(f"{len(track_ids)} de {source_count} faixas encontradas no Qobuz.")
 
         original_folder_format = self.folder_format
         original_multi_disc_setting = self.settings.multiple_disc_one_dir

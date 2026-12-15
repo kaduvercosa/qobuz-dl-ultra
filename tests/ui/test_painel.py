@@ -51,13 +51,13 @@ def terminal_fixo(monkeypatch):
 def test_titulo_na_borda_de_cima(saida):
     ui.Painel("🎤 LETRAS").kv("Letra", "sim").emit()
     topo = next(l for l in _linhas(saida) if l.startswith("╭"))
-    assert "🎤 LETRAS" in topo
+    assert "LETRAS" in topo and "🎤" not in topo
 
 
-def test_kv_alinha_os_valores_e_poe_o_rotulo_em_maiusculas(saida):
+def test_kv_alinha_os_valores_com_rotulo_e_dois_pontos(saida):
     ui.Painel("X").kv("Curto", "a").kv("Rótulo mais longo", "b").emit()
     corpo = _corpo(saida)
-    assert corpo[0].startswith("CURTO") and corpo[1].startswith("RÓTULO MAIS LONGO")
+    assert corpo[0].startswith("Curto") and corpo[1].startswith("Rótulo mais longo:")
     assert corpo[0].index("a") == corpo[1].index("b")
 
 
@@ -65,7 +65,7 @@ def test_valor_longo_quebra_com_recuo_sob_o_valor(saida):
     ui.Painel("X").kv("Rótulo", "palavra " * 30).emit()
     corpo = _corpo(saida)
     assert len(corpo) > 1
-    recuo = len("RÓTULO") + 2
+    recuo = len("Rótulo:") + 1
     assert all(l.startswith(" " * recuo) for l in corpo[1:])
 
 
@@ -77,8 +77,8 @@ def test_mensagem_comeca_com_o_glifo_do_tom(saida, tom, metodo):
     getattr(painel, metodo)("tudo certo")
     painel.emit()
     primeira = _corpo(saida)[0]
-    fancy, plain, _ = ui._TONES[tom]
-    assert primeira.split()[0] in (fancy, plain)
+    marcador = {"ok": "[+]", "warn": "[!]", "err": "[!]", "info": "[i]"}[tom]
+    assert primeira.startswith(marcador)
     assert primeira.endswith("tudo certo")
 
 
@@ -86,7 +86,7 @@ def test_mensagem_longa_quebra_alinhada_depois_do_glifo(saida):
     ui.Painel("X").warn("palavra " * 30).emit()
     corpo = _corpo(saida)
     assert len(corpo) > 1
-    assert all(l.startswith("  palavra") for l in corpo[1:])  # sob o texto
+    assert all(l.startswith("    palavra") for l in corpo[1:])  # sob o texto
 
 
 def test_detail_e_text_respeitam_o_recuo(saida):
