@@ -430,7 +430,8 @@ class TestGetTagsToAdd:
         tags_normal = _get_tags_to_add(album_normal, _item(), settings)
 
         assert tags_compilation["COMPILATION"] == "1"
-        assert "COMPILATION" not in tags_normal
+        # Booleana: vazio explícito remove resíduo no retag.
+        assert tags_normal["COMPILATION"] == ""
 
     def test_replaygain_somente_quando_presente_no_audio_info(self):
         settings = QobuzDLSettings()

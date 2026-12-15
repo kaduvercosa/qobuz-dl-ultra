@@ -39,7 +39,7 @@ dependencies = [
     # biblioteca e, desde a 0.4.0, UI/config unificadas); Python puro,
     # instala no a-Shell. Faixa estreita: minor novo pode mudar a API
     # interna que os shims em qobuz_dl/ reexportam.
-    "ultra-core>=0.6.0,<0.7",
+    "ultra-core>=0.7.0,<0.8",
     "pathvalidate",
     "httpx[http2]",
     "aiosqlite",

@@ -2642,9 +2642,7 @@ class QobuzDL:
                     existing=existing,
                     skipped=skip,
                     failed=fail,
-                    notes=downloader.notas_resumo(
-                        getattr(self.settings, "pl_itens", [])
-                    ),
+                    **downloader.dados_resumo(getattr(self.settings, "pl_itens", [])),
                     elapsed=time.monotonic() - _playlist_started,
                 )
                 downloader.emit_progress_json(
@@ -2829,9 +2827,7 @@ class QobuzDL:
                     existing=getattr(self.settings, "pl_existing", 0),
                     skipped=skip,
                     failed=fail,
-                    notes=downloader.notas_resumo(
-                        getattr(self.settings, "pl_itens", [])
-                    ),
+                    **downloader.dados_resumo(getattr(self.settings, "pl_itens", [])),
                     elapsed=time.monotonic() - _batch_started,
                 )
                 downloader.emit_progress_json(
@@ -4241,7 +4237,7 @@ class QobuzDL:
             existing=exis,
             skipped=skip,
             failed=fail,
-            notes=downloader.notas_resumo(getattr(self.settings, "pl_itens", [])),
+            **downloader.dados_resumo(getattr(self.settings, "pl_itens", [])),
             elapsed=time.monotonic() - _import_started,
         )
         downloader.emit_progress_json(

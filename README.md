@@ -311,7 +311,9 @@ Como o Qobuz bloqueou logins diretos por senha para aplicativos de terceiros, vo
 
 **Chaves de formato** que lista as variáveis aceitas por `-ff`, `-fbff` e `-tf`. O layout se adapta à tela: com 96 colunas ou mais as opções ficam em duas colunas; em telas estreitas (celular, a-Shell no iPad em pé) viram cartões empilhados e nenhuma linha passa da largura. Sem cores quando a saída não é um terminal (por exemplo `> ajuda.txt`).
 
-**Mesmo visual do tidal-dl-ultra.** Todos os modos usam o desenho único do núcleo `ultra-core`: painel de 72 colunas, `Rótulo: valor` com só o rótulo/comando na cor de destaque (`accent_color`) e explicações na cor padrão do terminal, bloco por item (`[+]`/`[-]`/`[!]`), resumo explicado e comando sugerido em destaque — inclusive no a-Shell, onde a largura se adapta sem estourar a tela. Sem login, o programa mostra uma linha limpa e sugere `qobuz-dl login`, sem traceback.
+**Mesmo visual do tidal-dl-ultra.** Todos os modos usam o desenho único do núcleo `ultra-core`: painel de 72 colunas, `Rótulo: valor` com só o rótulo/comando na cor de destaque (`accent_color`) e explicações na cor padrão do terminal, bloco por item (`[+]`/`[-]`/`[!]`), resumo explicado e comando sugerido em destaque — inclusive no a-Shell, onde a largura se adapta sem estourar a tela. O resumo final do download segue o mesmo desenho: itens resumidos (primeiros 5 + `… e mais N faixas`, falhas e puladas sempre todas), qualidade e diagnóstico em frase única e decimais com vírgula. Sem login, o programa mostra uma linha limpa e sugere `qobuz-dl login`, sem traceback.
+
+**Tags sem apagar o que já existe.** Regravar tags nunca apaga um valor existente com vazio — só substitui quando há valor novo (numeração, capa e linhas suas no comentário são preservadas). As exceções são deliberadas: `EXPLICIT`/`COMPILATION` somem quando a faixa não é explícita/coletânea, e desligar uma tag com `--no-*-tag` (ou no `config.ini`) remove essa tag do arquivo.
 
 ```text
 qobuz-dl dl [opções] <URL_OU_ARQUIVO>

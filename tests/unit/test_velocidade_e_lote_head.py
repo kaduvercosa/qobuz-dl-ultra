@@ -23,18 +23,18 @@ MIB = 1024 * 1024
 
 
 def test_stats_text_sem_transferred_continua_igual():
-    assert ui.stats_text(int(78.3 * MIB), 6.24) == "78.3 MB \u00b7 6.2 s"
+    assert ui.stats_text(int(78.3 * MIB), 6.24) == "78,3 MB \u00b7 6,2 s"
 
 
 def test_stats_text_mostra_velocidade_pelos_bytes_recebidos():
     texto = ui.stats_text(int(78.3 * MIB), 6.2, transferred=int(78.3 * MIB))
-    assert texto == "78.3 MB \u00b7 6.2 s \u00b7 12.6 MB/s"
+    assert texto == "78,3 MB \u00b7 6,2 s \u00b7 12,6 MB/s"
 
 
 def test_stats_text_usa_transferred_e_nao_o_tamanho_final():
-    # 40 MB chegaram em 8 s (o resto já estava em disco): 5.0 MB/s, não 10.0
+    # 40 MB chegaram em 8 s (o resto já estava em disco): 5,0 MB/s, não 10,0
     texto = ui.stats_text(80 * MIB, 8.0, transferred=40 * MIB)
-    assert texto.endswith("5.0 MB/s")
+    assert texto.endswith("5,0 MB/s")
 
 
 @pytest.mark.parametrize(

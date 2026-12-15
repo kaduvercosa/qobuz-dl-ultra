@@ -9,8 +9,8 @@ pytestmark = pytest.mark.unit
 
 class TestFormatElapsed:
     def test_abaixo_de_um_minuto(self):
-        assert ui.format_elapsed(0.04) == "0.0 s"
-        assert ui.format_elapsed(8.4) == "8.4 s"
+        assert ui.format_elapsed(0.04) == "0,0 s"
+        assert ui.format_elapsed(8.4) == "8,4 s"
 
     def test_minutos_e_horas(self):
         assert ui.format_elapsed(102.3) == "1 min 42 s"
@@ -21,7 +21,7 @@ class TestFormatElapsed:
         assert ui.format_elapsed(59.96) == "1 min 00 s"
 
     def test_negativo_vira_zero(self):
-        assert ui.format_elapsed(-3) == "0.0 s"
+        assert ui.format_elapsed(-3) == "0,0 s"
 
 
 class TestFormatClock:
@@ -38,12 +38,12 @@ class TestFormatBytes:
     def test_escalas(self):
         assert ui.format_bytes(0) == "0 B"
         assert ui.format_bytes(850) == "850 B"
-        assert ui.format_bytes(12_300) == "12.3 KB"
-        assert ui.format_bytes(3_100_000) == "3.1 MB"
+        assert ui.format_bytes(12_300) == "12,3 KB"
+        assert ui.format_bytes(3_100_000) == "3,1 MB"
         assert ui.format_bytes(312_000_000) == "312 MB"
-        assert ui.format_bytes(2_500_000_000) == "2.5 GB"
+        assert ui.format_bytes(2_500_000_000) == "2,5 GB"
 
     def test_velocidade(self):
-        assert ui.format_speed(312_000_000, 102) == "3.1 MB/s"
+        assert ui.format_speed(312_000_000, 102) == "3,1 MB/s"
         assert ui.format_speed(1, 0) == ""
         assert ui.format_speed("x", 5) == ""

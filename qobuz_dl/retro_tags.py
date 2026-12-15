@@ -1099,9 +1099,16 @@ def _dicionario_offline(antes, settings):
     """
     from ultra_core.tags import CAMPOS_MULTI_VALOR_PADRAO
 
+    # Toggle `no_*_tag` ligado: a chave sai do dicionário E do arquivo
+    # (remover_chaves em `_normalizar_offline`), como no download/retag.
+    removidas = set(metadata._chaves_removidas_por_toggle(settings))
     bruto = {}
     for chave, valores in antes.items():
-        if chave not in _CAMPOS_NORMALIZADOS_OFFLINE or not valores:
+        if (
+            chave not in _CAMPOS_NORMALIZADOS_OFFLINE
+            or not valores
+            or chave in removidas
+        ):
             continue
         if chave in CAMPOS_MULTI_VALOR_PADRAO and len(valores) == 1:
             bruto[chave] = valores[0]
@@ -1147,7 +1154,10 @@ async def _normalizar_offline(file_path, settings, *, dry_run=False, journal=Non
                     work_path,
                     dicionario,
                     capa=None,
-                    opcoes=metadata._opcoes_tags(settings),
+                    opcoes=metadata._opcoes_tags(
+                        settings,
+                        remover_chaves=metadata._chaves_removidas_por_toggle(settings),
+                    ),
                     vocabulario=link_tags.VOCABULARIO,
                 ),
             )

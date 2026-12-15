@@ -748,21 +748,23 @@ class TestBox:
 
 
 class TestSummary:
-    def test_valor_alinhado_a_direita(self, estado_limpo, saida, colunas):
+    def test_par_rotulo_valor_no_desenho_unico(self, estado_limpo, saida, colunas):
+        # Desenho único (ultra-core 0.7.0): par "Rótulo: valor", sem o
+        # glifo/alinhamento à direita da caixa antiga de 48 colunas.
         colunas(60)
         ui.configure(color=False, unicode=False)
         ui.summary("RESUMO", [("Baixadas", "11/12", "ok")])
         linha = [ln for ln in _linhas_da_caixa(saida) if "Baixadas" in ln][0]
-        assert linha.startswith("| + Baixadas")
-        assert linha.endswith("11/12 |")
+        assert linha.startswith("| Baixadas: 11/12")
 
-    def test_notas_ficam_abaixo_de_uma_divisoria(self, estado_limpo, saida, colunas):
+    def test_notas_ficam_apos_respiro(self, estado_limpo, saida, colunas):
+        # Notas legadas: seção própria após respiro, cor padrão (sem cinza).
         colunas(60)
         ui.configure(color=False, unicode=False)
         ui.summary("RESUMO", [("Baixadas", "1/1", "ok")], notes=["veja .missing.txt"])
         linhas = _linhas_da_caixa(saida)
-        assert any(ln.startswith("+-") for ln in linhas[1:-1])
         assert "veja .missing.txt" in linhas[-2]
+        assert linhas[-3].strip(" |") == ""
 
     def test_downloads_omite_linhas_zeradas(self, estado_limpo, saida, colunas):
         colunas(60)
@@ -791,7 +793,7 @@ class TestSummary:
         texto = "\n".join(saida)
         assert "1 min 42 s" in texto
         assert "Tamanho baixado" in texto and "312 MB" in texto
-        assert "Velocidade média" in texto and "3.1 MB/s" in texto
+        assert "Velocidade média" in texto and "3,1 MB/s" in texto
 
     def test_downloads_mostra_puladas_e_falhas(self, estado_limpo, saida, colunas):
         colunas(60)
@@ -838,22 +840,22 @@ class TestTree:
 class TestStatsTextETail:
     def test_tamanho_e_tempo(self, estado_limpo):
         ui.configure(unicode=True)
-        assert ui.stats_text(int(78.3 * 1024 * 1024), 6.24) == "78.3 MB \u00b7 6.2 s"
+        assert ui.stats_text(int(78.3 * 1024 * 1024), 6.24) == "78,3 MB \u00b7 6,2 s"
 
     def test_ascii_usa_virgula(self, estado_limpo):
         ui.configure(unicode=False)
-        assert ui.stats_text(5 * 1024 * 1024, 1.0) == "5.0 MB, 1.0 s"
+        assert ui.stats_text(5 * 1024 * 1024, 1.0) == "5,0 MB, 1,0 s"
 
     def test_gigabytes(self, estado_limpo):
         ui.configure(unicode=True)
-        assert ui.stats_text(2 * 1024**3, 90) == "2.00 GB \u00b7 90.0 s"
+        assert ui.stats_text(2 * 1024**3, 90) == "2,00 GB \u00b7 90,0 s"
 
     def test_sem_dados_nao_gera_texto(self, estado_limpo):
         assert ui.stats_text(0, None) == ""
 
     def test_so_tempo_quando_tamanho_desconhecido(self, estado_limpo):
         ui.configure(unicode=True)
-        assert ui.stats_text(0, 2.5) == "2.5 s"
+        assert ui.stats_text(0, 2.5) == "2,5 s"
 
     def test_tail_separa_com_respiro(self, estado_limpo, saida, colunas):
         colunas(100)

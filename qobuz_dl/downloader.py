@@ -349,15 +349,19 @@ ALVO_QUALIDADE = {
 }
 
 
-def notas_resumo(itens: list[dict], diagnostico: list[str] | None = None) -> list:
-    """Notas do resumo final rico (conteúdo do tidal, lote 2).
+def dados_resumo(itens: list[dict], diagnostico: list[str] | None = None) -> dict:
+    """Seções estruturadas do resumo final (desenho único do núcleo).
+
+    Devolve kwargs para `ui.summary_downloads` (`itens`/`qualidade`/
+    `diagnostico`), no lugar das notas em texto livre de antes -- quem
+    desenha (largura, respiro, itens resumidos, cores) é o ultra-core.
 
     ``itens``: dicts com titulo/status (ok|existing|skipped|failed) e,
     quando houver, qualidade entregue, alvo e erro. Qualidade uniforme
-    vira uma linha só ("Qualidade entregue: ... (N faixa(s))"), como lá.
+    vira a frase da seção ("FLAC 24-bit/44,1 kHz · 15 faixas"); qualidade
+    variada vai como detalhe de cada item. Falhas e puladas saem sempre
+    todas (regra do núcleo), com o motivo no detalhe.
     """
-    if not itens:
-        return list(diagnostico or [])
     entregues = [
         i["qualidade"] for i in itens if i.get("status") == "ok" and i.get("qualidade")
     ]
@@ -367,35 +371,52 @@ def notas_resumo(itens: list[dict], diagnostico: list[str] | None = None) -> lis
         and len(entregues) == sum(1 for i in itens if i.get("status") == "ok")
         and bool(entregues)
     )
-    notas: list = ["Itens:"]
-    total = len(itens)
+    status_nucleo = {
+        "ok": "ok",
+        "existing": "existente",
+        "skipped": "pulada",
+        "failed": "falha",
+    }
+    itens_resumo: list[ui.ItemResumo] = []
     for pos, item in enumerate(itens, start=1):
-        prefixo = item.get("prefixo") or f"[faixa {pos:02d}/{total:02d}]"
-        titulo = item.get("titulo") or "?"
         status = item.get("status")
-        if status == "ok":
-            if uniforme or not item.get("qualidade"):
-                notas.append(f"• {prefixo} {titulo}")
-            elif item.get("alvo") and item["alvo"] != item["qualidade"]:
-                notas.append(
-                    f"• {prefixo} {titulo}: alvo {item['alvo']} → "
-                    f"entregue {item['qualidade']}"
-                )
+        detalhe = ""
+        if status == "ok" and not uniforme and item.get("qualidade"):
+            if item.get("alvo") and item["alvo"] != item["qualidade"]:
+                detalhe = f"alvo {item['alvo']} → entregue {item['qualidade']}"
             else:
-                notas.append(f"• {prefixo} {titulo}: entregue {item['qualidade']}")
+                detalhe = f"entregue {item['qualidade']}"
         elif status == "existing":
-            notas.append(f"• {prefixo} {titulo}: já existia")
+            detalhe = "já existia"
         elif status == "skipped":
-            notas.append(f"• {prefixo} {titulo}: pulada")
-        else:
-            erro = item.get("erro") or "falhou"
-            notas.append(f"• {prefixo} {titulo}: falhou -- {erro}")
+            detalhe = "pulada"
+        elif status not in ("ok",):
+            detalhe = item.get("erro") or "falhou"
+        # Prefixo histórico "[faixa 01/01]" vira índice (1, 1) -> [01/01].
+        indice: Any = (pos, len(itens))
+        prefixo = str(item.get("prefixo") or "")
+        achado = re.search(r"(\d+)\s*/\s*(\d+)", prefixo)
+        if achado:
+            indice = (int(achado.group(1)), int(achado.group(2)))
+        itens_resumo.append(
+            ui.ItemResumo(
+                titulo=str(item.get("titulo") or "?"),
+                status=status_nucleo.get(str(status), "falha"),
+                indice=indice,
+                detalhe=detalhe,
+            )
+        )
+    qualidade = ""
     if uniforme:
-        notas.append(f"Qualidade: {entregues[0]} · {len(entregues)} faixas")
-    if diagnostico:
-        notas.append("Diagnóstico de qualidade:")
-        notas.extend(f"• {linha}" for linha in diagnostico)
-    return notas
+        unidade = "faixa" if len(entregues) == 1 else "faixas"
+        qualidade = f"{entregues[0]} · {len(entregues)} {unidade}"
+    return {
+        "itens": itens_resumo,
+        "qualidade": qualidade,
+        "diagnostico": " ".join(
+            str(linha).strip() for linha in (diagnostico or []) if str(linha).strip()
+        ),
+    }
 
 
 def _build_letras_report(
@@ -1572,9 +1593,11 @@ class Download:
                         f"{downloaded_count} faixa(s): alvo {_alvo or '?'} não "
                         f"atingido; entregue {_qualidade}"
                     )
-                _notas = notas_resumo(_itens, _diagnostico)
-                if skipped_count > 0:
-                    _notas.append(("Lista das puladas", ".missing.txt", "warn"))
+                _pares_resumo = (
+                    [("Lista das puladas", ".missing.txt", "warn")]
+                    if skipped_count > 0
+                    else []
+                )
                 ui.summary_downloads(
                     "DO ÁLBUM",
                     album_title,
@@ -1583,9 +1606,10 @@ class Download:
                     skipped=skipped_count,
                     failed=real_failed,
                     existing=existing_count,
-                    notes=_notas,
+                    pares=_pares_resumo,
                     elapsed=time.monotonic() - _album_started,
                     total_bytes=_bytes_baixados,
+                    **dados_resumo(_itens, _diagnostico),
                 )
                 emit_progress_json(
                     self.settings,
@@ -2071,7 +2095,8 @@ class Download:
                     1 if success else 0,
                     1,
                     failed=0 if success else 1,
-                    notes=notas_resumo(
+                    elapsed=time.monotonic() - _track_started,
+                    **dados_resumo(
                         [
                             {
                                 "titulo": track_title,
@@ -2083,7 +2108,6 @@ class Download:
                         ],
                         _diagnostico,
                     ),
-                    elapsed=time.monotonic() - _track_started,
                 )
                 emit_progress_json(
                     self.settings,

@@ -57,7 +57,9 @@ def test_snapshot_bloco_com_diff():
                     "Song1",
                     status="alterado",
                     detalhes=[ui.Par("Resultado", "tags corrigidas")],
-                    diffs=[ui.DiffCampo("TITLE", antigos=("Song 1",), novos=("Song1",))],
+                    diffs=[
+                        ui.DiffCampo("TITLE", antigos=("Song 1",), novos=("Song1",))
+                    ],
                     indice=(1, 3),
                 ),
                 ui.BlocoItem(
@@ -90,7 +92,9 @@ def test_snapshot_resumo_explicado_com_comando():
         )
     )
     assert "RESUMO" in texto
-    assert "Corrigidas:" in texto or "Corrigidas" in texto and "faixas regravadas" in texto
+    assert (
+        "Corrigidas:" in texto or "Corrigidas" in texto and "faixas regravadas" in texto
+    )
     assert "Erros" in texto
     assert "Para desfazer:" in texto and "qobuz-dl tags --undo abc" in texto
 
@@ -125,14 +129,13 @@ def test_snapshot_config_um_painel():
 
 
 def test_qualidade_e_indice_do_download():
-    from qobuz_dl.downloader import notas_resumo, qualidade_texto
+    from qobuz_dl.downloader import dados_resumo, qualidade_texto
 
     assert qualidade_texto("FLAC", 24, 96) == "FLAC 24-bit/96 kHz"
-    notas = notas_resumo(
+    dados = dados_resumo(
         [{"titulo": "Song1", "status": "ok", "qualidade": "FLAC 24-bit/96 kHz"}]
     )
-    assert notas[-1] == "Qualidade: FLAC 24-bit/96 kHz · 1 faixas"
-    assert len(notas[-1]) <= 46
+    assert dados["qualidade"] == "FLAC 24-bit/96 kHz · 1 faixa"
     indice = ui.index_from_meta(
         {"track_number": 1},
         {"tracks": {"items": [{}, {}, {}]}},

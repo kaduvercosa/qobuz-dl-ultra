@@ -44,6 +44,7 @@ from ultra_core.ui.apresentacao import (
     Apresentacao as Apresentacao,
     BlocoItem as BlocoItem,
     DiffCampo as DiffCampo,
+    ItemResumo as ItemResumo,
     LinhaResumo as LinhaResumo,
     Par as Par,
     colorir_rotulo as colorir_rotulo,
@@ -104,6 +105,7 @@ __all__ = [
     "Apresentacao",
     "BlocoItem",
     "DiffCampo",
+    "ItemResumo",
     "LinhaResumo",
     "Par",
     "apresentacao",
@@ -185,12 +187,6 @@ _KINDS = {
     "done": (SUCCESS, "+"),
     "lyrics": (GRAY, "+"),
     "lyrics_note": (GRAY, "-"),
-}
-_TONES = {
-    "ok": ("✔", "+", SUCCESS),
-    "warn": ("↷", "-", WARNING),
-    "err": ("✖", "!", ERROR),
-    "info": ("•", "*", HIGHLIGHT),
 }
 
 
@@ -361,9 +357,6 @@ class _TerminalQobuz(TerminalUI):
 
     def _tons(self) -> dict[str, tuple[str, str]]:
         return dict(globals()["_KINDS"])
-
-    def _tons_resumo(self) -> dict[str, tuple[str, str, str]]:
-        return dict(globals()["_TONES"])
 
     # -- largura: monkeypatch e env do programa ----------------------------
     def raw_width(self, fallback: tuple[int, int] = FALLBACK) -> int:
@@ -572,13 +565,27 @@ class _TerminalQobuz(TerminalUI):
     def summary(
         self,
         title: Any,
-        rows: Iterable[tuple[Any, Any, str]],
+        rows: Iterable[tuple[Any, Any, str]] = (),
         notes: Iterable[Any] = (),
         cols: int | None = None,
         subtitle: str = "",
         elapsed: float | None = None,
         lead: bool = True,
+        *,
+        itens: Iterable[Any] = (),
+        rotulo_itens: str = "Itens",
+        unidade_itens: str = "faixas",
+        max_itens: int | None = 5,
+        qualidade: str = "",
+        rotulo_qualidade: str = "Qualidade entregue",
+        diagnostico: str = "",
+        rotulo_diagnostico: str = "Diagnóstico",
     ) -> None:
+        # Desenho do núcleo (ultra-core 0.7.0): painel de até 72 colunas,
+        # pares rótulo accent/valor padrão, itens resumidos, nada cinza.
+        # A cópia própria que vivia aqui (caixa de 48, notas em cinza) foi
+        # apagada; só fica o ponto de monkeypatch histórico. O
+        # summary_downloads é direto o do núcleo (que chama este summary).
         funcao = globals().get("summary")
         if funcao is not None and funcao is not _summary_original:
             funcao(
@@ -589,82 +596,32 @@ class _TerminalQobuz(TerminalUI):
                 subtitle=subtitle,
                 elapsed=elapsed,
                 lead=lead,
+                itens=itens,
+                rotulo_itens=rotulo_itens,
+                unidade_itens=unidade_itens,
+                max_itens=max_itens,
+                qualidade=qualidade,
+                rotulo_qualidade=rotulo_qualidade,
+                diagnostico=diagnostico,
+                rotulo_diagnostico=rotulo_diagnostico,
             )
             return
-        # Resumo do núcleo, alinhado com _cell_width histórico (✔ = 1).
-        interno = self.largura_caixa(cols) - 4
-        reset = self.c(globals()["RESET"])
-        linhas: list[Any] = []
-        if subtitle:
-            linhas.extend(
-                f"{self.c(globals()['BG'])}{p}{reset}"
-                for p in _wrap_lines(subtitle, interno)
-            )
-            linhas.append(BOX_RULE)
-        notas = list(notes)
-        linhas_nota = [n for n in notas if isinstance(n, (tuple, list)) and len(n) == 3]
-        textos_nota = [n for n in notas if n and isinstance(n, str)]
-        todas = list(rows) + [tuple(n) for n in linhas_nota]
-        if elapsed is not None:
-            todas.append(self.elapsed_row(elapsed))
-        for rotulo, valor, tom in todas:
-            bonito, ascii_, cor = self._tons_resumo().get(
-                tom, self._tons_resumo()["info"]
-            )
-            glifo = self._glifo(bonito, ascii_)
-            esquerda = f"{self.c(cor)}{glifo}{reset} {rotulo}"
-            direita = f"{self.c(cor)}{valor}{reset}"
-            folga = interno - _cell_width(esquerda) - _cell_width(direita)
-            if folga >= 2:
-                linhas.append(esquerda + " " * folga + direita)
-            else:
-                linhas.append(esquerda)
-                linhas.append("  " + direita)
-        if textos_nota:
-            linhas.append(BOX_RULE)
-            for nota in textos_nota:
-                linhas.extend(
-                    f"{self.c(globals()['GRAY'])}{p}{reset}"
-                    for p in _wrap_lines(nota, interno)
-                )
-        self.emit_box(title, linhas, cols=cols, lead=lead)
-
-    def summary_downloads(
-        self,
-        kind: Any,
-        name: Any,
-        success: int,
-        total: int,
-        skipped: int = 0,
-        failed: int = 0,
-        notes: Iterable[Any] = (),
-        existing: int = 0,
-        elapsed: float | None = None,
-        total_bytes: float | None = None,
-    ) -> None:
-        # Linhas do núcleo, mas passando por self.summary (monkeypatch).
-        ok_tone = "ok" if success else ("err" if failed else "info")
-        rows = [("Baixadas", f"{success}/{total}", ok_tone)]
-        if existing:
-            rows.append(("Já existentes", str(existing), "warn"))
-        if skipped:
-            rows.append(("Puladas / indisponíveis", str(skipped), "warn"))
-        if failed:
-            rows.append(("Falhas", str(failed), "err"))
-        if total_bytes:
-            rows.append(
-                ("Tamanho baixado", TerminalUI.format_bytes(total_bytes), "info")
-            )
-            if elapsed:
-                rows.append(
-                    (
-                        "Velocidade média",
-                        self.format_speed(total_bytes, elapsed),
-                        "info",
-                    )
-                )
-        self.summary(
-            f"RESUMO {kind}", rows, notes=notes, subtitle=name, elapsed=elapsed
+        super().summary(
+            title,
+            rows,
+            notes=notes,
+            cols=cols,
+            subtitle=subtitle,
+            elapsed=elapsed,
+            lead=lead,
+            itens=itens,
+            rotulo_itens=rotulo_itens,
+            unidade_itens=unidade_itens,
+            max_itens=max_itens,
+            qualidade=qualidade,
+            rotulo_qualidade=rotulo_qualidade,
+            diagnostico=diagnostico,
+            rotulo_diagnostico=rotulo_diagnostico,
         )
 
     def rule(
@@ -708,7 +665,7 @@ print_lock = _terminal.print_lock
 
 
 def apresentacao(largura: int | None = None) -> Apresentacao:
-    """A apresentação unificada (ultra-core 0.6) ligada a este terminal.
+    """A apresentação unificada (ultra-core 0.7) ligada a este terminal.
 
     É o desenho único de todos os modos (painel com conteúdo, pares
     ``rótulo: valor`` com accent só no rótulo, legenda, bloco por item,
@@ -1183,12 +1140,21 @@ def header(
 
 def summary(
     title: Any,
-    rows: Iterable[tuple[Any, Any, str]],
+    rows: Iterable[tuple[Any, Any, str]] = (),
     notes: Iterable[Any] = (),
     cols: int | None = None,
     subtitle: str = "",
     elapsed: float | None = None,
     lead: bool = True,
+    *,
+    itens: Iterable[Any] = (),
+    rotulo_itens: str = "Itens",
+    unidade_itens: str = "faixas",
+    max_itens: int | None = 5,
+    qualidade: str = "",
+    rotulo_qualidade: str = "Qualidade entregue",
+    diagnostico: str = "",
+    rotulo_diagnostico: str = "Diagnóstico",
 ) -> None:
     _terminal.summary(
         title,
@@ -1198,6 +1164,14 @@ def summary(
         subtitle=subtitle,
         elapsed=elapsed,
         lead=lead,
+        itens=itens,
+        rotulo_itens=rotulo_itens,
+        unidade_itens=unidade_itens,
+        max_itens=max_itens,
+        qualidade=qualidade,
+        rotulo_qualidade=rotulo_qualidade,
+        diagnostico=diagnostico,
+        rotulo_diagnostico=rotulo_diagnostico,
     )
 
 
@@ -1212,6 +1186,18 @@ def summary_downloads(
     existing: int = 0,
     elapsed: float | None = None,
     total_bytes: float | None = None,
+    *,
+    itens: Iterable[Any] = (),
+    rotulo_itens: str = "Itens",
+    unidade_itens: str = "faixas",
+    max_itens: int | None = 5,
+    qualidade: str = "",
+    rotulo_qualidade: str = "Qualidade entregue",
+    diagnostico: str = "",
+    rotulo_diagnostico: str = "Diagnóstico",
+    pares: Iterable[Any] = (),
+    cols: int | None = None,
+    lead: bool = True,
 ) -> None:
     _terminal.summary_downloads(
         kind,
@@ -1224,6 +1210,17 @@ def summary_downloads(
         existing=existing,
         elapsed=elapsed,
         total_bytes=total_bytes,
+        itens=itens,
+        rotulo_itens=rotulo_itens,
+        unidade_itens=unidade_itens,
+        max_itens=max_itens,
+        qualidade=qualidade,
+        rotulo_qualidade=rotulo_qualidade,
+        diagnostico=diagnostico,
+        rotulo_diagnostico=rotulo_diagnostico,
+        pares=pares,
+        cols=cols,
+        lead=lead,
     )
 
 

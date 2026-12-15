@@ -7,7 +7,7 @@ import configparser
 import json
 
 from qobuz_dl.commands import CODIGOS_DE_SAIDA, qobuz_dl_args
-from qobuz_dl.downloader import emit_progress_json, notas_resumo
+from qobuz_dl.downloader import dados_resumo, emit_progress_json
 from qobuz_dl.metadata import _format_copyright
 from qobuz_dl.settings import QobuzDLSettings
 
@@ -20,9 +20,7 @@ def test_search_canonico_e_aliases():
     for nome in ("search", "interactive", "i", "fun"):
         assert _parse(nome).command == nome
     parser = qobuz_dl_args()
-    sub = next(
-        a for a in parser._actions if isinstance(a, argparse._SubParsersAction)
-    )
+    sub = next(a for a in parser._actions if isinstance(a, argparse._SubParsersAction))
     assert "search" in sub.choices
 
 
@@ -52,21 +50,22 @@ def test_progress_json_canonico(capsys):
 
 
 def test_resumo_rico_itens_e_qualidade():
-    notas = notas_resumo(
+    dados = dados_resumo(
         [
-            {"titulo": "A", "status": "ok", "qualidade": "FLAC 24bit/96kHz"},
-            {"titulo": "B", "status": "ok", "qualidade": "FLAC 24bit/96kHz"},
+            {"titulo": "A", "status": "ok", "qualidade": "FLAC 24-bit/96 kHz"},
+            {"titulo": "B", "status": "ok", "qualidade": "FLAC 24-bit/96 kHz"},
         ]
     )
-    assert notas[0] == "Itens:"
-    assert notas[1] == "• [faixa 01/02] A"
-    assert notas[-1] == "Qualidade: FLAC 24bit/96kHz · 2 faixas"
-    notas = notas_resumo(
+    assert [item.titulo for item in dados["itens"]] == ["A", "B"]
+    assert dados["itens"][0].indice == (1, 2)
+    assert dados["qualidade"] == "FLAC 24-bit/96 kHz · 2 faixas"
+    dados = dados_resumo(
         [{"titulo": "A", "status": "failed", "erro": "rede"}],
         ["1 faixa(s): alvo não atingido"],
     )
-    assert "falhou -- rede" in notas[1]
-    assert "Diagnóstico de qualidade:" in notas
+    assert dados["itens"][0].status == "falha"
+    assert dados["itens"][0].detalhe == "rede"
+    assert dados["diagnostico"] == "1 faixa(s): alvo não atingido"
 
 
 def test_copyright_sem_na_literal():
@@ -146,9 +145,7 @@ def test_m3u8_newline_final(tmp_path):
 
 def test_max_workers_ajuda_padrao_3():
     parser = qobuz_dl_args()
-    sub = next(
-        a for a in parser._actions if isinstance(a, argparse._SubParsersAction)
-    )
+    sub = next(a for a in parser._actions if isinstance(a, argparse._SubParsersAction))
     ajuda = sub.choices["dl"].format_help()
     assert "padrão: 3" in ajuda
     assert "--no-progress" in ajuda

@@ -37,7 +37,8 @@ def test_nenhuma_linha_passa_da_tela(largura, monkeypatch):
 
 @pytest.mark.parametrize("largura", [30, 60, 80, 100, 140])
 def test_paineis_alinhados(largura, monkeypatch):
-    caixa = min(max(largura, hs.LARGURA_MIN), hs.LARGURA_MAX)
+    # Painel em terminal-1 (ultra-core 0.7.0), teto LARGURA_MAX.
+    caixa = min(max(largura, hs.LARGURA_MIN) - 1, hs.LARGURA_MAX)
     for nome, sp in _subparsers().items():
         for linha in _ajuda(sp, largura, monkeypatch).splitlines():
             s = linha.strip()
