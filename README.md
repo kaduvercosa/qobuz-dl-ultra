@@ -311,6 +311,8 @@ Como o Qobuz bloqueou logins diretos por senha para aplicativos de terceiros, vo
 
 **Chaves de formato** que lista as variáveis aceitas por `-ff`, `-fbff` e `-tf`. O layout se adapta à tela: com 96 colunas ou mais as opções ficam em duas colunas; em telas estreitas (celular, a-Shell no iPad em pé) viram cartões empilhados e nenhuma linha passa da largura. Sem cores quando a saída não é um terminal (por exemplo `> ajuda.txt`).
 
+**Mesmo visual do tidal-dl-ultra.** Todos os modos usam o desenho único do núcleo `ultra-core`: painel de 72 colunas, `Rótulo: valor` com só o rótulo/comando na cor de destaque (`accent_color`) e explicações na cor padrão do terminal, bloco por item (`[+]`/`[-]`/`[!]`), resumo explicado e comando sugerido em destaque — inclusive no a-Shell, onde a largura se adapta sem estourar a tela. Sem login, o programa mostra uma linha limpa e sugere `qobuz-dl login`, sem traceback.
+
 ```text
 qobuz-dl dl [opções] <URL_OU_ARQUIVO>
 qobuz-dl lucky [opções] <BUSCA>

@@ -58,7 +58,7 @@ class TestDoctorNextAction:
         "check, trecho",
         [
             (Check(FAIL, "config.ini", "x"), "qobuz-dl -r"),
-            (Check(FAIL, "config: password", "vazio"), "qobuz-dl -r"),
+            (Check(WARN, "Login", "não logado"), "qobuz-dl login"),
             (Check(FAIL, "Dependências", "faltando"), "pip install"),
             (Check(WARN, "ffmpeg", "x"), "ffmpeg"),
             (Check(WARN, "Keyring", "indisponível"), "disable_keyring"),

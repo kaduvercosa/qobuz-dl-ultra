@@ -38,9 +38,9 @@ def _fmt_date(value: Any) -> Any:
         return value
 
 
-def _painel(titulo: str, linhas: list, primeiro: bool = False) -> None:
-    """Painel de pares rotulo/valor (um por secao do relatorio)."""
-    ui.header(titulo, linhas, cols=_COLS_PAINEL, lead=primeiro)
+def _painel(titulo: str, linhas: list, primeiro: bool = False) -> list:
+    """Painel de pares rotulo/valor no desenho unico (linhas prontas)."""
+    return ui.apresentacao().painel(titulo, pares=linhas)
 
 
 def _linhas_top_artistas(top: list) -> list:
@@ -84,93 +84,133 @@ def render_stats(
         ui.emit_json(dados)
         return 0
 
+    ap = ui.apresentacao()
     if not stats or stats.get("total", 0) == 0:
-        ui.warn(
-            "Nenhum dado encontrado. Comece a baixar para popular as estat\u00edsticas."
+        ap.emitir(
+            ap.painel(
+                "ESTATÍSTICAS",
+                linhas=[
+                    "[!] Nenhum dado encontrado. Comece a baixar para "
+                    "popular as estatísticas."
+                ],
+            )
         )
-        ui.blank()
         return 0
 
     total = stats["total"] or 1
+    blocos = []
 
-    # --- Totais gerais ---
-    _painel(
-        "BIBLIOTECA",
-        [
-            ("Downloads", str(stats["total"])),
-            ("\u00c1lbuns", str(stats["albums"])),
-            ("Avulsas", str(stats["tracks"])),
-            ("Artistas", str(stats["unique_artists"])),
-            ("\u00c1lbuns \u00fanicos", str(stats["unique_albums"])),
-        ],
-        primeiro=True,
+    # --- Totais gerais (mesmo conteúdo nos dois programas) ---
+    blocos.append(
+        _painel(
+            "BIBLIOTECA",
+            [
+                ("Downloads", str(stats["total"])),
+                ("Álbuns", str(stats["albums"])),
+                ("Avulsas", str(stats["tracks"])),
+                ("Artistas", str(stats["unique_artists"])),
+                ("Álbuns únicos", str(stats["unique_albums"])),
+            ],
+        )
     )
 
     # --- Qualidade ---
     hires_pct = stats["hires"] * 100 // total
     met_pct = stats["quality_met"] * 100 // total
     qualidade = [
-        ("Hi-Res \u226524bit", f"{stats['hires']}  ({hires_pct}%)"),
-        ("Meta atingida", f"{stats['quality_met']}  ({met_pct}%)"),
+        ("Hi-Res ≥24bit", f"{stats['hires']} ({hires_pct}%)"),
+        ("Meta atingida", f"{stats['quality_met']} ({met_pct}%)"),
         ("Reduzida", str(stats["quality_not_met"])),
     ]
     if stats.get("bit_depths"):
-        depths = "  /  ".join(
-            f"{k}bit\u2192{v}" for k, v in list(stats["bit_depths"].items())[:5]
+        depths = " / ".join(
+            f"{k}bit→{v}" for k, v in list(stats["bit_depths"].items())[:5]
         )
         qualidade.append(("Bit depths", depths))
     if stats.get("sample_rates"):
-        rates = "  /  ".join(
-            f"{k}kHz\u2192{v}" for k, v in list(stats["sample_rates"].items())[:5]
+        rates = " / ".join(
+            f"{k}kHz→{v}" for k, v in list(stats["sample_rates"].items())[:5]
         )
         qualidade.append(("Sample rates", rates))
-    _painel("QUALIDADE DE \u00c1UDIO", qualidade)
+    blocos.append(_painel("QUALIDADE DE ÁUDIO", qualidade))
 
-    # --- Formatos ---
-    _painel(
-        "FORMATOS",
-        [
-            (fmt, f"{count}  ({count * 100 // total}%)")
-            for fmt, count in stats["formats"].items()
-        ],
-    )
+    # --- Formatos (contagem do núcleo, igual nos dois) ---
+    if stats.get("formats"):
+        blocos.append(
+            _painel(
+                "FORMATOS",
+                [
+                    (fmt, f"{count} ({count * 100 // total}%)")
+                    for fmt, count in stats["formats"].items()
+                ],
+            )
+        )
+
+    # --- Álbuns por ano ---
+    anos = stats.get("by_year") or {}
+    if anos:
+        pico = max(anos.values()) or 1
+        blocos.append(
+            ap.painel(
+                "ÁLBUNS POR ANO",
+                linhas=[
+                    f"{ano}  {ui.bar_gauge(qtd, pico, max_blocks=20)} {qtd}"
+                    for ano, qtd in sorted(anos.items(), reverse=True)
+                ],
+            )
+        )
 
     # --- Datas ---
     if stats.get("oldest") or stats.get("newest"):
-        _painel(
-            "PER\u00cdODO",
-            [
-                ("Mais antigo", _fmt_date(stats["oldest"])),
-                ("Mais recente", _fmt_date(stats["newest"])),
-            ],
+        blocos.append(
+            _painel(
+                "PERÍODO",
+                [
+                    ("Mais antigo", _fmt_date(stats["oldest"])),
+                    ("Mais recente", _fmt_date(stats["newest"])),
+                ],
+            )
         )
 
     # --- Top artistas ---
     if stats.get("top_artists"):
-        ui.emit_box(
-            "TOP ARTISTAS",
-            _linhas_top_artistas(stats["top_artists"]),
-            cols=_COLS_PAINEL,
-            lead=False,
+        blocos.append(
+            ap.painel("TOP ARTISTAS", linhas=_linhas_top_artistas(stats["top_artists"]))
         )
+
+    # --- Últimos downloads ---
+    ultimos = stats.get("latest") or []
+    if ultimos:
+        linhas_ultimos = []
+        for item in ultimos[:10]:
+            if isinstance(item, dict):
+                artista = item.get("artist") or item.get("artista") or ""
+                titulo = (
+                    item.get("album") or item.get("title") or item.get("titulo") or ""
+                )
+                texto = " - ".join(x for x in (artista, titulo) if x)
+            else:
+                texto = str(item)
+            if texto:
+                linhas_ultimos.append(texto)
+        if linhas_ultimos:
+            blocos.append(ap.painel("ÚLTIMOS", linhas=linhas_ultimos))
 
     # --- Lista completa de artistas ---
     if show_all_artists:
-        inner = ui.box_width(_COLS_PAINEL) - 4
-        ui.emit_box(
-            f"TODOS OS ARTISTAS ({stats['unique_artists']})",
-            [
-                f"{_GLIFO_LISTA} {ui.truncate(artist, inner - 2)}"
-                for artist in stats["artist_list"]
-            ],
-            cols=_COLS_PAINEL,
-            lead=False,
+        blocos.append(
+            ap.painel(
+                f"TODOS OS ARTISTAS ({stats['unique_artists']})",
+                linhas=[str(artist) for artist in stats["artist_list"]],
+            )
+        )
+    else:
+        blocos.append(
+            ap.comando_sugerido(
+                "qobuz-dl stats --artistas",
+                rotulo="Para ver todos",
+            )
         )
 
-    if not show_all_artists:
-        ui.detail(
-            "Dica: use  qobuz-dl stats --artistas  para ver a lista completa.",
-            indent=2,
-        )
-    ui.blank()
+    ap.emitir(*blocos)
     return 0

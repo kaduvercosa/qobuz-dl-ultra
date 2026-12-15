@@ -12,7 +12,7 @@
 #   pip install "qobuz-dl-ultra[duplicates]"   # pyacoustid (--find-duplicates)
 #   pip install "qobuz-dl-ultra[genius]"       # lyricsgenius
 #   pip install "qobuz-dl-ultra[dev]"          # pytest, ruff
-ultra-core>=0.5.0,<0.6
+ultra-core>=0.6.0,<0.7
 pathvalidate
 httpx[http2]
 aiosqlite

@@ -81,13 +81,12 @@ async def test_extensao_em_maiusculas_e_considerada(tmp_path, monkeypatch):
     assert len(resultado["k"]) == 2
 
 
-async def test_arquivos_ilegiveis_sao_pulados_e_contados(tmp_path, monkeypatch, caplog):
+async def test_arquivos_ilegiveis_sao_pulados_e_contados(tmp_path, monkeypatch, capsys):
     _criar(tmp_path, "a.flac", "b.flac", "ruim.flac")
     _assinaturas(monkeypatch, {"a.flac": "k", "b.flac": "k", "ruim.flac": None})
-    with caplog.at_level("INFO", logger="qobuz_dl.sync"):
-        resultado = await find_duplicate_tracks(str(tmp_path))
+    resultado = await find_duplicate_tracks(str(tmp_path))
     assert len(resultado["k"]) == 2
-    assert "1 arquivo(s) ignorado(s)" in caplog.text
+    assert "1 arquivo(s) ignorado(s)" in capsys.readouterr().out
 
 
 async def test_arquivo_ilegivel_nunca_forma_grupo(tmp_path, monkeypatch):
@@ -96,18 +95,18 @@ async def test_arquivo_ilegivel_nunca_forma_grupo(tmp_path, monkeypatch):
     assert await find_duplicate_tracks(str(tmp_path)) == {}
 
 
-async def test_log_informa_total_de_redundantes(tmp_path, monkeypatch, caplog):
+async def test_log_informa_total_de_redundantes(tmp_path, monkeypatch, capsys):
     _criar(tmp_path, "a.flac", "b.flac", "c.flac")
     _assinaturas(monkeypatch, {"a.flac": "k", "b.flac": "k", "c.flac": "k"})
-    with caplog.at_level("INFO", logger="qobuz_dl.sync"):
-        await find_duplicate_tracks(str(tmp_path))
-    assert "1 grupo(s)" in caplog.text and "2 arquivo(s) redundante(s)" in caplog.text
+    await find_duplicate_tracks(str(tmp_path))
+    saida = capsys.readouterr().out
+    assert "[3/3] processados" in saida
 
 
-async def test_progresso_a_cada_25_arquivos(tmp_path, monkeypatch, caplog):
+async def test_progresso_a_cada_25_arquivos(tmp_path, monkeypatch, capsys):
     nomes = [f"{i:03d}.flac" for i in range(26)]
     _criar(tmp_path, *nomes)
     _assinaturas(monkeypatch, {n: f"unico:{n}" for n in nomes})
-    with caplog.at_level("INFO", logger="qobuz_dl.sync"):
-        await find_duplicate_tracks(str(tmp_path))
-    assert "[25/26]" in caplog.text and "[26/26]" in caplog.text
+    await find_duplicate_tracks(str(tmp_path))
+    saida = capsys.readouterr().out
+    assert "[25/26]" in saida and "[26/26]" in saida

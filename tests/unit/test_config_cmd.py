@@ -156,8 +156,8 @@ def test_show_json_e_valido_e_sem_segredos(ini, capsys):
     bruto = capsys.readouterr().out
     dados = json.loads(bruto)
     assert dados["arquivo"] == ini
-    assert dados["opcoes"]["qobuz"]["default_quality"] == "27"
-    assert dados["opcoes"]["qobuz"]["user_auth_token"] == "<redacted>"
+    assert dados["opcoes"]["default_quality"] == "27"
+    assert dados["opcoes"]["user_auth_token"] == "<redacted>"
     assert "segredo-abc" not in bruto
 
 
@@ -248,20 +248,24 @@ def test_show_arquivo_vazio_avisa_e_falha(tmp_path, capsys):
     assert "vazio" in capsys.readouterr().out
 
 
-def test_show_json_informa_o_estado(tmp_path, capsys):
+def test_show_json_plano_e_codigo_por_estado(tmp_path, capsys):
+    # JSON plano igual ao tidal: perfil/arquivo/opcoes, sem "estado";
+    # o estado vai no código de saída.
     ausente = str(tmp_path / "x.ini")
     assert _rodar(ausente, json=True) == 1
-    assert json.loads(capsys.readouterr().out)["estado"] == "ausente"
+    dados = json.loads(capsys.readouterr().out)
+    assert set(dados) == {"perfil", "arquivo", "opcoes"}
 
     vazio = tmp_path / "v.ini"
     vazio.write_text("\n", encoding="utf-8")
     assert _rodar(str(vazio), json=True) == 1
-    assert json.loads(capsys.readouterr().out)["estado"] == "vazio"
+    json.loads(capsys.readouterr().out)
 
 
-def test_show_json_arquivo_bom_tem_estado_ok_e_sai_0(ini, capsys):
+def test_show_json_arquivo_bom_sai_0(ini, capsys):
     assert _rodar(ini, json=True) == 0
-    assert json.loads(capsys.readouterr().out)["estado"] == "ok"
+    dados = json.loads(capsys.readouterr().out)
+    assert dados["perfil"] and dados["opcoes"]
 
 
 @pytest.mark.parametrize("acao", ["get", "set"])

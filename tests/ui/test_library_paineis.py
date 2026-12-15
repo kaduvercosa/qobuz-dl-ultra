@@ -107,7 +107,7 @@ def test_scan_mostra_cabecalho_e_resultado_em_paineis(tmp_path, lib, saida):
     assert "SCAN DA BIBLIOTECA" in titulos[0]
     assert "RESULTADO" in titulos[-1]
     texto = _texto(saida)
-    assert "PASTAS ANALISADAS" in texto and "MODO" in texto
+    assert "Pastas analisadas" in texto and "Modo" in texto
 
 
 def test_scan_com_catalogo_vazio_avisa_dentro_do_cabecalho(tmp_path, lib, saida):
@@ -128,7 +128,7 @@ def test_status_lista_contagens_e_albuns_presos(tmp_path, lib, saida):
     lib.update_status(a, "downloading")
     assert _library(lib, tmp_path, action="status") == 0
     texto = " ".join(_texto(saida).split())
-    assert "QOBUZ / DOWNLOADING" in texto
+    assert "qobuz / downloading" in texto
     assert "presos em queued/downloading" in texto
     assert len(_titulos(saida)) == 1
 

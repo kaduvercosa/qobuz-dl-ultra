@@ -97,7 +97,7 @@ _REVERSE = {nome: canon for canon, nomes in _ALIASES.items() for nome in nomes}
 # Grupos do relatório: (título, [(campo canônico, rótulo)]).
 GRUPOS = [
     (
-        "🎼 IDENTIFICAÇÃO",
+        "IDENTIFICAÇÃO",
         [
             ("titulo", "Título"),
             ("artista", "Artista"),
@@ -109,11 +109,11 @@ GRUPOS = [
         ],
     ),
     (
-        "🔢 FAIXA E DISCO",
+        "FAIXA E DISCO",
         [("faixa", "Faixa"), ("disco", "Disco"), ("tipo_midia", "Tipo de mídia")],
     ),
     (
-        "🏷️  CÓDIGOS E SELOS",
+        "CÓDIGOS E SELOS",
         [
             ("isrc", "ISRC"),
             ("upc", "Código de barras (UPC)"),
@@ -122,7 +122,7 @@ GRUPOS = [
         ],
     ),
     (
-        "🆔 IDS DO QOBUZ",
+        "IDS DO QOBUZ",
         [
             ("track_id", "ID da faixa"),
             ("album_id", "ID do álbum"),
@@ -130,7 +130,7 @@ GRUPOS = [
         ],
     ),
     (
-        "🔗 LINKS",
+        "LINKS",
         [
             ("link_qobuz_faixa", "Faixa no Qobuz"),
             ("link_qobuz_album", "Álbum no Qobuz"),
@@ -140,7 +140,7 @@ GRUPOS = [
         ],
     ),
     (
-        "🔊 VOLUME (REPLAYGAIN)",
+        "VOLUME (REPLAYGAIN)",
         [
             ("rg_faixa_ganho", "Ganho da faixa"),
             ("rg_faixa_pico", "Pico da faixa"),
@@ -303,7 +303,7 @@ def agrupar_tags(campos: dict, tags: dict) -> list:
             usados.add(chave)
     outras = [(chave, valor) for chave, valor in tags.items() if chave not in usados]
     if outras:
-        grupos.append((f"📝 OUTRAS TAGS ({len(outras)})", outras))
+        grupos.append((f"OUTRAS TAGS ({len(outras)})", outras))
     return grupos
 
 

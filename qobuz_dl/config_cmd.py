@@ -159,6 +159,15 @@ _AVISO_ESTADO = {
 }
 
 
+def _valor_exibido(valor: str) -> str:
+    """Valor como o tidal mostra: vazio em branco, booleano True/False."""
+    if valor.strip().lower() in ("true", "yes", "on"):
+        return "True"
+    if valor.strip().lower() in ("false", "no", "off"):
+        return "False"
+    return valor
+
+
 def _mostrar(
     cfg: configparser.ConfigParser,
     config_file: str,
@@ -167,40 +176,43 @@ def _mostrar(
     sensiveis: Container[str],
     como_json: bool,
 ) -> int:
+    """`config show`: um painel CONFIG, igual ao tidal.
+
+    PERFIL/ARQUIVO e depois cada opção (chave em accent, valor na cor
+    padrão; vazio em branco, booleano True/False). O JSON é plano:
+    perfil/arquivo/opcoes, sem aninhar a seção.
+    """
     dados = dados_visiveis(cfg, sensiveis)
     estado = estado_do_arquivo(config_file, cfg)
+    principal = secao_padrao(cfg)
+    opcoes = {
+        chave: _valor_exibido(valor)
+        for chave, valor in dados.get(principal, {}).items()
+    }
+    for secao, valores in dados.items():
+        if secao != principal:
+            for chave, valor in valores.items():
+                opcoes[f"{secao}.{chave}"] = _valor_exibido(valor)
     if como_json:
         ui.emit_json(
             {
                 "perfil": perfil.nome_ativo() or "padrao",
                 "arquivo": config_file,
-                "estado": estado,
-                "banco_de_downloads": db_path,
-                "catalogo": library_db,
-                "opcoes": dados,
+                "opcoes": opcoes,
             }
         )
         return 0 if estado == "ok" else 1
-    caminhos = ui.Painel("⚙️  CONFIGURAÇÃO")
-    caminhos.kv("Perfil", perfil.nome_ativo() or "padrão")
-    caminhos.kv("Arquivo", config_file)
-    caminhos.kv("Banco de downloads", db_path)
-    if library_db:
-        caminhos.kv("Catálogo", library_db)
+    pares = [
+        ui.Par("PERFIL", perfil.nome_ativo() or "padrão"),
+        ui.Par("ARQUIVO", config_file),
+    ]
+    pares += [ui.Par(chave.upper(), valor) for chave, valor in opcoes.items()]
+    ap = ui.apresentacao()
+    blocos = [ap.painel("CONFIG", pares=pares)]
     if estado != "ok":
-        caminhos.rule()
-        caminhos.warn(_AVISO_ESTADO[estado])
-    caminhos.emit()
-    if estado != "ok":
-        return 1
-    for secao, opcoes in dados.items():
-        painel = ui.Painel(f"[{secao}]")
-        for chave, valor in opcoes.items():
-            painel.kv(chave, valor if valor != "" else "(vazio)")
-        if not opcoes:
-            painel.detail("(sem opções)")
-        painel.emit(lead=False)
-    return 0
+        blocos.append(ap.conclusao(_AVISO_ESTADO[estado], status="erro"))
+    ap.emitir(*blocos, sempre=True)
+    return 0 if estado == "ok" else 1
 
 
 def _completar(
@@ -235,20 +247,20 @@ def _completar(
         if como_json:
             ui.emit_json({"arquivo": config_file, "secao": secao, "acrescentadas": {}})
         else:
-            ui.Painel("✅ CONFIG COMPLETO").kv("Arquivo", config_file).detail(
+            ui.Painel("CONFIG COMPLETO").kv("Arquivo", config_file).detail(
                 "Todas as opções já estão no config.ini. Nada foi alterado."
             ).emit()
         return 0
     if como_json:
         ui.emit_json({"arquivo": config_file, "secao": secao, "acrescentadas": novas})
         return 0
-    painel = ui.Painel("🧩 CONFIG COMPLETADO")
+    painel = ui.Painel("CONFIG COMPLETADO")
     painel.kv("Arquivo", config_file)
     painel.kv("Seção", f"[{secao}]")
     painel.kv("Acrescentadas", str(len(novas)))
     painel.rule()
     for chave, valor in novas.items():
-        painel.kv(chave, valor if valor != "" else "(vazio)")
+        painel.kv(chave, _valor_exibido(valor))
     painel.rule()
     painel.detail("Nenhuma opção que já existia foi alterada.")
     painel.emit()
@@ -270,14 +282,18 @@ def _listar_perfis(config_file: str, como_json: bool) -> int:
             }
         )
         return 0
-    painel = ui.Painel("👤 PERFIS")
+    painel = ui.Painel("PERFIS")
     painel.kv("Em uso", ativo or "padrão")
     painel.rule()
     painel.text(f"{'*' if ativo is None else ' '} padrão")
     for nome in existentes:
         painel.text(f"{'*' if nome == ativo else ' '} {nome}")
     painel.rule()
-    painel.detail("Use outro perfil com: qobuz-dl --perfil NOME <comando>")
+    painel.detail(
+        ui.colorir_rotulo("Use outro perfil com:")
+        + " "
+        + ui.colorir_rotulo("qobuz-dl --perfil NOME <comando>")
+    )
     painel.detail("Um perfil novo nasce na primeira vez que você o usa.")
     painel.emit()
     return 0
@@ -390,8 +406,8 @@ def cmd_config(
         except OSError as erro:
             ui.error(f"Não consegui gravar o config.ini: {erro}")
             return 1
-        antes = "(nova)" if antigo is None else (antigo or "(vazio)")
-        ui.Painel("✏️  OPÇÃO ALTERADA").kv("Opção", f"[{secao}] {chave}").kv(
+        antes = "(nova)" if antigo is None else _valor_exibido(antigo)
+        ui.Painel("OPÇÃO ALTERADA").kv("Opção", f"[{secao}] {chave}").kv(
             "Antes", antes
         ).kv("Agora", valor).emit()
         return 0

@@ -13,6 +13,13 @@ padrão do projeto (`qobuz_dl/__init__.py`).
 Ao mudar algo, acrescente uma linha em **Não lançado** na mesma hora; ao
 publicar, renomeie a seção para a nova versão e a data.
 
+## Não lançado
+
+### Alterado
+- **Visual unificado com o tidal-dl-ultra (ultra-core 0.6.0):** todos os modos passam pelo mesmo desenho do núcleo (`ultra_core.ui.apresentacao`): painel de 72 colunas, pares `Rótulo: valor` com só o rótulo/comando em `accent_color` e explicações na cor padrão do terminal, bloco por item com `[+]`/`[-]`/`[!]`, diff de tags, resumo explicado com um respiro entre blocos e comando sugerido em accent. Vale para retroativos (`tags`/`lyrics`, com Paralelismo/Resumo/Erros), manutenção (`duplicates` sem o bloco duplicado, `cleanup`, `scan`, `library`, `stats` com álbuns por ano e últimos, `organize`, `inspect`), `sync-playlist`/`import-playlist`/`lucky`/`watch` em pt-BR com prompt `[s/N]`, home (início rápido, dicas, versão e ordem de comandos iguais), `config show` num painel CONFIG só (JSON plano `perfil`/`arquivo`/`opcoes`, vazio em branco, `True`/`False`), `doctor` (título, Plataforma, Valores do config e Login), erros de uso legíveis com lista de comandos quebrada e saída 2, TUI de busca (título `RESULTADOS: <busca>`, cartão com uma linha de metadados, rodapé completo e `Item N de M · ordem · layout`) e download (índice `[01/03]`, qualidade `FLAC 24-bit/96 kHz`, nota de qualidade sem quebra feia, `[dry-run]` em accent). Sem emoji desalinhando caixa nem cor fixa amarelo/ciano nas mensagens.
+- **Sem login, erro limpo:** `dl`/`user`/`retry`/`sync-db`/`tags` sem credenciais mostram uma linha ("Você não está logado.") e o comando sugerido `qobuz-dl login`, com saída 1 — sem traceback nem `[*] Logando...` colado. A tela de credenciais e a da conta seguem a mesma regra de cor (só rótulos/comandos em accent).
+- **Dependência:** `ultra-core>=0.6.0,<0.7` (as primitivas de apresentação). No a-Shell, atualize o núcleo junto (`pip install -U ultra-core qobuz-dl-ultra` quando a 0.6.0 sair); o `constraints-ashell.txt` não foi alterado nesta fatia.
+
 ## [2.7.2] - 2026-12-14
 
 ### Adicionado

@@ -496,7 +496,7 @@ class TestInspectLinks:
 
         arquivo = _flac_com_links(tmp_path)
         grupos = dict(d.ler_arquivo(arquivo)["grupos"])
-        links = dict(grupos["🔗 LINKS"])
+        links = dict(grupos["LINKS"])
         assert links["Faixa no Qobuz"] == "https://open.qobuz.com/track/555"
         assert links["Álbum na Apple Music"] == URL_APPLE_ALBUM
         # as tags de link não aparecem também em "Outras tags"
@@ -523,7 +523,7 @@ class TestInspectLinks:
         audio_falso = SimpleNamespace(tags=id3.ID3(arquivo))
         tags = d._fundir(d._tags_brutas(audio_falso))
         grupos = dict(d.agrupar_tags(d._campos(tags), tags))
-        assert dict(grupos["🔗 LINKS"]) == {
+        assert dict(grupos["LINKS"]) == {
             "Faixa no Qobuz": "https://open.qobuz.com/track/9"
         }
         assert not any(t.startswith("📝 OUTRAS") for t in grupos)

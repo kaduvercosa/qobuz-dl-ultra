@@ -7,3 +7,6 @@ Este arquivo nunca é importado pelo programa; ele só é lido pelo Vulture
 # Usado apenas dentro de anotações em texto/cast em core.como_texto_formatado,
 # por isso o Vulture o enxerga como import sem uso.
 AnyFormattedText  # noqa: F821
+
+# Constante histórica do ui, lida via globals() na tradução de cores.
+BG  # noqa: F821

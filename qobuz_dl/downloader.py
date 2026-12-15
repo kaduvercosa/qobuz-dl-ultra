@@ -218,9 +218,9 @@ def safe_print(*args: Any, **kwargs: Any) -> None:
 
 _QUALIDADE_PEDIDA = {
     5: "MP3 320 kbps",
-    6: "FLAC (16bit/44.1kHz)",
-    7: "FLAC (até 24bit/96kHz)",
-    27: "FLAC (até 24bit/192kHz)",
+    6: "FLAC 16-bit/44,1 kHz",
+    7: "FLAC 24-bit até 96 kHz",
+    27: "FLAC 24-bit acima de 96 kHz",
 }
 
 # Rotulo mostrado no cabecalho para cada tipo de lancamento (a classificacao
@@ -329,23 +329,23 @@ def emit_progress_json(settings: Any, event: Any, **fields: Any) -> None:
 
 
 def qualidade_texto(file_format: Any, bit_depth: Any, sampling_rate: Any) -> str:
-    """``FLAC 24bit/96kHz`` (ou só o formato, sem inventar dado)."""
+    """``FLAC 24-bit/96 kHz`` (ou só o formato, sem inventar dado)."""
     if bit_depth and sampling_rate:
         try:
             taxa = float(sampling_rate)
-            taxa_txt = f"{taxa:g}"
+            taxa_txt = f"{taxa:g}".replace(".", ",")
         except (TypeError, ValueError):
-            taxa_txt = str(sampling_rate)
-        return f"{file_format} {bit_depth}bit/{taxa_txt}kHz"
+            taxa_txt = str(sampling_rate).replace(".", ",")
+        return f"{file_format} {bit_depth}-bit/{taxa_txt} kHz"
     return str(file_format or "?")
 
 
 # Alvo por código de qualidade do Qobuz (o "alvo" do resumo rico).
 ALVO_QUALIDADE = {
-    27: "24-bit/>96kHz",
-    7: "24-bit/96kHz",
-    6: "16-bit/44.1kHz (CD)",
-    5: "MP3 320kbps",
+    27: "FLAC 24-bit acima de 96 kHz",
+    7: "FLAC 24-bit/96 kHz",
+    6: "FLAC 16-bit/44,1 kHz",
+    5: "MP3 320 kbps",
 }
 
 
@@ -391,7 +391,7 @@ def notas_resumo(itens: list[dict], diagnostico: list[str] | None = None) -> lis
             erro = item.get("erro") or "falhou"
             notas.append(f"• {prefixo} {titulo}: falhou -- {erro}")
     if uniforme:
-        notas.append(f"Qualidade entregue: {entregues[0]} ({len(entregues)} faixa(s))")
+        notas.append(f"Qualidade: {entregues[0]} · {len(entregues)} faixas")
     if diagnostico:
         notas.append("Diagnóstico de qualidade:")
         notas.extend(f"• {linha}" for linha in diagnostico)
@@ -1045,7 +1045,7 @@ class Download:
                     (
                         "Qualidade",
                         (
-                            f"{file_format} ({bit_depth}bit/{float(sampling_rate):g}kHz)"
+                            qualidade_texto(file_format, bit_depth, sampling_rate)
                             if bit_depth
                             else file_format
                         ),
@@ -1769,7 +1769,7 @@ class Download:
                         (
                             "Qualidade",
                             (
-                                f"{file_format} ({bit_depth}bit/{float(sampling_rate):g}kHz)"
+                                qualidade_texto(file_format, bit_depth, sampling_rate)
                                 if bit_depth and sampling_rate is not None
                                 else file_format
                             ),

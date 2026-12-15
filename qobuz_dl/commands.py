@@ -73,6 +73,76 @@ class ColoredArgumentParser(argparse.ArgumentParser):
         kwargs["formatter_class"] = CustomHelpFormatter
         super().__init__(*args, **kwargs)
 
+    def error(self, message: str) -> None:  # type: ignore[override]
+        """Erro de uso no desenho único: uso curto, [!] e lista legível.
+
+        Mesmo formato nos dois programas: rótulo/comandos em accent,
+        explicação na cor padrão, lista de comandos quebrada (não uma
+        linha de centenas de colunas) e saída 2.
+        """
+        import re
+        import sys
+        import textwrap
+
+        prog = self.prog.replace(" <comando> [opções]", "").strip()
+        ap = ui.apresentacao()
+        if " " not in prog:
+            uso = f"{prog} [FLAGS] COMANDO [ARGUMENTOS]..."
+        else:
+            uso = " ".join(self.format_usage().split())
+            uso = re.sub(r"^(usage|Uso):\s*", "", uso)
+            uso = uso.replace(" <comando> [opções]", "")
+        linhas = [ui.colorir_rotulo("Uso:") + f" {uso}"]
+
+        escolha = re.search(r"invalid choice: '([^']*)' \(choose from (.+)\)$", message)
+        if escolha:
+            linhas += ap.conclusao(
+                f"Comando desconhecido: '{escolha.group(1)}'.", status="erro"
+            )
+            nomes = []
+            for acao in self._actions:
+                if isinstance(acao, argparse._SubParsersAction):
+                    nomes = [sub.dest for sub in acao._choices_actions]
+            if nomes:
+                linhas.append(ui.colorir_rotulo("Comandos:"))
+                for trecho in textwrap.wrap(
+                    ", ".join(nomes), width=68, break_long_words=False
+                ):
+                    linhas.append(
+                        "  "
+                        + " ".join(
+                            ui.colorir_rotulo(n.strip(","))
+                            + ("," if n.endswith(",") else "")
+                            for n in trecho.split(" ")
+                        )
+                    )
+        else:
+            texto = message
+            texto = re.sub(
+                r"^the following arguments are required: (.+)$",
+                r"faltam argumentos: \1",
+                texto,
+            )
+            texto = re.sub(
+                r"^unrecognized arguments: (.+)$",
+                r"argumentos não reconhecidos: \1",
+                texto,
+            )
+            texto = re.sub(
+                r"^argument (.+?): invalid (.+?) value: (.+)$",
+                r"valor inválido para \1: \3",
+                texto,
+            )
+            linhas += ap.conclusao(
+                texto[:1].upper() + texto[1:] + ("" if texto.endswith(".") else "."),
+                status="erro",
+            )
+        linhas += ap.comando_sugerido(
+            f"{prog.split()[0]} --help", rotulo="Para ver a ajuda"
+        )
+        sys.stderr.write("\n".join(linhas) + "\n")
+        raise SystemExit(2)
+
     def print_help(self, file: Any = None) -> None:
         """Imprime a ajuda em painéis (mesmo estilo da tela inicial)."""
         if file is None:

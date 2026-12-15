@@ -148,12 +148,10 @@ class TestMostrarRelatorio:
                 if f"veredito-{cor}" in l
             )
             glifos[cor] = linha.split("│")[1].split()[0]
-        fancy_ou_plain = {
-            tom: (ui._TONES[tom][0], ui._TONES[tom][1]) for tom in ("ok", "warn", "err")
-        }
-        assert glifos["ok"] in fancy_ou_plain["ok"]
-        assert glifos["warn"] in fancy_ou_plain["warn"]
-        assert glifos["error"] in fancy_ou_plain["err"]
+        # Marcadores do desenho único: [+] ok, [!] atenção/erro.
+        assert glifos["ok"] == "[+]"
+        assert glifos["warn"] == "[!]"
+        assert glifos["error"] == "[!]"
 
     def test_grafico_none_avisa_dados_insuficientes(self, monkeypatch, saida, tmp_path):
         monkeypatch.setattr(inspector, "_gerar_grafico_html", lambda c, g: None)
@@ -228,11 +226,11 @@ class TestMostrarRelatorio:
         )
 
         titulos = saida.titulos()
-        assert titulos[0] == "🔍 INSPETOR DE ÁUDIO"
+        assert titulos[0] == "INSPETOR DE ÁUDIO"
         assert [t.split(" (")[0] for t in titulos[1:]] == [
-            "🏷️  TAGS",
-            "🖼️  CAPAS EMBUTIDAS",
-            "🔬 AUTENTICIDADE",
+            "TAGS",
+            "CAPAS EMBUTIDAS",
+            "AUTENTICIDADE",
         ]
         # Só o primeiro painel abre com linha em branco; os outros encostam
         # no fim do anterior (cada caixa já termina com uma).

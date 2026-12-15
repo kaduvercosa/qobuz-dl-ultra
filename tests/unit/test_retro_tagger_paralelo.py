@@ -104,9 +104,9 @@ def rodar(tmp_path, monkeypatch):
     _rodar.nomes_no_relatorio = lambda: [
         m.group(1)
         for linha in "\n".join(saida).splitlines()
-        if (m := re.match(r"\[\d+/\d+\] A - (\S+)", linha))
+        if (m := re.match(r"\[[+\-!]\] \[\d+/\d+\] A - (\S+)", linha))
     ]
-    _rodar.indices = lambda: re.findall(r"^\[(\d+)/\d+\]", "\n".join(saida), re.M)
+    _rodar.indices = lambda: re.findall(r"\[(\d+)/\d+\]", "\n".join(saida))
     return _rodar
 
 

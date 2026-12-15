@@ -87,7 +87,7 @@ async def cmd_cleanup(args: Any, *, directory: str) -> int:
     if apagar:
         vazias = _remover_pastas(vazias)
 
-    titulo = "🧹 LIMPEZA" if apagar else "🧹 LIMPEZA (simulação)"
+    titulo = "LIMPEZA" if apagar else "LIMPEZA (simulação)"
     painel = ui.Painel(titulo)
     painel.kv("Pasta", raiz)
     verbo = "Removidos" if apagar else "A remover"
@@ -108,5 +108,11 @@ async def cmd_cleanup(args: Any, *, directory: str) -> int:
         lista.emit(lead=False)
 
     if (temporarios or vazias) and not apagar:
-        ui.info("Nada foi apagado. Para remover de verdade: qobuz-dl cleanup --apagar")
+        ap = ui.apresentacao()
+        ap.emitir(
+            ap.texto("Nada foi apagado."),
+            ap.comando_sugerido(
+                "qobuz-dl cleanup --apagar", rotulo="Para remover de verdade"
+            ),
+        )
     return 0

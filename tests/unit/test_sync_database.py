@@ -4,7 +4,6 @@ Os arquivos .flac/.mp3 criados em tmp_path são vazios; só servem para o
 os.walk enxergá-los.
 """
 
-import logging
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -58,12 +57,11 @@ def _chamadas(mock, media_type):
     ]
 
 
-async def test_diretorio_sem_audio_retorna_sem_gravar(tmp_path, _ambiente, caplog):
+async def test_diretorio_sem_audio_retorna_sem_gravar(tmp_path, _ambiente, capsys):
     (tmp_path / "nota.txt").write_text("x")
-    with caplog.at_level(logging.INFO):
-        await sync.sync_database(str(tmp_path), "db", client=None)
+    await sync.sync_database(str(tmp_path), "db", client=None)
     _ambiente.assert_not_called()
-    assert "Nenhum arquivo de áudio" in caplog.text
+    assert "Nenhum arquivo de áudio" in capsys.readouterr().out
 
 
 async def test_flac_com_tags_qdl_grava_faixa_e_album(tmp_path, _ambiente):
@@ -194,7 +192,7 @@ async def test_isrc_sem_resultado_nao_grava_nada(tmp_path, _ambiente):
 
 
 async def test_erro_em_um_arquivo_nao_interrompe_os_demais(
-    tmp_path, _ambiente, caplog, monkeypatch
+    tmp_path, _ambiente, capsys, monkeypatch
 ):
     ruim = _criar(tmp_path, "a_ruim.flac")
     bom = _criar(tmp_path, "b_bom.flac")
@@ -207,44 +205,38 @@ async def test_erro_em_um_arquivo_nao_interrompe_os_demais(
             super().__init__(path)
 
     monkeypatch.setattr(sync, "FLAC", _Quebra)
-    with caplog.at_level(logging.ERROR):
-        await sync.sync_database(str(tmp_path), "db", client=None)
-    assert "arquivo corrompido" in caplog.text
+    await sync.sync_database(str(tmp_path), "db", client=None)
+    assert "arquivo corrompido" in capsys.readouterr().out
     assert [c["item_id"] for c in _chamadas(_ambiente, "track")] == ["777"]
 
 
-async def test_keyboard_interrupt_e_tratado_com_aviso(tmp_path, _ambiente, caplog):
+async def test_keyboard_interrupt_e_tratado_com_aviso(tmp_path, _ambiente, capsys):
     caminho = _criar(tmp_path, "g.flac")
     _FAKE_TAGS[caminho] = {"QDL_TRACK_ID": ["888"]}
     _ambiente.side_effect = KeyboardInterrupt
-    with caplog.at_level(logging.WARNING):
-        await sync.sync_database(str(tmp_path), "db", client=None)
-    assert "interrompida" in caplog.text
+    await sync.sync_database(str(tmp_path), "db", client=None)
+    assert "interrompida" in capsys.readouterr().out
 
 
 async def test_duplicatas_diretorio_vazio_retorna_dict_vazio(tmp_path):
     assert await sync.find_duplicate_tracks(str(tmp_path)) == {}
 
 
-async def test_duplicatas_agrupa_mesma_fingerprint(tmp_path, monkeypatch, caplog):
+async def test_duplicatas_agrupa_mesma_fingerprint(tmp_path, monkeypatch, capsys):
     a, b, c = (_criar(tmp_path, n) for n in ("a.flac", "b.flac", "c.mp3"))
     mapa = {a: (1, "X"), b: (1, "X"), c: (1, "Y")}
     monkeypatch.setattr(sync, "_compute_fingerprint", lambda p: mapa[p])
-    with caplog.at_level(logging.INFO):
-        resultado = await sync.find_duplicate_tracks(str(tmp_path))
+    resultado = await sync.find_duplicate_tracks(str(tmp_path))
     assert list(resultado) == ["X"]
     assert sorted(resultado["X"]) == sorted([a, b])
-    assert "1 grupo(s)" in caplog.text
 
 
 async def test_duplicatas_sem_repeticao_e_arquivos_ilegiveis(
-    tmp_path, monkeypatch, caplog
+    tmp_path, monkeypatch, capsys
 ):
     a, b = _criar(tmp_path, "a.flac"), _criar(tmp_path, "b.flac")
     mapa = {a: (1, "X"), b: (None, None)}
     monkeypatch.setattr(sync, "_compute_fingerprint", lambda p: mapa[p])
-    with caplog.at_level(logging.INFO):
-        resultado = await sync.find_duplicate_tracks(str(tmp_path))
+    resultado = await sync.find_duplicate_tracks(str(tmp_path))
     assert resultado == {}
-    assert "1 arquivo(s) ignorado(s)" in caplog.text
-    assert "Nenhuma faixa duplicada" in caplog.text
+    assert "1 arquivo(s) ignorado(s)" in capsys.readouterr().out

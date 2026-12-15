@@ -11,9 +11,7 @@ from mutagen.flac import FLAC
 from mutagen.id3 import ID3
 from send2trash import send2trash
 
-from qobuz_dl.color import GREEN, OFF, RED
-from qobuz_dl.color import INFO as CYAN
-from qobuz_dl.color import WARNING as YELLOW
+from qobuz_dl import ui
 from qobuz_dl.identidade import chave_texto as _chave_texto
 from qobuz_dl.playlist_links import remove_link, valid_links
 
@@ -180,9 +178,9 @@ async def _reconhecer_sem_tag(untagged, to_download_ids, remote_ids):
     pendentes = {tid: remote_ids[tid] for tid in sorted(to_download_ids)}
     casados = await asyncio.to_thread(_casar_sem_tag, untagged, pendentes)
     if casados:
-        logger.info(
-            f"{CYAN}      {len(casados)} arquivo(s) sem tag de ID reconhecido(s) "
-            f"por ISRC ou título+artista: não serão baixados de novo.{OFF}"
+        ui.step(
+            f"{len(casados)} arquivo(s) sem tag de ID reconhecido(s) "
+            "por ISRC ou título+artista: não serão baixados de novo."
         )
     return casados
 
@@ -253,7 +251,7 @@ def _clean_empty_dirs(base_directory, exclude_dirs=None):
                 if not os.listdir(dir_path):
                     os.rmdir(dir_path)
                     rel = os.path.relpath(dir_path, base_directory)
-                    logger.info(f"  {RED}[-] Diretório vazio removido: {rel}{OFF}")
+                    ui.skip(f"Diretório vazio removido: {rel}")
             except OSError:
                 logger.debug("Não limpou o diretório %s", dir_path, exc_info=True)
 
@@ -280,33 +278,26 @@ async def sync_playlist(qobuz_dl, url, folder, auto_confirm=False):
     try:
         url_type, playlist_id = get_url_info(url)
     except (AttributeError, IndexError):
-        logger.error(f"{RED}URL inválida: {url}{OFF}")
+        ui.error(f"URL inválida: {url}")
         return False
 
     if url_type != "playlist":
-        logger.error(
-            f"{RED}A URL não é uma playlist (tipo detectado: '{url_type}'). "
-            f"Use uma URL de playlist como https://play.qobuz.com/playlist/12345{OFF}"
+        ui.error(
+            f"A URL não é uma playlist (tipo detectado: '{url_type}'). "
+            "Use uma URL de playlist como https://play.qobuz.com/playlist/12345"
         )
         return False
 
-    logger.info(f"\n{YELLOW}━━━ SINCRONIZAÇÃO DE PLAYLIST ━━━{OFF}")
-    logger.info(f"{YELLOW}URL : {url}{OFF}")
-
-    logger.info(f"{CYAN}[1/4] Buscando playlist no Qobuz...{OFF}")
+    ap = ui.apresentacao()
+    ui.step("[1/4] Buscando playlist no Qobuz...")
     playlist_name, remote_items = await _fetch_remote_tracks(
         qobuz_dl.client, playlist_id
     )
     # # IDs remotos tornam a diferença entre playlist e pasta local O(n).
     remote_ids = {str(item["id"]): item for item in remote_items}
-    logger.info(
-        f"{CYAN}      Encontradas {len(remote_ids)} faixas na playlist do Qobuz.{OFF}"
-    )
 
     if not remote_ids:
-        logger.info(
-            f"{YELLOW}A playlist do Qobuz está vazia. Nada para sincronizar.{OFF}"
-        )
+        ui.warn("A playlist do Qobuz está vazia. Nada para sincronizar.")
         return False
 
     safe_playlist_name = _sanitize_dirname(playlist_name)
@@ -317,18 +308,32 @@ async def sync_playlist(qobuz_dl, url, folder, auto_confirm=False):
     else:
         target_folder = os.path.join(folder, safe_playlist_name)
 
-    logger.info(f"{YELLOW}DIR : {target_folder}{OFF}\n")
+    ap.emitir(
+        ap.painel(
+            "SINCRONIZAÇÃO DE PLAYLIST",
+            pares=[
+                ui.Par("URL", url),
+                ui.Par("Playlist", playlist_name),
+                ui.Par("Faixas", len(remote_ids)),
+                ui.Par("Pasta", target_folder),
+            ],
+        )
+    )
 
     os.makedirs(target_folder, exist_ok=True)
-    logger.info(f"{CYAN}[2/4] Escaneando pasta local...{OFF}")
+    ui.emit("")
+    ui.step("[2/4] Escaneando pasta local...")
     local_tracks, untagged = await asyncio.to_thread(_scan_local_tracks, target_folder)
-    logger.info(
-        f"{CYAN}      Encontradas {len(local_tracks)} faixas taggeadas localmente.{OFF}"
+    ap.emitir(
+        ap.texto(
+            f"Encontradas {len(local_tracks)} faixas com tag de ID localmente.",
+            recuo=3,
+        )
     )
     if untagged:
-        logger.info(
-            f"{YELLOW}      {len(untagged)} arquivos não possuem tag QOBUZTRACKID: "
-            f"serão reconhecidos por ISRC ou título+artista e nunca excluídos.{OFF}"
+        ui.warn(
+            f"{len(untagged)} arquivos não possuem tag QOBUZTRACKID: "
+            "serão reconhecidos por ISRC ou título+artista e nunca excluídos."
         )
 
     # Faixas que pertencem à playlist mas moram na pasta de um álbum (ver
@@ -346,30 +351,51 @@ async def sync_playlist(qobuz_dl, url, folder, auto_confirm=False):
     to_delete_ids = set(local_tracks.keys()) - remote_id_set
     already_synced = (local_id_set & remote_id_set) | set(reconhecidos)
 
-    logger.info(f"\n{CYAN}[3/4] Resumo da sincronização:{OFF}")
-    logger.info(f"  {GREEN}↓ A baixar   : {len(to_download_ids)} faixas{OFF}")
-    logger.info(f"  {RED}✕ A excluir  : {len(to_delete_ids)} arquivos{OFF}")
-    logger.info(f"    Já sincronizadas: {len(already_synced)} faixas")
+    ui.emit("")
+    ap.emitir(
+        ap.titulo_secao("[3/4] Resumo da sincronização"),
+        ap.pares(
+            [
+                ui.LinhaResumo(
+                    "A baixar", f"{len(to_download_ids)} faixas", tom="verde"
+                ),
+                ui.LinhaResumo(
+                    "A excluir",
+                    f"{len(to_delete_ids)} arquivos",
+                    "vão para a lixeira",
+                    tom="vermelho" if to_delete_ids else "cinza",
+                ),
+                ui.LinhaResumo("Já sincronizadas", f"{len(already_synced)} faixas"),
+            ]
+        ),
+    )
 
     if not to_download_ids and not to_delete_ids:
         for _tid in orphan_links:
             remove_link(target_folder, _tid)
-        logger.info(f"\n{GREEN}✓ A pasta já está sincronizada com a playlist!{OFF}")
+        ui.emit("")
+        ap.emitir(ap.conclusao("A pasta já está sincronizada com a playlist!"))
 
         if not getattr(qobuz_dl, "no_m3u_for_playlists", False):
             make_m3u(target_folder, remote_items)
-            logger.info(
-                f"{CYAN}✓ Arquivo .m3u da playlist atualizado com a ordem mais recente das faixas.{OFF}"
+            ui.ok(
+                "Arquivo .m3u da playlist atualizado com a ordem mais "
+                "recente das faixas."
             )
         return True
 
     if to_delete_ids:
-        logger.info(f"\n{RED}Arquivos a EXCLUIR:{OFF}")
-        for tid in sorted(to_delete_ids):
-            logger.info(f"  {RED}✕ {os.path.basename(local_tracks[tid])}{OFF}")
+        ui.emit("")
+        ap.emitir(
+            ap.titulo_secao("Arquivos a excluir"),
+            ap.lista(
+                [os.path.basename(local_tracks[tid]) for tid in sorted(to_delete_ids)],
+                tom="vermelho",
+            ),
+        )
 
     if to_download_ids:
-        logger.info(f"\n{GREEN}Faixas a BAIXAR:{OFF}")
+        nomes = []
         for tid in sorted(to_download_ids):
             item = remote_ids[tid]
             album_artist = item.get("album", {}).get("artist", {}).get("name")
@@ -380,24 +406,27 @@ async def sync_playlist(qobuz_dl, url, folder, auto_confirm=False):
                 else album_artist
             )
             title = item.get("title", "Unknown")
-            logger.info(f"  {GREEN}↓ {artist} -- {title}{OFF}")
+            nomes.append(f"{artist} - {title}")
+        ui.emit("")
+        ap.emitir(
+            ap.titulo_secao("Faixas a baixar"),
+            ap.lista(nomes, tom="verde"),
+        )
 
     # # Exclusões são destrutivas; sem auto_confirm, exige confirmação explícita do usuário.
     if not auto_confirm:
         try:
-            answer = (
-                input(f"\n{YELLOW}Prosseguir com a sincronização? [y/N]: {OFF}")
-                .strip()
-                .lower()
-            )
-            if answer != "y":
-                logger.info(f"{YELLOW}Sincronização cancelada pelo usuário.{OFF}")
+            answer = input("\nProsseguir com a sincronização? [s/N]: ").strip().lower()
+            if answer not in ("s", "sim", "y", "yes"):
+                ui.warn("Sincronização cancelada pelo usuário.")
                 return False
         except (KeyboardInterrupt, EOFError):
-            logger.info(f"\n{YELLOW}Sincronização cancelada.{OFF}")
+            ui.emit("")
+            ui.warn("Sincronização cancelada pelo usuário.")
             return False
 
-    logger.info(f"\n{CYAN}[4/4] Executando sincronização...{OFF}")
+    ui.emit("")
+    ui.step("[4/4] Executando sincronização...")
 
     # # Temporariamente força pasta plana para que faixas de playlist não sejam organizadas como álbuns.
     original_folder_format = qobuz_dl.folder_format
@@ -427,10 +456,10 @@ async def sync_playlist(qobuz_dl, url, folder, auto_confirm=False):
                     downloaded_count += 1
                 else:
                     all_downloads_ok = False
-                    logger.error(f"  {RED}[!] Falha ao baixar faixa {tid}{OFF}")
+                    ui.error(f"Falha ao baixar faixa {tid}")
             except Exception as e:
                 all_downloads_ok = False
-                logger.error(f"  {RED}[!] Falha ao baixar faixa {tid}: {e}{OFF}")
+                ui.error(f"Falha ao baixar faixa {tid}: {e}")
     finally:
         qobuz_dl.folder_format = original_folder_format
         qobuz_dl.settings.multiple_disc_one_dir = original_multi_disc
@@ -438,9 +467,9 @@ async def sync_playlist(qobuz_dl, url, folder, auto_confirm=False):
     deleted_count = 0
     deletions_ok = True
     if not all_downloads_ok:
-        logger.warning(
-            f"{YELLOW}[!] Exclusões canceladas porque nem todas as faixas novas "
-            f"foram baixadas com sucesso.{OFF}"
+        ui.warn(
+            "Exclusões canceladas porque nem todas as faixas novas "
+            "foram baixadas com sucesso."
         )
     else:
         # Só remove órfãos depois que as novas faixas estão seguras. A lixeira
@@ -449,25 +478,19 @@ async def sync_playlist(qobuz_dl, url, folder, auto_confirm=False):
             """Remove orphaned file from playlist sync."""
             try:
                 send2trash(path)
-                logger.info(
-                    f"  {RED}[-] Enviado à lixeira: {os.path.basename(path)}{OFF}"
-                )
+                ui.skip(f"Enviado à lixeira: {os.path.basename(path)}")
                 return True
             except OSError as trash_error:
-                logger.warning(
-                    f"  {YELLOW}[!] Lixeira indisponível para "
-                    f"{os.path.basename(path)} ({trash_error}); removendo diretamente.{OFF}"
+                ui.warn(
+                    f"Lixeira indisponível para {os.path.basename(path)} "
+                    f"({trash_error}); removendo diretamente."
                 )
                 try:
                     os.remove(path)
-                    logger.info(
-                        f"  {RED}[-] Removido diretamente: {os.path.basename(path)}{OFF}"
-                    )
+                    ui.skip(f"Removido diretamente: {os.path.basename(path)}")
                     return True
                 except OSError as remove_error:
-                    logger.error(
-                        f"  {RED}[!] Falha ao remover {path}: {remove_error}{OFF}"
-                    )
+                    ui.error(f"Falha ao remover {path}: {remove_error}")
                     return False
 
         for tid in to_delete_ids:
@@ -492,8 +515,27 @@ async def sync_playlist(qobuz_dl, url, folder, auto_confirm=False):
     if not getattr(qobuz_dl, "no_m3u_for_playlists", False):
         make_m3u(target_folder, remote_items)
 
-    logger.info(f"\n{GREEN}━━━ SINCRONIZAÇÃO CONCLUÍDA ━━━{OFF}")
-    logger.info(f"  {GREEN}↓ Baixadas  : {downloaded_count} faixas{OFF}")
-    logger.info(f"  {RED}✕ Excluídas : {deleted_count} arquivos{OFF}")
-    logger.info(f"  {GREEN}✓ Total agora: {len(remote_ids)} faixas{OFF}\n")
+    ui.emit("")
+    ap.emitir(
+        ap.resumo(
+            "Resumo",
+            [
+                ui.LinhaResumo("Baixadas", f"{downloaded_count} faixas", tom="verde"),
+                ui.LinhaResumo(
+                    "Excluídas",
+                    f"{deleted_count} arquivos",
+                    tom="vermelho" if deleted_count else "cinza",
+                ),
+                ui.LinhaResumo("Total agora", f"{len(remote_ids)} faixas"),
+                ui.LinhaResumo(
+                    "Erros",
+                    0 if (all_downloads_ok and deletions_ok) else 1,
+                    tom="vermelho"
+                    if not (all_downloads_ok and deletions_ok)
+                    else "cinza",
+                ),
+            ],
+            conclusao="Sincronização concluída.",
+        )
+    )
     return all_downloads_ok and deletions_ok

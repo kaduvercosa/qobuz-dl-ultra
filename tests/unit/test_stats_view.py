@@ -8,6 +8,8 @@ grandes do projeto, importa direto sem precisar de uma cadeia de stubs
 pra mutagen/httpx/tenacity/etc.
 """
 
+import re
+
 import pytest
 
 from qobuz_dl import stats_view, ui
@@ -41,41 +43,61 @@ class TestFmtDate:
 # --------------------------------------------------------------------
 @pytest.fixture
 def capturado(monkeypatch):
-    """Substitui as funcoes da camada `ui` usadas por render_stats por
-    versoes que so registram a chamada, na ordem em que aconteceram.
-
-    `header` guarda (titulo, linhas rotulo/valor); `emit_box` guarda
-    (titulo, linhas de texto). `box_width` e `bar_gauge`/`truncate` rodam de
-    verdade (sao puras e baratas)."""
-    chamadas = []
-
-    def _fake(nome):
-        def _fn(*args, **kwargs):
-            chamadas.append((nome, args, kwargs))
-
-        return _fn
-
-    for nome in ("warn", "blank", "detail", "emit", "header", "emit_box"):
-        monkeypatch.setattr(ui, nome, _fake(nome))
-
+    """Captura o texto emitido (sem ANSI) do render no desenho único."""
+    linhas = []
+    monkeypatch.setattr(
+        ui, "emit", lambda texto="", end="\n": linhas.append(str(texto))
+    )
     monkeypatch.setattr(ui, "width", lambda *a, **k: 100)
-    monkeypatch.setattr(ui, "box_width", lambda cols=None: 76)  # interno: 72
-
-    return chamadas
-
-
-def _paineis(chamadas):
-    """{titulo: {rotulo: valor}} dos paineis de pares rotulo/valor."""
-    return {c[1][0]: dict(c[1][1]) for c in chamadas if c[0] == "header"}
+    monkeypatch.setattr(ui, "raw_width", lambda *a, **k: 80)
+    monkeypatch.setattr(ui, "box_width", lambda cols=None: 76)
+    return linhas
 
 
-def _titulos(chamadas):
-    """Titulos de todos os paineis, na ordem em que foram impressos."""
-    return [c[1][0] for c in chamadas if c[0] in ("header", "emit_box")]
+_ANSI = re.compile(r"\x1b\[[0-9;]*m")
 
 
-def _linhas_da_caixa(chamadas, titulo):
-    return next(c[1][1] for c in chamadas if c[0] == "emit_box" and c[1][0] == titulo)
+def _texto(capturado):
+    return _ANSI.sub("", "\n".join(capturado))
+
+
+def _titulos(capturado):
+    """Títulos dos painéis (borda de cima), na ordem impressa."""
+    titulos = []
+    for linha in _texto(capturado).splitlines():
+        if linha.startswith("╭─ "):
+            titulos.append(linha[3:].split(" ─")[0].strip())
+    return titulos
+
+
+def _paineis(capturado):
+    """{titulo: {rotulo: valor}} lidos dos pares ``Rótulo : valor``."""
+    paineis = {}
+    atual = None
+    for linha in _texto(capturado).splitlines():
+        if linha.startswith("╭─ "):
+            atual = linha[3:].split(" ─")[0].strip()
+            paineis[atual] = {}
+        elif atual and linha.startswith("│") and ":" in linha:
+            corpo = linha[1:].rstrip("│").strip()
+            rotulo, _, valor = corpo.partition(":")
+            if rotulo.strip() and valor.strip():
+                paineis[atual][rotulo.strip()] = valor.strip()
+    return paineis
+
+
+def _linhas_da_caixa(capturado, titulo):
+    linhas = []
+    dentro = False
+    for linha in _texto(capturado).splitlines():
+        if linha.startswith("╭─ "):
+            dentro = linha[3:].split(" ─")[0].strip() == titulo
+            continue
+        if dentro and linha.startswith("╰"):
+            break
+        if dentro and linha.startswith("│"):
+            linhas.append(linha[2:].rstrip("│").rstrip())
+    return linhas
 
 
 def _stats_completo(**overrides):
@@ -105,20 +127,19 @@ class TestRenderStatsSemDados:
         monkeypatch.setattr(stats_view, "get_stats", lambda db_path: {"total": 0})
         codigo = render_stats("qualquer.db")
         assert codigo == 0
-        nomes = [c[0] for c in capturado]
-        assert "warn" in nomes
+        assert "Nenhum dado encontrado" in _texto(capturado)
 
     def test_stats_none_tambem_mostra_aviso(self, monkeypatch, capturado):
         monkeypatch.setattr(stats_view, "get_stats", lambda db_path: None)
         codigo = render_stats("qualquer.db")
         assert codigo == 0
-        assert any(c[0] == "warn" for c in capturado)
+        assert "Nenhum dado encontrado" in _texto(capturado)
 
     def test_sem_dados_nao_tenta_mostrar_paineis(self, monkeypatch, capturado):
         monkeypatch.setattr(stats_view, "get_stats", lambda db_path: {"total": 0})
         render_stats("qualquer.db")
-        # Sem nenhum dado a funcao sai cedo (early return): nenhum painel.
-        assert _titulos(capturado) == []
+        # Sem dados: só o painel ESTATÍSTICAS com o aviso.
+        assert _titulos(capturado) == ["ESTATÍSTICAS"]
 
 
 class TestRenderStatsComDados:
@@ -137,15 +158,10 @@ class TestRenderStatsComDados:
             "TOP ARTISTAS",
         ]
 
-    def test_so_o_primeiro_painel_tem_linha_em_branco_antes(
-        self, monkeypatch, capturado
-    ):
-        # Cada caixa ja termina com uma linha em branco: sem "lead" nas demais,
-        # nao ficam duas linhas em branco entre os paineis.
+    def test_um_respiro_entre_paineis(self, monkeypatch, capturado):
         monkeypatch.setattr(stats_view, "get_stats", lambda db_path: _stats_completo())
         render_stats("qualquer.db")
-        leads = [c[2]["lead"] for c in capturado if c[0] in ("header", "emit_box")]
-        assert leads == [True, False, False, False, False]
+        assert "\n\n\n" not in _texto(capturado)
 
     def test_totais_da_biblioteca(self, monkeypatch, capturado):
         monkeypatch.setattr(stats_view, "get_stats", lambda db_path: _stats_completo())
@@ -171,7 +187,7 @@ class TestRenderStatsComDados:
         monkeypatch.setattr(stats_view, "get_stats", lambda db_path: _stats_completo())
         render_stats("qualquer.db")
         formatos = _paineis(capturado)["FORMATOS"]
-        assert formatos == {"FLAC": "8  (80%)", "MP3": "2  (20%)"}
+        assert formatos == {"FLAC": "8 (80%)", "MP3": "2 (20%)"}
 
     def test_datas_sao_formatadas_para_br(self, monkeypatch, capturado):
         monkeypatch.setattr(stats_view, "get_stats", lambda db_path: _stats_completo())
@@ -212,7 +228,7 @@ class TestRenderStatsComDados:
         qualidade = _paineis(capturado)["QUALIDADE DE ÁUDIO"]
         # Sem espacos dentro de cada item ("24bit→4"): a quebra de linha so
         # pode cair entre os itens, nunca entre o valor e a quantidade.
-        assert qualidade["Bit depths"].startswith("24bit\u21924  /  16bit\u21926")
+        assert qualidade["Bit depths"].startswith("24bit\u21924 / 16bit\u21926")
         assert "96kHz\u21923" in qualidade["Sample rates"]
 
     def test_dica_de_flag_aparece_so_quando_nao_pediu_todos_os_artistas(
@@ -220,7 +236,7 @@ class TestRenderStatsComDados:
     ):
         monkeypatch.setattr(stats_view, "get_stats", lambda db_path: _stats_completo())
         render_stats("qualquer.db", show_all_artists=False)
-        assert any(c[0] == "detail" and "--artistas" in str(c[1]) for c in capturado)
+        assert "qobuz-dl stats --artistas" in _texto(capturado)
 
     def test_show_all_artists_adiciona_painel_com_a_lista_completa(
         self, monkeypatch, capturado
@@ -230,16 +246,14 @@ class TestRenderStatsComDados:
         titulos = _titulos(capturado)
         assert titulos[-1] == "TODOS OS ARTISTAS (3)"
         linhas = _linhas_da_caixa(capturado, "TODOS OS ARTISTAS (3)")
-        assert [l.split(" ", 1)[1] for l in linhas] == [
+        assert [l.strip() for l in linhas] == [
             "Artista A",
             "Artista B",
             "Artista C",
         ]
         # E a dica de usar --artistas nao deveria aparecer de novo, ja
         # que o usuario ja pediu a lista completa.
-        assert not any(
-            c[0] == "detail" and "--artistas" in str(c[1]) for c in capturado
-        )
+        assert "qobuz-dl stats --artistas" not in _texto(capturado)
 
     def test_top_artists_modo_largo_usa_uma_linha_por_artista(
         self, monkeypatch, capturado
@@ -266,7 +280,7 @@ class TestRenderStatsComDados:
         # Modo estreito: nome numa linha, barra recuada na linha seguinte.
         assert len(linhas) == 4
         assert "Artista A" in linhas[0] and "Artista A" not in linhas[1]
-        assert linhas[1].startswith("    ") and linhas[1].rstrip().endswith("123456789")
+        assert linhas[1].rstrip().endswith("123456789") and "█" in linhas[1]
 
     def test_no_piso_de_largura_com_contagem_curta_ainda_cabe_numa_linha(
         self, monkeypatch, capturado

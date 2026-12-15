@@ -96,7 +96,7 @@ class TestCLIBasicCommands:
 
         captured = capsys.readouterr()
         assert (
-            "invalid choice" in captured.err.lower() or "erro" in captured.err.lower()
+            "comando desconhecido" in captured.err.lower()
         )
 
 

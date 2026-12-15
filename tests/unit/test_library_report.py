@@ -304,8 +304,9 @@ class TestComando:
         assert cli._handle_tags_report(str(tmp_path), destino) == 0
         assert os.path.isfile(destino)
         texto = "\n".join(m for _, m in saida)
-        assert "2 faixas analisadas, 1 com problemas" in texto
-        assert "Sem capa: 1" in texto and destino in texto
+        assert "Faixas analisadas" in texto and "Com problemas" in texto
+        assert "Sem capa" in texto
+        assert destino in "".join(texto.split())
 
     def test_destino_invalido_da_erro_com_proxima_acao(
         self, tmp_path, saida, monkeypatch

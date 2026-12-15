@@ -23,7 +23,6 @@ from ultra_core.biblioteca.nomes import (
 )
 
 from qobuz_dl import ui
-from qobuz_dl.color import GRAY, GREEN, INFO, RED, RESET, YELLOW
 from qobuz_dl.download_utils import (
     format_release_type,
     process_folder_format_with_subdirs,
@@ -620,46 +619,73 @@ def _group_moves(
 def _print_move_groups(
     grouped: dict[tuple[str, str], dict[str, list[dict[str, str]]]],
 ) -> None:
+    """Um bloco por grupo de pastas (desenho único)."""
+    ap = ui.apresentacao()
+    blocos = []
     for (source_dir, destination_dir), group in sorted(grouped.items()):
-        if source_dir == destination_dir:
-            ui.emit(f"  {GRAY}• Pasta mantida:{RESET} {source_dir}")
-        else:
-            ui.emit(f"  {GREEN}→{RESET} {source_dir} {INFO}→{RESET} {destination_dir}")
-        ui.emit(
-            f"    {GREEN}{len(group['tracks'])}{RESET} faixa(s); "
-            f"{INFO}{len(group['sidecars'])}{RESET} arquivo(s) acompanhante(s)"
-        )
+        mantida = source_dir == destination_dir
+        detalhes: list = [
+            ui.Par(
+                "Faixas",
+                len(group["tracks"]),
+                f"{len(group['sidecars'])} arquivo(s) acompanhante(s)",
+            )
+        ]
         renamed = [
             item
             for item in group["tracks"]
             if os.path.basename(item["source"]) != os.path.basename(item["destination"])
         ]
         for item in renamed[:3]:
-            ui.emit(
-                f"    {YELLOW}Nome:{RESET} {os.path.basename(item['source'])}  "
-                f"{GREEN}→{RESET} {os.path.basename(item['destination'])}"
+            detalhes.append(
+                ui.Par(
+                    "Nome",
+                    f"{os.path.basename(item['source'])} → "
+                    f"{os.path.basename(item['destination'])}",
+                )
             )
         if len(renamed) > 3:
-            ui.emit(
-                f"    {GRAY}... e mais {len(renamed) - 3} nome(s) alterado(s){RESET}"
+            detalhes.append(f"… e mais {len(renamed) - 3} nome(s) alterado(s)")
+        blocos.append(
+            ui.BlocoItem(
+                source_dir if mantida else f"{source_dir} → {destination_dir}",
+                status="inalterado" if mantida else "alterado",
+                detalhes=detalhes,
             )
+        )
+    if blocos:
+        ap.emitir(ap.blocos_itens(blocos))
 
 
 def _emit_dry_run(
     root: str, moves: list[dict[str, str]], show_files: bool
 ) -> tuple[int, int]:
     tracks, sidecars, grouped = _group_moves(root, moves)
-    ui.step(
-        f"{INFO}Prévia:{RESET} {GREEN}{len(tracks)}{RESET} faixa(s) e "
-        f"{INFO}{len(sidecars)}{RESET} arquivo(s) acompanhante(s) envolvidos"
+    ap = ui.apresentacao()
+    ap.emitir(
+        ap.titulo_secao("Prévia"),
+        ap.pares(
+            [
+                ui.Par("Faixas", len(tracks), "envolvidas na reorganização"),
+                ui.Par("Arquivos acompanhantes", len(sidecars), "envolvidos"),
+            ]
+        ),
     )
-    _print_move_groups(grouped)
-    if show_files:
-        ui.step("Detalhes por arquivo:")
-        for item in moves:
-            source_relative = os.path.relpath(item["source"], root)
-            destination_relative = os.path.relpath(item["destination"], root)
-            ui.emit(f"  {source_relative}  {GREEN}→{RESET} {destination_relative}")
+    if grouped:
+        ui.emit("")
+        _print_move_groups(grouped)
+    if show_files and moves:
+        ui.emit("")
+        ap.emitir(
+            ap.titulo_secao("Detalhes por arquivo"),
+            ap.lista(
+                [
+                    f"{os.path.relpath(item['source'], root)} → "
+                    f"{os.path.relpath(item['destination'], root)}"
+                    for item in moves
+                ]
+            ),
+        )
     return len(tracks), len(sidecars)
 
 
@@ -1006,76 +1032,116 @@ def organize_directory(
 def _emit_operation_summary(
     root: str, result: dict[str, Any], *, dry_run: bool
 ) -> None:
+    """Resumo explicado + seções, no desenho único."""
+    ap = ui.apresentacao()
     if dry_run:
-        ui.ok("Simulação concluída; nenhum arquivo foi alterado.")
+        conclusao = "Simulação concluída; nenhum arquivo foi alterado."
         verb = "seriam movidas"
         companion_verb = "seriam movidos"
     else:
-        ui.ok("Organização concluída.")
+        conclusao = "Organização concluída."
         verb = "movidas"
         companion_verb = "movidos"
 
-    skipped_color = YELLOW if result["skipped_tracks"] else GRAY
-    error_color = RED if result["errors"] else GRAY
+    def linha(
+        rotulo: str, valor: int, tom: str, explicacao: str = ""
+    ) -> ui.LinhaResumo:
+        return ui.LinhaResumo(rotulo, valor, explicacao, tom=tom if valor else "cinza")
+
     ui.emit("")
-    ui.emit(f"{INFO}Resumo da organização{RESET}")
-    ui.emit(f"  {INFO}Faixas analisadas:{RESET} {GREEN}{result['total_tracks']}{RESET}")
-    ui.emit(f"  {GREEN}Faixas {verb}:{RESET} {GREEN}{result['tracks']}{RESET}")
-    ui.emit(
-        f"  {INFO}Arquivos acompanhantes {companion_verb}:{RESET} "
-        f"{INFO}{result['sidecars']}{RESET}"
-    )
-    ui.emit(
-        f"  {GRAY}Faixas sem alterações:{RESET} "
-        f"{GREEN}{result['unchanged_tracks']}{RESET}"
-    )
-    ui.emit(
-        f"  {skipped_color}Faixas puladas:{RESET} "
-        f"{skipped_color}{result['skipped_tracks']}{RESET}"
-    )
-    ui.emit(
-        f"  {error_color}Ocorrências de erro/conflito:{RESET} "
-        f"{error_color}{result['errors']}{RESET}"
+    ap.emitir(
+        ap.resumo(
+            "Resumo da organização",
+            [
+                linha(
+                    "Faixas analisadas",
+                    result["total_tracks"],
+                    "cinza",
+                    "faixas encontradas na pasta",
+                ),
+                linha(f"Faixas {verb}", result["tracks"], "verde"),
+                linha(
+                    f"Arquivos acompanhantes {companion_verb}",
+                    result["sidecars"],
+                    "cinza",
+                ),
+                linha(
+                    "Faixas sem alterações",
+                    result["unchanged_tracks"],
+                    "cinza",
+                    "já estavam no destino/nome correto",
+                ),
+                linha("Faixas puladas", result["skipped_tracks"], "amarelo"),
+                linha("Erros", result["errors"], "vermelho", "erro/conflito"),
+            ],
+            conclusao=conclusao,
+        )
     )
 
     if not dry_run:
         ui.emit("")
-        ui.emit(f"{INFO}Álbuns/pastas alterados{RESET}")
         if result["changes"]:
             _, _, grouped = _group_moves(root, result["changes"])
+            ap.emitir(ap.titulo_secao("Álbuns/pastas alterados"))
+            ui.emit("")
             _print_move_groups(grouped)
         else:
-            ui.emit(f"  {GRAY}Nenhum.{RESET}")
+            ap.emitir(
+                ap.titulo_secao("Álbuns/pastas alterados"),
+                ap.texto("Nenhum.", recuo=3),
+            )
 
     unchanged_by_folder: dict[str, int] = {}
     for record in result["unchanged"]:
         folder = _relative_label(root, os.path.dirname(record["source"]))
         unchanged_by_folder[folder] = unchanged_by_folder.get(folder, 0) + 1
     ui.emit("")
-    ui.emit(f"{GRAY}Sem alterações{RESET}")
     if unchanged_by_folder:
-        for folder, count in sorted(unchanged_by_folder.items()):
-            ui.emit(
-                f"  {GREEN}✓{RESET} {folder}: {GREEN}{count}{RESET} faixa(s) "
-                f"já estava(m) no destino/nome correto"
-            )
+        ap.emitir(
+            ap.titulo_secao("Sem alterações"),
+            ap.pares(
+                [
+                    ui.Par(
+                        folder,
+                        f"{count} faixa(s)",
+                        "já estava(m) no destino/nome correto",
+                    )
+                    for folder, count in sorted(unchanged_by_folder.items())
+                ]
+            ),
+        )
     else:
-        ui.emit(f"  {GRAY}Nenhuma faixa.{RESET}")
+        ap.emitir(
+            ap.titulo_secao("Sem alterações"),
+            ap.texto("Nenhuma faixa.", recuo=3),
+        )
 
     ui.emit("")
-    ui.emit(f"{YELLOW}Pulados / conflitos{RESET}")
     if result["error_details"]:
-        for error in result["error_details"][:8]:
-            ui.emit(
-                f"  {YELLOW}•{RESET} {os.path.basename(error['source'])}: "
-                f"{RED}{error['reason']}{RESET}"
+        blocos = [
+            ui.BlocoItem(
+                os.path.basename(error["source"]),
+                status="atencao",
+                detalhes=[ui.Par("Motivo", error["reason"])],
             )
+            for error in result["error_details"][:8]
+        ]
+        ap.emitir(ap.titulo_secao("Pulados / conflitos"))
+        ui.emit("")
+        ap.emitir(ap.blocos_itens(blocos))
         if len(result["error_details"]) > 8:
-            ui.emit(
-                f"  {GRAY}... e mais {len(result['error_details']) - 8} ocorrência(s){RESET}"
+            ui.emit("")
+            ap.emitir(
+                ap.texto(
+                    f"… e mais {len(result['error_details']) - 8} ocorrência(s)",
+                    recuo=3,
+                )
             )
     else:
-        ui.emit(f"  {GREEN}✓ Nenhum.{RESET}")
+        ap.emitir(
+            ap.titulo_secao("Pulados / conflitos"),
+            ap.conclusao("Nenhum."),
+        )
 
 
 def cmd_organize(
@@ -1095,11 +1161,20 @@ def cmd_organize(
         if not runs:
             ui.warn("Nenhuma execução do organize guardada para desfazer.")
             return 0
-        ui.step("Execuções do organize guardadas (da mais recente):")
-        for run in runs:
-            ui.emit(
-                f"  {run['id']}  {run['moves']} movimentação(ões)  status={run['status']}"
-            )
+        ap = ui.apresentacao()
+        ap.emitir(
+            ap.painel(
+                "EXECUÇÕES DO ORGANIZE",
+                linhas=[
+                    f"{run['id']}  {run['moves']} movimentação(ões)  "
+                    f"status={run['status']}"
+                    for run in runs
+                ],
+            ),
+            ap.comando_sugerido(
+                "qobuz-dl organize --undo <id>", rotulo="Para desfazer"
+            ),
+        )
         return 0
 
     if getattr(arguments, "undo", None):
@@ -1110,16 +1185,39 @@ def cmd_organize(
                 "Nenhuma execução do organize encontrada para desfazer. Use --undo-list para consultar."
             )
             return 1
-        ui.emit(
-            f"Execução {result['run']}: restaurados={result.get('restored', 0)}, seriam restaurados={result.get('would_restore', 0)}, conflito={result.get('conflict', 0)}, ausentes={result.get('missing', 0)}, falhas={result.get('errors', 0)}"
+        ap = ui.apresentacao()
+        ap.emitir(
+            ap.resumo(
+                f"Execução {result['run']}",
+                [
+                    ui.LinhaResumo("Restaurados", result.get("restored", 0)),
+                    ui.LinhaResumo(
+                        "Seriam restaurados", result.get("would_restore", 0)
+                    ),
+                    ui.LinhaResumo("Conflitos", result.get("conflict", 0)),
+                    ui.LinhaResumo("Ausentes", result.get("missing", 0)),
+                    ui.LinhaResumo("Falhas", result.get("errors", 0)),
+                ],
+            )
         )
         return 1 if result.get("conflict", 0) or result.get("errors", 0) else 0
 
     target = getattr(arguments, "DIR", None) or directory
-    target_name = os.path.basename(os.path.normpath(os.path.expanduser(target)))
-    ui.step(f"Reorganizando biblioteca local: {target_name or 'biblioteca'}")
-    ui.emit(f"{INFO}Formato de pasta:{RESET} {folder_format}")
-    ui.emit(f"{INFO}Formato de faixa:{RESET} {track_format}")
+    ap = ui.apresentacao()
+    pares = [
+        ui.Par("Pasta", os.path.abspath(os.path.expanduser(target))),
+        ui.Par("Formato de pasta", folder_format),
+        ui.Par("Formato de faixa", track_format),
+    ]
+    if getattr(arguments, "dry_run", False):
+        pares.append(
+            ui.Par(
+                "Simulação",
+                "nada será movido",
+                tom_rotulo="amarelo",
+            )
+        )
+    ap.emitir(ap.painel("ORGANIZAÇÃO DA BIBLIOTECA", pares=pares))
     ui.emit("")
     try:
         result = organize_directory(
@@ -1150,5 +1248,10 @@ def cmd_organize(
     _emit_operation_summary(summary_root, result, dry_run=dry_run)
     if not dry_run and result.get("run_id"):
         ui.emit("")
-        ui.emit(f"Para desfazer: qobuz-dl organize --undo {result['run_id']}")
+        ap.emitir(
+            ap.comando_sugerido(
+                f"qobuz-dl organize --undo {result['run_id']}",
+                rotulo="Para desfazer",
+            )
+        )
     return 1 if result["errors"] else 0
