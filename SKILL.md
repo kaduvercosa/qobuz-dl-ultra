@@ -5,7 +5,7 @@ description: Guia completo do projeto qobuz-dl-ultra (fork em Python do qobuz-dl
 
 # QOBUZ-DL-ULTRA — guia do projeto (SKILL.md)
 
-> **Última revisão:** versão do pacote `2.7.5` · atualizado em 2026-12-15.
+> **Última revisão:** versão do pacote `2.7.6` · atualizado em 2026-12-15.
 > Idioma do projeto: **português do Brasil** (código-fonte, comentários, mensagens, README, commits e testes).
 
 ---
@@ -403,6 +403,7 @@ Mais recente primeiro. Uma linha por alteração pedida.
 
 | Data | Alteração | Arquivos principais |
 | :--- |:--- |:--- |
+| 2026-12-15 | Release **2.7.6**: bump de versão e CHANGELOG datado, reunindo a correção do `directory = ~/...` no iOS/a-Shell para dentro de `Documents` sem EPERM no container (PR #52), sem mudança de código nesta fatia | `qobuz_dl/__init__.py`, `CHANGELOG.md`, `SKILL.md` |
 | 2026-12-15 | Release **2.7.5**: bump de versão e CHANGELOG datado, reunindo a numeração de disco/faixa com um índice só em toda exibição (PR #51), sem mudança de código nesta fatia | `qobuz_dl/__init__.py`, `CHANGELOG.md`, `SKILL.md` |
 | 2026-12-15 | **Numeração de disco/faixa (um índice só):** árvore, barra paralela transitória e resumo com o mesmo índice pelo `format_index` do núcleo (`[01/03]` 1 disco, `[01.01]` multi, `[01/20]` playlist posição+total, `[03/12]`/`[03]` faixa avulsa); resumo carrega o índice pronto por item (`dados_resumo`), total da playlist viaja dos orquestradores (`playlist_total`), `_short_track_name` preserva `[01/03]` no corte; nome de arquivo/pastas `CD 01`/one-dir/tags/tracklist intactos | `qobuz_dl/ui.py`, `downloader.py`, `download_utils.py`, `core.py`, `sync_playlist.py`, `tests/ui/test_numeracao_disco_faixa.py`, `tests/unit/test_downloader_faixa_avulsa.py`, `tests/unit/test_paridade_lote2.py`, `CHANGELOG.md`, `README.md`, `SKILL.md` |
 | 2026-12-15 | Release **2.7.4**: bump de versão e CHANGELOG datado, reunindo a qualidade real em tudo (ultra-core 0.8.0, PR #50) e a fatia anterior já mergeada sem publicar (preservação de tags + resumo estruturado, ultra-core 0.7.0, PR #49), sem mudança de código nesta fatia | `qobuz_dl/__init__.py`, `CHANGELOG.md`, `SKILL.md` |
