@@ -1357,17 +1357,30 @@ async def retag_directory(
 
     width = len(str(len(files)))
 
+    def _sem_marcador_no_indice(linhas: list[str]) -> list[str]:
+        """Remove `[+]`/`[-]`/`[!]` antes de `[1/N]` no modo tags, mantendo a cor."""
+        if not linhas:
+            return linhas
+        primeira = re.sub(
+            r"^(\s*)((?:\x1b\[[0-9;]*m)*)\[[+\-!]\](\x1b\[0m)?\s+(\[\d+/\d+\])",
+            lambda m: f"{m.group(1)}{m.group(2)}{m.group(4)}{m.group(3) or ''}",
+            linhas[0],
+        )
+        return [primeira, *linhas[1:]]
+
     def _bloco(index, name, status, detalhes=(), diffs=()):
         """Bloco por faixa do desenho único, com um respiro antes."""
         ui.emit("")
         ap.emitir(
-            ap.bloco_item(
-                ui.BlocoItem(
-                    name,
-                    status=status,
-                    detalhes=list(detalhes),
-                    diffs=list(diffs),
-                    indice=(index, len(files)),
+            _sem_marcador_no_indice(
+                ap.bloco_item(
+                    ui.BlocoItem(
+                        name,
+                        status=status,
+                        detalhes=list(detalhes),
+                        diffs=list(diffs),
+                        indice=(index, len(files)),
+                    )
                 )
             )
         )

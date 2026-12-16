@@ -2978,7 +2978,11 @@ async def async_main() -> None:
         ):
             ui.info("Nada foi alterado.")
             sys.exit(0)
-        sys.exit(await _reset_config(CONFIG_FILE))
+        rc = await _reset_config(CONFIG_FILE)
+        if rc == 0 and not etapa_pendente(CONFIG_FILE):
+            ui.emit_always("")
+            _print_welcome_screen()
+        sys.exit(rc)
 
     if arguments.show_config:
         ui.emit_always(f"Configuração: {CONFIG_FILE}\nDatabase: {QOBUZ_DB}\n---")

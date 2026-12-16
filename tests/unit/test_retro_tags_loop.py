@@ -755,7 +755,12 @@ class TestRotuloDeAcao:
     def test_so_a_linha_principal_leva_o_nome_exibido(self, amb):
         amb.arquivo("a.flac")
         _rodar(amb)
-        assert _bloco(amb)[0].endswith("[1/1] Banda - Musica")
+        cabecalho = _bloco(amb)[0]
+        assert cabecalho.endswith("[1/1] Banda - Musica")
+        # Em tags, o índice já identifica o estado do arquivo; não repete
+        # [+]/[-]/[!] antes da contagem. O status continua indicado pela cor.
+        assert "[+] [1/1]" not in cabecalho
+        assert "[-] [1/1]" not in cabecalho
 
 
 # ---------------------------------------------------------------------------
