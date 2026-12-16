@@ -29,6 +29,15 @@ def _carregar():
 
 gc = _carregar()
 
+
+def test_nome_projeto_remove_owner_do_repositorio():
+    assert gc._nome_projeto("kaduvercosa/ultra-core") == "ultra-core"
+
+
+def test_nome_projeto_vazio_usa_o_padrao():
+    assert gc._nome_projeto("") == "qobuz-dl-ultra"
+
+
 COMMITS = [
     {"hash": "aaa1111", "titulo": "feat: nova flag --x", "corpo": ""},
     {"hash": "bbb2222", "titulo": "fix: corrige o bug y", "corpo": "detalhe do corpo"},
