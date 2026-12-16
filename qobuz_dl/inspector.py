@@ -65,6 +65,13 @@ class _EntradaDiretorio(TypedDict):
     is_dir: bool
 
 
+class _EstadoNavegador(TypedDict):
+    dir: str
+    entradas: list[_EntradaDiretorio]
+    cursor: int
+    erro: str | None
+
+
 class _DadosInspecao(TypedDict, total=False):
     tecnico: dict[str, str | int]
     tags: dict[str, str]
@@ -219,7 +226,7 @@ async def _navegar_arquivos(diretorio_inicial: Any) -> Any:
         ui.error("prompt_toolkit não está instalado. Rode: pip install prompt_toolkit")
         return None
 
-    estado = {
+    estado: _EstadoNavegador = {
         "dir": os.path.abspath(os.path.expanduser(diretorio_inicial)),
         "entradas": [],
         "cursor": 0,
