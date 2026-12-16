@@ -164,8 +164,8 @@ async def test_url_invalida_retorna_false(tmp_path):
 
 async def test_url_que_nao_e_playlist_retorna_false(tmp_path, capsys):
     ok = await sp.sync_playlist(
-            _app(), "https://play.qobuz.com/album/abc", str(tmp_path)
-        )
+        _app(), "https://play.qobuz.com/album/abc", str(tmp_path)
+    )
     assert ok is False
     assert "não é uma playlist" in capsys.readouterr().out
 

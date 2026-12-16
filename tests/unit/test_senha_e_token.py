@@ -83,7 +83,9 @@ class TestCarregar:
         assert cfg.password == SENHA
         assert cfg.token == ""
 
-    def test_token_no_campo_password_e_migrado_para_auth_token(self, ambiente, tmp_path):
+    def test_token_no_campo_password_e_migrado_para_auth_token(
+        self, ambiente, tmp_path
+    ):
         # Lote 7: migra para credentials.json e sai do INI (não volta p/ ele).
         config = _config(password=TOKEN, disable_keyring="true")
         cfg = cli._load_cli_config(config, 0.0)
@@ -122,7 +124,9 @@ class TestCarregar:
         assert cfg.token == TOKEN
         assert cfg.password == SENHA
 
-    def test_com_token_proprio_o_do_campo_password_nao_e_apagado(self, ambiente, tmp_path):
+    def test_com_token_proprio_o_do_campo_password_nao_e_apagado(
+        self, ambiente, tmp_path
+    ):
         # Lote 7: o auth_token do INI vence e TODOS os segredos saem do INI
         # (o token do campo password era cópia antiga do mesmo login).
         config = _config(password="P" * 80, auth_token="Q" * 80, disable_keyring="true")

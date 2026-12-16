@@ -95,9 +95,7 @@ class TestCLIBasicCommands:
             sys.argv = original_argv
 
         captured = capsys.readouterr()
-        assert (
-            "comando desconhecido" in captured.err.lower()
-        )
+        assert "comando desconhecido" in captured.err.lower()
 
 
 class TestCLIArgumentValidation:

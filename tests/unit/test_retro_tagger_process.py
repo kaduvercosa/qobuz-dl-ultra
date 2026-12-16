@@ -510,9 +510,7 @@ def espiao(monkeypatch):
     monkeypatch.setattr(rt.ui, "emit", lambda t="", end="\n": saida.append(t))
     monkeypatch.setattr(rt.ui, "error", lambda t="": saida.append(str(t)))
     monkeypatch.setattr(rt.ui, "warn", lambda t="": saida.append(str(t)))
-    monkeypatch.setattr(
-        rt.ui, "emit_always", lambda t="", end="\n": saida.append(t)
-    )
+    monkeypatch.setattr(rt.ui, "emit_always", lambda t="", end="\n": saida.append(t))
     return SimpleNamespace(chamadas=chamadas, saida=saida)
 
 

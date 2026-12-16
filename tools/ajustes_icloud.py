@@ -166,7 +166,9 @@ def _gravar_credentials_json(config_ini: str, login: dict[str, str]) -> str | No
         if login.get(chave)
     }
     token = (
-        login.get("user_auth_token") or login.get("user_token") or login.get("auth_token")
+        login.get("user_auth_token")
+        or login.get("user_token")
+        or login.get("auth_token")
     )
     if token:
         segredos["user_auth_token"] = token

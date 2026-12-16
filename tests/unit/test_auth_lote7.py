@@ -316,9 +316,7 @@ def test_proxy_precedencia_flag_env_ini(monkeypatch):
     for nome in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"):
         monkeypatch.delenv(nome, raising=False)
         monkeypatch.delenv(nome.lower(), raising=False)
-    resultado = rede.configurar(
-        proxy=None, proxy_config="http://ini:3128", ambiente={}
-    )
+    resultado = rede.configurar(proxy=None, proxy_config="http://ini:3128", ambiente={})
     assert resultado["proxy"] == "http://ini:3128"
     resultado = rede.configurar(
         proxy=None,

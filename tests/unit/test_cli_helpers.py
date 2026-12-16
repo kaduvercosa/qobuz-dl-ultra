@@ -76,9 +76,12 @@ class TestKeyring:
             config, "qobuz", str(tmp_path / "config.ini"), token="abc"
         )
         assert onde == "keyring"
-        assert cli._load_token_from_all_locations(
-            config, "qobuz", str(tmp_path / "config.ini")
-        ) == "abc"
+        assert (
+            cli._load_token_from_all_locations(
+                config, "qobuz", str(tmp_path / "config.ini")
+            )
+            == "abc"
+        )
         assert auth.CHAVES_SEGREDO_INI  # segredo nunca volta para o INI
         assert not any(
             config.has_option("qobuz", chave) for chave in auth.CHAVES_SEGREDO_INI
@@ -92,9 +95,12 @@ class TestKeyring:
             config, "qobuz", str(tmp_path / "config.ini"), token="abc"
         )
         assert onde == str(tmp_path / "credentials.json")
-        assert cli._load_token_from_all_locations(
-            config, "qobuz", str(tmp_path / "config.ini")
-        ) == "abc"
+        assert (
+            cli._load_token_from_all_locations(
+                config, "qobuz", str(tmp_path / "config.ini")
+            )
+            == "abc"
+        )
 
 
 # ---------------------------------------------------------------------------

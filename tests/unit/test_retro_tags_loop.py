@@ -455,7 +455,16 @@ def amb(monkeypatch, tmp_path):
     monkeypatch.setattr(retro_tags, "snapshot_tags", snapshot)
 
     # --- saída --------------------------------------------------------------
-    for tipo in ("emit", "emit_always", "ok", "skip", "error", "warn", "detail", "step"):
+    for tipo in (
+        "emit",
+        "emit_always",
+        "ok",
+        "skip",
+        "error",
+        "warn",
+        "detail",
+        "step",
+    ):
         monkeypatch.setattr(
             retro_tags.ui,
             tipo,
@@ -726,7 +735,9 @@ class TestRotuloDeAcao:
         _rodar(amb)
         bloco = _bloco(amb)
         assert "   Tags     : já estavam corretas" in bloco
-        assert "   Capa     : não encontrada na Apple -- a capa atual foi mantida" in bloco
+        assert (
+            "   Capa     : não encontrada na Apple -- a capa atual foi mantida" in bloco
+        )
         assert any("motivo-xyz" in t for t in bloco)
 
     def test_capa_mantida_porque_a_atual_ja_e_igual_ou_maior(self, amb):
@@ -735,7 +746,8 @@ class TestRotuloDeAcao:
         amb.arquivo("a.flac")
         _rodar(amb)
         assert any(
-            "Capa" in t and "mantida -- a capa atual já tem resolução igual ou maior" in t
+            "Capa" in t
+            and "mantida -- a capa atual já tem resolução igual ou maior" in t
             for t in _bloco(amb)
         )
 
@@ -1250,7 +1262,9 @@ class TestCapaPorAlbum:
         assert len(caixas) == 1  # uma vez por álbum, não por faixa
         caixa = " ".join(caixas[0].split())
         assert "Disco" in caixa and "Banda" in caixa
-        assert re.search(r"Tipo\s*:\s*álbum", caixa) and re.search(r"Faixas\s*:\s*12", caixa)
+        assert re.search(r"Tipo\s*:\s*álbum", caixa) and re.search(
+            r"Faixas\s*:\s*12", caixa
+        )
         assert "Apple única para todas as faixas (busca do álbum)" in caixa
         assert _temporarios(amb.pasta) == []
 

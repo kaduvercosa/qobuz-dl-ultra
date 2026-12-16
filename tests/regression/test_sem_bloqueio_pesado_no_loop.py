@@ -56,7 +56,11 @@ NOMES = {
 # Por isso a limpeza da pasta temporária do `tags --dry-run` fica síncrona.
 PERMITIDOS = {
     ("retro_tags.py", "retag_directory", "shutil.rmtree"): "pasta temporária pequena",
-    ("retro_tags.py", "_normalizar_offline", "shutil.rmtree"): "pasta temporária pequena",
+    (
+        "retro_tags.py",
+        "_normalizar_offline",
+        "shutil.rmtree",
+    ): "pasta temporária pequena",
 }
 
 
