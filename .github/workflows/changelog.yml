@@ -10,6 +10,25 @@ on:
         description: "Tag para gerar ou regerar o changelog"
         required: true
         type: string
+  workflow_call:
+    inputs:
+      tag:
+        description: "Tag para gerar ou regerar o changelog"
+        required: true
+        type: string
+      projeto:
+        description: "Nome ou repositório do projeto"
+        required: true
+        type: string
+      provedores:
+        type: string
+        default: ""
+      modelo:
+        type: string
+        default: ""
+      modelo_reserva:
+        type: string
+        default: ""
 
 permissions:
   contents: write
@@ -26,7 +45,18 @@ jobs:
       - name: Checkout com histórico completo
         uses: actions/checkout@v7
         with:
+          repository: ${{ github.repository }}
+          ref: ${{ github.sha }}
           fetch-depth: 0
+
+      - name: Checkout do gerador compartilhado
+        if: github.repository != 'kaduvercosa/qobuz-dl-ultra'
+        uses: actions/checkout@v7
+        with:
+          repository: kaduvercosa/qobuz-dl-ultra
+          ref: master
+          path: .changelog-action
+          fetch-depth: 1
 
       - name: Configurar Python
         uses: actions/setup-python@v7
@@ -43,7 +73,7 @@ jobs:
         run: |
           set -euo pipefail
 
-          if [[ "$EVENTO" == "workflow_dispatch" ]]; then
+          if [[ "$EVENTO" == "workflow_dispatch" || "$EVENTO" == "workflow_call" ]]; then
             TAG="$TAG_MANUAL"
           else
             TAG="$TAG_PUSH"
@@ -89,9 +119,10 @@ jobs:
           CEREBRAS_API_KEY: ${{ secrets.CEREBRAS_API_KEY }}
           GITHUB_TOKEN: ${{ github.token }}
           # Opcionais (Settings > Variables): ordem e modelos.
-          CHANGELOG_PROVEDORES: ${{ vars.CHANGELOG_PROVEDORES }}
-          CHANGELOG_MODELO: ${{ vars.CHANGELOG_MODELO }}
-          CHANGELOG_MODELO_RESERVA: ${{ vars.CHANGELOG_MODELO_RESERVA }}
+          CHANGELOG_PROJETO: ${{ inputs.projeto || github.event.repository.name }}
+          CHANGELOG_PROVEDORES: ${{ inputs.provedores || vars.CHANGELOG_PROVEDORES }}
+          CHANGELOG_MODELO: ${{ inputs.modelo || vars.CHANGELOG_MODELO }}
+          CHANGELOG_MODELO_RESERVA: ${{ inputs.modelo_reserva || vars.CHANGELOG_MODELO_RESERVA }}
         shell: bash
         run: |
           set -euo pipefail
@@ -120,7 +151,13 @@ jobs:
             ARGS+=(--modelo-reserva "$CHANGELOG_MODELO_RESERVA")
           fi
 
-          python tools/gerar_changelog.py "${ARGS[@]}"
+          if [[ "$GITHUB_REPOSITORY" == "kaduvercosa/qobuz-dl-ultra" ]]; then
+            SCRIPT="tools/gerar_changelog.py"
+          else
+            SCRIPT=".changelog-action/tools/gerar_changelog.py"
+          fi
+
+          python "$SCRIPT" "${ARGS[@]}"
 
           test -s /tmp/changelog.md
           cat /tmp/changelog.md

@@ -64,7 +64,16 @@ GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai/"
 GROQ_BASE_URL = "https://api.groq.com/openai/v1/"
 MODELO_PADRAO = "gemini-3.8-flash"
 MODELO_RESERVA_PADRAO = "openai/gpt-oss-120b"
-USER_AGENT = "qobuz-dl-ultra-changelog/1.0"
+
+
+def _nome_projeto(valor: str | None) -> str:
+    """Obtém um nome curto para o projeto a partir do repo ou slug."""
+    nome = (valor or "qobuz-dl-ultra").strip().rstrip("/").rsplit("/", 1)[-1]
+    return nome or "qobuz-dl-ultra"
+
+
+NOME_PROJETO = _nome_projeto(os.environ.get("CHANGELOG_PROJETO"))
+USER_AGENT = f"{NOME_PROJETO}-changelog/1.0"
 PAUSAS_NAO_JSON = (5.0, 20.0)
 
 
@@ -229,9 +238,8 @@ CATEGORIAS = [
 _NOMES_CATEGORIAS = [rotulo for rotulo, _ in CATEGORIAS]
 
 PROMPT_SISTEMA = """\
-Você escreve as notas de versão (changelog) do qobuz-dl-ultra, um downloader de \
-música do Qobuz em Python (linha de comando e interface de terminal), em português \
-do Brasil.
+Você escreve as notas de versão (changelog) do projeto __PROJETO__, um projeto \
+Python, em português do Brasil.
 
 Você recebe commits com título, corpo, lista de arquivos e diff. Descreva o que \
 REALMENTE mudou, lendo o diff -- não repita só o título do commit.
@@ -262,13 +270,13 @@ originaram o item.
 Responda SOMENTE com um JSON neste formato, sem texto fora dele:
 {"resumo": "1 a 2 frases com o panorama destes commits", \
 "itens": [{"categoria": "Adicionado", "texto": "...", "commits": ["abc1234"]}]}
-"""
+""".replace("__PROJETO__", NOME_PROJETO)
 
 PROMPT_CONSOLIDAR = """\
-Você recebe os itens de changelog de uma versão do qobuz-dl-ultra, escritos em \
-partes separadas. Una os itens repetidos ou que tratam da mesma coisa, mantenha a \
-categoria correta e escreva um "resumo" de 2 a 3 frases sobre a versão inteira, em \
-português do Brasil.
+Você recebe os itens de changelog de uma versão do projeto __PROJETO__, escritos \
+em partes separadas. Una os itens repetidos ou que tratam da mesma coisa, mantenha \
+a categoria correta e escreva um "resumo" de 2 a 3 frases sobre a versão inteira, \
+em português do Brasil.
 
 Regras:
 - Não acrescente nenhuma informação nova e não apague mudanças relevantes.
@@ -284,7 +292,7 @@ Segurança.
 Responda SOMENTE com um JSON neste formato:
 {"resumo": "...", "itens": [{"categoria": "Adicionado", "texto": "...", \
 "commits": ["abc1234"]}]}
-"""
+""".replace("__PROJETO__", NOME_PROJETO)
 
 
 class Item(TypedDict):
