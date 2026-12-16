@@ -291,7 +291,7 @@ def test_verify_audio_excecoes(tmp_path, monkeypatch, erro, trecho):
     assert trecho in msg
 
 
-def test_create_and_return_dir(tmp_path, monkeypatch):
+def test_create_and_return_dir(tmp_path, monkeypatch, home_nao_ios):
     destino = tmp_path / "a" / "b"
     assert utils.create_and_return_dir(str(destino)) == str(destino)
     assert destino.is_dir()
