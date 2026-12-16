@@ -32,6 +32,12 @@ from pathlib import Path
 _TMP = Path(tempfile.mkdtemp(prefix="qdl-testes-"))
 os.environ["CONFIG_DIR"] = str(_TMP)
 os.environ["NO_COLOR"] = "1"
+# Os testes comuns não devem herdar o HOME do a-Shell: o pytest cria seus
+# `tmp_path` dentro do container do app, e isso faria caminhos de teste serem
+# tratados como caminhos de biblioteca do usuário. Os testes iOS definem um
+# HOME de sandbox próprio.
+os.environ["HOME"] = "/tmp/qobuz-dl-ultra-test-home"
+os.environ.pop("QOBUZ_DL_IOS_HOME", None)
 # A checagem de versao no PyPI e' ao vivo (sem cache): nos testes fica desligada
 # para nao tocar a rede nem mudar a tela inicial. Os testes dela religam.
 os.environ["QOBUZ_DL_NO_UPDATE_CHECK"] = "1"
@@ -134,6 +140,14 @@ except (ImportError, ValueError, OSError):
 def dir_config_temp():
     """Diretorio de configuracao isolado desta sessao de testes."""
     return _TMP
+
+
+@pytest.fixture
+def home_nao_ios(monkeypatch):
+    """Deixa testes de expansão de HOME independentes do container do runner."""
+    from qobuz_dl import paths
+
+    monkeypatch.setattr(paths, "_MARCA_CONTAINER_IOS", "__qobuz_test_home_desktop__")
 
 
 @pytest.fixture

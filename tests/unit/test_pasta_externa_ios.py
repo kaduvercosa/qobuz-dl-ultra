@@ -11,18 +11,23 @@ from pathlib import Path
 
 import pytest
 
+from qobuz_dl import paths
 from qobuz_dl.paths import caminho_externo_usavel
 from qobuz_dl.retro_tags import resolve_library_dir
 
 pytestmark = pytest.mark.unit
 
 CLI = Path(__file__).resolve().parents[2] / "qobuz_dl" / "cli.py"
+_MARCA_CONTAINER_TESTE = "qobuz-test-sandbox/Containers/Data/Application"
 
 
 @pytest.fixture
 def ios(tmp_path, monkeypatch):
     """HOME no formato do sandbox do a-Shell, com Documents e uma pasta externa."""
-    home = tmp_path / "var" / "mobile" / "Containers" / "Data" / "Application" / "UUID"
+    monkeypatch.setattr(paths, "_MARCA_CONTAINER_IOS", _MARCA_CONTAINER_TESTE)
+    home = tmp_path.joinpath(
+        "qobuz-test-sandbox", "Containers", "Data", "Application", "UUID"
+    )
     docs = home / "Documents"
     docs.mkdir(parents=True)
     externa = tmp_path / "Mobile Documents" / "iCloud~a-Shell" / "Documents"
@@ -79,7 +84,15 @@ def test_relativo_vai_para_documents(ios):
 
 def test_absoluto_de_container_antigo_vai_para_documents(ios, tmp_path):
     docs, _ = ios
-    antigo = tmp_path / "container-antigo" / "Documents" / "Musicas"
+    antigo = tmp_path.joinpath(
+        "qobuz-test-sandbox",
+        "Containers",
+        "Data",
+        "Application",
+        "UUID-ANTIGO",
+        "Documents",
+        "Musicas",
+    )
     assert resolve_library_dir(str(antigo)) == os.path.join(str(docs), "Musicas")
 
 
@@ -88,7 +101,7 @@ def test_vazio_usa_o_nome_padrao(ios):
     assert resolve_library_dir("") == os.path.join(str(docs), "Qobuz Downloads")
 
 
-def test_fora_do_ios_nao_muda(tmp_path, monkeypatch):
+def test_fora_do_ios_nao_muda(tmp_path, monkeypatch, home_nao_ios):
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.delenv("QOBUZ_DL_IOS_HOME", raising=False)
     alvo = str(tmp_path / "musica")

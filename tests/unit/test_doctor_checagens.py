@@ -218,7 +218,7 @@ def test_check_directory_sem_permissao_de_escrita(tmp_path, monkeypatch):
     assert r["Escrita na pasta"] == FAIL
 
 
-def test_check_directory_expande_til(tmp_path, monkeypatch):
+def test_check_directory_expande_til(tmp_path, monkeypatch, home_nao_ios):
     monkeypatch.setenv("HOME", str(tmp_path))
     r = doctor.check_directory("~")
     assert r[0].level == PASS

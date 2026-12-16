@@ -49,7 +49,7 @@ def test_pasta_ja_existente_retorna_path(tmp_path):
     assert resultado == tmp_path.resolve()
 
 
-def test_expande_til(tmp_path, monkeypatch):
+def test_expande_til(tmp_path, monkeypatch, home_nao_ios):
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setattr(os.path, "expanduser", lambda p: p.replace("~", str(tmp_path)))
     destino = tmp_path / "musicas"

@@ -109,7 +109,14 @@ def test_resolve_library_directory_aceita_o_atalho(nuvem):
 
 
 def test_tags_e_lyrics_aceitam_o_atalho_no_ios(nuvem, tmp_path, monkeypatch):
-    home = tmp_path / "Containers" / "Data" / "Application" / "UUID"
+    monkeypatch.setattr(
+        paths,
+        "_MARCA_CONTAINER_IOS",
+        "qobuz-test-sandbox/Containers/Data/Application",
+    )
+    home = tmp_path.joinpath(
+        "qobuz-test-sandbox", "Containers", "Data", "Application", "UUID"
+    )
     (home / "Documents").mkdir(parents=True)
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.delenv("QOBUZ_DL_IOS_HOME", raising=False)

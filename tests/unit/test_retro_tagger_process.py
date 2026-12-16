@@ -543,7 +543,7 @@ async def test_inject_pasta_inexistente_avisa_e_nao_processa(tmp_path, espiao):
     assert "Pasta não encontrada" in "\n".join(espiao.saida)
 
 
-async def test_inject_expande_til_do_home(tmp_path, espiao, monkeypatch):
+async def test_inject_expande_til_do_home(tmp_path, espiao, monkeypatch, home_nao_ios):
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("USERPROFILE", str(tmp_path))
     (tmp_path / "Musicas").mkdir()

@@ -16,7 +16,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from qobuz_dl import doctor
+from qobuz_dl import doctor, paths
 from qobuz_dl.paths import (
     DirectoryNotUsable,
     corrigir_caminho_ios,
@@ -30,11 +30,16 @@ from qobuz_dl.utils import create_and_return_dir
 
 pytestmark = pytest.mark.unit
 
+_MARCA_CONTAINER_TESTE = "qobuz-test-sandbox/Containers/Data/Application"
+
 
 @pytest.fixture
 def ios(tmp_path, monkeypatch):
     """HOME no formato do sandbox do a-Shell, com Documents criado."""
-    home = tmp_path / "var" / "mobile" / "Containers" / "Data" / "Application" / "UUID"
+    monkeypatch.setattr(paths, "_MARCA_CONTAINER_IOS", _MARCA_CONTAINER_TESTE)
+    home = tmp_path.joinpath(
+        "qobuz-test-sandbox", "Containers", "Data", "Application", "UUID"
+    )
     docs = home / "Documents"
     docs.mkdir(parents=True)
     monkeypatch.setenv("HOME", str(home))
@@ -61,9 +66,15 @@ def test_absoluto_dentro_do_container_resolve_para_documents(ios):
 
 def test_absoluto_de_container_antigo_resolve_para_documents(ios, tmp_path):
     _, docs = ios
-    antigo = (
-        tmp_path
-        / "var/mobile/Containers/Data/Application/UUID-ANTIGO/Documents/Musica/Q"
+    antigo = tmp_path.joinpath(
+        "qobuz-test-sandbox",
+        "Containers",
+        "Data",
+        "Application",
+        "UUID-ANTIGO",
+        "Documents",
+        "Musica",
+        "Q",
     )
     assert corrigir_caminho_ios(str(antigo)) == str(docs / "Musica" / "Q")
 
@@ -74,7 +85,7 @@ def test_externa_e_relativo_nao_sao_mexidos(ios, tmp_path):
     assert corrigir_caminho_ios("Qobuz Downloads") == "Qobuz Downloads"
 
 
-def test_fora_do_ios_so_expande(tmp_path, monkeypatch):
+def test_fora_do_ios_so_expande(tmp_path, monkeypatch, home_nao_ios):
     monkeypatch.setenv("HOME", str(tmp_path))
     assert corrigir_caminho_ios("~/Musica") == str(tmp_path / "Musica")
 
