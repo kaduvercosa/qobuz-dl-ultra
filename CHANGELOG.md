@@ -13,6 +13,14 @@ padrão do projeto (`qobuz_dl/__init__.py`).
 Ao mudar algo, acrescente uma linha em **Não lançado** na mesma hora; ao
 publicar, renomeie a seção para a nova versão e a data.
 
+## [2.7.7] - 2026-12-16
+
+### Corrigido
+- Após o reset, a tela inicial volta a aparecer; o comando `tags` não repete o marcador `[+]`.
+
+### Testes e manutenção
+- Os testes isolam os caminhos de iOS/a-Shell; o estado do navegador do `inspector` agora tem tipagem explícita para o mypy.
+
 ## [2.7.6] - 2026-12-15
 
 ### Corrigido
