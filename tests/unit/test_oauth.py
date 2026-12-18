@@ -12,6 +12,11 @@ import pytest
 from qobuz_dl import oauth
 
 
+def _get_local(url):
+    with httpx.Client(trust_env=False) as client:
+        return client.get(url, timeout=2)
+
+
 def test_build_oauth_url_uses_desktop_app_and_local_callback():
     url = oauth.build_oauth_url(12345)
     parsed = urlparse(url)
@@ -189,9 +194,8 @@ def test_callback_local_retorna_status_e_sinaliza_evento(
     thread = threading.Thread(target=server.handle_request, daemon=True)
     thread.start()
     try:
-        response = httpx.get(
+        response = _get_local(
             f"http://127.0.0.1:{server.server_address[1]}/callback{target}",
-            timeout=2,
         )
         thread.join(timeout=2)
 
@@ -294,9 +298,9 @@ def test_callback_completa_fluxo_de_browser_local(monkeypatch):
     def open_and_return(url):
         redirect = parse_qs(urlparse(url).query)["redirect_url"][0]
         parsed = urlparse(redirect)
-        response = httpx.get(
-            f"http://127.0.0.1:{parsed.port}/callback?code_autorisation=browser-code",
-            timeout=2,
+        response = _get_local(
+            f"http://{parsed.hostname}:{parsed.port}/callback"
+            "?code_autorisation=browser-code"
         )
         return response.status_code == 200
 
