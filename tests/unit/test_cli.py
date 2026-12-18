@@ -381,3 +381,51 @@ class TestAuthCommandExibicao:
 
         assert resultado is False
         assert any("Assinatura inativa" in l for l in capturar_ui)
+
+
+class TestAuthCommandEntradas:
+    async def test_config_inexistente_retorna_sem_login(
+        self, tmp_path, sem_input_permitido
+    ):
+        assert await cli._auth_command(str(tmp_path / "missing.ini")) is False
+
+    async def test_config_sem_token_nao_abre_fluxo_de_atualizacao(
+        self, tmp_path, sem_input_permitido
+    ):
+        config = tmp_path / "config.ini"
+        config.write_text(
+            "[qobuz]\nemail = test@example.com\napp_id = 1\n"
+            "secrets = placeholder\ndisable_keyring = true\n",
+            encoding="utf-8",
+        )
+
+        assert await cli._auth_command(str(config)) is False
+
+    async def test_token_vazio_cancela_atualizacao_sem_salvar(
+        self, tmp_path, monkeypatch
+    ):
+        config = tmp_path / "config.ini"
+        config.write_text(
+            "[qobuz]\nemail = test@example.com\napp_id = 1\n"
+            "secrets = placeholder\ndisable_keyring = true\n",
+            encoding="utf-8",
+        )
+        answers = iter(["", ""])
+        monkeypatch.setattr("builtins.input", lambda *_args: next(answers))
+
+        assert await cli._auth_command(str(config), update_credentials=True) is False
+
+    async def test_eof_no_email_cancela_atualizacao(self, tmp_path, monkeypatch):
+        config = tmp_path / "config.ini"
+        config.write_text(
+            "[qobuz]\nemail = test@example.com\napp_id = 1\n"
+            "secrets = placeholder\ndisable_keyring = true\n",
+            encoding="utf-8",
+        )
+
+        def eof(_prompt):
+            raise EOFError
+
+        monkeypatch.setattr("builtins.input", eof)
+
+        assert await cli._auth_command(str(config), update_credentials=True) is False

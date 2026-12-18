@@ -28,6 +28,35 @@ def _rodar(corrotina):
     return asyncio.run(corrotina)
 
 
+def _instalar_cliente_falso(monkeypatch, response=None, error=None):
+    from qobuz_dl import http_download
+
+    calls = []
+
+    class Client:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_args):
+            return False
+
+        async def get(self, url, params=None):
+            calls.append((url, params))
+            if error is not None:
+                raise error
+            return response
+
+    client = Client()
+    options = []
+
+    def make_client(**kwargs):
+        options.append(kwargs)
+        return client
+
+    monkeypatch.setattr(http_download, "make_client", make_client)
+    return calls, options
+
+
 @pytest.mark.parametrize(
     ("url", "esperado"),
     [
@@ -45,6 +74,10 @@ def test_identifica_links_suportados(pf, url, esperado):
 def test_link_curto_do_deezer_e_marcado_para_resolver(pf):
     plataforma, _ = pf.identificar("https://link.deezer.com/s/abc123")
     assert plataforma == "deezer_curto"
+
+
+def test_link_curto_deezer_page_link_e_reconhecido(pf):
+    assert pf.identificar("https://deezer.page.link/abc")[0] == "deezer_curto"
 
 
 @pytest.mark.parametrize(
@@ -104,6 +137,30 @@ def test_listenbrainz_resposta_estranha(pf, monkeypatch):
         _rodar(pf.fetch_playlist_from_url(f"https://listenbrainz.org/playlist/{_UUID}"))
 
 
+def test_listenbrainz_usa_nome_padrao_e_ignora_itens_invalidos(pf, monkeypatch):
+    async def falso(_url, params=None, timeout=20.0):
+        return {
+            "playlist": {
+                "track": [
+                    None,
+                    {"title": "", "creator": "Sem título"},
+                    {"title": "Faixa", "creator": None},
+                ]
+            }
+        }
+
+    monkeypatch.setattr(pf, "_obter_json", falso)
+    result = _rodar(
+        pf.fetch_playlist_from_url(f"https://listenbrainz.org/playlist/{_UUID}")
+    )
+
+    assert result == {
+        "platform": "listenbrainz",
+        "name": "Playlist do ListenBrainz",
+        "tracks": [{"artist": "", "title": "Faixa"}],
+    }
+
+
 def _deezer_falso(paginas, titulo="Mix Deezer"):
     chamadas = []
 
@@ -158,3 +215,142 @@ def test_deezer_curto_resolve_e_segue(pf, monkeypatch):
     r = _rodar(pf.fetch_playlist_from_url("https://link.deezer.com/s/abc"))
     assert r["tracks"] == [{"artist": "A", "title": "T"}]
     assert chamadas[0][0] == "https://api.deezer.com/playlist/777"
+
+
+def test_deezer_usa_faixas_da_resposta_principal_se_paginacao_vazia(pf, monkeypatch):
+    async def falso(url, params=None, timeout=20.0):
+        if url.endswith("/tracks"):
+            return {"data": []}
+        return {
+            "title": "",
+            "tracks": {
+                "data": [
+                    {"title": "Faixa", "artist": {"name": "Artista"}},
+                    {"title": "Sem artista", "artist": "texto"},
+                    None,
+                ]
+            },
+        }
+
+    monkeypatch.setattr(pf, "_obter_json", falso)
+    result = _rodar(pf.fetch_playlist_from_url("https://deezer.com/playlist/22"))
+
+    assert result == {
+        "platform": "deezer",
+        "name": "Playlist do Deezer",
+        "tracks": [
+            {"artist": "Artista", "title": "Faixa"},
+            {"artist": "", "title": "Sem artista"},
+        ],
+    }
+
+
+@pytest.mark.parametrize(
+    ("status", "message"),
+    [
+        (401, "playlist é privada"),
+        (403, "playlist é privada"),
+        (404, "Playlist não encontrada"),
+        (503, "erro 503"),
+    ],
+)
+def test_obter_json_mapeia_status_http(pf, monkeypatch, status, message):
+    class Response:
+        status_code = status
+        url = "https://service.example/"
+
+        def json(self):
+            return {}
+
+    calls, options = _instalar_cliente_falso(monkeypatch, response=Response())
+
+    with pytest.raises(ValueError, match=message):
+        _rodar(pf._obter_json("https://service.example/playlist"))
+
+    assert calls == [("https://service.example/playlist", None)]
+    assert options[0]["headers"]["Accept"] == "application/json"
+    assert options[0]["headers"]["User-Agent"] == pf._USER_AGENT
+
+
+def test_obter_json_trata_falha_de_rede_e_json_invalido(pf, monkeypatch):
+    import httpx
+
+    _, _ = _instalar_cliente_falso(
+        monkeypatch,
+        error=httpx.ConnectError("offline"),
+    )
+    with pytest.raises(ValueError, match="Confira a internet"):
+        _rodar(pf._obter_json("https://service.example/playlist"))
+
+    class InvalidJson:
+        status_code = 200
+
+        def json(self):
+            raise ValueError("invalid")
+
+    _instalar_cliente_falso(monkeypatch, response=InvalidJson())
+    with pytest.raises(ValueError, match="não é JSON"):
+        _rodar(pf._obter_json("https://service.example/playlist"))
+
+
+def test_resolver_link_curto_deezer_retorna_url_final(pf, monkeypatch):
+    class Response:
+        url = "https://www.deezer.com/br/playlist/123"
+
+    _instalar_cliente_falso(monkeypatch, response=Response())
+
+    assert (
+        _rodar(pf._resolver_deezer_curto("https://link.deezer.com/s/abc"))
+        == Response.url
+    )
+
+
+def test_resolver_link_curto_deezer_mapeia_falha_de_rede(pf, monkeypatch):
+    import httpx
+
+    _instalar_cliente_falso(
+        monkeypatch,
+        error=httpx.ConnectError("offline"),
+    )
+
+    with pytest.raises(ValueError, match="link curto do Deezer"):
+        _rodar(pf._resolver_deezer_curto("https://link.deezer.com/s/abc"))
+
+
+def test_deezer_para_de_pedir_paginas_ao_atingir_o_limite(pf, monkeypatch):
+    indices = []
+
+    async def falso(url, params=None, timeout=20.0):
+        if not url.endswith("/tracks"):
+            return {"title": "Mix"}
+        indices.append(params["index"])
+        return {
+            "data": [{"title": f"Faixa {params['index']}", "artist": {}}],
+            "next": "https://api.deezer.com/next",
+        }
+
+    monkeypatch.setattr(pf, "_obter_json", falso)
+    result = _rodar(pf.fetch_playlist_from_url("https://deezer.com/playlist/55"))
+
+    assert len(indices) == pf._DEEZER_PAGINAS_MAX
+    assert len(result["tracks"]) == pf._DEEZER_PAGINAS_MAX
+
+
+def test_deezer_rejeita_resposta_principal_que_nao_e_objeto(pf, monkeypatch):
+    async def falso(_url, params=None, timeout=20.0):
+        return ["unexpected"]
+
+    monkeypatch.setattr(pf, "_obter_json", falso)
+
+    with pytest.raises(ValueError, match="Resposta inesperada"):
+        _rodar(pf.fetch_playlist_from_url("https://deezer.com/playlist/99"))
+
+
+def test_link_curto_que_nao_termina_em_playlist_e_rejeitado(pf, monkeypatch):
+    async def falso(_url, timeout=20.0):
+        return "https://link.deezer.com/s/still-short"
+
+    monkeypatch.setattr(pf, "_resolver_deezer_curto", falso)
+
+    with pytest.raises(ValueError, match="link curto do Deezer"):
+        _rodar(pf.fetch_playlist_from_url("https://link.deezer.com/s/start"))

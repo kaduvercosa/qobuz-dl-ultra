@@ -259,3 +259,130 @@ def test_compacto_o_item_focado_nunca_sai_da_tela():
         i for i, linhas in enumerate(linhas_por_passo) if not _marcadas(linhas)
     ]
     assert not sem_cursor, f"cursor fora da tela nos passos {sem_cursor}"
+
+
+@pytest.mark.parametrize(
+    ("keys", "mode"),
+    [
+        ("a", "titulo"),
+        ("y", "data_desc"),
+        ("Y", "data_asc"),
+        ("oo", "titulo"),
+        ("ooo", "artista"),
+        ("oooo", "qualidade"),
+        ("ooooo", "relevancia"),
+    ],
+)
+def test_teclas_de_ordenacao_aplicam_criterios_e_mantem_anos_ausentes_no_fim(
+    keys, mode
+):
+    original = [
+        {
+            "meta": {
+                "title": "Zulu",
+                "artist": "Banda B",
+                "quality": "MP3",
+                "year": "2022",
+            },
+            "url": "z",
+        },
+        {
+            "meta": {
+                "title": "Alpha",
+                "artist": "Banda Z",
+                "quality": "24b/96kHz",
+                "year": "2024",
+            },
+            "url": "a",
+        },
+        {
+            "meta": {
+                "title": "Beta",
+                "artist": "Banda A",
+                "quality": "16b/44.1kHz",
+                "year": "",
+            },
+            "url": "b",
+        },
+    ]
+    options = [dict(option, meta=dict(option["meta"])) for option in original]
+
+    async def run():
+        class Output(DummyOutput):
+            def get_size(self):
+                return Size(rows=LINHAS, columns=COLUNAS)
+
+        captured = {}
+
+        class Capture(Application):
+            def __init__(self, *args, **kwargs):
+                super().__init__(*args, **kwargs)
+                captured["app"] = self
+
+        original_application = core.Application
+        core.Application = Capture
+        try:
+            with (
+                ui.estado_temporario(layout_interativo="compacto"),
+                create_pipe_input() as input_pipe,
+            ):
+                with create_app_session(input=input_pipe, output=Output()):
+                    task = asyncio.ensure_future(
+                        core._tui_select(
+                            "=== ordenar ===",
+                            options,
+                            is_multi=True,
+                            item_category="album",
+                        )
+                    )
+                    await asyncio.sleep(0.25)
+                    for key in keys:
+                        input_pipe.send_text(key)
+                        await asyncio.sleep(0.06)
+                    input_pipe.send_text("\r")
+                    await asyncio.wait_for(task, 5)
+        finally:
+            core.Application = original_application
+
+    asyncio.run(run())
+
+    if mode == "titulo":
+        expected = sorted(
+            original, key=lambda option: option["meta"]["title"].casefold()
+        )
+    elif mode == "artista":
+        expected = sorted(
+            original, key=lambda option: option["meta"]["artist"].casefold()
+        )
+    elif mode == "qualidade":
+        artist_sorted = sorted(
+            original,
+            key=lambda option: option["meta"]["artist"].casefold(),
+        )
+        expected = sorted(
+            artist_sorted,
+            key=lambda option: core._quality_tier(option["meta"]["quality"].casefold()),
+            reverse=True,
+        )
+    elif mode == "data_asc":
+        expected = sorted(
+            original,
+            key=lambda option: (
+                not bool(option["meta"]["year"]),
+                int(option["meta"]["year"] or 9999),
+            ),
+        )
+    elif mode == "data_desc":
+        expected = sorted(
+            original,
+            key=lambda option: (
+                not bool(option["meta"]["year"]),
+                -int(option["meta"]["year"] or 0),
+            ),
+        )
+    else:
+        expected = original
+
+    assert [option["url"] for option in options] == [
+        option["url"] for option in expected
+    ]
