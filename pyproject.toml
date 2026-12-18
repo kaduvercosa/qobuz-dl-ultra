@@ -193,7 +193,7 @@ branch = true
 
 [tool.coverage.report]
 precision = 2
-fail_under = 75  # piso que o CI exige (--cov-fail-under em tests.yml, igual a este); medido ~79,4% no a-Shell. Suba os dois juntos
+fail_under = 83  # piso medido acima de 83% no CI; mantenha alinhado a tests.yml.
 skip_covered = false
 exclude_also = [
     # Guarda de entrypoint (__main__.py): nunca roda sob pytest, cobrir

@@ -1,3 +1,4 @@
+import os
 import shutil
 from pathlib import Path
 from types import SimpleNamespace
@@ -44,6 +45,238 @@ def _organizar(root: Path, config: Path, **kwargs):
         journal_base=str(config),
         **kwargs,
     )
+
+
+def test_first_procura_chaves_e_suporta_valores_em_lista():
+    assert (
+        organizer._first(
+            {"one": ["  ", "ignored"], "two": ("  value  ",)},
+            "one",
+            "two",
+            default="fallback",
+        )
+        == "value"
+    )
+    assert organizer._first({}, "missing", default="fallback") == "fallback"
+
+    class BrokenMapping:
+        def get(self, _key):
+            raise TypeError("not a mapping")
+
+    assert organizer._first(BrokenMapping(), "title", default="fallback") == "fallback"
+
+
+def test_leitor_id3_mapeia_frames_padrao_e_txxx(monkeypatch):
+    class Frame:
+        def __init__(self, frame_id, text, desc=""):
+            self.FrameID = frame_id
+            self.text = text
+            self.desc = desc
+
+    audio = SimpleNamespace(
+        tags={
+            "title": Frame("TIT2", ["Faixa"]),
+            "artist": Frame("TPE1", ["Artista"]),
+            "track": Frame("TRCK", ["2/12"]),
+            "custom": Frame("TXXX", ["album-id"], "Qobuz Album ID"),
+            "empty": Frame("TALB", []),
+            "unsupported": Frame("APIC", ["ignore"]),
+        }
+    )
+    monkeypatch.setattr(organizer, "MP3", lambda _path: audio)
+
+    values, returned_audio = organizer._id3_values("track.mp3")
+
+    assert returned_audio is audio
+    assert values == {
+        "TITLE": "Faixa",
+        "ARTIST": "Artista",
+        "TRACKNUMBER": "2/12",
+        "QOBUZ ALBUM ID": "album-id",
+    }
+
+
+def test_leitor_id3_tolera_arquivo_sem_cabecalho(monkeypatch):
+    audio = SimpleNamespace(tags=None)
+    monkeypatch.setattr(organizer, "MP3", lambda _path: audio)
+    monkeypatch.setattr(
+        organizer,
+        "ID3",
+        lambda _path: (_ for _ in ()).throw(organizer.ID3NoHeaderError()),
+    )
+
+    values, returned_audio = organizer._id3_values("broken.mp3")
+
+    assert values == {}
+    assert returned_audio is audio
+
+
+def test_leitor_flac_normaliza_chaves_e_valores(monkeypatch):
+    audio = SimpleNamespace(
+        tags={
+            " genre ": ["Rock", "ignored"],
+            "EMPTY": [],
+            "NONE": None,
+            "single": ("  value  ",),
+        }
+    )
+    monkeypatch.setattr(organizer, "FLAC", lambda _path: audio)
+
+    values, returned_audio = organizer._read_tag_values("track.flac")
+
+    assert returned_audio is audio
+    assert values == {"GENRE": "Rock", "EMPTY": "", "NONE": "", "SINGLE": "value"}
+
+
+def test_metadata_for_file_reconstroi_placeholders_e_qualidade(monkeypatch):
+    tags = {
+        "TITLE": "Faixa",
+        "ALBUM": "Álbum",
+        "ARTIST": "Artista da faixa",
+        "ALBUMARTIST": "Artista do álbum",
+        "TRACKNUMBER": "3/10",
+        "DISCNUMBER": "2/2",
+        "DATE": "2024-05-06",
+        "SAMPLING_RATE": "48",
+        "BIT_DEPTH": "24",
+        "EXPLICIT": "yes",
+        "QOBUZ ALBUM ID": "album-123",
+        "TRACK_ID": "track-456",
+        "UPC": "barcode-789",
+        "GENRE": "Rock",
+    }
+    audio = SimpleNamespace(
+        info=SimpleNamespace(bits_per_sample=None, sample_rate=0, length=210)
+    )
+    monkeypatch.setattr(
+        organizer,
+        "_read_tag_values",
+        lambda _path: (tags, audio),
+    )
+    monkeypatch.setattr(organizer, "qualidade_do_arquivo", lambda _path: None)
+
+    result = organizer.metadata_for_file("track.flac")
+
+    assert result["track_title"] == "Faixa"
+    assert result["album_title"] == "Álbum"
+    assert result["artist"] == "Artista da faixa"
+    assert result["album_artist"] == "Artista do álbum"
+    assert result["track_number"] == "03"
+    assert result["track_count"] == "10"
+    assert result["disc_number"] == "02"
+    assert result["disc_count"] == "2"
+    assert result["year"] == "2024"
+    assert result["release_date"] == "2024-05-06"
+    assert result["bit_depth"] == "24"
+    assert result["sampling_rate"] == "48"
+    assert result["album_id"] == "album-123"
+    assert result["track_id"] == "track-456"
+    assert result["barcode"] == "barcode-789"
+    assert result["genre"] == "Rock"
+    assert result["explicit"]
+    assert result["format"] == "FLAC"
+
+
+def test_destino_respeita_discos_no_mesmo_diretorio_ou_subpastas(tmp_path):
+    root = tmp_path / "music"
+    root.mkdir()
+    source = root / "source.flac"
+    attrs = _attrs()
+    attrs.update({"disc_count": "2", "disc_number": "02"})
+    common = (
+        str(root),
+        str(source),
+        attrs,
+        "{album_artist}/{album_title}",
+        "{track_number} - {track_title}",
+        False,
+        "{disc_number}.{track_number} - {track_title}",
+        "CD",
+    )
+
+    split_discs = organizer._formatted_destinations(
+        *common,
+        multiple_disc_one_dir=False,
+    )
+    one_directory = organizer._formatted_destinations(
+        *common,
+        multiple_disc_one_dir=True,
+        attrs_pasta={**attrs, "album_artist": "Artista agregado"},
+    )
+
+    assert split_discs.endswith(
+        os.path.join("Artista", "Meu álbum", "CD 02", "01 - Minha faixa.flac")
+    )
+    assert one_directory.endswith(
+        os.path.join("Artista agregado", "Meu álbum", "02.01 - Minha faixa.flac")
+    )
+
+
+def test_destino_rejeita_placeholder_desconhecido_e_nome_vazio(tmp_path):
+    root = tmp_path / "music"
+    root.mkdir()
+    common = (
+        str(root),
+        str(root / "source.flac"),
+        _attrs(),
+        "{album_artist}/{missing}",
+        "{track_number} - {track_title}",
+        False,
+        "{disc_number}.{track_number} - {track_title}",
+        "CD",
+        False,
+    )
+    with pytest.raises(KeyError):
+        organizer._formatted_destinations(*common)
+
+    common = (
+        str(root),
+        str(root / "source.flac"),
+        _attrs(""),
+        "{album_artist}/{album_title}",
+        "{track_title}",
+        False,
+        "{disc_number}.{track_number} - {track_title}",
+        "CD",
+        False,
+    )
+    with pytest.raises(ValueError, match="nome vazio"):
+        organizer._formatted_destinations(*common)
+
+
+def test_journal_atomico_e_lista_ignoram_registros_corrompidos(tmp_path):
+    run = tmp_path / organizer.JOURNAL_DIRNAME / "20261218_000000"
+    corrupt = tmp_path / organizer.JOURNAL_DIRNAME / "20261218_000001"
+    run.mkdir(parents=True)
+    corrupt.mkdir()
+    organizer._atomic_json(
+        organizer._journal_file(str(run)),
+        {"root": "/music", "status": "done", "moves": [{"source": "a"}]},
+    )
+    (corrupt / "journal.json").write_text("{invalid", encoding="utf-8")
+    (tmp_path / organizer.JOURNAL_DIRNAME / "not-a-directory").write_text(
+        "ignored", encoding="utf-8"
+    )
+
+    assert organizer.list_runs(str(tmp_path)) == [
+        {
+            "id": "20261218_000000",
+            "root": "/music",
+            "moves": 1,
+            "status": "done",
+        }
+    ]
+    assert organizer.list_runs(str(tmp_path / "missing")) == []
+
+
+def test_novo_run_dir_acrescenta_sufixo_quando_ha_colisao(monkeypatch, tmp_path):
+    monkeypatch.setattr(organizer.time, "strftime", lambda _format: "20261218_000000")
+
+    first_id, _ = organizer._new_run_dir(str(tmp_path))
+    second_id, _ = organizer._new_run_dir(str(tmp_path))
+
+    assert first_id == "20261218_000000"
+    assert second_id == "20261218_000000_2"
 
 
 def test_dry_run_lista_movimentos_sem_tocar_nos_arquivos(tmp_path, monkeypatch):

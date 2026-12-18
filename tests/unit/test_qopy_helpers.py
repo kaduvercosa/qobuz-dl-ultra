@@ -6,8 +6,11 @@ busca por ISRC/UPC, `match_external_tracks` e favoritos. `api_call` é sempre
 substituído por um fake que registra os argumentos.
 """
 
+import builtins
+
 import pytest
 
+from qobuz_dl import fuzzy, ui
 from qobuz_dl.qopy import Client, _resolve_user_auth_token
 
 pytestmark = pytest.mark.unit
@@ -284,3 +287,94 @@ class TestFavoritos:
         cliente.instalar()
         with pytest.raises(ValueError, match="desconhecido"):
             await cliente.add_favorite("1", "artist")
+
+
+class TestTrackIdsFromList:
+    async def test_auto_accept_e_confirmacao_fuzzy(self, monkeypatch):
+        client = Client()
+        responses = iter(
+            [
+                {
+                    "tracks": {
+                        "items": [
+                            {
+                                "id": 101,
+                                "title": "Faixa exata",
+                                "performer": {"name": "Artista"},
+                            }
+                        ]
+                    }
+                },
+                {
+                    "tracks": {
+                        "items": [
+                            {
+                                "id": 202,
+                                "title": "Faixa parecida",
+                                "performer": {"name": "Artista"},
+                            }
+                        ]
+                    }
+                },
+                {},
+            ]
+        )
+        ratios = iter([0.95, 0.70])
+
+        async def search_tracks(_query, limit=5):
+            assert limit == 5
+            return next(responses)
+
+        monkeypatch.setattr(client, "search_tracks", search_tracks)
+        monkeypatch.setattr(fuzzy, "ratio", lambda *_args: next(ratios))
+        monkeypatch.setattr(ui, "emit", lambda *_args: None)
+        monkeypatch.setattr(builtins, "input", lambda _prompt: "y")
+
+        result = await client.get_track_ids_from_list(
+            [
+                {"artist": "Artista", "title": "Faixa exata"},
+                {"artist": "Artista", "title": "Faixa aproximada"},
+                {"artist": "Artista", "title": "Sem resultado"},
+            ]
+        )
+
+        assert result == [101, 202]
+
+    async def test_rejeicao_fuzzy_erro_de_busca_e_resultados_vazios(self, monkeypatch):
+        client = Client()
+        responses = iter(
+            [
+                {
+                    "tracks": {
+                        "items": [
+                            {
+                                "id": 303,
+                                "title": "Outro nome",
+                                "performer": {"name": "Outro artista"},
+                            }
+                        ]
+                    }
+                },
+                {"tracks": {"items": []}},
+            ]
+        )
+
+        async def search_tracks(query, limit=5):
+            if "Falha" in query:
+                raise RuntimeError("search unavailable")
+            return next(responses)
+
+        monkeypatch.setattr(client, "search_tracks", search_tracks)
+        monkeypatch.setattr(fuzzy, "ratio", lambda *_args: 0.70)
+        monkeypatch.setattr(ui, "emit", lambda *_args: None)
+        monkeypatch.setattr(builtins, "input", lambda _prompt: "n")
+
+        result = await client.get_track_ids_from_list(
+            [
+                {"artist": "Artista", "title": "Rejeitada"},
+                {"artist": "Artista", "title": "Sem resultado"},
+                {"artist": "Artista", "title": "Falha"},
+            ]
+        )
+
+        assert result == []

@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+from types import SimpleNamespace
 
 import pytest
 
@@ -44,8 +45,25 @@ def test_variavel_de_ambiente_volta_ao_prompt_simples():
 
 
 @pytest.mark.unit
+@pytest.mark.parametrize("value", [" true ", "yes", "on", "TRUE"])
+def test_variantes_da_variavel_desligam_a_caixa(value):
+    assert sp.box_enabled({sp.SIMPLE_PROMPT_ENV: value}) is False
+
+
+@pytest.mark.unit
 def test_desligada_durante_os_testes():
     assert sp.box_enabled({"PYTEST_CURRENT_TEST": "x"}) is False
+
+
+@pytest.mark.unit
+def test_historico_e_criado_uma_vez_e_guarda_buscas(monkeypatch):
+    monkeypatch.setattr(sp, "_history", None)
+
+    history = sp._get_history()
+    history.store_string("Baco Exu do Blues")
+
+    assert sp._get_history() is history
+    assert history._storage == ["Baco Exu do Blues"]
 
 
 class _AppFalso:
@@ -143,3 +161,68 @@ def test_motivo_do_fallback_aparece_uma_unica_vez(monkeypatch):
 
     assert len(avisos) == 1
     assert "RuntimeError" in avisos[0] and "falhou ao montar" in avisos[0]
+
+
+@pytest.mark.unit
+def test_aplicacao_real_liga_accept_cancelamento_e_eof(monkeypatch):
+    import prompt_toolkit.application as application_module
+    import prompt_toolkit.widgets as widgets
+    from prompt_toolkit.keys import Keys
+
+    class FakeApplication:
+        def __init__(self, **kwargs):
+            self.kwargs = kwargs
+            self.exits = []
+
+        def exit(self, **kwargs):
+            self.exits.append(kwargs)
+
+    captured = {}
+    real_text_area = widgets.TextArea
+
+    def capture_text_area(*args, **kwargs):
+        captured["accept"] = kwargs["accept_handler"]
+        captured["field"] = real_text_area(*args, **kwargs)
+        return captured["field"]
+
+    monkeypatch.setattr(application_module, "Application", FakeApplication)
+    monkeypatch.setattr(widgets, "TextArea", capture_text_area)
+    monkeypatch.setattr(sp.ui, "raw_width", lambda: 80)
+
+    app = sp._build_application("Faixas")
+
+    assert captured["accept"](SimpleNamespace(text="Baco Exu")) is True
+    assert app.exits == [{"result": "Baco Exu"}]
+
+    bindings = app.kwargs["key_bindings"]
+    event = SimpleNamespace(app=app)
+    bindings.get_bindings_for_keys((Keys.ControlC,))[0].handler(event)
+    assert app.exits[-1] == {"exception": KeyboardInterrupt}
+
+    eof_handler = bindings.get_bindings_for_keys((Keys.ControlD,))[0].handler
+    eof_handler(event)
+    assert app.exits[-1] == {"exception": EOFError}
+
+    captured["field"].text = "not empty"
+    eof_handler(event)
+    assert app.exits[-1] == {"exception": EOFError}
+
+
+@pytest.mark.unit
+def test_aplicacao_restaura_bordas_mesmo_se_frame_falhar(monkeypatch):
+    import prompt_toolkit.widgets as widgets
+    from prompt_toolkit.widgets.base import Border
+
+    names = ("TOP_LEFT", "TOP_RIGHT", "BOTTOM_LEFT", "BOTTOM_RIGHT")
+    original = {name: getattr(Border, name) for name in names}
+    monkeypatch.setattr(
+        widgets,
+        "Frame",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(RuntimeError("frame")),
+    )
+    monkeypatch.setattr(sp.ui, "raw_width", lambda: 80)
+
+    with pytest.raises(RuntimeError, match="frame"):
+        sp._build_application("Faixas")
+
+    assert {name: getattr(Border, name) for name in names} == original
