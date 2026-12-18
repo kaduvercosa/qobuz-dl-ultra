@@ -3449,6 +3449,9 @@ async def async_main() -> None:
                 force_covers=bool(getattr(arguments, "force_covers", False)),
                 offline=tags_offline,
                 limit=getattr(arguments, "limit", None),
+                calcular_replaygain=bool(
+                    getattr(arguments, "calcular_replaygain", False)
+                ),
             )
         except KeyboardInterrupt:
             ui.error("Operação interrompida manualmente pelo usuário (CTRL+C).")

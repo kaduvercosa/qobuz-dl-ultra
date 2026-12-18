@@ -740,6 +740,8 @@ def tags_args(subparsers: Any, default_folder: Any = None) -> Any:
             "atuais do Qobuz. Também tenta trocar a capa embutida por uma capa "
             "em alta resolução da Apple/iTunes, mas só quando a correspondência "
             "é validada (sem certeza, a capa atual é mantida). Não mexe em letras. "
+            "Com --calcular-replaygain, preenche localmente GAIN/PEAK ausentes ou "
+            "zerados usando FFmpeg, sem substituir valores válidos. "
             "Escolha o que alterar: --tags-only (só tags), --covers-only (só capas) "
             "ou nenhuma das duas / --both (tags e capas, o padrão). Use --dry-run "
             "para simular sem gravar e --undo para desfazer a última execução."
@@ -760,6 +762,16 @@ def tags_args(subparsers: Any, default_folder: Any = None) -> Any:
         help=(
             "não consulta o Qobuz nem a Apple: só normaliza as tags locais "
             "(sem rede e sem login; a capa não é pesquisada)"
+        ),
+    )
+    tags.add_argument(
+        "--calcular-replaygain",
+        action="store_true",
+        default=False,
+        help=(
+            "calcula com FFmpeg local apenas REPLAYGAIN_TRACK_GAIN/PEAK ausentes "
+            "ou zerados (EBU R128, -18 LUFS); valores válidos do Qobuz/arquivo "
+            "são preservados; também funciona com --offline"
         ),
     )
     tags.add_argument(

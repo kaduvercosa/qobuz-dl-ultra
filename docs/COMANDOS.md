@@ -401,6 +401,7 @@ Varre uma pasta já baixada, regrava/corrige as tags de metadados (com ou sem mu
 | :--- | :--- | :--- | :--- |
 | `PASTA` | `PASTA` | O diretório local contendo os arquivos a serem corrigidos (padrão: a pasta do config.ini, atualmente "~/Qobuz Downloads") |  |
 | `--offline` |  | não consulta o Qobuz nem a Apple: só normaliza as tags locais (sem rede e sem login; a capa não é pesquisada) |  |
+| `--calcular-replaygain` |  | calcula com FFmpeg local apenas REPLAYGAIN_TRACK_GAIN/PEAK ausentes ou zerados (EBU R128, -18 LUFS); valores válidos do Qobuz/arquivo são preservados; também funciona com --offline |  |
 | `--limit` | `N` | limita a N arquivos |  |
 | `--max-workers`, `--concurrency` | `N` | arquivos processados ao mesmo tempo (padrão: 3, ou max_workers do config.ini; máximo efetivo: 3) |  |
 | `--multi-tags` |  | grava artistas, compositores e gêneros como tags múltiplas de verdade (sobrescreve config.ini) |  |

@@ -21,7 +21,9 @@ import asyncio
 import collections
 import difflib
 import functools
+import inspect
 import logging
+import math
 import os
 import re
 import shutil
@@ -1121,7 +1123,173 @@ def _dicionario_offline(antes, settings):
     return metadata._tags_para_nucleo(bruto, None, settings)
 
 
-async def _normalizar_offline(file_path, settings, *, dry_run=False, journal=None):
+_REPLAYGAIN_TRACK_FIELDS = (
+    ("REPLAYGAIN_TRACK_GAIN", "replaygain_track_gain"),
+    ("REPLAYGAIN_TRACK_PEAK", "replaygain_track_peak"),
+)
+
+
+def _numero_replaygain(valor: Any) -> Optional[float]:
+    """Lê um valor ReplayGain/peak sem aceitar vazio, NaN ou infinito."""
+    if isinstance(valor, (list, tuple)):
+        valores = valor
+    else:
+        valores = (valor,)
+    for item in valores:
+        texto = str(item or "").strip().lower().replace("db", "").strip()
+        try:
+            numero = float(texto)
+        except (TypeError, ValueError):
+            # Uma tag não numérica não é confiável; tente o próximo valor.
+            continue
+        if math.isfinite(numero):
+            return numero
+    return None
+
+
+def _replaygain_valido(chave: str, valor: Any) -> bool:
+    """Zero é marcador de ausência para GAIN; PEAK precisa ser positivo."""
+    numero = _numero_replaygain(valor)
+    if numero is None:
+        return False
+    if chave == "REPLAYGAIN_TRACK_GAIN":
+        return numero != 0.0
+    return numero > 0.0
+
+
+def _medir_replaygain(file_path: str) -> tuple[Any, str]:
+    """Mede EBU R128 com o FFmpeg resolvido pelo mesmo caminho do doctor."""
+    from qobuz_dl.utils import encontrar_binario
+
+    ffmpeg = encontrar_binario("ffmpeg")
+    if not ffmpeg:
+        return None, "FFmpeg não encontrado"
+
+    try:
+        from ultra_core.replaygain import analisar_replaygain
+    except ImportError:
+        return None, "atualize o ultra-core para a versão 0.8.2 ou mais recente"
+
+    motivos: list[str] = []
+    parametros: Mapping[str, inspect.Parameter]
+    try:
+        try:
+            parametros = inspect.signature(analisar_replaygain).parameters
+        except (TypeError, ValueError):
+            parametros = {}
+        opcoes: dict[str, Any] = {"ffmpeg": ffmpeg}
+        if "on_error" in parametros:
+            opcoes["on_error"] = motivos.append
+        analise = analisar_replaygain(file_path, **opcoes)
+    except Exception as exc:  # medição opcional: não deve impedir a correção das tags
+        logger.debug(
+            "Falha ao calcular ReplayGain local em %s", file_path, exc_info=True
+        )
+        return None, f"{type(exc).__name__}: {exc}"
+    if analise is None:
+        return None, motivos[-1] if motivos else (
+            "FFmpeg encontrado, mas a medição falhou ou não trouxe medidas"
+        )
+    return analise, ""
+
+
+async def _completar_replaygain_offline(
+    file_path: str,
+    dicionario: dict[str, Any],
+    settings: Any,
+    *,
+    habilitado: bool = False,
+) -> str:
+    """Preenche somente GAIN/PEAK ausentes ou zerados no modo offline."""
+    if not habilitado:
+        return ""
+    if getattr(settings, "no_replaygain_tag", False):
+        return "não calculado: ReplayGain desativado no config.ini"
+
+    pendentes = [
+        chave
+        for chave, _api_key in _REPLAYGAIN_TRACK_FIELDS
+        if not _replaygain_valido(chave, dicionario.get(chave))
+    ]
+    if not pendentes:
+        return "valores válidos já existem; nenhuma medição necessária"
+
+    analise, motivo = await asyncio.to_thread(_medir_replaygain, file_path)
+    if analise is None:
+        return f"não calculado: {motivo}; tags preservadas"
+
+    valores = {
+        "REPLAYGAIN_TRACK_GAIN": f"{analise.ganho_db:.2f} dB",
+        "REPLAYGAIN_TRACK_PEAK": f"{analise.pico:.8f}",
+    }
+    for chave in pendentes:
+        dicionario[chave] = valores[chave]
+    nomes = " e ".join(chave.removeprefix("REPLAYGAIN_TRACK_") for chave in pendentes)
+    return f"{nomes} calculado(s) localmente (EBU R128, -18 LUFS)"
+
+
+async def _preparar_replaygain_api(
+    file_path: str,
+    before_tags: dict[str, list[str]],
+    item: Any,
+    settings: Any,
+    *,
+    habilitado: bool = False,
+) -> tuple[Any, str]:
+    """Mantém ReplayGain válido da API/arquivo e calcula só os campos faltantes."""
+    if not habilitado:
+        return item, ""
+    if getattr(settings, "no_replaygain_tag", False):
+        return item, "não calculado: ReplayGain desativado no config.ini"
+    if not isinstance(item, Mapping):
+        return item, "não calculado: metadados da faixa em formato inesperado"
+
+    item_copiado = dict(item)
+    audio_info_original = item.get("audio_info")
+    audio_info = (
+        dict(audio_info_original) if isinstance(audio_info_original, Mapping) else {}
+    )
+    item_copiado["audio_info"] = audio_info
+    pendentes: list[tuple[str, str]] = []
+
+    for chave, api_key in _REPLAYGAIN_TRACK_FIELDS:
+        valor_api = audio_info.get(api_key)
+        if _replaygain_valido(chave, valor_api):
+            continue
+        valor_existente = before_tags.get(chave)
+        if _replaygain_valido(chave, valor_existente):
+            # A API não deve apagar um valor válido que já estava no arquivo.
+            audio_info[api_key] = _numero_replaygain(valor_existente)
+            continue
+        pendentes.append((chave, api_key))
+
+    if not pendentes:
+        return item_copiado, "valores válidos da API/arquivo preservados"
+
+    analise, motivo = await asyncio.to_thread(_medir_replaygain, file_path)
+    if analise is None:
+        return item_copiado, f"não calculado: {motivo}; tags preservadas"
+
+    valores = {
+        "REPLAYGAIN_TRACK_GAIN": analise.ganho_db,
+        "REPLAYGAIN_TRACK_PEAK": analise.pico,
+    }
+    for chave, api_key in pendentes:
+        audio_info[api_key] = valores[chave]
+    nomes = " e ".join(
+        chave.removeprefix("REPLAYGAIN_TRACK_") for chave, _ in pendentes
+    )
+    return item_copiado, f"{nomes} calculado(s) localmente (EBU R128, -18 LUFS)"
+
+
+async def _normalizar_offline(
+    file_path,
+    settings,
+    *,
+    dry_run=False,
+    journal=None,
+    calcular_replaygain=False,
+):
     """Normalização local (sem rede) de um arquivo; devolve o desfecho.
 
     Espelha o caminho offline do tidal: lê as tags, regrava os campos
@@ -1138,6 +1306,12 @@ async def _normalizar_offline(file_path, settings, *, dry_run=False, journal=Non
         None, lambda: ler_tags(file_path, link_tags.VOCABULARIO)
     )
     dicionario = _dicionario_offline(antes, settings)
+    replaygain_detalhe = await _completar_replaygain_offline(
+        file_path,
+        dicionario,
+        settings,
+        habilitado=calcular_replaygain,
+    )
     before = await loop.run_in_executor(None, snapshot_tags, file_path)
     work_path = file_path
     work_dir = None
@@ -1178,6 +1352,7 @@ async def _normalizar_offline(file_path, settings, *, dry_run=False, journal=Non
         "changed_keys": changed,
         "before_text": before_text,
         "after_text": after_text,
+        "replaygain_detail": replaygain_detalhe,
     }
 
 
@@ -1193,6 +1368,7 @@ async def retag_directory(
     force_covers=False,
     offline=False,
     limit=None,
+    calcular_replaygain=False,
 ):
     """Reescreve tags e tenta substituir capas por versoes Apple/iTunes.
 
@@ -1228,6 +1404,9 @@ async def retag_directory(
     """
     mode = resolve_mode(covers_only, tags_only)
     covers_only, tags_only = mode == "covers", mode == "tags"
+    if covers_only and calcular_replaygain:
+        ui.warn("--calcular-replaygain não tem efeito com --covers-only.")
+        calcular_replaygain = False
     try:
         requested_workers = int(getattr(settings, "max_workers", 1) or 1)
     except (TypeError, ValueError):
@@ -1300,6 +1479,13 @@ async def retag_directory(
         pares.append(ui.Par("Capas Apple", "desligadas (modo só tags)"))
     else:
         pares.append(ui.Par("Capas Apple", "procurando e substituindo quando validada"))
+    if calcular_replaygain:
+        pares.append(
+            ui.Par(
+                "ReplayGain local",
+                "preenche GAIN/PEAK ausentes ou zerados; preserva valores válidos",
+            )
+        )
     pares.append(
         ui.Par(
             "Paralelismo",
@@ -1441,6 +1627,7 @@ async def retag_directory(
                         settings,
                         dry_run=dry_run,
                         journal=journal if not dry_run else None,
+                        calcular_replaygain=calcular_replaygain,
                     )
                 except Exception as exc:
                     stats["errors"] += 1
@@ -1478,6 +1665,11 @@ async def retag_directory(
                         ui.Par("Resultado", state_text),
                         ui.Par("Tags", tags_text),
                         ui.Par("Capa", "não pesquisada (modo offline)"),
+                        *(
+                            [ui.Par("ReplayGain", resultado["replaygain_detail"])]
+                            if calcular_replaygain
+                            else []
+                        ),
                     ],
                     diffs=(
                         diff_campos(resultado["before_text"], resultado["after_text"])
@@ -1728,6 +1920,34 @@ async def retag_directory(
                     )
 
             before = await loop.run_in_executor(None, snapshot_tags, file_path)
+            item_para_tags = item
+            replaygain_detalhe = ""
+            if calcular_replaygain and not covers_only:
+                try:
+                    from ultra_core.tags import ler_tags
+
+                    from qobuz_dl import link_tags
+
+                    before_rg = await loop.run_in_executor(
+                        None,
+                        lambda: ler_tags(file_path, link_tags.VOCABULARIO),
+                    )
+                    item_para_tags, replaygain_detalhe = await _preparar_replaygain_api(
+                        file_path,
+                        before_rg,
+                        item,
+                        settings,
+                        habilitado=True,
+                    )
+                except Exception as exc:
+                    logger.debug(
+                        "Não foi possível preparar ReplayGain local em %s",
+                        file_path,
+                        exc_info=True,
+                    )
+                    replaygain_detalhe = (
+                        f"não calculado: {type(exc).__name__}: {exc}; tags preservadas"
+                    )
 
             work_path = file_path  # arquivo que de fato recebe a gravação
             after: dict | None = None
@@ -1806,7 +2026,7 @@ async def retag_directory(
                             work_path,
                             root_dir,
                             work_path,
-                            item,
+                            item_para_tags,
                             album,
                             istrack,
                             bool(cover_path),
@@ -1930,6 +2150,8 @@ async def retag_directory(
                 ui.Par("Tags", tags_text),
                 ui.Par("Capa", cover_text),
             ]
+            if calcular_replaygain:
+                detalhes.append(ui.Par("ReplayGain", replaygain_detalhe))
             detalhes += _cover_detail_lines(
                 cover_outcome, cover_source, cover_status, ap.largura
             )

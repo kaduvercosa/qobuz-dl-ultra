@@ -13,6 +13,11 @@ padrão do projeto (`qobuz_dl/__init__.py`).
 Ao mudar algo, acrescente uma linha em **Não lançado** na mesma hora; ao
 publicar, renomeie a seção para a nova versão e a data.
 
+## Não lançado
+
+### Adicionado
+- `tags --calcular-replaygain` preenche GAIN/PEAK ausentes ou zerados com análise local EBU R128; valores válidos da API e do arquivo são preservados, e `--dry-run` mostra o diff sem gravar.
+
 ## [2.7.7] - 2026-12-16
 
 ### Corrigido

@@ -166,6 +166,15 @@ class TestParserPrincipal:
         assert simulado.dry_run is True and simulado.DIR == "/musicas"
         assert parser.parse_args(["tags", "--no-undo"]).no_undo is True
 
+    def test_tags_calcular_replaygain_e_opcional(self, parser):
+        assert parser.parse_args(["tags"]).calcular_replaygain is False
+        opcoes = parser.parse_args(
+            ["tags", "--offline", "--calcular-replaygain", "--dry-run"]
+        )
+        assert opcoes.offline is True
+        assert opcoes.calcular_replaygain is True
+        assert opcoes.dry_run is True
+
     def test_flags_de_tags_de_musica_classica_e_releasetype(self, parser):
         flags = [
             "no_conductor_tag",
