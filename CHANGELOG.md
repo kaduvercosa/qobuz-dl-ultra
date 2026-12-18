@@ -1,0 +1,635 @@
+# Changelog
+
+Todas as mudanças relevantes do qobuz-dl-ultra ficam aqui, no formato
+[Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e com versões no
+padrão do projeto (`qobuz_dl/__init__.py`).
+
+> As seções de **2.6.1 a 2.6.5.4** foram reconstruídas a partir dos assuntos dos
+> commits e das tags, então são um resumo; os detalhes estão em
+> `git log vANTERIOR..vNOVA`. O que vem antes da 2.6.1 não foi listado: veja as tags.
+> As seções de **2.6.9.1 a 2.6.9.5** foram separadas em 2026-12-13 a partir da
+> antiga seção *Não lançado*, item a item, pela primeira tag que contém cada um.
+
+Ao mudar algo, acrescente uma linha em **Não lançado** na mesma hora; ao
+publicar, renomeie a seção para a nova versão e a data.
+
+## Não lançado
+
+### Adicionado
+- `tags --calcular-replaygain` preenche GAIN/PEAK ausentes ou zerados com análise local EBU R128; valores válidos da API e do arquivo são preservados, e `--dry-run` mostra o diff sem gravar.
+
+## [2.7.7] - 2026-12-16
+
+### Corrigido
+- Após o reset, a tela inicial volta a aparecer; o comando `tags` não repete o marcador `[+]`.
+
+### Testes e manutenção
+- Os testes isolam os caminhos de iOS/a-Shell; o estado do navegador do `inspector` agora tem tipagem explícita para o mypy.
+
+## [2.7.6] - 2026-12-15
+
+### Corrigido
+- **`directory = ~/...` no iOS/a-Shell não cai mais na raiz do container (EPERM):** o `$HOME` do Python no a-Shell é a raiz do container do app, um nível acima de `Documents` e não gravável. Agora, no iOS, `~/...` e caminho absoluto dentro do container sem `/Documents` (inclusive o de um container antigo, de antes de reinstalar o app) resolvem para dentro de `~/Documents` preservando as subpastas, em todos os comandos (`dl`, `tags`, `lyrics`, `library`, `organize`, `duplicates`, `cleanup`, `doctor` e o assistente de primeira configuração) — a mesma regra do tidal-dl-ultra. Pasta externa usável (iCloud/Arquivos) continua onde está. `directory` vazio ou `/` no `config.ini` (ou `-d /`) é recusado com erro claro. A pré-verificação de espaço (`check_storage`) virou best-effort: pasta ainda inexistente ou `disk_usage` falhando no sandbox não derruba mais o download. Pasta do álbum/faixa que não pode ser criada vira falha daquele item, com a causa na tela, em vez de exceção genérica. No `COMMENT`, a taxa sai com vírgula (`44,1 kHz`, antes `44.1 kHz`), inclusive na linha de qualidade antiga preservada.
+
+## [2.7.5] - 2026-12-15
+
+### Corrigido
+- **Numeração de disco/faixa com um índice só em toda exibição:** árvore, barra de progresso paralela (transitória) e resumo final mostram o mesmo índice, sempre com zero à esquerda -- álbum de 1 disco `[01/03]`, multi-disco `[01.01]`, faixa avulsa `[03/12]` com total conhecido (`[03]` sem total) e playlist `[01/20]` (posição com o total). Antes a barra mostrava `[01]` em álbum de 1 disco, o resumo perdia o disco e o zero (`[1/6]`, pela posição/total do lote) e a playlist saía `[01]` na árvore e `[1/3]` no resumo; agora o resumo carrega o índice pronto por item. Nome de arquivo, pastas `CD 01`, template de pasta única, tags e tracklist não mudam.
+
+## [2.7.4] - 2026-12-15
+
+### Corrigido
+- **Tags nunca apagam valor existente com vazio (regra do dono, igual ao tidal):** o MP3 não inventa mais `TRACKNUMBER "1"` quando a API não informa o número nem apaga `TRACKTOTAL`/`DISCTOTAL` com total vazio quando falta `media_count` — a numeração do MP3 segue as mesmas regras do FLAC (só grava o lado informado; o outro lado do par é preservado). `EXPLICIT`/`ITUNESADVISORY`/`RATING`/`COMPILATION` são booleanas: retag de faixa não-explícita/não-coletânea remove o resíduo de gravação anterior. Toggle `no_*_tag` ligado (inclusive `no_link_tags`) agora **remove** a tag do arquivo, no download, no `tags` e na normalização offline, em vez de só não gravar de novo. Linhas customizadas do usuário no `COMMENT` (nota pessoal etc.) sobrevivem à remontagem do comentário nos dois formatos. `tags --covers-only` no MP3 atualiza o `TXXX COVER_SOURCE` junto da capa (antes continuava a fonte antiga); capa nova sem fonte informada grava `COVER_SOURCE: Desconhecida` e a linha `Capa: Desconhecida` nos dois formatos, nunca a fonte velha mentindo nem a linha sumindo sem critério. O `UNSYNCEDLYRICS` é preservado ao gravar tags/letra no MP3.
+- **Resumo final no desenho único (ultra-core 0.7.0):** o resumo de álbum/faixa/playlist/lote sai da caixa antiga cinza de 48 colunas para o painel estruturado do núcleo — largura `min(72, terminal-1)`, rótulos + `:` em `accent_color` e valor na cor padrão, respiro entre seções, itens resumidos (primeiros 5 + `… e mais N faixas`; falhas e puladas sempre todas, com motivo), prefixo `[01/15]` com continuação alinhada, qualidade/diagnóstico empilhados no estreito e decimais com vírgula (`9,8 MB/s`, `42,0 s`), nada cinza. A cópia própria do `summary` no `ui.py` foi apagada. Painéis de home/ajuda também passam a `terminal-1`.
+
+### Alterado
+- **Qualidade real em tudo (ultra-core 0.8.0):** por faixa, sempre a qualidade real dela (probe do arquivo > stream entregue); sem fonte confiável, `qualidade desconhecida` — nunca o teto do nível configurado nem o máximo do catálogo disfarçado de entregue. O cabeçalho do álbum mostra `Qualidade pedida` e `Máx. no catálogo` (com `nem todas as faixas` quando o catálogo é misto), sem apresentar a maior faixa como o álbum inteiro; playlist/lote também mostram a qualidade pedida. O resumo agrupa pela qualidade real (uniforme uma linha; misto uma linha por qualidade com contagem, maior → menor) e o diagnóstico só aparece com divergência real (fallback/restrição). A pasta é corrigida no fim (completo, parcial ou retry, havendo ao menos uma faixa conhecida) com bits **e taxa**: uniforme `[FLAC 24/96]` (antes só `[FLAC 24]`), misto `[FLAC 24/192 · 24/96]`, acima de 3 distintas `[FLAC misto]`; com alguma desconhecida a tag descreve as conhecidas e o resumo/sentinela mostram o grupo desconhecido; nenhuma conhecida, sem tag falsa. Playlist normal continua sem qualidade na pasta. Pasta antiga `[FLAC 24]` é adotada e migrada sem baixar de novo (só quando inequívoca); renomeio nunca sobrescreve destino ocupado. Templates: `{quality_tag}` é o agregado real, `{bit_depth}`/`{sampling_rate}` só quando uniforme (misto vazios, sem espaço órfão), `{quality}` é o tier real uniforme ou `MIXED`; no nome da faixa os placeholders são da qualidade real dela. Fallback de tier propaga o entregue para resumo, pasta, banco, sentinela, histórico e nome da faixa. Faixa já existente é rotulada pela qualidade gravada (probe/banco), sem prometer teto. No `COMMENT`, se o probe falhar a qualidade sai como desconhecida com `Máx. no Qobuz:` rotulado à parte, preservando a linha real já gravada. Sentinela/banco/histórico/report guardam a qualidade real por faixa e o agregado explícito (leitura compatível com registros antigos; registro antigo só com tier não vira bits/taxa). `organize` usa o agregado da pasta de origem (álbum misto não se divide) e a auditoria de qualidade entende a tag nova/mista e a antiga. Busca não inventa mais `24b/96kHz`/`16b/44.1kHz` sem o dado do catálogo.
+- **Dependência:** `ultra-core>=0.8.0,<0.9` (qualidade real/agregado do núcleo). No a-Shell, atualize o núcleo junto (`pip install -U ultra-core qobuz-dl-ultra`); o `constraints-ashell.txt` não fixa o ultra-core e não foi alterado nesta fatia.
+
+## [2.7.3] - 2026-12-14
+
+### Alterado
+- **Visual unificado com o tidal-dl-ultra (ultra-core 0.6.0):** todos os modos passam pelo mesmo desenho do núcleo (`ultra_core.ui.apresentacao`): painel de 72 colunas, pares `Rótulo: valor` com só o rótulo/comando em `accent_color` e explicações na cor padrão do terminal, bloco por item com `[+]`/`[-]`/`[!]`, diff de tags, resumo explicado com um respiro entre blocos e comando sugerido em accent. Vale para retroativos (`tags`/`lyrics`, com Paralelismo/Resumo/Erros), manutenção (`duplicates` sem o bloco duplicado, `cleanup`, `scan`, `library`, `stats` com álbuns por ano e últimos, `organize`, `inspect`), `sync-playlist`/`import-playlist`/`lucky`/`watch` em pt-BR com prompt `[s/N]`, home (início rápido, dicas, versão e ordem de comandos iguais), `config show` num painel CONFIG só (JSON plano `perfil`/`arquivo`/`opcoes`, vazio em branco, `True`/`False`), `doctor` (título, Plataforma, Valores do config e Login), erros de uso legíveis com lista de comandos quebrada e saída 2, TUI de busca (título `RESULTADOS: <busca>`, cartão com uma linha de metadados, rodapé completo e `Item N de M · ordem · layout`) e download (índice `[01/03]`, qualidade `FLAC 24-bit/96 kHz`, nota de qualidade sem quebra feia, `[dry-run]` em accent). Sem emoji desalinhando caixa nem cor fixa amarelo/ciano nas mensagens.
+- **Sem login, erro limpo:** `dl`/`user`/`retry`/`sync-db`/`tags` sem credenciais mostram uma linha ("Você não está logado.") e o comando sugerido `qobuz-dl login`, com saída 1 — sem traceback nem `[*] Logando...` colado. A tela de credenciais e a da conta seguem a mesma regra de cor (só rótulos/comandos em accent).
+- **Dependência:** `ultra-core>=0.6.0,<0.7` (as primitivas de apresentação). No a-Shell, atualize o núcleo junto (`pip install -U ultra-core qobuz-dl-ultra`); o `constraints-ashell.txt` não foi alterado nesta fatia.
+
+## [2.7.2] - 2026-12-14
+
+### Adicionado
+- **Paridade de modos com o tidal-dl-ultra (furo 6 + bônus inverso):** `--concurrency` vira alias de `--max-workers` em todos os lugares onde ele existe (download, `fila baixar`, `tags` e `lyrics`), igual ao tidal; `tags --offline` normaliza só as tags locais, sem rede e sem login (a capa não é pesquisada; `--covers-only` offline não tem o que fazer), e `tags --limit N` limita a N arquivos; `lyrics --force` substitui letras já existentes e `lyrics --limit N` limita a N arquivos — os três espelhando o tidal.
+
+### Alterado
+- **`completion` exige o shell** (`qobuz-dl completion bash|zsh|fish`), igual ao tidal: sem argumento agora é erro de uso, em vez de assumir bash.
+
+## [2.7.1] - 2026-12-14
+
+### Corrigido
+- **Cinco achados antigos, numa fatia:** `dl --dry-run` agora simula de verdade, igual ao tidal (resolve e lista álbum/faixas e motivos de pular, sem pedir stream, sem gravar arquivo/banco/pasta e sem marcar `[DONE]`; antes a flag era ignorada e baixava); o loop de tiers respeita `allow_quality_fallback = false`/`--no-fallback` (falha de rede/servidor não desce mais a qualidade em silêncio); `og_cover` deixou de ser morto — ligado (padrão) busca a capa Apple HQ primeiro, desligado no `config.ini` usa só a capa do Qobuz, igual ao tidal (`--og-cover` religa); `--sync-db`/`sync-db` sai com código 0 em sucesso (antes `sys.exit` com a mensagem saía 1); e o help do `--multi-tags` descreve o comportamento real (vários valores no próprio campo, sem campos plurais separados).
+
+### Alterado
+- **Manutenção de CI (sem mudança no programa):** o Dependabot não mexe mais no `constraints-ashell.txt` (`exclude-paths` no bloco `pip` do `dependabot.yml`) — o arquivo registra as versões observadas/validadas no a-Shell/iPad e bump automático desfazia o propósito dele; `pyproject.toml` e `requirements.txt` continuam atualizados normalmente. O piso de cobertura do CI subiu de 60% para 75% (`fail_under` no `pyproject.toml` e `--cov-fail-under` no `tests.yml`; medido ~79,4%).
+
+## [2.7.0] - 2026-12-14
+
+### Alterado
+- **Primeira configuração em 6 etapas (mesmo desenho do tidal-dl-ultra 0.5.1):** boas-vindas em caixa, 1 cor de destaque (já aplicada e gravada), 2 login embutido (OAuth pelo navegador, e-mail + token do Web Player ou pular; validação dentro da etapa, com tentar de novo/trocar/seguir sem login), 3 pasta validada, 4 qualidade (5/6/7/27 com validação), 5 nomes de pasta/faixa com exemplo e validação, 6 preferências (letras/.lrc/tradução no idioma da conta/Genius opcional/paralelos/layout), com resumo e confirmação antes de salvar e próximos passos curtos no fim. Uma pergunta por bloco; título de etapa, comandos e rótulos antes de `:` em `accent_color`, explicações na cor padrão. Interromper (Ctrl+C/EOF, inclusive no OAuth) sai limpo com 130, sem perder cor/login já feitos (`assistente_incompleto` retoma de onde parou). O reset parte dos valores atuais e reconhece o login existente, em vez de zerar tudo; o armazenamento do token (keyring × `credentials.json`) é perguntado em português, só depois do login válido. Nenhuma chave muda de nome ou padrão.
+
+## [2.6.9.10] - 2026-12-13
+
+> Release da paridade restante com o tidal-dl-ultra sobre o `ultra-core`
+> 0.5.0: auth no modelo do tidal (lote 7), capa Apple/auxiliares/MusicBrainz
+> pelo núcleo (lotes 4/5), padrão único de hábito (lote 2) e
+> `--since`/`--before`/`--tag-only` funcionando de verdade (lote 3).
+> Requer `ultra-core>=0.5.0,<0.6`. O login antigo no `config.ini` migra
+> sozinho, sem perder a sessão.
+
+### Adicionado
+- **`logout` e login no modelo do tidal-dl-ultra (lote 7 da paridade):** o token (e o `genius_token` e a senha) mora no keyring do sistema ou em `credentials.json` (permissão 0600) ao lado do `config.ini` — nunca mais em texto puro no INI. Segredo antigo no `config.ini` (`user_auth_token`/`user_token`/`auth_token`/`genius_token`/`password`) migra sozinho na primeira leitura, sem perder o login: grava no destino novo, relê para conferir, deixa backup redigido `config.ini.bak-migracao` e só então limpa o INI; se algo falhar, o INI fica como estava. `qobuz-dl logout` apaga o login de todos os lugares (keyring, `credentials.json` e segredo antigo do INI), mesmo sem config ou com ele quebrado, mantendo e-mail e preferências. Superfície igual à do tidal: `login` entra pelo OAuth (`login --manual`/`auth -l` cola o token), `user` mostra a conta e o `auth` multifunção continua (`account`/`profile`/`me`/`info` idem).
+- **`proxy` no `config.ini`** (chave completável; `config get/set proxy`): precedência `--proxy` > `QOBUZ_DL_PROXY` > `config.ini` > `HTTPS_PROXY` herdado, valendo para download, letras, hooks, fila (nome do link) e `update` — a mesma do tidal.
+- **`QOBUZ_DL_DISABLE_KEYRING`** vence o `config.ini` (como o `TIDAL_DL_DISABLE_KEYRING` no tidal).
+
+### Alterado
+- **`disable_keyring` com a mesma semântica do tidal:** `true` significa `credentials.json` 0600 (não mais texto puro no `config.ini`); o padrão é ligado no iOS/a-Shell (sem keyring lá) e desligado no resto; sem backend de keyring, a gravação cai para o arquivo sem virar a chave no INI. O assistente (`-r`) não pergunta mais no a-Shell.
+- **`login` sem flag agora é OAuth** (antes pedia e-mail/token manualmente): use `login --manual` ou `auth -l` para colar o token do Web Player.
+- **Capa Apple, arquivos auxiliares e MusicBrainz vêm do ultra-core 0.5.0 (lotes 4/5 da paridade).** A busca da capa Apple HQ + links Apple Music (prova de identidade por UPC/ISRC, diário de erros), o `<Álbum> - Tracklist.txt`, o `.report.json`/`report.html`/`collection_index.jsonl` e os IDs do MusicBrainz saíram para o núcleo compartilhado com o tidal-dl-ultra; aqui ficam shims com o vocabulário do Qobuz (mesmas variáveis de ambiente, mensagens e formatos -- comportamento e saída idênticos). Requer `ultra-core>=0.5.0,<0.6`.
+- **Paridade lote 2 (hábitos iguais aos do tidal-dl-ultra):** a busca
+  canônica passa a ser `search` (aliases `interactive`/`i`/`fun` seguem
+  valendo); `--layout/--interactive-layout` escolhe o layout do seletor e
+  `--ui cartao|compacto|tabela` (valores do tidal) mapeia para ele, com
+  `--ui` sendo a densidade. Ctrl+C sai com código **130** (antes 1),
+  inclusive no modo checklist JSON e nos retroativos `watch`/`lyrics`/`tags`.
+  Resumo final rico igual ao do tidal (itens + qualidade entregue/
+  diagnóstico) no álbum, na faixa avulsa, na playlist, no lote e na
+  playlist importada. Home com painel **Sessão** (Login/Qualidade/Pasta/
+  Baixados, só arquivos locais) além do aviso de update; `--help` da raiz
+  continua sendo a home. `--progress-json` no formato único (uma linha por
+  evento, `ts`, eventos `faixa_iniciada/faixa_concluida/faixa_falhou/
+  faixa_pulada/resumo`; os nomes antigos `track_start` etc. saíram).
+  Árvore/cinza iguais ao núcleo: "Procurando letras" suprimido no paralelo,
+  ramos `├─` nas letras e cinza das métricas em 240. Seletor com ordenação
+  `o` (ciclo relevância/data/título/artista/qualidade) e `c` (compacto),
+  além de `n`/`m`/`b` e `a`/`y`/`Y`. Ajuda de `--max-workers` corrigida
+  (padrão real 3).
+- **Chaves ligadas:** `progress_bar` (e `--no-progress`) desliga as barras;
+  `retries` é o número de tentativas do download (padrão 5);
+  `requests_per_minute` limita a API (padrão histórico 480/min = 8/s;
+  `QOBUZ_API_RATE_LIMIT` continua mandando); `playlist_folder` é o template
+  da pasta da playlist (padrão `Playlist/{playlist_title}`, o caminho de
+  sempre). As quatro entram no `config completar`. `only_synced_lyrics` é
+  aceita/documentada: aqui a letra gravada já é sempre a sincronizada.
+  `config completar` sem `config.ini` cria um mínimo e completa (igual ao
+  tidal), sem assistente.
+- **Arquivos:** `COPYRIGHT` sem o literal `"n/a"`; `.m3u8` com newline no
+  fim (formato único com o tidal).
+
+### Corrigido
+- **`--since`/`--before`/`--tag-only` funcionando de verdade** (lote 3 da
+  paridade): as três flags eram parseadas e ignoradas. `--since` e
+  `--before` agora filtram por data de lançamento — inclusivos nos dois
+  lados, ano isolado expande para o ano inteiro — na listagem de
+  artista/gravadora/playlist e conferidos de novo no download do álbum
+  e da faixa (antes de pedir o stream; fora do intervalo pula sem
+  contar como falha; item sem data não é descartado). Data inválida na
+  flag é recusada no parse; no `config.ini`, vira erro claro (exit 2)
+  só no caminho de download, sem quebrar `tags`/`inspect`.
+  `--tag-only` reaplica as tags nos arquivos já baixados (álbum, faixa
+  e playlist, localizados pelo índice da biblioteca/banco) sem baixar
+  áudio, capa ou letra — capa embutida e COMMENT preservados, links do
+  serviço regravados, `--musicbrainz` respeitado; ausente pula com
+  aviso e o item falha. O help do `--before` passa a dizer "até,
+  inclusive" (antes dizia "anteriores a").
+
+## [2.6.9.9] - 2026-12-13
+
+### Alterado
+- **Home e ajuda: só os comandos e os rótulos coloridos.** Bordas, títulos e explicações da tela inicial e da ajuda de comando ficam na cor padrão do terminal; o `accent_color` fica só nos comandos (nome/aliases, uso/exemplo, flags, início rápido, dicas), no logo e em todo rótulo curto antes de `:` (com os dois-pontos), com o texto depois na cor padrão. No `doctor`, os rótulos com `:` também levam accent, sem mudar o resto; a UI de download não muda. Requer `ultra-core>=0.4.1,<0.5`.
+
+## [2.6.9.8] - 2026-12-13
+
+> Release da unificação com o tidal-dl-ultra (Lotes 1 a 3): os dois programas
+> passam a ter a mesma organização e complexidade — o que é gravado nos
+> arquivos, a biblioteca em disco, o terminal e a configuração vêm do núcleo
+> compartilhado `ultra-core` 0.4.0, e só diverge o que a plataforma impõe.
+> Nenhum `config.ini` precisa mudar: as chaves antigas continuam lidas
+> (migradas para os nomes canônicos) e a saída do terminal é a mesma de antes.
+
+### Adicionado
+- `--version` e alias `search` para o modo interativo (igual ao tidal-dl-ultra); `--delay` aceita frações de segundo e o `delay` do `config.ini` agora é lido (a flag manda).
+
+### Alterado
+- **Terminal e configuração pelo `ultra-core`:** árvore de downloads paralelos, caixas/painéis coloridos com `accent_color`, home/ajuda/`doctor`, base do seletor interativo e da busca e o assistente da cor de destaque passam a ser os do núcleo, com a mesma saída (snapshot sem cor idêntico ao anterior).
+- **Configuração unificada com o tidal:** chaves canônicas (`quality`, `directory`, `allow_quality_fallback`, `save_lrc`, `lyrics`, `save_cover_file`, tamanhos de capa via `cover_size`) leem as antigas migradas; `config get` devolve o valor migrado, `config set` valida pela tabela única e `config completar` acrescenta exatamente as mesmas opções de antes. `progress_bar`/`retries`/`requests_per_minute`/`playlist_folder` são aceitas e validadas, mas ainda sem efeito aqui.
+- **Biblioteca pelo `ultra-core`:** catálogo `library.db` no schema único v6, banco de dedup no esquema único (migração sem perda, com backup), sentinela `.streamrip.json` no payload único (`success` real e caminho por faixa; leitura compatível com o tidal e com os payloads antigos), nomes/templates/sanitização/truncamento/release-type e o `scan` pelo núcleo. Mesma organização em disco e mesmos nomes de arquivo (exceto nomes reservados do Windows, que ganham prefixo `_`); numa biblioteca mista, o scan não casa pasta do tidal pelo ID.
+- **Padrões internos consistentes com o assistente** (qualidade 27, limite 500, `max_workers` 3, `og_cover` ligado, templates das constantes); chaves de hooks sem segredo entram na tabela de padrões do `config completar`.
+- **MP3 com o mesmo conjunto de tags do FLAC:** grava também ARTISTSORT/ALBUMARTISTSORT/COMPILATION/EXPLICIT/RATING/COVER_SOURCE e ReplayGain de álbum, e o COMMENT do MP3 segue o mesmo formato do FLAC (incl. preservar a linha `Letra:` ao trocar a capa). O mime da capa embutida é detectado dos bytes.
+
+## [2.6.9.7] - 2026-12-13
+
+> A 2.6.9.6 foi preparada e mergeada, mas **não foi publicada**; o conteúdo dela
+> está incorporado nesta versão, junto com as Fases 1 e 2 do núcleo compartilhado
+> (letras e tags pelo `ultra-core`).
+
+### Alterado
+- **Tags agora são gravadas pelo `ultra-core` (Fase 2 do núcleo compartilhado):** dependência `ultra-core>=0.2.0,<0.3`. A escrita final de `tag_flac`/`tag_mp3` (campos, tags multivaloradas, tags de link derivadas do COMMENT, IDs do MusicBrainz) passa pelo `ultra_core.tags.gravar_tags` com o vocabulário Qobuz+Apple, preservando tags que já estavam no arquivo e não foram mencionadas (inclusive de outro serviço) e a capa existente. Montagem das tags/COMMENT, capa embutida e os modos `--covers-only` continuam locais. Sem mudança de comportamento.
+- **Pilha de letras agora vem do `ultra-core` (Fase 1 do núcleo compartilhado):** nova dependência do `ultra-core` (Python puro, instala no a-Shell; faixa atual `>=0.2.0,<0.3`). Os módulos `lyrics_engine`, `lyrics_providers_extra`, `binilyrics`, `mxm_traducao`, `idiomas`, `provedores_letra`, `lyrics_comment` e `resilient_http` viraram shims de compatibilidade que reexportam a implementação do núcleo, preservando os padrões do qobuz-dl-ultra (user-agent, terminal e sessão HTTP). Sem mudança de comportamento.
+- **Pilha de letras desacoplada (Fase 1 do núcleo compartilhado com o tidal-dl-ultra):** `LyricsEngine` e `ExtraLyricsProviders` aceitam `user_agent` injetável (o padrão continua `qobuz-dl-ultra/<versão>`), o terminal vira dependência injetável (`terminal=`, padrão o `ui` atual) e as opções de letras viram contrato duck-typed documentado em `provedores_letra.OpcoesLetra` (`lyrics_providers`, `lyrics_word_sync`, `lyrics_translation_lang`), sem depender do `QobuzDLSettings`. Sem mudança de comportamento; testes em `test_lyrics_desacoplado.py`.
+
+
+### Adicionado
+- **Novos provedores de letras sincronizadas:** a cascata passa a ser Qobuz, LrcRed, BetterLyrics, BiniLyrics, Musixmatch, Unison, LyricsPlus, SimpMusic, LRCLIB, KuGou e Megalobiz, todos selecionáveis com `--provedor`/`lyrics_providers`. Fontes TTML podem trazer traduções associadas às linhas; com tradução pedida, a busca continua procurando uma versão bilíngue compatível antes de gravar. Código em `qobuz_dl/lyrics_providers_extra.py`; testes em `test_lyrics_providers_extra.py`.
+- **Paralelismo no comando `tags`:** `--max-workers N` processa vários arquivos ao mesmo tempo (máximo efetivo de 3; também lê `max_workers` do `config.ini`, com padrão sequencial). As buscas Qobuz/Apple e a preparação dos arquivos usam workers limitados; a transação do journal de `--undo` continua serializada para não misturar backups. Testes em `test_retro_tags_loop.py`.
+- **Idioma correto no frame USLT do MP3:** em vez de `eng` fixo, o frame leva o idioma da letra em ISO 639-2 minúsculo (`por`, `jpn`, `spa`...); letra bilíngue ou de idioma desconhecido leva `xxx`, o valor neutro da especificação ID3. Evita que players que escolhem a letra pelo idioma do frame se confundam com uma letra em português marcada como inglesa. Código em `qobuz_dl/idiomas.py`; testes em `test_idiomas.py` e `test_lyrics_engine_origem.py`.
+- **BiniLyrics: tradução embutida na linha (TTML):** o parser agora entende `<span ttm:role="x-translation" xml:lang>` dentro do `<p>` (além do `<head>`, que continua valendo e tem prioridade no mesmo idioma). Esses spans e os de romanização (`x-roman`) saem do texto da linha e dos fragmentos por palavra, então a tradução não se mistura mais ao original; vocais de apoio (`x-bg`) continuam como letra.
+- **BiniLyrics: `type` e `automaticallyCreated`:** só traduções `type="subtitle"` (ou sem tipo) são usadas; `replacement` troca o texto da linha e é ignorada. A marca `automaticallyCreated="true"` é lida (`TTMLDocument.translation_meta`, `translation_is_automatic`): uma tradução não automática vence a automática, mesmo de uma variante menos específica (`pt` humana antes de `pt-BR` automática); se só houver automática, ela ainda é usada e o motivo fica no log de depuração.
+- Organização da raiz: exemplo de blacklist movido para `docs/examples/` e patch de configuração para `tools/patches/`; arquivos de configuração e empacotamento que dependem de caminhos convencionais continuam na raiz.
+
+### Corrigido
+- **Manutenção:** a limpeza apontada pelo Vulture foi feita e o workflow de qualidade que a documentação já citava passou a existir de fato (`.github/workflows/qualidade.yml`, sem bloquear PRs); parâmetros vestigiais removidos de letras/sincronização e teste de pasta somente leitura ajustado para ambientes executados como root e leitura de pixels da capa compatível com o Pillow novo sem quebrar o antigo.
+
+## [2.6.9.5] - 2026-12-11
+
+### Adicionado
+- **Atalho `icloud:` para a pasta de downloads:** `directory` no `config.ini` e `-d` aceitam `icloud:Qobuz Downloads` (ou `~iCloud/Qobuz Downloads`), que vira a pasta do iCloud do a-Shell no aparelho em uso, sem digitar `/private/var/mobile/Library/Mobile Documents/iCloud~AsheKube~app~a-Shell/Documents`. A base vem de `QOBUZ_DL_ICLOUD`, do atalho `~iCloud` do a-Shell ou dos caminhos usuais, nessa ordem; sem iCloud no aparelho, o comando que usa a pasta para com uma mensagem clara (nunca grava em outro lugar em silêncio). Vale para `dl`, `tags`, `lyrics`, `organize`, `duplicates` e `cleanup`. Teste: `test_atalho_icloud.py`.
+- **`tools/ajustes_icloud.py` (ajustes entre aparelhos pelo iCloud):** `status`, `push` e `pull` copiam as opções de `[qobuz]` que não são segredo nem dependem do aparelho (qualidade, formatos, letras, tags...) e o `blacklist.txt` para uma pasta do iCloud do a-Shell. Ficam de fora `directory`, workers/partes/limite de banda, ntfy/webhook e todas as credenciais. `--credenciais` (opcional) leva também o login do Qobuz em `credenciais.ini` (texto puro no iCloud, permissão 600); `remover-credenciais` apaga a cópia. O `pull` faz `.bak` e ignora chaves fora das listas. Testes: `test_ajustes_icloud.py`.
+- Testes `test_lyrics_engine_mxm_traducao.py` (a cola da tradução do Musixmatch no engine) e `test_ui_arvore_faixa.py` (um só `└─` por faixa, sequencial e paralelo).
+- **Velocidade no log de download:** a linha `Concluído` de cada faixa passa a mostrar a velocidade média (`78.3 MB · 6.2 s · 12.6 MB/s`), calculada com os bytes que de fato chegaram pela rede (`DownloadResult.transferred`), não com o tamanho final. Fica omitida para arquivos pequenos (menos de 1 MB ou 0,5 s), como capas. Serve também para medir se uma mudança de rede ajudou.
+- **Hi-res fatiado começa mais rápido:** a consulta de tamanho (HEAD) dos segmentos antes da barra passa a ir em lotes de 16 quando o HTTP/2 está ativo (multiplexado na mesma conexão); sem HTTP/2 continua no número de `segment_workers`. `http_download.http2_ativo(client)` diz se o cliente foi criado com HTTP/2.
+- **`download_parts` / `--download-parts N` (opcional, padrão 1):** baixa o áudio de arquivo único em até 4 faixas de bytes, uma conexão por faixa (as partes usam HTTP/1.1 próprio, porque no HTTP/2 tudo dividiria uma só conexão). Só vale para arquivos de 8 MB ou mais; se o servidor não aceitar `Range`, o arquivo mudar ou uma parte falhar 4 vezes seguidas, volta sozinho ao fluxo único (com aviso, exceto para arquivo pequeno). Com `--max-workers` > 1 o total de conexões respeita o orçamento de 16 (`download_parts_efetivo`). O log mostra `· N conexões`. Testes em `test_download_em_partes.py` e `test_velocidade_e_lote_head.py`.
+- **`fila baixar` aceita as opções de rede:** `--max-workers`, `--segment-workers` e `--download-parts` (antes davam "unrecognized arguments"; só o `dl` as tinha). As três são definidas num só lugar (`commands._add_rede_args`) e valem só para o `baixar`; qualidade e pasta continuam no `dl [opções] @fila`. Teste em `test_fila_subcomando.py`.
+- **Árvore de detalhes sob `Concluído` (modo paralelo):** em vez de tudo emendado numa linha (`44.8 MB · 7.3 s · 6.1 MB/s · 4 conexões · letras: BILINGUAL · … · via Qobuz`), cada faixa mostra um ramo por assunto: **Arquivo** (tamanho, tempo, velocidade), **Origem** (`via Qobuz`, conexões) e **Letras**. Tela larga (60 colunas ou mais) leva rótulos; tela estreita (celular) mostra só o texto de cada ramo, quebrando por métrica e alinhado sob si mesmo. Os ramos ficam sob o texto de `Concluído:` e o bloco inteiro sai numa única escrita, então faixas em paralelo não misturam linhas. O modo sequencial não mudou (já era uma árvore). Código em `ui._linhas_do_bloco`; testes em `test_arvore_concluido.py`.
+- **Link do artista:** o COMMENT ganha `Artista Qobuz: https://open.qobuz.com/artist/ID` (ID do artista do álbum; na falta, o da faixa; sem ID, a linha não é gerada) e a tag `QOBUZ_APP_ARTIST_URL` (MP3: `WXXX` "Qobuz app (artista)"). O `tags` completa os arquivos antigos, inclusive no `--covers-only`.
+- **`inspect` mostra os links e abre o que você pedir:** o relatório ganha o grupo "Links" (as cinco URLs, em vez de "Outras tags"), **dentro da caixa e com cada URL inteira numa linha só**: as caixas do relatório (todas, para ficarem iguais) alargam só o necessário para a URL caber, até a largura do terminal (antes a URL era quebrada na largura de 72 colunas e tocar/copiar levava só um pedaço; o a-Shell não entende link clicável por trecho, OSC 8). Vale também para a URL do álbum e para as linhas do COMMENT. Só a URL que não cabe nem na tela inteira sai fora da caixa, sem quebra forçada (o terminal quebra e ela continua um texto só). Novo `ui.painel_largura(cols)` e `qobuz-dl inspect ARQUIVO --abrir qobuz|album|artista|apple|apple-album` abre o link direto no app (no a-Shell usa o comando `open`). Funciona sem login e também em arquivo antigo, que só tem o link no COMMENT. Sem o link no arquivo, avisa para rodar o `tags`.
+- **Links em tags próprias (URL pura):** os links do COMMENT (`Faixa Qobuz:`, `Álbum Qobuz:`, `Faixa Apple Music:`, `Álbum Apple Music:`) agora também são gravados cada um numa tag, só com a URL, sem rótulo: no FLAC `QOBUZ_APP_TRACK_URL`, `QOBUZ_APP_ALBUM_URL`, `QOBUZ_APP_ARTIST_URL`, `APPLE_MUSIC_TRACK_URL`, `APPLE_MUSIC_ALBUM_URL`; no MP3, frames `WXXX` ("Qobuz app (faixa)", "Qobuz app (álbum)", "Apple Music (faixa)", "Apple Music (álbum)"). Resolve o link que o player cortava na primeira linha do COMMENT e que, ao copiar, levava junto o rótulo. As tags são sempre derivadas do COMMENT (que continua com os links), então nunca divergem: link novo ou trocado atualiza a tag e link que saiu do COMMENT (ex.: faixa Apple de outra edição) remove a tag. Vale nos downloads e em todos os modos do `tags` (inclusive `--tags-only` e `--covers-only`, que completam as tags de arquivos antigos mesmo quando o COMMENT já estava certo). `QOBUZ_APP_*` são os links `open.qobuz.com` (abrem no app); a tag `QOBUZ ALBUM URL` que já existia é a página web. Desligue com `--no-link-tags` ou `no_link_tags = true` no `config.ini` (o COMMENT não muda). Módulo novo `qobuz_dl/link_tags.py`.
+
+### Corrigido
+- **Pasta externa no iOS/a-Shell (iCloud) era trocada por `Documents`:** `dl -d /caminho/absoluto` e o `directory` do `config.ini` fora de `Documents` viravam `Documents/<último nome>` (o `cli.py` e o `retro_tags.resolve_library_dir` remapeavam tudo), e a música ia para o disco do aparelho. Agora um caminho absoluto que existe, ou cuja pasta-mãe existe, fica onde está (`paths.caminho_externo_usavel`); relativo e absoluto sem pasta-mãe (container antigo) continuam indo para `Documents`. Vale para `dl`, `tags`, `lyrics` e `tags` offline. Teste: `test_pasta_externa_ios.py`.
+- **Árvore da faixa com dois `└─`:** "Nenhuma letra encontrada" e o `Concluído` fechavam os dois com `└─`, e "Letras:" mudava de ramo conforme o tipo da mensagem (só `lyrics` virava `├─`). Agora toda mensagem de letra é filho da faixa; no modo paralelo todas entram no bloco `Concluído` (inclusive "nenhuma letra" e erros, que saem mesmo em `--quiet`); faixa que não concluiu com ramo aberto recebe `└─ Não concluída` (`FECHAR_ARVORE_SEM_CONCLUSAO = False` desliga). O estado da faixa ganha `aberto` e `erro`.
+- **mypy no a-Shell acusava `unreachable` em `link_tags.abrir_url`:** com `sys.platform == "ios"` o mypy tratava a comparação como constante. `sys.platform` agora passa por uma variável `str`.
+- **`tags` não diz mais que o COMMENT foi atualizado quando o texto é o mesmo:** o COMMENT é remontado sempre na mesma ordem, então um arquivo cujas linhas estavam em outra ordem (ou com espaço no fim da linha) aparecia como "alterado", com um diff de duas linhas idênticas (`- Letra: ...` / `+ Letra: ...`). Agora, no COMMENT (FLAC e MP3), a ordem das linhas e os espaços nas pontas não contam como mudança: o arquivo entra em "Já corretos", a tela diz "já estavam corretas (só a ordem das linhas foi ajustada)" e o diff só mostra as linhas que saíram ou entraram de verdade. Nas outras tags a ordem continua valendo (o 1º artista é o principal). Também corrigido: linhas longas que só diferem depois do corte de 100 caracteres (um link `?i=111` contra `?i=222`) apareciam iguais; o começo comum agora é abreviado com `…` para a diferença aparecer; e a decisão de "alterado" comparava o texto bruto enquanto a contagem e o diff comparavam o normalizado (arquivo contado como atualizado com 0 campos). Tudo passa por `retro_tags._tags_diferem`. A gravação em si não mudou: o arquivo continua sendo regravado.
+
+## [2.6.9.4] - 2026-12-09
+
+### Adicionado
+- `tests/manual/listar_opcoes_musixmatch.py`: lista **todas** as gravações que o Musixmatch encontra para uma faixa (busca por artista+título e busca livre), marca a que o programa escolheria (sem e com ISRC) e mostra, para cada uma, letra sincronizada, quantas traduções existem e o veredito das checagens; `--ver N` mostra a opção N linha a linha. Testes em `test_listar_opcoes_musixmatch.py`.
+- **Musixmatch acha faixas com convidado:** o artista "A, B" agora também é tentado como "A & B" (e "A, B & C"), que é como o Musixmatch costuma cadastrar (ex.: "Kendrick Lamar & SZA"; com vírgula ele não achava). O log de debug passa a dizer por que uma consulta voltou sem letra (HTTP, status do servidor ou faixa sem letra sincronizada).
+- **Musixmatch identifica a faixa pelo ISRC:** a primeira tentativa (só na primeira variante do nome) envia o ISRC junto de álbum e duração (`track_isrc`), para casar a gravação exata, que é de onde vem a tradução. Se não achar, seguem as tentativas de antes (álbum + duração, depois só artista + título), então nada que funcionava deixa de funcionar. ISRC malformado nunca é enviado. `QOBUZ_DL_MXM_ISRC=off` volta ao comportamento anterior.
+- **`--provedor` (letras só numa fonte):** `qobuz-dl lyrics PASTA --provedor musixmatch` busca só no Musixmatch; também aceita `qobuz`, `binilyrics` e `lrclib`, vários separados por vírgula (`musixmatch,lrclib`) ou a opção repetida, e vale no `dl` (`--lyrics-provider` é o mesmo nome). Apelidos aceitos: `musicmatch`, `mxm`, `binylyrics`. No `config.ini`: `lyrics_providers = musixmatch` (a linha de comando vale mais; `todos` volta ao padrão; valor inválido avisa e usa todas). A ordem da cascata não muda, e se a fonte escolhida não tiver a letra nenhuma outra é consultada (o aviso "Nenhuma letra encontrada" diz que a busca foi restrita). O cabeçalho do `lyrics` mostra `Provedor : só Musixmatch`. Código em `provedores_letra.py` (nomes e leitura, só biblioteca padrão), `LyricsEngine._provedores_ativos`, `settings.lyrics_providers`, `commands._add_provedor_arg`.
+- **Tradução no Musixmatch, só quando passa em todas as checagens.** Com tradução pedida (`lyrics_translation_lang`), o Musixmatch agora também busca a tradução (`crowd.track.translations.get`) e a junta à letra sincronizada no **mesmo tempo** de cada linha. Ela só entra se estiver **completa** (100% das linhas traduzíveis, achadas pelo texto da linha e não pela posição), **da mesma versão da letra**, **sem texto copiado do original** (≤ 10% de linhas iguais) e **no idioma pedido** (idioma dito pelo servidor, alfabeto e palavras comuns de pt/en/es/fr/de/it). Em qualquer dúvida a tradução é descartada e a letra sincronizada original segue como antes. Letra que já está no idioma pedido não é traduzida. A *qualidade do sentido* não dá para garantir por código (as traduções são da comunidade). Módulo novo `qobuz_dl/mxm_traducao.py`; `QOBUZ_DL_MXM_TRADUCAO=off` desliga.
+- **Cascata de letras com tradução:** se o BiniLyrics achar a letra **sem** tradução e você pediu tradução, ela fica de reserva e o Musixmatch tenta a versão bilíngue; se ele não tiver (ou a tradução for recusada), sai a do BiniLyrics. O LRCLIB, que não traduz, nem é consultado nesse caso. O Qobuz (sincronizada) continua na frente. Custo: uma consulta a mais ao Musixmatch por faixa nesse caso. No `lyrics`, a letra bilíngue do Musixmatch conta como prioridade 3 (igual ao BiniLyrics), então não é trocada por uma sem tradução.
+- `tests/manual/ver_traducao_musixmatch.py`: confere uma faixa real (status do servidor, cobertura, idioma, linhas lado a lado; `--bruto` mostra os nomes dos campos da resposta).
+- **`qobuz-dl fila`**: a fila de links do Atalho do iOS como subcomando. `fila adicionar LINK...`, `fila` (= `listar`), `fila nome LINK...`, `fila repetir` e `fila limpar [tudo|pendentes|falhos]` não pedem login (o mesmo que `python3 -m qobuz_dl.fila`, que continua igual e é o que os Atalhos usam); **`fila baixar [LINK...]`** baixa a fila direto no a-Shell, sem o Long Command do Atalho (o mesmo que `dl @fila`, com a saída normal do terminal; links dados vão antes da fila). Sai com código 1 se algum link não baixou (ele fica em `.falhou` e o `fila repetir` o devolve) ou se a fila estava ocupada por outro download; o `dl @fila` não mudou (continua saindo com 0), para não alterar o que os Atalhos já recebem. Vale `--perfil`. O `fila baixar` usa as opções do `config.ini`; para qualidade e pasta por linha de comando, `dl [opções] @fila`. Ele também indexa a biblioteca (faixa já baixada não se repete) e dispara os hooks, como o `dl`. Código em `fila.executar` (as cinco ações locais), `commands.fila_args` e `cli._eh_fila_baixar`; `cli._baixar_fontes` passou a devolver o resultado da fila.
+- `docs/IOS_ATALHO.md` explica como baixar a fila pelo a-Shell em vez do Atalho; testes em `tests/unit/test_fila_subcomando.py`.
+
+### Corrigido
+- **Tradução do Musixmatch não é mais descartada quando o servidor manda o status vazio:** a lista `track_lyrics_translation_status` vazia (`[]`) era lida como "não há tradução", mesmo quando o servidor devolvia a tradução completa logo depois (visto na "Starboy"). Agora vazio = "não informou" e a tradução segue para a verificação de sempre.
+
+## [2.6.9.3] - 2026-12-08
+
+### Adicionado
+- **Capa da Apple/iTunes só é trocada com certeza ("prova de identidade").** Antes a decisão era por semelhança de texto, que não enxerga um número: `Song Part 1` e `Song Part 2` (94%), `Intro` de `Greatest Hits Vol. 1` e `Vol. 2`, remaster de 2013 e de 2019 passavam como a mesma coisa. Agora o candidato é recusado (e a capa original fica) quando: os **números** do título ou do álbum diferem (Part, Vol., ano do remaster); os **artistas** não são os mesmos como CONJUNTO (a Qobuz escreve `A1, A2, A3` e a Apple `A1, A2 & A3`: o separador não importa, quem são os artistas sim; `A1, A2` x `A1` e `A1, A2` x `A1 & A3` davam 100% no comparador antigo, que só via se *algum* artista parecia com *algum*); as palavras **entre parênteses** diferem (Radio Edit, Mono, Sped Up, Spanish Version, `- Radio Edit`...); a **duração** difere mais de 3 s; a **posição** da faixa ou o **número de faixas** do álbum diferem; ou a **imagem** da Apple não é a mesma arte da capa da Qobuz (hash perceptual + cor; precisa do Pillow, sem ele a imagem não veta nem prova). Quando a duração ou a capa da Qobuz são conhecidas, o candidato final precisa de ao menos uma prova positiva (duração, lista de faixas ou imagem confere). Vale no download (álbum e faixa) e no `tags`. Módulo novo `qobuz_dl/apple_certeza.py`.
+- **Diário de erros da capa Apple** (`apple_cover_erros.json`, na pasta de config, módulo `qobuz_dl/apple_memoria.py`): todo candidato que o texto aceitou e a prova de identidade vetou é anotado com o motivo, o pedido, o que a Apple devolveu, quantas vezes e quando. A próxima busca do mesmo pedido **pula** o candidato sem refazer a conta nem baixar a imagem de novo. Vale por 365 dias e só para a versão atual das regras. Apague a entrada (ou o arquivo) para tentar de novo. `QOBUZ_DL_APPLE_COVER_ERROS=off` desliga o diário; `QOBUZ_DL_APPLE_COVER_ERROS=/caminho/arquivo.json` troca o local.
+- `QOBUZ_DL_APPLE_COVER_MATCH=normal` volta ao comportamento antigo (só texto, sem prova de identidade, sem diário) caso a regra nova recuse capas demais para você.
+- **`duplicates --por-isrc`:** além do MD5 do áudio e do ID, junta arquivos com o **mesmo ISRC** (a mesma gravação em lançamentos diferentes: álbum, single, coletânea), que o MD5 não pegava porque cada masterização tem áudio diferente. Um arquivo fica em um grupo só (grupos que dividem arquivo são unidos). ISRC ausente ou inválido nunca agrupa. Continua sem apagar: `--mover` leva as sobras para `_duplicatas` e `--desfazer` devolve.
+- **`duplicates --versoes`:** só informa a mesma música em gravações diferentes (mesmo artista e título-base, ISRC diferente), com os qualificadores achados no título (remaster, ao vivo, deluxe, acústica, remix...), ISRC e duração de cada uma. **Nunca move nada.** Novo módulo `qobuz_dl/identidade.py` (níveis de certeza) e testes em `test_identidade.py` e `test_duplicates_por_isrc.py`.
+- **Tag `RELEASETYPE`** (`album`, `single`, `ep`, `compilation` ou `live`, como o MusicBrainz) gravada em FLAC e MP3 (quadro `TXXX:RELEASETYPE`). Usa a mesma classificação do `{release_type}` do nome da pasta, que olha a contagem real de faixas e não a tag da API; sem tipo reconhecido, não grava. Desligue com `--no-release-type-tag` ou `no_release_type_tag = true` no `config.ini`. O comando `tags` também a acrescenta aos arquivos antigos.
+- **Flags de linha de comando para tags que só existiam no `config.ini`:** `--no-conductor-tag`, `--no-ensemble-tag`, `--no-work-tag` (música clássica) e `--no-credits-tag` (produtor, mixagem, letrista...). As opções correspondentes já funcionavam no `config.ini`; só faltava a flag.
+- **`qobuz-dl lyrics --refazer-pausas`**: refaz as pausas `♪ ♪ ♪` de letras do Qobuz que já estão nos arquivos, pela regra atual. Não verifica nem regrava tudo: só olha arquivos cuja letra já tem o símbolo (os demais passam direto, sem consultar o Qobuz), gera a letra como o download geraria hoje e só regrava quando os tempos dos símbolos mudam, no mesmo tipo de letra (original ou bilíngue). Não insere letras que faltam, não troca letras de outras fontes e respeita `--dry-run`, `--undo` e `--max-workers`. Não usa `--resume`/`--incremental` e não grava progresso (para não marcar como "feitos" arquivos que o `lyrics` normal ainda precisa analisar). Novo status `ATUALIZADO -> PAUSAS` e linha no resumo. Função `pause_marks()` no `lyrics_engine`; testes em `test_lyrics_refazer_pausas.py` e `test_commands.py`; `docs/COMANDOS.md` regenerado.
+- **`tests/manual/ver_pausas_qobuz.py`** (diagnóstico, só no código-fonte): para uma faixa do Qobuz, lista cada linha da letra com início e fim, classifica cada pausa (`♪` símbolo, `-` curta, `!` sem `end`, `x` abertura/fim, `?` lacuna sem marcador do Qobuz) e confere que a análise bate com `_qobuz_lines_to_lrc`. `--min SEG` testa outro mínimo só naquela execução, `--so-pausas` filtra e `--no-color` desliga a cor.
+
+### Alterado
+- **`tags` não decide mais a capa do álbum por maioria de faixas** (modo estrito, o padrão): maioria não é certeza, e a faixa que a Apple não achou herdava uma capa que ninguém confirmou para ela. Sem a busca por álbum (UPC com a lista de faixas igual), cada faixa é avaliada sozinha. O consenso continua no modo `normal`.
+- **`faixas_equivalentes` exige números iguais:** `Interlude 1` e `Interlude 2` (95% de semelhança) contavam como a mesma faixa ao comparar listas de faixas de edições.
+- **Dicionário de gêneros francês → inglês ampliado de 26 para 61 entradas**, com a árvore de gêneros da loja do Qobuz em francês: jazz (`Jazz vocal`, `Jazz manouche`...), clássica (`Musique symphonique`, `Musique vocale sacrée`, `Opérette`...), trilhas (`Bandes originales de films`, `Jeux vidéo`, `Séries TV`...), chanson e pop/rock francófonos, e subgêneros de música do mundo. A consulta agora passa por `metadata.translate_genre()`, que ignora caixa, acento e pontuação ("jazz Vocal", "Electronique", apóstrofo reto ou tipográfico); antes a chave tinha de ser idêntica. Gênero sem entrada continua como veio. Testes em `test_generos_traducao.py`.
+- **`sync-playlist` reconhece arquivos sem tag de ID Qobuz:** antes, um arquivo na pasta sem `QOBUZTRACKID` era ignorado e a faixa, baixada de novo (ficando duplicada). Agora ele casa esses arquivos com as faixas pendentes pelo ISRC ou, na falta dele, por título **e** artista iguais (sem acento, caixa ou pontuação; entende "A, B", "A & B" e "feat."); título sozinho não basta. Um arquivo só serve para uma faixa e **arquivo sem tag continua nunca sendo excluído**. Testes em `test_sync_playlist_sem_tag.py`.
+- Importação de playlist em JSON (`playlist_import._parse_json`, complexidade 34 → 7): dividida em funções por formato (`_json_para_lista`, `_item_spotify`, `_item_listenbrainz`, `_item_exportify`, `_item_lastfm`, `_item_generico`, `_listen_repetida`). Sem mudança de comportamento: a saída e os erros foram comparados com os da versão anterior em 6 mil JSONs gerados. A entrada saiu do `radon-baseline.json`.
+- **O `♪ ♪ ♪` entra no início da pausa, não no meio:** o símbolo passa a ser gravado no instante em que o verso anterior termina (o `end` dele) e fica na tela durante todo o silêncio. Antes ele ficava no meio do intervalo, e a pausa de 3 s mostrava o símbolo por só ~1,5 s. Letras já gravadas são corrigidas com `lyrics --refazer-pausas` (a posição diferente conta como mudança).
+- **Pausa `♪ ♪ ♪` das letras só em pausa significativa:** o silêncio mínimo (`MIN_PAUSE_DURATION_MS`, em `lyrics_engine.py`) subiu de 500 ms para 3 s. Com 500 ms o símbolo ficava ~0,25 s na tela, só piscava no player. A regra completa está no README (seção "Pausas nas letras sincronizadas").
+
+### Corrigido
+- **`duplicates` e `cleanup` sem pasta no comando não achavam a pasta padrão do `config.ini`:** eles tinham um resolvedor próprio e, no a-Shell (sem `QOBUZ_DL_IOS_HOME`), procuravam `Qobuz Downloads` na pasta atual, enquanto `tags`, `scan` e `library` mandavam o caminho relativo para `Documents`. Agora usam o mesmo resolvedor do `tags` e avisam `Nenhuma pasta informada: usando a pasta padrão do config.ini (...)` (não em `--json` nem em `--historico`). Um caminho digitado no comando continua como estava (pastas externas, como Arquivos/iCloud, não são remapeadas).
+- **`sync-db`, `--find-duplicates`, `--watch` e `lyrics` sem pasta tinham a mesma falha:** os três primeiros usavam o `default_folder` cru, e o `lyrics` mantinha uma cópia própria da regra do iOS. Todos passam pelo resolvedor único (o `lyrics` agora usa o do `tags`, que tem a mesma regra) e mostram o mesmo aviso. O prefixo `\\?\` do Windows e o `~` saem do resolvedor, não de cada comando.
+- Teste `tests/unit/test_guarda_pasta_padrao.py`: lê o `cli.py` (sem rodar nada) e falha se `default_folder` ou `cfg_dir` forem usados fora de um resolvedor, para um comando novo não repetir o erro.
+- **`dl` com uma URL de formato desconhecido estourava com `AttributeError`:** `handle_url` só capturava `KeyError` e `IndexError`, mas `get_url_info` levanta `AttributeError` quando nada casa (outro site, página de artista da loja `/interpreter/`). Agora mostra "Invalid url" e segue. O lote por arquivo `.txt` já era protegido; a URL avulsa não. Teste novo em `test_core_despacho_de_urls.py`.
+- `tests/manual/verificar_letras_qobuz.py` tinha cópia própria (e antiga) de `_qobuz_lines_to_lrc` e `_build_bilingual_lrc`; agora usa as funções do `LyricsEngine`, então mostra o mesmo LRC que o download grava.
+- **`♪ ♪ ♪` aparecia no meio de um verso cantado:** quando o Qobuz não mandava o `end` da linha anterior, o código usava o `start` dela como fim, e a duração do próprio verso virava "silêncio". Agora, sem `end` válido (ausente ou não maior que o `start`), nenhum símbolo é gravado. Testes novos em `test_lyrics_engine_unit.py` (limites de 2999 e 3000 ms, `end` ausente, `end` < `start`, linha sem `end` seguida de linha com `end`).
+
+## [2.6.9.2] - 2026-12-02
+
+### Adicionado
+- **`qobuz-dl config completar`**: acrescenta ao `config.ini` que você já tem as opções que faltam, com o mesmo valor que o programa já assumia quando a opção não existia (então nada muda no comportamento). Não altera nenhuma linha existente, preserva os comentários e não cria credenciais nem `default_folder` (nome antigo de `directory`). Não roda sozinho: só quando você pedir. `--json` lista o que foi acrescentado.
+- Teste `tests/unit/test_config_padroes.py`: falha se o código passar a ler uma opção do `config.ini` que não está na tabela de padrões, para a próxima opção nova não ficar de fora do `-r`.
+- **`interactive -sq` / `--skip-quality`** (ou `interactive_skip_quality = true` no `config.ini`): o modo interativo não pergunta a qualidade no fim da seleção e usa a de `-q` ou do `default_quality`. `-sd` e as duas chaves passam a constar no `config.example.ini` e em `docs/MODO_INTERATIVO.md`.
+- `docs/TEMPLATES.md`: como escrever chave literal (`{{` e `}}`) nos formatos de pasta e arquivo.
+- **`qobuz-dl update`** (alias `upgrade`): confere o PyPI e atualiza conforme o jeito de instalar (pip: `python -m pip install -U`; pipx: `pipx upgrade`; código-fonte, Docker e iOS/a-Shell só mostram o comando certo, porque o iOS não deixa abrir processo). Pergunta antes de rodar; `-y` roda direto; `--check` só confere e sai com código **10** quando há versão nova; `--json` nunca roda o pip. A checagem de versão em segundo plano continua só avisando.
+- **`--limit-rate TAXA`** nos comandos que baixam: limita a velocidade **total** (soma de todos os downloads em andamento), no formato do curl (`500k`, `2M`; mínimo 1 KiB/s; `0` desliga). Também vale `limit_rate` no `config.ini` e `QOBUZ_DL_LIMIT_RATE`; a flag vence a variável, que vence o arquivo. Módulo novo `qobuz_dl/rede.py`.
+- **`--proxy URL`** (global): `http`, `https`, `socks5` e `socks5h` (SOCKS pede `pip install "httpx[socks]"`). Sem esquema, vale `http://`. Também por `QOBUZ_DL_PROXY`; as variáveis `HTTP_PROXY`/`HTTPS_PROXY`/`ALL_PROXY` do sistema continuam valendo. Senhas no endereço são escondidas nas mensagens.
+- **Perfis de conta** (`--perfil NOME`, `--profile`, ou `QOBUZ_DL_PROFILE`): cada perfil tem a própria pasta (`qobuz-dl/perfis/NOME/`) com `config.ini`, bancos, fila do Atalho e token no keyring (`qobuz-dl:NOME`). Sem perfil, tudo fica onde sempre ficou. Nome de 1 a 32 letras, números, `.`, `_` ou `-`; nome inválido encerra com mensagem (não cai no perfil padrão). `config perfis` lista os perfis e `config show` mostra o ativo. Módulo novo `qobuz_dl/perfil.py`.
+- **`qobuz-dl completion bash|zsh|fish`**: imprime o script de autocompletar (comandos, opções e valores fechados), gerado do parser real, então comando e flag novos aparecem sozinhos. Vale também para `qdl`. Ex.: `eval "$(qobuz-dl completion bash)"`.
+- **`import-playlist` por link do ListenBrainz e do Deezer** (playlists públicas, sem token) e leitura de JSPF e de `listens` do ListenBrainz em arquivo. Spotify, Apple Music, YouTube e Tidal continuam pedindo a exportação para CSV/JSON (a mensagem explica como).
+- **README dividido:** o `README.md` ficou como visão geral e a documentação longa foi para `docs/` (`FUNCIONALIDADES.md`, `MODO_INTERATIVO.md`, `BIBLIOTECA.md`, `IOS_ATALHO.md`, `DESENVOLVIMENTO.md`); novo `README.en.md` com o resumo em inglês.
+- `tools/empacotar.py`: gera o zip do projeto sem `.git`, caches, `.coverage` e `travamento.txt`.
+- Testes: `test_rede`, `test_perfil`, `test_completion`, `test_update_cmd`, `test_platform_fetcher`, `test_playlist_import_listenbrainz`, `test_empacotar` e `test_apple_cover_direto` (primeiro teste que importa `apple_cover.py` direto e confere que `utils` reexporta os mesmos objetos). `docs/COMANDOS.md` regenerado.
+
+### Corrigido
+- **`qobuz-dl -r` / `config reset` não gravava as opções novas no `config.ini`**: o assistente usava uma lista escrita à mão (62 opções) e o programa já lia 87. Faltavam 24 (`musicbrainz`, `verify_after_download`, `pipeline`, `adaptive_workers`, `segment_workers`, `lyrics_word_sync`, `only_synced_lyrics`, `no_conductor_tag`, `no_work_tag`, `playlist_dedupe`, `playlist_as_albums`, `write_sentinel`, `check_storage`, `interactive_sort_date`, `interactive_skip_quality`, `limit_rate`, `since_date`, `before_date`, `various_artists_aliases`, entre outras). Agora existe uma tabela única de padrões (`qobuz_dl/config_padroes.py`) e o assistente grava **todas** as opções, inclusive as desligadas (`false`).
+- `tools/empacotar.py` não tenta mais abrir o `git` quando ele não está no PATH (a-Shell): o teste imprimia "git: command not found". Sem git, o zip é montado varrendo a pasta, como antes.
+- **Faixa completa pulada como "Apenas amostra/demo":** o downloader considerava demo qualquer resposta de `get_track_url` que tivesse a chave `sample`, mesmo com `"sample": false`. Agora vale o valor (`download_utils.resposta_e_amostra`): só `sample` verdadeiro, ou resposta vazia, é demo. Ideia vinda do commit 2.5.6 do fork Sei969/qobuz-dl.
+- **`pip install -r requirements-dev.txt` falhava no a-Shell por causa do `hypothesis`** (o pip tenta compilar com maturin). Ele saiu do extra `dev` e foi para o novo extra `propriedades` (também incluído no `dev-full` e no `tests.yml`); sem ele, os testes de propriedade rodam com gerador fixo, como já faziam. Em PC: `pip install -e ".[dev,propriedades]"`.
+- **`import-playlist URL` dava `ImportError`:** o `core.py` importava `qobuz_dl/platform_fetcher.py`, que não existia no repositório (só os testes o simulavam). O módulo foi criado (ListenBrainz e Deezer).
+- `tools/radon_baseline.py` passa no `ruff`; o texto de cobertura do CHANGELOG e do `todo.md` agora diz o que é verdade: **piso** de 60% (`pyproject.toml` e `tests.yml`) e **meta** de 75% (`codecov.yml`).
+
+## [2.6.9.1] - 2026-11-26
+
+### Corrigido
+- **Teste intermitente no CI (py3.14):** `test_batimento_renova_o_titulo_com_os_segundos` falhava quando o `T0` do runner (uptime) caía logo abaixo de uma potência de 2: lá `(T0 + 6) - T0` dá `5,999…` e o título saía `4 s` em vez de `6 s`. O mesmo vício derrubou `test_titulo_traz_a_fase_e_os_segundos` (fronteira exata `T0 + 2.0`, `T0` = 63,64 no py3.13). Os dois testes agora fixam o `T0` (um perto de uma potência de 2, outro redondo) e o primeiro usa meio segundo de folga. Só os testes mudaram; `_partida.py` está certo (tempo real não depende de aritmética exata).
+
+## [2.6.8.5] - 2026-11-26
+
+> Reúne tudo o que entrou desde a **2.6.8**, inclusive as tags 2.6.8.1 a 2.6.8.4, que nunca ganharam seção própria.
+
+### Adicionado
+- **Histórico de faixas** (`qobuz_dl/historico.py`): cada download concluído de verdade vira uma linha na tabela `track_history` do mesmo banco dos downloads (ID, ISRC, título, artista, formato, qualidade, pasta e data). A tabela é criada sozinha no primeiro download; faixa reaproveitada do disco ou pulada não entra. Qualquer erro de banco é ignorado: nunca interrompe um download.
+- **`duplicates --historico`** lista as faixas baixadas mais de uma vez (mais vezes primeiro) e quantos ISRC aparecem com mais de um ID do Qobuz; `--json` também. Não olha a pasta da biblioteca e não combina com `--mover`/`--desfazer`.
+- **Aviso "Mesma gravação, outro ID"**: ao baixar uma faixa avulsa ou de playlist cujo ISRC já foi baixado com outro ID (edição deluxe, relançamento, remaster), o download mostra o ISRC, quando e em que qualidade foi a anterior. É só informativo: o download segue. Álbuns registram o histórico, mas não mostram esse aviso (evita ruído quando se baixa a edição deluxe).
+- Testes: `test_historico.py` (tabela, ISRC, ordenação, ligação com o downloader) e casos novos em `test_duplicates_cmd.py`, `test_cli_comandos_novos.py`, `test_indice_biblioteca.py` e `test_faixa_existente.py`.
+- **Modo Atalho do iOS** (`--atalho` ou `QOBUZ_DL_ATALHO=1`): feito para a ação "Execute Long Command" do a-Shell. Assina os eventos de `events.py` e atualiza o banner do iOS pelo comando `progress`, no máximo 2 vezes por segundo e só pela thread do laço de eventos. O título (cabem ~30 caracteres) gira a cada 3 s entre andamento, etapa atual e nome do item; uma falha fica parada ~8 s. A barra soma o total de todos os links e só avança. O terminal fica mudo e sem cores (avisos e erros saem) e o fim traz um resumo em texto puro: status e totais na primeira linha, depois um bloco por tipo, com o tipo entre colchetes (`[ ÁLBUM ]`, `[ PLAYLIST ]`, `[ FAIXAS AVULSAS ]`). `--atalho-json` acrescenta uma linha JSON. Com links só de faixa, o total é o número de links. Se `progress` não existir, o banner se desliga sozinho. Módulo novo `qobuz_dl/atalho.py`; `ui.estado.espelho` repassa cada mensagem do terminal. Teste sem baixar nada: `python3 -m qobuz_dl.atalho`.
+- **Modo Atalho avisa o iOS desde a partida** (`qobuz_dl/_partida.py`): o Long Command é cancelado (`timeout`) se ficar muito tempo sem progresso, e o programa só avisava depois do login. Agora o primeiro `progress` sai na importação do pacote (com `--atalho` na linha de comando) e o título troca por fase, com os segundos corridos de 2 em 2: `Qobuz · carregando`, `entrando na conta`, `lendo o link`; o modo completo continua a contagem até o primeiro lançamento. Tudo pela thread principal, sem threads novas.
+- **Fila de links do modo Atalho** (`qobuz_dl/fila.py`): o iOS só roda um Long Command por vez; um Atalho rápido grava o link na fila (`python3 -m qobuz_dl.fila adicionar LINK`) e o `dl --atalho @fila` em andamento o encontra sozinho. Um arquivo por link em `fila/` (criação e renomeação atômicas, sem trava), marca de "está rodando" renovada a cada 5 s, links repetidos ou inválidos recusados, link que falha vai para `.falhou` e volta com `repetir`, link interrompido no meio volta à fila. O banner ganha a tela `Fila: N esperando · link i/n`; o resumo traz `Fila: N links · M não baixou` e a lista dos links que falharam. Comandos `adicionar`, `listar`, `repetir` e `limpar`.
+- **Playlist anunciada antes de baixar:** o evento `lancamento_iniciado` da playlist (pasta única) agora sai antes da 1ª faixa, já com o total de faixas, em vez de nascer com `faixas=1` depois da primeira.
+- **Eventos em JSON** (`--events ARQUIVO`, `-` = stderr, ou `events_file` no `config.ini`): uma linha por evento (`sessao_iniciada`, `lancamento_iniciado`, `faixa`, `lancamento_concluido`, `sessao_concluida`), com `v`, `ts` e campos estáveis. Complementa o `--progress-json` (que segue igual, no stdout e só por faixa). Módulo novo `qobuz_dl/events.py`; os eventos saem do funil do `postprocess.py`. Formato em `docs/EVENTOS_E_HOOKS.md`.
+- **Hooks pós-download** (`qobuz_dl/hooks.py`): `--on-complete`, `--on-error` e `--on-finish` (comando no shell, com os dados em variáveis `QOBUZ_DL_*` e o JSON no stdin, nunca colados no texto do comando), `--webhook` (POST em JSON, com assinatura HMAC opcional), `--ntfy` (tópico ou servidor próprio) e `--rescan` (Navidrome/Subsonic, Plex, Jellyfin; roda uma vez no fim e só se baixou faixa nova). Tudo desligado por padrão; configuração por flag, variável `QOBUZ_DL_<CHAVE>` ou `config.ini`. As chaves de credencial (`ntfy`, `ntfy_token`, `webhook_url`, `webhook_secret`, `subsonic_password`, `plex_token`, `jellyfin_api_key`) aparecem como `<redacted>` no `config show` e não passam por `config set`. As chamadas aos servidores de música seguem a documentação de cada um, mas não foram testadas contra servidores reais.
+- Documentos: `docs/TEMPLATES.md` (variáveis de `folder_format` e `track_format`, que são conjuntos diferentes), `docs/EVENTOS_E_HOOKS.md` e `docs/config.example.ini` (modelo comentado do `config.ini`).
+- Testes: `test_events.py` e `test_hooks.py` (sem rede: cliente HTTP falso).
+- Modo interativo no celular: layout **compacto** (uma linha por item e painel de detalhes de 3 linhas no rodapé; cabem cerca de o dobro de resultados por tela que nos cartões). Nova opção `interactive_layout` no `config.ini` (`auto`, `cartao`, `compacto`, `tabela`; `qobuz-dl config set interactive_layout …` valida o valor). Com `auto`, tabela se couber, compacto até 72 colunas, cartão acima.
+- `.github/workflows/qualidade.yml`: `vulture` (código sem uso) em todo push/PR e toda segunda; não bloqueia o merge, o resultado vai para o resumo do job e para o artefato `vulture-report`.
+- `ui.wrap_ansi_line`, `ui.emit_wrapped` e `ui.resumo_linhas`: quebra de linhas coloridas pela largura da tela (recuo do `•`/`[x]` mantido; palavra maior que a linha, como um caminho, vai inteira para uma linha própria em vez de ser partida) e linhas de resumo que empilham a explicação em tela estreita.
+- Testes: `test_largura_40_colunas.py`, `test_core_tui_40_colunas.py` (prompt_toolkit real), `test_senha_e_token.py`, `test_guarda_excecoes.py`.
+
+### Alterado
+- **A indexação da biblioteca acontece na partida, logo abaixo de `Logado` e `Qualidade máxima`** (`faixa_existente.preparar_indice`, chamada em `cli.py` só nos comandos que baixam), e não mais no meio dos downloads. Regra: o que é da biblioteca inteira aparece no topo; o que é de uma faixa aparece junto dela (o aviso de ISRC repetido continua antes da faixa). O índice vale para a execução toda, sem indexar de novo.
+- **Indexação da biblioteca com progresso:** na primeira vez, a linha `Indexando a biblioteca` mostra barra, `feitos/total`, percentual e o tempo que falta, e o fim informa quantos arquivos e quanto tempo levou. A leitura das tags agora dá sinal de vida ao vigia do modo Atalho (antes, uma biblioteca muito grande ficava em silêncio e podia ser derrubada pelo limite de inatividade).
+- `duplicates` ganhou a opção `--historico` (veja acima); `docs/COMANDOS.md` regenerado.
+- **Fila de links com nome e artista:** `python3 -m qobuz_dl.fila adicionar` e `listar` passam a mostrar `[ ÁLBUM ] Artista — Título` (antes, `Álbum 0886446218915`). O nome vem da API pública do Qobuz com o `app_id` do config (com o token da conta do config, que o Qobuz pode exigir; recusado, tenta sem ele; 4 s por link, 8 s no total do `listar`; se falhar, a última linha mostra o motivo: `Sem o nome: HTTP 400: …`), é guardado em `nomes.json` na pasta da fila e, sem rede, cai no id. `QOBUZ_DL_FILA_REDE=0` desliga a consulta (a suíte de testes a mantém desligada). O README explica como mostrar a confirmação do `adicionar` no Atalho (**Resultado do Se**).
+- **Modo Atalho organizado por tipo:** o resumo final e o banner do iOS passam a mostrar o tipo entre colchetes e em maiúsculas (`[ ÁLBUM ]`, `[ PLAYLIST ]`, `[ FAIXA ]`, `[ FAIXAS AVULSAS ]`, `[ LINKS QUE FALHARAM ]`). As marcas `[ok]`/`[!]` viraram `✓`/`⚠` (não se confundem com os colchetes do tipo) e os detalhes ficam alinhados sob o nome. O banner passa de `Álbum 1/3 · faixa 2/12` para `[ ÁLBUM ] 1/3 · faixa 2/12` (cabe nos ~32 caracteres). Uma única faixa avulsa usa `[ FAIXA ]` no singular.
+- Cobertura: a **meta** do projeto no `codecov.yml` é 75% (medido 79,42% no a-Shell); o **piso** que derruba o CI continua em 60% (`pyproject.toml` e `tests.yml`), de propósito, até o CI mostrar o número real.
+- Modo interativo: o padrão (`auto`) é a tabela quando ela cabe e o cartão nas demais larguras, inclusive no celular; o layout compacto continua disponível com `qobuz-dl config set interactive_layout compacto`.
+- Tipos: `ui.py` (106 funções), `core.py` (59), `downloader.py` (58), `metadata.py` (47), `inspector.py` (43), `cli.py` (37), `artist_checklist.py` (38), `lyrics_engine.py` (31), `commands.py` (31), `utils.py` (24), `playlist_links.py` (23) e `retro_tagger.py` (21) 100% anotados e na lista estrita do mypy. Em `QobuzDL`, `quality` aceita `int | str` (a CLI passa o valor do config como texto) e `search_by_type` aceita `query=None` (favoritos).
+- Tipos: `duplicates_cmd`, `config_cmd`, `retry_missing` e `report_viewer` anotados; esses e `library_cleanup`, `library_organizer` e `quality_audit` entram na lista estrita do mypy (`disallow_untyped_defs`).
+- Relatórios do `tags` e do `lyrics` passam a caber em terminais de 40 colunas (a-Shell no iPhone). O piso de `ui.report_width()` caiu de 60 para 32, como o dos painéis.
+- Resumo do `tags`: a coluna dos rótulos passou de 26 para 28 caracteres ("Capas Apple não encontradas", com 27, deslocava o `:`).
+
+### Corrigido
+- **Faixa que está na biblioteca mas não no banco é reconhecida sozinha** (não precisa mais de `--sync-db` para evitar download repetido). Novo índice persistente e incremental da biblioteca (`track_index.db`, ao lado do banco; só cache): a primeira execução lê as tags e avisa, depois só os arquivos novos ou alterados. A faixa achada é registrada no banco com a qualidade medida no arquivo; se está abaixo do nível pedido, o programa pergunta ao Qobuz o máximo da faixa (24-bit/192 kHz pedido, mas a faixa só existe em 24-bit/96 kHz ou CD) e mantém o arquivo se ele já é o melhor que existe. O reaproveitamento do álbum usa o mesmo índice. Módulos `indice_biblioteca.py` e `faixa_existente.py`. As linhas "Indexando a biblioteca" e "Biblioteca indexada" seguem o padrão da tela (`[*]` na etapa, `[+]` no fim, detalhe em cinza), não texto cru.
+- **Álbum de resolução mista usa a faixa de maior qualidade para o formato** (`downloader._faixa_de_maior_qualidade`, usada por `_get_format`): antes a qualidade do álbum saía da faixa 1, então numa Deluxe com a faixa 1 só em CD a pasta e o relatório saíam com a resolução errada, a estimativa do `--check-storage` ficava baixa e, com `downgrade_quality` desligado, o álbum podia ser pulado por "não atende ao requisito de qualidade". Agora vale a faixa que toca e tem maior resolução máxima (bits, depois taxa; empate fica com a primeira). Só usa metadados que o álbum já traz (sem chamada extra). Ideia vista no commit 55e6dc6 do fork Sei969/qobuz-dl; implementação própria. Teste novo: `test_faixa_de_maior_qualidade.py`.
+- Aviso do download direto que falhou: em vez de `Bloqueio Akamai detectado (ou falha de rede: <erro das 5 tentativas inteiro>)`, mostra `Download direto falhou (RemoteProtocolError: Server disconnected ...). Tentando o modo segmentado...`. O texto antigo afirmava Akamai sem saber (conexão derrubada também acontece por rede instável) e repetia o erro todo, estourando a tela do celular. Nada mudou no comportamento: o modo segmentado continua sendo o fallback.
+- **Faixa já baixada não é baixada de novo** (faixa avulsa e playlist): agora a checagem é pelo **ID do Qobuz**, em qualquer qualidade igual ou maior que a pedida (antes só valia a mesma qualidade; uma faixa em 24-bit/192 kHz era baixada de novo num pedido em CD). Conferências: registro no banco, tag `QDL_TRACK_ID`/`QOBUZTRACKID` (tag de outra faixa recusa a cópia), qualidade real do arquivo x a que o Qobuz entregou na época, e arquivo movido/renomeado (a biblioteca é varrida uma vez, achando-se a tag, e o caminho do banco é corrigido em vez de o registro ser apagado). `--no-db` continua forçando um novo download. Módulo novo `qobuz_dl/faixa_existente.py` (`core._row` tipado como `Any` para o mypy não acusar `redundant-expr`).
+- **Álbum: cópia melhor que a pedida é mantida.** O reaproveitamento de faixa já baixada em outra pasta (`reuso.py`) agora aceita arquivo de qualidade igual ou **maior** que a que o Qobuz entrega (antes exigia igual e baixava de novo uma versão pior) e acha o arquivo movido/renomeado pela tag com o ID. Pedido em MP3 com cópia FLAC continua baixando (a extensão do destino já é `.mp3`).
+- As faixas de um álbum passam a ser registradas no banco mesmo com `playlist_dedupe = false` (a opção só controla a limpeza das playlists).
+- Aviso `Registro obsoleto removido` ficou curto: mostra só o nome do arquivo (cortado em 36 caracteres) em vez do caminho completo, que estourava a tela do celular. Teste novo: `test_db_aviso_registro_obsoleto.py`.
+- **Registro obsoleto sem barulho nem perda:** o aviso só sai para **faixa** (e antes disso o programa já tentou achar o arquivo movido pela tag, corrigindo o caminho em silêncio). Registro de **álbum** cuja pasta sumiu é limpo em silêncio (nível debug), porque o álbum é conferido faixa por faixa. A consulta do reaproveitamento (`reuso._candidatas`) passou a ser só leitura: ignora registro de arquivo sumido, sem apagar e sem avisar.
+- `reuso._info_do_arquivo`: o mypy acusava `"None" has no attribute "sample_rate"/"length"/"bitrate"` no ramo MP3 (depende da versão dos stubs do mutagen); `info` agora é `Any` com guarda para `None`.
+- **Integridade e idempotência de downloads:** álbuns já registrados não são mais pulados só porque a pasta existe; o downloader reavalia as faixas individualmente e recupera as ausentes. Registros sem caminho, com pasta/arquivo removido ou arquivo vazio deixam de bloquear downloads. Registros repetidos por ID/qualidade atualizam o caminho e os metadados mais recentes.
+- **Identidade por ID Qobuz:** quando todos os nomes candidatos estão ocupados por arquivos de outra faixa ou sem ID legível, o resolvedor gera um nome alternativo reservado, em vez de devolver falsamente um arquivo existente. Isso evita pular/sobrescrever uma faixa diferente.
+- **Índice das faixas de álbuns:** ao concluir ou reparar um álbum, referências de faixas com caminhos obsoletos são atualizadas; caminhos válidos continuam disponíveis para a etapa que compara cópias e preserva a melhor qualidade.
+- **Tipagem de áudio:** `reuso.py` agora trata `MP3.info`/`FLAC.info` ausente como arquivo não inspecionável, evitando acessar atributos de `None`.
+- Testes de regressão para caminho obsoleto, arquivo vazio, conflito de nomes, recuperação de álbuns e metadados de áudio ausentes.
+- **Reaproveitar faixa existente só depois de conferir**: antes de copiar uma faixa já baixada em outra pasta, o álbum confirma com o Qobuz o ID, a duração, o formato, o bit depth e a taxa de amostragem reais do arquivo e verifica a integridade (decodificação completa). Qualquer divergência baixa normalmente e mostra o motivo; uma cópia gravada em outra qualidade pedida também serve se a qualidade real for a que o Qobuz entrega.
+- **Aviso do álbum mostra de onde veio cada faixa reaproveitada**: a linha "Reaproveitando" informa a pasta de origem e, no fim, a lista do que saiu de onde (e das cópias mantidas por qualidade maior).
+- **Álbum vence faixas duplicadas, de onde vierem** (`playlist_links.py`): a limpeza do fim do álbum agora também remove a cópia que estava avulsa em outra pasta da biblioteca (antes só as de `Playlist/`, e só se essa pasta existisse). Só apaga se a tag confirmar o ID e o álbum tiver qualidade igual ou melhor; playlists continuam apontando para o arquivo do álbum. `playlist_dedupe = false` desliga.
+- **Album nao baixa de novo faixas que ja existem em outra pasta** (`qobuz_dl/reuso.py`): se a faixa ja foi baixada por uma playlist (mesmo ID e mesma qualidade no banco local), o album copia o arquivo em vez de baixar outra vez e segue o fluxo normal (tags do album, letras, nome final; a copia da playlist continua sendo absorvida no fim). Se algo nao bater (arquivo sumiu, ID da tag diferente, formato incompativel), baixa normalmente; `--no-db` tambem baixa.
+- **Modo Atalho: download grande ou longo ainda podia dar timeout.** (1) O anel do iOS ficava parado em 99/100 enquanto tags, capa e letras rodavam depois dos bytes, e, depois de uma parada de rede, as batidas deixavam o anel à frente do progresso real e ele congelava por minutos com o download andando. Agora cada faixa vale 1000 unidades (bytes em 0–85 %, 15 % de reserva para o pós-processamento), a batida de 8 s sempre anda, o total cresce se a reserva acabar, e o anel nunca volta atrás e fecha cheio no fim. (2) Downloads fatiados (hi-res): leitura de cada trecho de 15 s para 60 s e 5 para 8 tentativas antes de a faixa falhar. (3) O vigia só cancela depois de 7 min sem sinal de vida (antes 3 min); `QOBUZ_DL_ATALHO_LIMITE_S` continua ajustando.
+- **Modo Atalho no iPad: só aparecia o anel.** O iOS não mostra o título do `progress` no iPad, então o texto agora também vai para o `listar` (`Agora: Artista — Título` e a etapa, ao vivo, inclusive em download direto sem fila) e há o novo `python3 -m qobuz_dl.fila nome LINK`, para o Atalho mostrar uma notificação com o nome antes de baixar. O andamento é gravado em `andamento.json` na pasta da fila (no máx. 1x a cada 2 s), considerado parado após 30 s e apagado ao terminar (ou pelo vigia, se o processo for encerrado à força).
+- **Modo Atalho: Long Command travado ficava rodando em segundo plano.** Novo `vigia.py`: sem sinal de vida (bytes, eventos ou linhas de progresso) por 3 min, cancela o download e o resumo avisa `⚠ Travou: …`; 20 s depois, se o processo seguir vivo, encerra à força e solta a marca da fila (o link volta para a fila). Ao fim da sessão, uma rede de segurança de 15 s encerra o processo se o Python não sair sozinho (antes, uma thread presa deixava o a-Shell rodando e a fila “em andamento”). `QOBUZ_DL_ATALHO_LIMITE_S` ajusta (0 desliga).
+- **Suíte:** `test_estado_ui` passa a conhecer o campo `espelho` do estado da UI (usado pelo modo Atalho) e os `except ... pass` do `fila.py` agora dizem o motivo do silêncio (regra de `test_excecoes_silenciosas`).
+- **Modo Atalho (link compartilhado):** o banner do iOS ficava só em `Qobuz · carregando` e não mostrava a partida e a conexão. (1) O batimento com os segundos agora nasce no início do `async_main` (`cli._partida_antecipada`), e não depois de ler o config; vale também com `QOBUZ_DL_ATALHO=1` sem `--atalho`. (2) Um `progress` que falha de passagem não desliga mais o banner: `_partida` e `atalho` só desistem se nenhum `progress` chegou a funcionar, e repetem o envio no tique seguinte. (2b) Gravação de tela no iPad: o banner só mostra o botão de parar e o anel de progresso (sem o título) e o anel ficava vazio durante a partida; agora cada etapa avança o anel (`progress 1/6` … `5/6`) no lugar da barra indeterminada. (3) Na fila de links, antes do primeiro lançamento o título alterna entre `Fila · link N/M` e `Qobuz · lendo o link · N s` (antes ficava parado na fila).
+- `config.ini`: o campo `password` deixou de receber o token. Um token guardado nele por versões antigas (valor com mais de 60 caracteres) é migrado para o keyring ou para `auth_token` e o campo é esvaziado; uma senha curta continua sendo senha e não é mais confundida com token em `_load_token_from_all_locations`.
+
+## [2.6.8] - 2026-11-05
+
+### Adicionado
+- `requirements-dev.txt`: `pip install -r requirements-dev.txt` instala o projeto editável já
+  com o extra `dev` (tudo o que o `pytest` precisa), num comando só.
+- `config` avisa quando o `config.ini` não existe ou está vazio (antes mostrava uma lista
+  vazia sem explicar); o JSON ganha `"estado"` (`ok`, `ausente` ou `vazio`) e o comando sai
+  com 1 nesses casos. `get`/`set` não criam arquivo.
+- Comandos que não precisam de login (`stats`, `library`, `doctor`, `config`, `duplicates`,
+  `cleanup`, `inspect`) e a ajuda (`-h`) não abrem mais o assistente de primeira execução
+  quando falta o `config.ini`; `doctor` avisa que o arquivo não existe. O assistente segue
+  para `dl`, `interactive` etc., `-r` e `config reset`.
+- `--json` em `library` (status, missing, list, history, reconcile) e em `stats`. Com
+  `--json` as mensagens de progresso ficam em silêncio e o terminal recebe o JSON, em
+  `doctor`, `library`, `stats`, `config` e `duplicates` (avisos e erros continuam aparecendo). `reset-stuck` e `unmark` recusam o `--json` (alteram o catálogo).
+- `doctor --fix`: corrige só o seguro (chmod 600 no `config.ini` e criar a pasta de
+  downloads que falta); nunca apaga nem reescreve nada. Com `--json` devolve
+  `{"correcoes": [...], "verificacoes": [...]}`.
+- `docs/COMANDOS.md`: referência de todos os comandos, apelidos, opções, padrões e códigos
+  de saída, gerada do parser por `tools/gerar_referencia.py`; um teste falha se ficar
+  desatualizada. Códigos de saída documentados: 0 deu certo, 1 falhou (no todo ou em
+  parte), 2 uso errado.
+- Comando `config`: `show` (padrão, com credenciais ocultas), `path`, `get CHAVE`,
+  `set CHAVE VALOR` e `reset`. O `set` altera só a linha da opção (comentários e ordem
+  ficam), confere o tipo (true/false, número), recusa credenciais (use `auth -l`) e grava
+  com permissão 0600; `--nova` cria uma opção que não existe. `config reset` pergunta
+  antes de sobrescrever (`-y` pula). Alias: `cfg`.
+- Comando `duplicates [PASTA]`: lista faixas repetidas e qual cópia ficaria (FLAC antes de
+  outros formatos, depois o maior arquivo). `--mover` leva as sobras para `_duplicatas/`
+  sem apagar, com diário; `--desfazer` devolve. Alias: `dups`.
+- Comando `cleanup [PASTA]`: simula por padrão; `--apagar` remove temporários de download
+  abandonados (`--idade HORAS`, padrão 24) e pastas vazias. Alias: `clean`.
+- Subcomandos `sync-db [PASTA]` e `watch [PASTA]`, equivalentes às flags `--sync-db` e
+  `--watch`. As flags antigas (`-r`, `-sc`, `--sync-db`, `--watch`, `--find-duplicates`)
+  continuam funcionando.
+- Pipeline de download: com `--max-workers` maior que 1, a vaga de rede é liberada assim
+  que o arquivo baixa, e tags, capa, letras e verificação seguem em paralelo com os
+  próximos downloads (`pipeline.py`). O teto de downloads simultâneos continua sendo o
+  `--max-workers`. `--no-pipeline` (ou `pipeline = false` no `config.ini`) desliga.
+- `--adaptive-workers` (ou `adaptive_workers = true` no `config.ini`): corta os downloads
+  simultâneos pela metade quando há falha de rede ou bloqueio e sobe 1 a cada 4 downloads
+  bons, sem passar do `--max-workers`.
+- Favoritos: nova opção "Minhas playlists (criadas)", separada das playlists favoritadas
+  (que seguem em "Playlists"). A separação usa o dono da playlist e a lista é paginada
+  até o fim.
+- `Client.get_artist_tracks`: faixas do artista (`extra=tracks`), em vez das páginas de
+  álbuns.
+- `--continuous-track-numbers` (`dl` e `tags`) e `continuous_track_numbers` no
+  `config.ini`: em álbuns com vários discos, grava `TRACKNUMBER`/`TRCK` seguidos de 1 a N
+  (ex.: 1 a 11) e `TRACKTOTAL` = N, para o player mostrar a numeração contínua.
+  `DISCNUMBER`, `DISCTOTAL` e `TPOS` continuam gravados, então o player ainda divide por
+  disco. Vale para álbum, faixa avulsa, playlist e `tags` (faixa avulsa e playlist
+  consultam o álbum uma vez; se a consulta falhar, a faixa fica com a numeração por
+  disco). Sem a flag nada muda: o padrão segue com a numeração por disco, e as pastas
+  `CD 01`/`CD 02` e o nome dos arquivos são sempre por disco.
+- Aviso de versão nova na tela inicial: uma linha discreta (`▲ Atualização disponível:
+  v2.6.6 → v2.7.0 · pip install -U qobuz-dl-ultra`) que aparece em toda abertura até a
+  pessoa atualizar. Compara a versão instalada com a última do **PyPI**, sempre ao vivo e
+  sem cache (`update_check.py`); `QOBUZ_DL_NO_UPDATE_CHECK=1` desliga a checagem.
+- `qobuz_notes_sync`: `--nota ARQUIVO` usa a Nota do iOS como fonte da verdade
+  (só entram os artistas cujo `[QOBUZ_ID:...]` ainda não está nela);
+  `--imprimir linhas` devolve só as linhas a acrescentar; grava
+  `ultimo-resumo.txt`; acha o JSON mesmo com banners de login na saída.
+- Metadados: aliases de coletânea (`various_artists_aliases`) e `TRACKTOTAL` por disco.
+- Testes em ordem aleatória (`pytest-randomly` no extra `dev`). O CI fixa a semente
+  (`--randomly-seed`) e a grava no log; para reproduzir use `pytest --randomly-seed=N`.
+- `tests/unit/test_excecoes_silenciosas.py`: falha se um `except` que só faz
+  `pass`/`continue` não tiver um comentário com o motivo.
+- Workflow `mypy-baseline.yml` para gerar o `mypy-baseline.txt` uma única vez.
+- Comando `retry [PASTA]`: repete as faixas puladas (indisponíveis ou erro de API) e as que
+  falharam em álbuns já baixados. A lista vem do `.report.json` de cada álbum; as faixas
+  voltam para a mesma pasta (mesmo que o `folder_format` tenha mudado) e o que já estava
+  baixado não é tocado. Os `.missing.txt` das que baixaram são apagados. Pastas sem
+  `.report.json` ficam de fora.
+- `inspect PASTA --auditar` (implica `--resumo`, só leitura): confere se o nome da pasta
+  (`[FLAC 24]`) e o comentário de cada arquivo batem com o áudio real e sugere o `tags` para
+  corrigir os comentários. Com `--json`, a auditoria vai no campo `auditoria`.
+- Resumo de álbum mostra `Tamanho baixado` e `Velocidade média` (a velocidade é a média do
+  álbum inteiro, incluindo tags e capa).
+
+### Alterado
+- Interno: o estado do terminal (`quiet`, `verbose`, cor, unicode, modo de UI e duas marcas
+  de linha) saiu de 7 variáveis globais do `ui.py` e foi para `ui.estado`. Sem mudança no
+  comportamento. Testes passam a usar `ui.estado` ou `ui.estado_temporario(...)`.
+- Resumo de fim de download (álbum, playlist, playlist importada e lote de faixas) ganhou a
+  linha `Tempo total` e fica em uma única caixa; `Já existentes` aparece só quando há
+  arquivos já baixados.
+- Cabeçalhos de `PLAYLIST`, `PLAYLIST IMPORTADA` e `LOTE DE FAIXAS` não mostram a linha
+  `QUALIDADE` (continua em `ÁLBUM` e `FAIXA`).
+- Nome de pasta padrão usa `{quality_tag}`: `[FLAC 24]` para FLAC e só `[MP3]` para MP3
+  (o Qobuz informa 16 bits para MP3 e `[MP3 16]` enganava).
+- Comentário técnico (COMMENT) grava a qualidade real do arquivo (bits e taxa no FLAC,
+  kbps no MP3) e, quando ela difere do máximo do catálogo, uma linha `Máx. no Qobuz`.
+  Os links do álbum e da faixa saem e entra `Trk ID`.
+- COMMENT do MP3 passa a ter uma linha por item, como no FLAC. MP3 antigos, em linha única
+  separada por ` | `, continuam sendo lidos e mantêm o formato ao serem atualizados.
+- Listagem de playlists do usuário envia `type` e `offset` (entram antes da assinatura da
+  requisição) e pagina pelas linhas brutas, sem perder itens quando o filtro de dono
+  descarta alguns.
+- Changelog automático com cadeia de IAs: além de Gemini e Groq, o
+  `tools/gerar_changelog.py` aceita OpenRouter, Mistral, Cerebras, GitHub Models
+  (`GITHUB_TOKEN`) e Ollama local. Só entram na cadeia os provedores com chave; se um
+  falha (limite, fora do ar, chave inválida), o próximo assume e os lotes seguintes já
+  começam nele. Novas opções: `--provedores` (ou `CHANGELOG_PROVEDORES`) para escolher e
+  ordenar, e `CHANGELOG_MODELO_<NOME>` para trocar o modelo de cada um. O workflow
+  `changelog.yml` passa as chaves `OPENROUTER_API_KEY`, `MISTRAL_API_KEY` e
+  `CEREBRAS_API_KEY` (todas opcionais) e ganhou `models: read`. A parte "GitHub Models"
+  da entrada abaixo está desatualizada: hoje a ordem padrão começa por Gemini e Groq.
+- Changelog automático (`tools/gerar_changelog.py` + workflow `changelog.yml`): em vez de
+  só listar os títulos dos commits, a release agora descreve o que mudou, lendo o diff de
+  cada commit com o **GitHub Models** (IA gratuita do GitHub, via `GITHUB_TOKEN` com
+  `models: read`), com resumo da versão e lista dos arquivos alterados. Sem token, com
+  `--sem-ia` ou se a IA falhar, volta ao modo antigo pelos títulos. Novas opções:
+  `--sem-ia`, `--exigir-ia`, `--modelo` (ou a variável `CHANGELOG_MODELO` do repositório)
+  e `--limite-prompt`. Regerar a release ainda em rascunho agora atualiza as notas.
+- `inspect` sem pasta no comando abre na `directory` do `config.ini` (se existir);
+  sem ela, mantém a detecção pela pasta de música do dispositivo. Os demais comandos
+  com pasta (`tags`, `lyrics`, `scan`, `library reconcile`, `--sync-db`,
+  `--find-duplicates`, `--watch`, `dl`) já usavam essa pasta como padrão.
+- Erros antes engolidos agora são registrados: `warning` quando o usuário precisa
+  saber (token que não saiu do `config.ini` depois de migrar para o keyring;
+  journal do `tags` ilegível) e `debug` com traceback nos demais casos
+  (tags, capas, playlists e ffmpeg ilegíveis, WAL indisponível etc.).
+  Os 38 silêncios intencionais ganharam um comentário com o motivo.
+- Cobertura mínima unificada em **60%** no `pyproject.toml`, no `codecov.yml` e
+  no `tests.yml` (antes: 75% nos dois primeiros e 60% no CI).
+
+- Largura do terminal unificada: `core`, `commands`, `home_screen`, `search_prompt` e
+  `retro_tagger` usam `ui.raw_width()`/`ui.width()` em vez de `shutil.get_terminal_size`
+  (`ui.raw_width` ganhou o parâmetro `fallback`; a ajuda dos comandos e a tela inicial
+  seguem com 100 colunas quando nada informa a largura). Os relatórios retroativos
+  (`lyrics` e `tags`) usam `ui.report_width()` (60 a 120 colunas), e as quebras de linha
+  rotuladas/recuadas vieram para `ui.labeled_lines` e `ui.wrap_indented`, antes
+  duplicadas em `retro_tagger.py` e `retro_tags.py`.
+- `tags`: o cabeçalho de cada álbum agora é a mesma caixa "ÁLBUM" do `lyrics`
+  (`ui.header`, largura `ui.ALBUM_BOX_COLS`), com título, artista, tipo, faixas e como a
+  capa Apple do álbum foi decidida, no lugar da linha `== Título -- Artista | ... ====`.
+- `stats`: o relatório sai em painéis (`ui.header`/`ui.emit_box`: BIBLIOTECA, QUALIDADE DE
+  ÁUDIO, FORMATOS, PERÍODO e TOP ARTISTAS) no lugar do banner e dos pares `rótulo: valor`;
+  os rótulos ficaram curtos para caber em terminais estreitos. `ui.emit_box` e
+  `ui.header` ganharam `lead=False` para encadear painéis sem duas linhas em branco.
+- `inspect` (arquivo, pasta e auditoria) e `library`/`scan`/`sync-favorites` também saem em
+  painéis, no lugar de `====` e `rótulo: valor`. Nova classe `ui.Painel` (kv, ok, warn,
+  error, info, text, detail, rule; sai numa escrita só, largura `ui.PAINEL_COLS`) e
+  `ui.summary(..., lead=False)`. As listagens `library list/missing/history` seguem com uma
+  linha por álbum, para uso com `grep` e pipes.
+- `ui.banner`, `ui.section` e `ui.kv` foram removidos: depois da conversão das telas em
+  painéis nenhum comando os usava mais (use `ui.Painel`, `ui.header` ou `ui.summary`).
+  `ui.center_cells` e `ui.is_narrow` seguem no módulo, hoje sem uso fora dos testes.
+- `Download` declara `force_album_dir`, `only_track_ids` e `suppress_album_summary` (usados
+  pelo `retry`), em vez de atribuí-los de fora sem declaração.
+
+### Corrigido
+- `ui.wrap_indented` e `ui.labeled_lines` (relatórios do `lyrics` e do `tags`) contavam
+  caracteres, não células de terminal: com japonês, coreano ou emoji a linha passava da
+  largura da tela em mais da metade dos casos. Agora medem em células (em ASCII o resultado
+  é igual ao do `textwrap` anterior). Achado por testes de propriedade.
+- Busca no catálogo (`search_albums`/`tracks`/`playlists`/`artists`): quando a API falhava
+  (token vencido, rede fora), o erro era engolido e a busca parecia "sem resultados". O
+  retorno continua `{}`, mas agora sai um aviso com o tipo e a causa do erro (o traço
+  completo vai para o nível DEBUG). Os quatro métodos passaram a dividir o `Client._search`.
+- Falhas ao buscar o JSON de letras do Qobuz e ao ler/gravar no keyring ficam registradas
+  no nível DEBUG (antes eram silenciosas); o valor da credencial nunca vai para o log.
+- `download_release`: um cancelamento antes da medição de bytes fazia o resumo final
+  estourar `UnboundLocalError` (`_bytes_baixados`) e esconder o `CancelledError`.
+- Download de álbum: uma faixa que falhava (abortada, sem URL ou falha na verificação de integridade) podia ser reportada como sucesso por reutilização do resultado de outra faixa. A implementação atual preserva o resultado por chamada (`outcome_out`), evitando estado compartilhado entre faixas paralelas; qualquer retorno diferente de `True` conta como falha, exceto "pulada".
+- `ui.summary_downloads`: o padrão de `elapsed` é `None`; uma chamada sem esse valor não mostra "Tempo total 0.0 s".
+- Download em paralelo (a-Shell, `--max-workers 5`): o terminal não trava mais numa
+  faixa enquanto a pasta já mostra tudo baixado. A busca de letras rodava com o
+  `print_lock` preso e, com uma fonte em limite de requisições (429), dormia até 60 s por
+  tentativa; as outras faixas e o loop (que imprimem pelo mesmo lock) ficavam parados.
+  Agora a busca não segura o lock, cada fonte tem um orçamento de espera (15 s; cooldown
+  acima de 5 s é pulado e a próxima fonte é tentada, com aviso `limite de requisições em
+  X, usando outra fonte`), as letras usam um pool próprio de até 3 threads (não disputam
+  vaga com tags e verificação) e as linhas de cada faixa saem juntas. O token do
+  Musixmatch é pedido uma vez só. `run_bounded` aninhado com o mesmo limite não pode mais
+  travar. O comando `lyrics` mantém o comportamento de esperar o cooldown.
+- `test_cria_playlist_vazia_com_nome_em_maiusculas` falhava só na suíte inteira:
+  o cliente falso não tinha `get_user_playlists` e um handler de log deixado por
+  outro teste jogava o aviso na saída capturada. O cliente falso foi completado e
+  o `conftest.py` ganhou um fixture que desfaz o `ui.install_logging()` de cada teste.
+- `pip install -e ".[dev]"` agora traz o `respx` (antes só o `dev-full` trazia), então
+  `tests/network/test_qopy_respx.py` não interrompe mais a coleta do `pytest`.
+- `tests/unit/test_watcher.py` pula o arquivo quando o extra `[watch]` não está instalado,
+  em vez de abortar toda a suíte (caso do a-Shell).
+
+### Removido
+- `tests/regression/test_dependencias.py`: cópia antiga (usava subprocesso, que trava no
+  a-Shell) do `tests/unit/test_dependencias.py`, que já cobre os mesmos 13 testes e mais
+  os extras `dev-full`.
+- `tests/unit/test_qopy_respx.py`: cópia idêntica de `tests/network/test_qopy_respx.py`
+  (fica só a da pasta `network`).
+
+### Manutenção
+- Extras `dev`: `pytest-xdist` (`pytest -n auto`, desligado por padrão) e `hypothesis`
+  (testes de propriedade em `tests/ui/test_ui_propriedades.py`; sem ele os mesmos casos
+  rodam com gerador fixo). `dev-full`: `vulture` e `pip-audit`, usados pelo novo workflow
+  `qualidade.yml` (não bloqueia o merge; `pip-audit` também roda toda segunda).
+- 20 arquivos de `tests/unit/` com sufixo `_fixed`/`_extra` renomeados por assunto
+  (ex.: `test_downloader_faixa_avulsa.py`, `test_utils_m3u_e_filtros.py`).
+- Largura e altura do terminal só por `ui.raw_width()`/`ui.raw_height()` (esta é nova):
+  `color.accent_preview`, a lista do `artists` e a altura da tabela do modo interativo
+  não chamam mais `shutil.get_terminal_size`; o teste-guarda
+  `test_so_o_ui_le_o_tamanho_do_terminal` impede a volta.
+- `tests/conftest.py`: `prompt_toolkit.PromptSession()` sem `input=`/`output=` agora falha
+  com mensagem clara dentro dos testes (no a-Shell abrir o terminal real derruba o runtime
+  com segfault), e `library_cmd._interactive()` é falso por padrão. Testes novos em
+  `tests/unit/test_guarda_prompt.py`.
+- Testes alinhados ao código atual: `_config_directory_if_exists` (`cli`), `outcome_out`
+  por chamada (`test_downloader_outcome.py`), erro por faixa no `retro_tagger` (vira FALHA
+  no relatório e as demais continuam) e o guarda de `except` silencioso, que aceita por
+  nome de função as duas rotinas best-effort de `download_utils.py` já documentadas.
+- `retry_missing.py`: removido o teste de tipo redundante sobre o retorno de
+  `_load_report` (sempre `dict`), apontado pelo mypy.
+- `pyproject.toml`: `httpx` duplicado saiu da lista de dependências (`httpx[http2]` já
+  instala o `httpx`); `requirements.txt` regenerado.
+- CI (`tests.yml`): o resumo de falhas enviado por e-mail usa um delimitador aleatório em
+  vez de `EOF` fixo, para um log com uma linha `EOF` não quebrar o `GITHUB_OUTPUT`.
+- Referências a `tests/regression/test_dependencias.py` (Dockerfile, dependabot, SKILL.md)
+  apontam agora para `tests/unit/test_dependencias.py`.
+- `todo.md` e `SKILL.md` atualizados: o bloco de capas Apple já saiu de `utils.py` e a
+  cobertura mínima já é 60% nos três lugares.
+
+## [2.6.5.5] - 2026-10-23
+
+### Corrigido
+- `artists --sincronizar-checklist --atualizar-seguidos` aceita uma Nota sem
+  itens: todos os artistas seguidos voltam em `new_followed_missing`, e nada é
+  marcado nem desmarcado.
+
+## [2.6.5.4] - 2026-10-21 e [2.6.5.3] - 2026-10-21
+
+### Alterado
+- Ajustes na organização da biblioteca e no modo interativo.
+
+## [2.6.5.2] - 2026-10-18
+
+### Adicionado
+- `lyrics --max-workers N`: letras retroativas em paralelo (teto de 4), com o
+  relatório sempre na ordem dos arquivos.
+
+### Corrigido
+- O cancelamento de um download propaga `CancelledError` e espera as tarefas terminarem.
+- Correções em `retro_tags` e nas tags do MusicBrainz.
+
+### Desempenho
+- Descriptografia de segmentos, checagens de caminho e o I/O pesado restante
+  saíram do event loop; um teste-guarda por AST avisa se algo pesado voltar.
+
+## [2.6.5.1] - 2026-10-17
+
+### Adicionado
+- `inspect`: dados técnicos, tags por assunto, capas, letras e diagnóstico.
+- `tags` com `--dry-run`, desfazer, retomar e relatório; capas e melhorias de uso.
+- Playlists salvas em `Playlist/` e remoção de faixas duplicadas ao baixar o álbum.
+- Função do artista e tabela interativa aprimorada.
+- Ajuda dos comandos em painéis, com rótulos em português.
+
+### Alterado
+- A capa da Apple passou a respeitar a edição do álbum (Deluxe x padrão).
+
+## [2.6.5] - 2026-10-13 a [2.6.2.1] - 2026-10-08
+
+### Alterado
+- Várias rodadas de ajustes no modo interativo, nas tags e na organização.
+- HTTP/2 habilitado (`httpx[http2]`), Docker e testes atualizados; tratamento de
+  exceções do `http_download` reforçado.
+
+### Removido
+- A GUI web (removida em 2026-10-06).
+
+## [2.6.1] - 2026-09-26
+
+### Corrigido
+- Sincronização de favoritos: limite de downloads negativo vale como ilimitado, o
+  número de álbuns baixados entra no histórico do modo interativo e o limite em
+  `pick_download_targets` é convertido com segurança para inteiro ou `None`.
+
+[Não lançado]: https://github.com/kaduvercosa/qobuz-dl-ultra/compare/v2.6.8.5...HEAD
+[2.6.8.5]: https://github.com/kaduvercosa/qobuz-dl-ultra/compare/v2.6.8...v2.6.8.5
+[2.6.8]: https://github.com/kaduvercosa/qobuz-dl-ultra/compare/v2.6.5.5...v2.6.8
+[2.6.5.5]: https://github.com/kaduvercosa/qobuz-dl-ultra/compare/v2.6.5.4...v2.6.5.5
+[2.6.5.4]: https://github.com/kaduvercosa/qobuz-dl-ultra/compare/v2.6.5.3...v2.6.5.4
+[2.6.5.3]: https://github.com/kaduvercosa/qobuz-dl-ultra/compare/v2.6.5.2...v2.6.5.3
+[2.6.5.2]: https://github.com/kaduvercosa/qobuz-dl-ultra/compare/v2.6.5.1...v2.6.5.2
+[2.6.5.1]: https://github.com/kaduvercosa/qobuz-dl-ultra/compare/v2.6.5...v2.6.5.1
+[2.6.5]: https://github.com/kaduvercosa/qobuz-dl-ultra/compare/v2.6.4.1...v2.6.5
+[2.6.2.1]: https://github.com/kaduvercosa/qobuz-dl-ultra/compare/v2.6.1.4...v2.6.2.1
+[2.6.1]: https://github.com/kaduvercosa/qobuz-dl-ultra/compare/v2.6.0...v2.6.1

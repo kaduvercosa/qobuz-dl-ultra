@@ -1,0 +1,416 @@
+# ==============================================================================
+# config_cmd.py
+# ------------------------------------------------------------------------------
+# Comando `qobuz-dl config [ação]`: consulta e edita o config.ini sem abrir um
+# editor. Reúne o que antes eram flags soltas (`-sc/--show-config`, `-r/--reset`).
+#
+#   show   (padrão) mostra caminhos e opções, com as credenciais ocultas
+#   path   imprime só o caminho do config.ini (bom para scripts)
+#   get    CHAVE        imprime o valor de uma opção
+#   set    CHAVE VALOR  altera uma opção existente (ou cria, com --nova)
+#   reset  recria o arquivo (feito em cli.py, que tem o assistente de login)
+#   completar  acrescenta as opções que faltam (com o padrão), sem mexer nas que já existem
+#
+# A edição é feita LINHA A LINHA (base: ultra_core.configuracao), não com
+# `configparser.write`, para não perder os comentários do arquivo. Chaves
+# canônicas leem as antigas migradas; a tabela é config_padroes.TABELA. Credenciais (e-mail, senha, tokens, secrets) nunca
+# são impressas nem aceitas em `set`: use `qobuz-dl auth -l`.
+#
+# ONDE PROCURAR quando precisar mexer em algo:
+#   - formato da tela                   -> `_mostrar`
+#   - regras de validação do `set`      -> `validar_valor`
+#   - edição preservando comentários    -> `definir_chave`
+#   - opções que faltam no arquivo      -> `_completar` (tabela: config_padroes.py)
+# ==============================================================================
+
+from __future__ import annotations
+
+import configparser
+import os
+import re
+from typing import Any, Container, Optional
+
+from ultra_core.configuracao import (
+    ErroConfig,
+    completar as _completar_nucleo,
+    dados_visiveis as _dados_visiveis_nucleo,
+    definir_no_texto,
+    gravar_texto,
+    ler_config as _ler_config_nucleo,
+    secao_padrao as _secao_padrao_nucleo,
+    validar_valor as _validar_tabela,
+)
+
+from qobuz_dl import perfil, ui
+from qobuz_dl.config_padroes import CONFIG_PADROES, EXTRAS_QOBUZ, TABELA, valor_texto
+
+ACOES = ("show", "path", "get", "set", "reset", "completar", "perfis")
+OCULTO = "<redacted>"
+
+# Opções com lista fechada de valores. Além de validar o `set`, elas são criadas
+# sozinhas quando o config.ini ainda não as tem (arquivos antigos): o usuário não
+# precisa saber do `--nova`.
+OPCOES_COM_LISTA: dict[str, tuple[str, ...]] = {
+    "interactive_layout": ui.LAYOUTS_INTERATIVOS,
+}
+
+_BOOLEANOS = {"true", "false", "1", "0", "yes", "no", "on", "off"}
+# `0` e `1` são ambíguos: tanto booleano quanto número (ex.: max_workers = 1).
+_BOOLEANOS_NUMERICOS = {"0", "1"}
+_BOOLEANOS_EM_TEXTO = _BOOLEANOS - _BOOLEANOS_NUMERICOS
+
+
+class ConfigErro(ErroConfig):
+    """Pedido inválido (chave desconhecida, valor do tipo errado...)."""
+
+
+def ler_config(caminho: str) -> configparser.ConfigParser:
+    """Lê o INI sem interpolação (formatos de pasta usam chaves e `%`)."""
+    return _ler_config_nucleo(caminho)
+
+
+def secao_padrao(cfg: configparser.ConfigParser) -> str:
+    """Seção usada pelo programa: `[qobuz]` quando existe, senão `[DEFAULT]`."""
+    return _secao_padrao_nucleo(cfg, "qobuz")
+
+
+def _valor_visivel(chave: str, valor: str, sensiveis: Container[str]) -> str:
+    return OCULTO if chave.lower() in sensiveis and valor else valor
+
+
+def validar_valor(antigo: Optional[str], novo: str) -> None:
+    """Confere se ``novo`` combina com o tipo do valor que já estava no arquivo.
+
+    Se o antigo era booleano em texto (`true`/`false`/`yes`/`no`/`on`/`off`), o
+    novo também tem de ser booleano; se era número inteiro, o novo tem de ser
+    inteiro. ``0`` e ``1`` são ambíguos (valem como número e como booleano), por
+    isso aceitam as duas formas: `config set max_workers 2` funciona mesmo com
+    ``max_workers = 1`` no arquivo. Texto aceita qualquer coisa. Sem valor antigo
+    (chave nova) não há o que comparar.
+    """
+    if antigo is None or antigo == "":
+        return
+    velho = antigo.strip().lower()
+    atual = novo.strip().lower()
+    eh_inteiro = re.fullmatch(r"-?\d+", atual) is not None
+    if velho in _BOOLEANOS_EM_TEXTO:
+        if atual not in _BOOLEANOS:
+            raise ConfigErro(
+                f"o valor atual ({antigo}) é verdadeiro/falso; use true ou false."
+            )
+    elif velho in _BOOLEANOS_NUMERICOS:
+        if atual not in _BOOLEANOS and not eh_inteiro:
+            raise ConfigErro(
+                f"o valor atual ({antigo}) é um número (ou verdadeiro/falso)."
+            )
+    elif re.fullmatch(r"-?\d+", velho):
+        if not eh_inteiro:
+            raise ConfigErro(f"o valor atual ({antigo}) é um número inteiro.")
+
+
+def validar_opcao(chave: str, valor: str) -> None:
+    """Confere o valor de uma opção de lista fechada (ex.: ``interactive_layout``)."""
+    validos = OPCOES_COM_LISTA.get(chave.lower())
+    if validos and valor.strip().lower() not in validos:
+        raise ConfigErro(f"valores aceitos para {chave}: {', '.join(validos)}.")
+
+
+def definir_chave(
+    texto: str, secao: str, chave: str, valor: str, *, criar: bool = False
+) -> tuple[str, Optional[str]]:
+    """Troca (ou cria) ``chave`` na ``secao`` do texto do INI, sem mexer no resto.
+
+    Devolve ``(novo_texto, valor_antigo)``; ``valor_antigo`` é ``None`` quando a
+    chave não existia. Comentários, linhas em branco e a ordem são preservados;
+    se o valor antigo continuava em linhas recuadas, essas linhas somem junto.
+    Levanta ``ConfigErro`` se a seção não existe ou, sem ``criar``, se a chave
+    não existe.
+    """
+    try:
+        return definir_no_texto(texto, secao, chave, valor, criar=criar)
+    except ErroConfig as erro:
+        raise ConfigErro(str(erro)) from erro
+
+
+def _gravar_texto(caminho: str, texto: str) -> None:
+    """Grava atomicamente e deixa o arquivo legível só pelo dono (0600)."""
+    gravar_texto(caminho, texto)
+
+
+def dados_visiveis(
+    cfg: configparser.ConfigParser, sensiveis: Container[str]
+) -> dict[str, dict[str, str]]:
+    """``{seção: {chave: valor}}`` com as credenciais trocadas por ``<redacted>``."""
+    return _dados_visiveis_nucleo(cfg, sensiveis)
+
+
+def estado_do_arquivo(config_file: str, cfg: configparser.ConfigParser) -> str:
+    """``"ausente"``, ``"vazio"`` (existe, sem nenhuma opção) ou ``"ok"``."""
+    if not os.path.isfile(config_file):
+        return "ausente"
+    if not cfg.sections() and not cfg.defaults():
+        return "vazio"
+    return "ok"
+
+
+_AVISO_ESTADO = {
+    "ausente": "O config.ini não existe neste caminho. Crie-o com: qobuz-dl config reset",
+    "vazio": "O config.ini existe, mas está vazio (sem nenhuma opção). Refaça com: qobuz-dl config reset",
+}
+
+
+def _valor_exibido(valor: str) -> str:
+    """Valor como o tidal mostra: vazio em branco, booleano True/False."""
+    if valor.strip().lower() in ("true", "yes", "on"):
+        return "True"
+    if valor.strip().lower() in ("false", "no", "off"):
+        return "False"
+    return valor
+
+
+def _mostrar(
+    cfg: configparser.ConfigParser,
+    config_file: str,
+    db_path: str,
+    library_db: str,
+    sensiveis: Container[str],
+    como_json: bool,
+) -> int:
+    """`config show`: um painel CONFIG, igual ao tidal.
+
+    PERFIL/ARQUIVO e depois cada opção (chave em accent, valor na cor
+    padrão; vazio em branco, booleano True/False). O JSON é plano:
+    perfil/arquivo/opcoes, sem aninhar a seção.
+    """
+    dados = dados_visiveis(cfg, sensiveis)
+    estado = estado_do_arquivo(config_file, cfg)
+    principal = secao_padrao(cfg)
+    opcoes = {
+        chave: _valor_exibido(valor)
+        for chave, valor in dados.get(principal, {}).items()
+    }
+    for secao, valores in dados.items():
+        if secao != principal:
+            for chave, valor in valores.items():
+                opcoes[f"{secao}.{chave}"] = _valor_exibido(valor)
+    if como_json:
+        ui.emit_json(
+            {
+                "perfil": perfil.nome_ativo() or "padrao",
+                "arquivo": config_file,
+                "opcoes": opcoes,
+            }
+        )
+        return 0 if estado == "ok" else 1
+    pares = [
+        ui.Par("PERFIL", perfil.nome_ativo() or "padrão"),
+        ui.Par("ARQUIVO", config_file),
+    ]
+    pares += [ui.Par(chave.upper(), valor) for chave, valor in opcoes.items()]
+    ap = ui.apresentacao()
+    blocos = [ap.painel("CONFIG", pares=pares)]
+    if estado != "ok":
+        blocos.append(ap.conclusao(_AVISO_ESTADO[estado], status="erro"))
+    ap.emitir(*blocos, sempre=True)
+    return 0 if estado == "ok" else 1
+
+
+def _completar(
+    config_file: str, cfg: configparser.ConfigParser, como_json: bool
+) -> int:
+    """`config completar`: acrescenta ao config.ini as opções que ainda não estão lá.
+
+    Só ACRESCENTA, com o valor que o programa já usava quando a opção faltava;
+    nenhuma linha existente é alterada e os comentários ficam como estão.
+    """
+    secao = secao_padrao(cfg)
+    try:
+        with open(config_file, encoding="utf-8"):
+            pass
+    except OSError as erro:
+        ui.error(f"Não consegui ler o config.ini: {erro}")
+        return 1
+    try:
+        acrescentadas = _completar_nucleo(config_file, secao, extras=EXTRAS_QOBUZ)
+    except ErroConfig as erro:
+        ui.error(f"Não alterei nada: {erro}")
+        return 1
+    except OSError as erro:
+        ui.error(f"Não consegui gravar o config.ini: {erro}")
+        return 1
+    novas = {
+        chave: CONFIG_PADROES[chave]
+        for chave in CONFIG_PADROES
+        if chave in acrescentadas
+    }
+    if not novas:
+        if como_json:
+            ui.emit_json({"arquivo": config_file, "secao": secao, "acrescentadas": {}})
+        else:
+            ui.Painel("CONFIG COMPLETO").kv("Arquivo", config_file).detail(
+                "Todas as opções já estão no config.ini. Nada foi alterado."
+            ).emit()
+        return 0
+    if como_json:
+        ui.emit_json({"arquivo": config_file, "secao": secao, "acrescentadas": novas})
+        return 0
+    painel = ui.Painel("CONFIG COMPLETADO")
+    painel.kv("Arquivo", config_file)
+    painel.kv("Seção", f"[{secao}]")
+    painel.kv("Acrescentadas", str(len(novas)))
+    painel.rule()
+    for chave, valor in novas.items():
+        painel.kv(chave, _valor_exibido(valor))
+    painel.rule()
+    painel.detail("Nenhuma opção que já existia foi alterada.")
+    painel.emit()
+    return 0
+
+
+def _listar_perfis(config_file: str, como_json: bool) -> int:
+    """`config perfis`: o perfil em uso e os que já têm pasta."""
+    ativo = perfil.nome_ativo()
+    existentes = perfil.listar_de(config_file)
+    if como_json:
+        ui.emit_json(
+            {
+                "ativo": ativo or "padrao",
+                "perfis": ["padrao", *existentes],
+                "pasta_dos_perfis": os.path.join(
+                    perfil.raiz_do_programa(config_file), perfil.PASTA
+                ),
+            }
+        )
+        return 0
+    painel = ui.Painel("PERFIS")
+    painel.kv("Em uso", ativo or "padrão")
+    painel.rule()
+    painel.text(f"{'*' if ativo is None else ' '} padrão")
+    for nome in existentes:
+        painel.text(f"{'*' if nome == ativo else ' '} {nome}")
+    painel.rule()
+    painel.detail(
+        ui.colorir_rotulo("Use outro perfil com:")
+        + " "
+        + ui.colorir_rotulo("qobuz-dl --perfil NOME <comando>")
+    )
+    painel.detail("Um perfil novo nasce na primeira vez que você o usa.")
+    painel.emit()
+    return 0
+
+
+def cmd_config(
+    args: Any,
+    *,
+    config_file: str,
+    db_path: str,
+    library_db: str = "",
+    sensiveis: Container[str] = frozenset(),
+) -> int:
+    """Executa ``config show|path|get|set``; devolve o código de saída."""
+    acao = getattr(args, "action", None) or "show"
+    if acao == "path":
+        ui.emit_always(config_file)
+        return 0
+    if acao == "perfis":
+        return _listar_perfis(config_file, bool(getattr(args, "json", False)))
+
+    cfg = ler_config(config_file)
+    if acao == "show":
+        return _mostrar(
+            cfg,
+            config_file,
+            db_path,
+            library_db,
+            sensiveis,
+            bool(getattr(args, "json", False)),
+        )
+
+    if acao == "completar":
+        # Canônico (igual ao tidal): sem config.ini, cria um mínimo com a
+        # seção e completa com os padrões -- scriptável, sem assistente.
+        if estado_do_arquivo(config_file, cfg) == "ausente":
+            try:
+                os.makedirs(os.path.dirname(config_file) or ".", exist_ok=True)
+                with open(config_file, "w", encoding="utf-8") as arquivo:
+                    arquivo.write("[qobuz]\n")
+            except OSError as erro:
+                ui.error(f"Não consegui criar o config.ini: {erro}")
+                return 1
+            cfg = ler_config(config_file)
+        return _completar(config_file, cfg, bool(getattr(args, "json", False)))
+
+    estado = estado_do_arquivo(config_file, cfg)
+    if estado != "ok":
+        ui.error(_AVISO_ESTADO[estado])
+        return 1
+
+    chave = getattr(args, "key", None)
+    if not chave:
+        ui.error(f"Informe a opção: qobuz-dl config {acao} CHAVE")
+        return 2
+    secao = secao_padrao(cfg)
+
+    if acao == "get":
+        # Chave canônica lê a antiga migrada (quality <- default_quality,
+        # allow_quality_fallback <- no_fallback invertido etc.).
+        valor = valor_texto(cfg, secao, chave)
+        if valor is None:
+            ui.error(f"A opção '{chave}' não existe na seção [{secao}].")
+            return 1
+        ui.emit_always(_valor_visivel(chave, valor, sensiveis))
+        return 0
+
+    if acao == "set":
+        valor = getattr(args, "value", None)
+        if valor is None:
+            ui.error("Informe o valor: qobuz-dl config set CHAVE VALOR")
+            return 2
+        if chave.lower() in sensiveis:
+            ui.error(
+                f"'{chave}' é uma credencial e não é alterada por aqui "
+                "(ela iria para o histórico do terminal). Use: qobuz-dl auth -l"
+            )
+            return 1
+        try:
+            antigo_ini = cfg.get(secao, chave) if cfg.has_option(secao, chave) else None
+            validar_valor(antigo_ini, valor)
+            validar_opcao(chave, valor)
+            conhecida = TABELA.get(chave.lower())
+            if conhecida is not None:
+                try:
+                    _validar_tabela(conhecida, valor)
+                except ErroConfig as erro:
+                    raise ConfigErro(str(erro)) from erro
+            with open(config_file, encoding="utf-8") as arquivo:
+                texto = arquivo.read()
+            novo_texto, antigo = definir_chave(
+                texto,
+                secao,
+                chave,
+                valor,
+                # Opção conhecida (tabela unificada) nasce sozinha em
+                # arquivo antigo; --nova é só para chave inventada.
+                criar=bool(getattr(args, "nova", False))
+                or chave.lower() in TABELA
+                or chave.lower() in OPCOES_COM_LISTA,
+            )
+        except ConfigErro as erro:
+            ui.error(f"Não alterei nada: {erro}")
+            return 1
+        except OSError as erro:
+            ui.error(f"Não consegui ler o config.ini: {erro}")
+            return 1
+        try:
+            _gravar_texto(config_file, novo_texto)
+        except OSError as erro:
+            ui.error(f"Não consegui gravar o config.ini: {erro}")
+            return 1
+        antes = "(nova)" if antigo is None else _valor_exibido(antigo)
+        ui.Painel("OPÇÃO ALTERADA").kv("Opção", f"[{secao}] {chave}").kv(
+            "Antes", antes
+        ).kv("Agora", valor).emit()
+        return 0
+
+    ui.error(f"Ação desconhecida: {acao}")
+    return 2
