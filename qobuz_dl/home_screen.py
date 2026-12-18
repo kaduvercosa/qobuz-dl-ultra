@@ -58,8 +58,8 @@ EXEMPLOS = {
     ),
     "lyrics": ("lyrics [DIR]", "lyrics ~/Music"),
     "tags": (
-        "tags [--tags-only | --covers-only] [--dry-run] [--resume | --incremental] [DIR]",
-        "tags --report ~/Music",
+        "tags [--calcular-replaygain] [--dry-run] [DIR]",
+        "tags --offline --calcular-replaygain --dry-run ~/Music",
     ),
     "organize": (
         "organize [--dry-run] [--show-files] [--undo [ID]] [DIR]",
