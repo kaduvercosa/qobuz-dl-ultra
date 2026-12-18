@@ -1171,6 +1171,7 @@ def _medir_replaygain(file_path: str) -> tuple[Any, str]:
         return None, "atualize o ultra-core para a versão 0.8.2 ou mais recente"
 
     motivos: list[str] = []
+    parametros: Mapping[str, inspect.Parameter]
     try:
         try:
             parametros = inspect.signature(analisar_replaygain).parameters
