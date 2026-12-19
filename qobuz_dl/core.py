@@ -3968,6 +3968,7 @@ class QobuzDL:
         source: str,
         name: Optional[str] = None,
         auto: bool = False,
+        source_credentials_file: Optional[str] = None,
     ) -> Any:
         """Comando `import-playlist`/`ip`: importa uma playlist de outra
         plataforma (URL do Spotify/Deezer/Apple Music) ou de um arquivo
@@ -3990,7 +3991,12 @@ class QobuzDL:
 
             ui.step(f"Buscando playlist de: {source}")
             try:
-                playlist_data = await fetch_playlist_from_url(source)
+                if source_credentials_file:
+                    playlist_data = await fetch_playlist_from_url(
+                        source, config_file=source_credentials_file
+                    )
+                else:
+                    playlist_data = await fetch_playlist_from_url(source)
             except ValueError as e:
                 ui.error(str(e))
                 return
@@ -4019,6 +4025,24 @@ class QobuzDL:
 
         ap = ui.apresentacao()
         ui.emit("")
+        remote_write_allowed = platform_label != "Tidal"
+        menu_lines = [
+            None,
+            "O que deseja fazer?",
+            "[1] Baixar faixas (matching no Qobuz → download)",
+        ]
+        if remote_write_allowed:
+            menu_lines.extend(
+                [
+                    "[2] Copiar para o Qobuz (cria playlist na sua conta)",
+                    "[3] As duas (baixar + criar playlist no Qobuz)",
+                ]
+            )
+        else:
+            menu_lines.append(
+                "A origem TIDAL é somente leitura; nenhuma playlist remota será alterada."
+            )
+        menu_lines.append("[0] Cancelar")
         ap.emitir(
             ap.painel(
                 "IMPORTAR PLAYLIST",
@@ -4027,33 +4051,42 @@ class QobuzDL:
                     ui.Par("Origem", platform_label),
                     ui.Par("Faixas", len(tracks_list)),
                 ],
-                linhas=[
-                    None,
-                    "O que deseja fazer?",
-                    "[1] Baixar faixas (matching no Qobuz → download)",
-                    "[2] Copiar para o Qobuz (cria playlist na sua conta)",
-                    "[3] As duas (baixar + criar playlist no Qobuz)",
-                    "[0] Cancelar",
-                ],
+                linhas=menu_lines,
             )
         )
         ui.emit("")
 
         while True:
-            choice = input("  Escolha (0-3): ").strip()
-            if choice in ("0", "1", "2", "3"):
+            allowed_choices = (
+                ("0", "1", "2", "3") if remote_write_allowed else ("0", "1")
+            )
+            choice = input(
+                "  Escolha (0-3): " if remote_write_allowed else "  Escolha (0-1): "
+            ).strip()
+            if choice in allowed_choices:
                 break
-            ui.warn("Por favor, escolha entre 0 e 3.")
+            ui.warn(
+                "Por favor, escolha entre 0 e 3."
+                if remote_write_allowed
+                else "Por favor, escolha entre 0 e 1."
+            )
 
         if choice == "0":
             ui.warn("Cancelado.")
             return
 
         do_download = choice in ("1", "3")
-        do_copy_qobuz = choice in ("2", "3")
+        do_copy_qobuz = remote_write_allowed and choice in ("2", "3")
 
         ui.step(f"Fazendo matching de {len(tracks_list)} faixas no Qobuz...")
-        track_ids = await self.client.get_track_ids_from_list(tracks_list)
+        usa_isrc = platform_label == "Tidal" or any(
+            isinstance(track, dict) and str(track.get("isrc") or "").strip()
+            for track in tracks_list
+        )
+        if usa_isrc:
+            track_ids = await self.client.match_external_tracks(tracks_list, auto=auto)
+        else:
+            track_ids = await self.client.get_track_ids_from_list(tracks_list)
 
         if not track_ids:
             ui.error("Nenhuma faixa encontrada no Qobuz. Encerrando.")

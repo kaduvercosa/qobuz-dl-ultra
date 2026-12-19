@@ -101,10 +101,33 @@ class TestParserPrincipal:
             "retry": [],
             "auth": [],
             "user": [],
+            "tidal-login": [],
+            "tidal-logout": [],
         }
         for comando, args_extra in minimos.items():
             resultado = parser.parse_args([comando, *args_extra])
             assert resultado.command == comando, f"subcomando '{comando}' não registrou"
+
+        export = parser.parse_args(
+            [
+                "export-playlist",
+                "https://play.qobuz.com/playlist/12345",
+                "--output",
+                "mix.json",
+            ]
+        )
+        assert export.command == "export-playlist"
+        assert export.output == "mix.json"
+        assert export.force is False
+        assert parser.parse_args(
+            [
+                "export-playlist",
+                "https://play.qobuz.com/playlist/12345",
+                "-o",
+                "mix.json",
+                "--force",
+            ]
+        ).force is True
 
     def test_retry_aceita_pasta_opcional(self, parser):
         assert parser.parse_args(["retry"]).DIR == "MinhaMusica"  # pasta do config

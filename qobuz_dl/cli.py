@@ -1749,6 +1749,24 @@ async def _handle_commands(qobuz: QobuzDL, arguments: Any) -> None:
                 source=arguments.SOURCE,
                 name=str(getattr(arguments, "name", "") or ""),
                 auto=getattr(arguments, "auto", False),
+                source_credentials_file=CONFIG_FILE,
+            )
+        elif arguments.command == "export-playlist":
+            from qobuz_dl.playlist_manifest import export_qobuz_playlist
+
+            try:
+                payload = await export_qobuz_playlist(
+                    qobuz.client,
+                    arguments.URL,
+                    arguments.output,
+                    force=arguments.force,
+                )
+            except (ValueError, OSError) as exc:
+                ui.error(str(exc))
+                sys.exit(1)
+            ui.ok(
+                f"Manifesto salvo: {len(payload['tracks'])} faixas de "
+                f"'{payload['name']}'."
             )
         else:
             if hasattr(arguments, "limit"):
@@ -1858,7 +1876,10 @@ _COMMAND_DESCRIPTIONS_PT = {
     "library": "Status e manutenção do catálogo local (missing, history, reconcile, reset-stuck).",
     "organize": "Reaplica folder_format/track_format aos arquivos existentes, sem rede; use --dry-run para revisar e --undo para restaurar a organização anterior.",
     "doctor": "Diagnostica ambiente, config, bancos e sentinelas (--fix corrige o seguro).",
-    "import-playlist": "Importa uma playlist por link público (ListenBrainz, Deezer) ou por arquivo exportado (TXT, CSV, JSON) e baixa as faixas.",
+    "import-playlist": "Importa playlists públicas do ListenBrainz, Deezer e TIDAL ou arquivos TXT/CSV/JSON; usa ISRC exato se houver.",
+    "export-playlist": "Exporta metadados de uma playlist Qobuz para manifesto JSON portátil, compatível com TIDAL Ultra.",
+    "tidal-login": "Autoriza leitura de playlists TIDAL por OAuth PKCE, sem acesso de escrita.",
+    "tidal-logout": "Remove as credenciais TIDAL de leitura deste perfil.",
     "retry": "Repete as faixas puladas ou que falharam em álbuns já baixados, na mesma pasta (usa o .report.json de cada álbum).",
     "stats": "Mostra estatísticas detalhadas sobre sua biblioteca e downloads efetuados.",
     "inspect": "Mostra tudo de uma faixa local: dados técnicos, tags por assunto, capas, letras, diagnóstico e autenticidade (ou resume uma pasta).",
@@ -2883,7 +2904,11 @@ async def async_main() -> None:
                 and not getattr(arguments, "manual", False)
             )
         )
-        if not arguments.reset and not oauth_primeiro_login:
+        comando_tidal_local = getattr(arguments, "command", None) in (
+            "tidal-login",
+            "tidal-logout",
+        )
+        if not arguments.reset and not oauth_primeiro_login and not comando_tidal_local:
             ui.error(f"Configuração inválida ou corrompida ({error}).")
             ap = ui.apresentacao()
             ap.emitir(
@@ -3042,6 +3067,31 @@ async def async_main() -> None:
             )
             else 1
         )
+
+    if arguments.command == "tidal-login":
+        from qobuz_dl.tidal_source import login_and_store
+
+        try:
+            country = await login_and_store(
+                config_file=CONFIG_FILE,
+                client_id=getattr(arguments, "client_id", ""),
+                redirect_uri=getattr(arguments, "redirect_uri", ""),
+                no_browser=getattr(arguments, "no_browser", False),
+            )
+        except (ValueError, OSError) as exc:
+            ui.error(str(exc))
+            sys.exit(1)
+        ui.ok(f"Acesso TIDAL de leitura configurado (região {country}).")
+        sys.exit(0)
+
+    if arguments.command == "tidal-logout":
+        from qobuz_dl.tidal_source import logout as tidal_logout
+
+        if tidal_logout(CONFIG_FILE):
+            ui.ok("Credenciais TIDAL de leitura removidas deste perfil.")
+        else:
+            ui.ok("Nenhuma credencial TIDAL de leitura encontrada.")
+        sys.exit(0)
 
     binaries_started = time.perf_counter()
     checar_binarios_externos(

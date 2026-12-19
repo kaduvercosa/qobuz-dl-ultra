@@ -102,6 +102,15 @@ EXEMPLOS = {
         "import-playlist [-n NOME] [--auto] <URL ou arquivo>",
         'ip lista.csv -n "Meu Mix" --auto',
     ),
+    "export-playlist": (
+        "export-playlist <URL_QOBUZ> --output <ARQUIVO.json>",
+        "export-playlist https://play.qobuz.com/playlist/12345 -o mix.json",
+    ),
+    "tidal-login": (
+        "tidal-login [--client-id ID]",
+        "tidal-login --client-id SEU_CLIENT_ID",
+    ),
+    "tidal-logout": ("tidal-logout", "tidal-logout"),
     "stats": ("stats [--artistas]", "stats --artistas"),
     "inspect": (
         "inspect [opções] [ARQUIVO_OU_PASTA]",

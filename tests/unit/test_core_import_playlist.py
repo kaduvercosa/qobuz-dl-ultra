@@ -93,9 +93,7 @@ async def test_cancelar_no_menu_nao_chama_cliente(monkeypatch):
         chamado.append(True)
         return []
 
-    app = _build_app(
-        client=SimpleNamespace(get_track_ids_from_list=get_track_ids_from_list),
-    )
+    app = _build_app(client=SimpleNamespace(get_track_ids_from_list=get_track_ids_from_list))
 
     await core.QobuzDL.import_playlist_from_url_or_file(app, "lista.csv")
     assert chamado == []
@@ -214,3 +212,75 @@ async def test_nenhuma_faixa_casada_no_qobuz_nao_baixa_nem_copia(monkeypatch):
 
     await core.QobuzDL.import_playlist_from_url_or_file(app, "lista.csv")
     assert chamado == []
+
+
+async def test_tidal_import_nao_oferece_escrita_remota(monkeypatch):
+    import importlib
+
+    _silence_output(monkeypatch)
+
+    async def fetch_playlist_from_url(source):
+        return {
+            "platform": "tidal",
+            "name": "Mix TIDAL",
+            "tracks": [{"artist": "A", "title": "T", "isrc": "GB123"}],
+        }
+
+    real_fetcher = importlib.import_module("qobuz_dl.platform_fetcher")
+    monkeypatch.setattr(real_fetcher, "fetch_playlist_from_url", fetch_playlist_from_url)
+    monkeypatch.setattr("builtins.input", lambda *_: "1")
+
+    chamadas = []
+
+    async def match_external_tracks(tracks, *, auto=False):
+        assert tracks[0]["isrc"] == "GB123"
+        return ["qobuz-track"]
+
+    async def download_from_playlist_file(**kwargs):
+        chamadas.append(kwargs)
+
+    async def create_qobuz_playlist(**kwargs):
+        pytest.fail("importação TIDAL não deve escrever playlist no Qobuz")
+
+    app = _build_app(
+        client=SimpleNamespace(
+            match_external_tracks=match_external_tracks,
+            create_qobuz_playlist=create_qobuz_playlist,
+        )
+    )
+    app.download_from_playlist_file = download_from_playlist_file
+
+    await core.QobuzDL.import_playlist_from_url_or_file(
+        app, "https://tidal.com/browse/playlist/public"
+    )
+    assert len(chamadas) == 1
+
+
+async def test_import_url_encaminha_config_separada_da_origem(monkeypatch):
+    import importlib
+
+    _silence_output(monkeypatch)
+    chamadas = []
+
+    async def fetch_playlist_from_url(source, *, config_file=None):
+        chamadas.append((source, config_file))
+        return {
+            "platform": "tidal",
+            "name": "Mix",
+            "tracks": [{"artist": "A", "title": "T"}],
+        }
+
+    fetcher = importlib.import_module("qobuz_dl.platform_fetcher")
+    monkeypatch.setattr(fetcher, "fetch_playlist_from_url", fetch_playlist_from_url)
+    monkeypatch.setattr("builtins.input", lambda *_args: "0")
+    await core.QobuzDL.import_playlist_from_url_or_file(
+        _build_app(),
+        "https://tidal.com/browse/playlist/p",
+        source_credentials_file="/profiles/qobuz/config.ini",
+    )
+    assert chamadas == [
+        (
+            "https://tidal.com/browse/playlist/p",
+            "/profiles/qobuz/config.ini",
+        )
+    ]

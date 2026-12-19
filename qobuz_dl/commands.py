@@ -992,22 +992,23 @@ def import_playlist_args(subparsers: Any) -> Any:
             "Fontes suportadas:\n"
             "  Link ListenBrainz: listenbrainz.org/playlist/...\n"
             "  Link Deezer      : deezer.com/playlist/... (só playlist pública)\n"
+            "  Link TIDAL       : tidal.com/browse/playlist/... (OAuth somente leitura)\n"
             "  TXT : um 'Artista - Título' por linha\n"
             "  CSV : colunas 'artist,title' (Exportify/Soundiiz/TuneMyMusic)\n"
             "  JSON: Spotify (Exportify), ListenBrainz (playlist JSPF ou histórico "
-            "de escutas) e Last.fm\n\n"
+            "de escutas), Last.fm e manifesto Ultra Playlist\n\n"
             "Spotify, Apple Music e YouTube não abrem por link sem login: exporte "
             "a playlist para CSV/JSON (Exportify, Soundiiz, TuneMyMusic) e importe "
             "o arquivo.\n"
         ),
-        help="importa playlist por link (ListenBrainz, Deezer) ou arquivo (TXT, CSV, JSON)",
+        help="importa playlist por link (ListenBrainz, Deezer, TIDAL) ou arquivo",
     )
     ip.add_argument(
         "SOURCE",
         metavar="URL_OU_ARQUIVO",
         help=(
-            "link de playlist pública (ListenBrainz, Deezer) "
-            "ou caminho para arquivo exportado (.txt, .csv, .json)."
+            "link de playlist pública (ListenBrainz, Deezer, TIDAL) "
+            "ou arquivo exportado (.txt, .csv, .json)."
         ),
     )
     ip.add_argument(
@@ -1028,6 +1029,71 @@ def import_playlist_args(subparsers: Any) -> Any:
         ),
     )
     return ip
+
+
+def export_playlist_args(subparsers: Any) -> Any:
+    """Exporta metadados de playlist Qobuz para importar no TIDAL Ultra."""
+    command = subparsers.add_parser(
+        "export-playlist",
+        usage="qobuz-dl export-playlist <URL_QOBUZ> --output <ARQUIVO.json>",
+        description=(
+            "Exporta os metadados de uma playlist Qobuz para o formato portátil "
+            "Ultra Playlist. Não baixa áudio nem altera playlists remotas."
+        ),
+        help="exporta uma playlist Qobuz para importar no TIDAL Ultra",
+    )
+    command.add_argument("URL", help="URL de uma playlist Qobuz")
+    command.add_argument(
+        "--output",
+        "-o",
+        required=True,
+        metavar="ARQUIVO",
+        help="caminho do manifesto JSON de saída",
+    )
+    command.add_argument(
+        "--force",
+        action="store_true",
+        help="substitui um arquivo de saída existente",
+    )
+    return command
+
+
+def tidal_login_args(subparsers: Any) -> Any:
+    """Configura OAuth PKCE TIDAL em modo somente leitura."""
+    command = subparsers.add_parser(
+        "tidal-login",
+        usage="qobuz-dl tidal-login [--client-id ID] [--redirect-uri URI]",
+        description=(
+            "Autoriza leitura de playlists TIDAL com PKCE. Requer um Client ID "
+            "de desenvolvedor e usa somente os escopos playlists.read e user.read."
+        ),
+        help="configura acesso de leitura às playlists TIDAL",
+    )
+    command.add_argument(
+        "--client-id",
+        default="",
+        help="Client ID público do seu app no portal de desenvolvedores TIDAL",
+    )
+    command.add_argument(
+        "--redirect-uri",
+        default="",
+        help="URI localhost cadastrada no app (padrão: http://localhost:43817/callback)",
+    )
+    command.add_argument(
+        "--no-browser",
+        action="store_true",
+        help="não tenta abrir o navegador; ainda mostrará o link de autorização",
+    )
+    return command
+
+
+def tidal_logout_args(subparsers: Any) -> Any:
+    command = subparsers.add_parser(
+        "tidal-logout",
+        usage="qobuz-dl tidal-logout",
+        help="remove as credenciais TIDAL de leitura deste perfil",
+    )
+    return command
 
 
 # ----------------------------------------------------------------------------
@@ -2484,6 +2550,9 @@ def qobuz_dl_args(
     interactive = fun_args(subparsers, default_limit)
     download = dl_args(subparsers)
     import_playlist = import_playlist_args(subparsers)
+    export_playlist = export_playlist_args(subparsers)
+    tidal_login = tidal_login_args(subparsers)
+    tidal_logout = tidal_logout_args(subparsers)
     lucky = lucky_args(subparsers)
     lyrics_cmd = lyrics_args(subparsers, default_folder=default_folder)
     tags_cmd = tags_args(subparsers, default_folder=default_folder)
@@ -2515,6 +2584,9 @@ def qobuz_dl_args(
         interactive,
         download,
         import_playlist,
+        export_playlist,
+        tidal_login,
+        tidal_logout,
         lucky,
         lyrics_cmd,
         tags_cmd,

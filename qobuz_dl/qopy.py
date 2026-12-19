@@ -1005,7 +1005,9 @@ class Client:
     async def get_track_lyrics_url(self, id: Any) -> Any:
         return await self.api_call("track/lyricsUrl", track_id=id)
 
-    async def get_track_ids_from_list(self, tracks_list: list) -> list:
+    async def get_track_ids_from_list(
+        self, tracks_list: list, *, auto: bool = False
+    ) -> list:
         from qobuz_dl import fuzzy
 
         ui.emit(
@@ -1045,6 +1047,12 @@ class Client:
                 if highest_ratio >= AUTO_ACCEPT_THRESHOLD and best_match_id:
                     valid_track_ids.append(best_match_id)
                 elif highest_ratio >= PROMPT_THRESHOLD and best_match_id:
+                    if auto:
+                        valid_track_ids.append(best_match_id)
+                        ui.emit(
+                            f"{GREEN} [+] Faixa aceita automaticamente (--auto).{OFF}"
+                        )
+                        continue
                     ui.emit(
                         f"\n{YELLOW}[?] Correspondencia limetrofe detectada "
                         f"({highest_ratio * 100:.0f}% de semelhanca){OFF}"
@@ -1081,11 +1089,17 @@ class Client:
             return None
         try:
             results = await self.api_call(
-                "catalog/search", query=isrc.strip().upper(), type="tracks", limit=1
+                "catalog/search", query=isrc.strip().upper(), type="tracks", limit=5
             )
             items = (results or {}).get("tracks", {}).get("items", [])
-            if items:
-                return items[0].get("id")
+            expected = isrc.strip().upper()
+            for item in items:
+                if (
+                    isinstance(item, dict)
+                    and str(item.get("isrc") or "").strip().upper() == expected
+                    and item.get("id")
+                ):
+                    return item["id"]
         except Exception as e:
             logger.debug(f"Falha na pesquisa ISRC para {isrc}: {e}")
         return None
@@ -1106,7 +1120,6 @@ class Client:
 
     async def match_external_tracks(self, tracks: list, auto: bool = False) -> list:
         matched_ids = []
-        fuzzy_queue = []
         isrc_hits = 0
         isrc_misses = 0
         for track in tracks:
@@ -1118,7 +1131,11 @@ class Client:
                     isrc_hits += 1
                     continue
                 isrc_misses += 1
-                fuzzy_queue.append(track)
+            # Avaliar uma faixa por vez preserva a ordem da playlist mesmo
+            # quando outra faixa não encontra correspondência.
+            fuzzy_ids = await self.get_track_ids_from_list([track], auto=auto)
+            if fuzzy_ids:
+                matched_ids.extend(fuzzy_ids[:1])
         if isrc_hits or isrc_misses:
             logger.info(
                 f"{GREEN}[+] ISRC: {isrc_hits} match(es) exato(s){OFF}"
@@ -1128,12 +1145,6 @@ class Client:
                     else ""
                 )
             )
-        if fuzzy_queue:
-            logger.info(
-                f"{CYAN}[*] Correspondencia difusa {len(fuzzy_queue)} faixa(s)...{OFF}"
-            )
-            fuzzy_ids = await self.get_track_ids_from_list(fuzzy_queue)
-            matched_ids.extend(fuzzy_ids)
         return matched_ids
 
     async def _search(self, kind: str, query: Any, limit: Any) -> Any:

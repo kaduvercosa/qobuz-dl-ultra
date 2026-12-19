@@ -10,6 +10,9 @@ Para a ajuda completa de um comando no terminal: `qobuz-dl <comando> --help`.
 - [`search`](#search)
 - [`dl`](#dl)
 - [`import-playlist`](#import-playlist)
+- [`export-playlist`](#export-playlist)
+- [`tidal-login`](#tidal-login)
+- [`tidal-logout`](#tidal-logout)
 - [`lucky`](#lucky)
 - [`lyrics`](#lyrics)
 - [`tags`](#tags)
@@ -242,7 +245,7 @@ Baixa por URL de álbum, faixa, artista, gravadora ou playlist do Qobuz, ou um a
 
 ## import-playlist
 
-Importa uma playlist por link público (ListenBrainz, Deezer) ou por arquivo exportado (TXT, CSV, JSON) e baixa as faixas.
+Importa playlists públicas do ListenBrainz, Deezer e TIDAL ou arquivos TXT/CSV/JSON; usa ISRC exato se houver.
 
 **Uso:** `qobuz-dl import-playlist [opções] <URL_OU_ARQUIVO>`
 
@@ -250,9 +253,66 @@ Importa uma playlist por link público (ListenBrainz, Deezer) ou por arquivo exp
 
 | Opção | Valor | O que faz | Padrão |
 | :--- | :--- | :--- | :--- |
-| `URL_OU_ARQUIVO` | `URL_OU_ARQUIVO` | link de playlist pública (ListenBrainz, Deezer) ou caminho para arquivo exportado (.txt, .csv, .json). |  |
+| `URL_OU_ARQUIVO` | `URL_OU_ARQUIVO` | link de playlist pública (ListenBrainz, Deezer, TIDAL) ou arquivo exportado (.txt, .csv, .json). |  |
 | `--name`, `-n` | `NOME` | Nome da pasta local onde as faixas serão salvas (padrão: nome do arquivo). |  |
 | `--auto` |  | Aceita automaticamente correspondências duvidosas (>=60%% de similaridade). |  |
+| `-v`, `--verbose` |  | mostra mensagens de diagnóstico (nível DEBUG) |  |
+| `--quiet` |  | mostra apenas avisos e erros (bom para cron/scripts) |  |
+| `--no-color` |  | desliga as cores ANSI (respeita também a variável NO_COLOR) |  |
+| `--ui` | `auto|compact|comfortable|cartao|compacto|tabela` | densidade visual: auto detecta a largura; compact usa cartões para celular/iPad; comfortable privilegia detalhes (cartao\|compacto\|tabela, valores antigos do tidal, viram --layout) |  |
+| `--layout`, `--interactive-layout` | `auto|cartao|compacto|tabela` | layout do seletor interativo (interactive_layout no config.ini) |  |
+| `--log-level` | `DEBUG|INFO|WARNING|ERROR|CRITICAL` | controle fino do logger (sobrepõe -v/--quiet). Útil pra isolar ruído de rede/retry sem ligar todo o DEBUG do programa |  |
+| `--perfil`, `--profile` | `NOME` | usa outra conta: config.ini, token e bancos separados em perfis/NOME (também QOBUZ_DL_PROFILE). Sem a opção, vale o perfil padrão |  |
+| `--proxy` | `URL` | usa um proxy em todas as conexões (http://, https://, socks5://; também QOBUZ_DL_PROXY). socks5 exige: pip install httpx[socks] |  |
+
+## export-playlist
+
+Exporta metadados de uma playlist Qobuz para manifesto JSON portátil, compatível com TIDAL Ultra.
+
+**Uso:** `qobuz-dl export-playlist <URL_QOBUZ> --output <ARQUIVO.json>`
+
+| Opção | Valor | O que faz | Padrão |
+| :--- | :--- | :--- | :--- |
+| `URL` |  | URL de uma playlist Qobuz |  |
+| `--output`, `-o` | `ARQUIVO` | caminho do manifesto JSON de saída |  |
+| `--force` |  | substitui um arquivo de saída existente |  |
+| `-v`, `--verbose` |  | mostra mensagens de diagnóstico (nível DEBUG) |  |
+| `--quiet` |  | mostra apenas avisos e erros (bom para cron/scripts) |  |
+| `--no-color` |  | desliga as cores ANSI (respeita também a variável NO_COLOR) |  |
+| `--ui` | `auto|compact|comfortable|cartao|compacto|tabela` | densidade visual: auto detecta a largura; compact usa cartões para celular/iPad; comfortable privilegia detalhes (cartao\|compacto\|tabela, valores antigos do tidal, viram --layout) |  |
+| `--layout`, `--interactive-layout` | `auto|cartao|compacto|tabela` | layout do seletor interativo (interactive_layout no config.ini) |  |
+| `--log-level` | `DEBUG|INFO|WARNING|ERROR|CRITICAL` | controle fino do logger (sobrepõe -v/--quiet). Útil pra isolar ruído de rede/retry sem ligar todo o DEBUG do programa |  |
+| `--perfil`, `--profile` | `NOME` | usa outra conta: config.ini, token e bancos separados em perfis/NOME (também QOBUZ_DL_PROFILE). Sem a opção, vale o perfil padrão |  |
+| `--proxy` | `URL` | usa um proxy em todas as conexões (http://, https://, socks5://; também QOBUZ_DL_PROXY). socks5 exige: pip install httpx[socks] |  |
+
+## tidal-login
+
+Autoriza leitura de playlists TIDAL por OAuth PKCE, sem acesso de escrita.
+
+**Uso:** `qobuz-dl tidal-login [--client-id ID] [--redirect-uri URI]`
+
+| Opção | Valor | O que faz | Padrão |
+| :--- | :--- | :--- | :--- |
+| `--client-id` | `CLIENT_ID` | Client ID público do seu app no portal de desenvolvedores TIDAL |  |
+| `--redirect-uri` | `REDIRECT_URI` | URI localhost cadastrada no app (padrão: http://localhost:43817/callback) |  |
+| `--no-browser` |  | não tenta abrir o navegador; ainda mostrará o link de autorização |  |
+| `-v`, `--verbose` |  | mostra mensagens de diagnóstico (nível DEBUG) |  |
+| `--quiet` |  | mostra apenas avisos e erros (bom para cron/scripts) |  |
+| `--no-color` |  | desliga as cores ANSI (respeita também a variável NO_COLOR) |  |
+| `--ui` | `auto|compact|comfortable|cartao|compacto|tabela` | densidade visual: auto detecta a largura; compact usa cartões para celular/iPad; comfortable privilegia detalhes (cartao\|compacto\|tabela, valores antigos do tidal, viram --layout) |  |
+| `--layout`, `--interactive-layout` | `auto|cartao|compacto|tabela` | layout do seletor interativo (interactive_layout no config.ini) |  |
+| `--log-level` | `DEBUG|INFO|WARNING|ERROR|CRITICAL` | controle fino do logger (sobrepõe -v/--quiet). Útil pra isolar ruído de rede/retry sem ligar todo o DEBUG do programa |  |
+| `--perfil`, `--profile` | `NOME` | usa outra conta: config.ini, token e bancos separados em perfis/NOME (também QOBUZ_DL_PROFILE). Sem a opção, vale o perfil padrão |  |
+| `--proxy` | `URL` | usa um proxy em todas as conexões (http://, https://, socks5://; também QOBUZ_DL_PROXY). socks5 exige: pip install httpx[socks] |  |
+
+## tidal-logout
+
+Remove as credenciais TIDAL de leitura deste perfil.
+
+**Uso:** `qobuz-dl tidal-logout`
+
+| Opção | Valor | O que faz | Padrão |
+| :--- | :--- | :--- | :--- |
 | `-v`, `--verbose` |  | mostra mensagens de diagnóstico (nível DEBUG) |  |
 | `--quiet` |  | mostra apenas avisos e erros (bom para cron/scripts) |  |
 | `--no-color` |  | desliga as cores ANSI (respeita também a variável NO_COLOR) |  |
