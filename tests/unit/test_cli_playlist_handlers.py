@@ -46,6 +46,32 @@ async def test_export_playlist_handler_reporta_sucesso(monkeypatch, capsys):
 
 
 @pytest.mark.asyncio
+async def test_import_playlist_handler_encaminha_dry_run(monkeypatch):
+    monkeypatch.setattr(cli.signal, "signal", lambda *_args: None)
+    monkeypatch.setattr(cli, "_remove_leftovers", lambda *_args: None)
+    monkeypatch.setattr(cli, "_garantir_assinatura_ativa", AsyncMock(return_value=True))
+    importar = AsyncMock()
+    qobuz = SimpleNamespace(directory="/downloads", import_playlist_from_url_or_file=importar)
+    args = SimpleNamespace(
+        command="import-playlist",
+        SOURCE="lista.csv",
+        name=None,
+        auto=False,
+        dry_run=True,
+    )
+
+    await cli._handle_commands(qobuz, args)
+
+    importar.assert_awaited_once_with(
+        source="lista.csv",
+        name="",
+        auto=False,
+        dry_run=True,
+        source_credentials_file=cli.CONFIG_FILE,
+    )
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("error", [ValueError("link inválido"), OSError("disco cheio")])
 async def test_export_playlist_handler_mostra_erro_e_falha(
     monkeypatch, error, capsys

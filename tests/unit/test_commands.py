@@ -129,6 +129,11 @@ class TestParserPrincipal:
             ]
         ).force is True
 
+    def test_import_playlist_aceita_previa_dry_run(self, parser):
+        args = parser.parse_args(["import-playlist", "--dry-run", "lista.csv"])
+        assert args.dry_run is True
+        assert args.SOURCE == "lista.csv"
+
     def test_retry_aceita_pasta_opcional(self, parser):
         assert parser.parse_args(["retry"]).DIR == "MinhaMusica"  # pasta do config
         assert parser.parse_args(["retry", "/musica"]).DIR == "/musica"

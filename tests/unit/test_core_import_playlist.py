@@ -284,3 +284,73 @@ async def test_import_url_encaminha_config_separada_da_origem(monkeypatch):
             "/profiles/qobuz/config.ini",
         )
     ]
+
+
+async def test_dry_run_mostra_matching_sem_menu_baixar_ou_criar_playlist(monkeypatch):
+    saida = []
+    monkeypatch.setattr(core.ui, "emit", lambda texto, **kwargs: saida.append(str(texto)))
+    monkeypatch.setattr(
+        playlist_import,
+        "parse_playlist_file",
+        lambda source: ["Artista - Faixa 1", "Artista - Faixa 2", "Artista - Faixa 3"],
+    )
+    monkeypatch.setattr(
+        "builtins.input",
+        lambda *_: pytest.fail("dry-run não deve perguntar o que executar"),
+    )
+
+    async def get_track_ids_from_list(tracks):
+        return ["qobuz-1", "qobuz-2"]
+
+    async def download_from_playlist_file(**kwargs):
+        pytest.fail("dry-run não deve baixar")
+
+    async def create_qobuz_playlist(**kwargs):
+        pytest.fail("dry-run não deve criar playlist remota")
+
+    app = _build_app(
+        client=SimpleNamespace(
+            get_track_ids_from_list=get_track_ids_from_list,
+            create_qobuz_playlist=create_qobuz_playlist,
+        )
+    )
+    app.download_from_playlist_file = download_from_playlist_file
+
+    resultado = await core.QobuzDL.import_playlist_from_url_or_file(
+        app,
+        "lista.csv",
+        dry_run=True,
+    )
+
+    assert resultado == ["qobuz-1", "qobuz-2"]
+    texto = "\n".join(saida)
+    assert "PRÉVIA DA IMPORTAÇÃO" in texto
+    assert "Sem correspondência" in texto
+    assert "Nenhuma playlist foi criada ou alterada" in texto
+
+
+async def test_dry_run_com_zero_correspondencias_nao_falha_nem_grava(monkeypatch):
+    _silence_output(monkeypatch)
+    monkeypatch.setattr(
+        playlist_import,
+        "parse_playlist_file",
+        lambda source: ["Artista - Faixa"],
+    )
+    monkeypatch.setattr(
+        "builtins.input",
+        lambda *_: pytest.fail("dry-run não deve abrir menu"),
+    )
+
+    async def get_track_ids_from_list(tracks):
+        return []
+
+    app = _build_app(client=SimpleNamespace(get_track_ids_from_list=get_track_ids_from_list))
+    app.download_from_playlist_file = lambda **kwargs: pytest.fail("não deve baixar")
+
+    resultado = await core.QobuzDL.import_playlist_from_url_or_file(
+        app,
+        "lista.csv",
+        dry_run=True,
+    )
+
+    assert resultado == []

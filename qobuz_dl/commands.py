@@ -1028,6 +1028,15 @@ def import_playlist_args(subparsers: Any) -> Any:
             "(>=60%% de similaridade)."
         ),
     )
+    ip.add_argument(
+        "--dry-run",
+        action="store_true",
+        default=False,
+        help=(
+            "consulta a origem e faz o matching, mas só mostra quantas faixas "
+            "foram encontradas; não baixa nem cria playlist no Qobuz."
+        ),
+    )
     return ip
 
 
