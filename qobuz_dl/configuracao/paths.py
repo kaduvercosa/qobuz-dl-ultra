@@ -14,6 +14,17 @@ import os
 import re
 from pathlib import Path
 
+try:
+    from ultra_core.auxiliares.destinos import (
+        DownloadDirectoryUnavailableError,
+        ensure_writable_directory as _core_ensure_writable_directory,
+        prepare_download_directory as _core_prepare_download_directory,
+    )
+except ImportError:  # ultra-core < 0.8.4: preserve the local implementation
+    DownloadDirectoryUnavailableError = None  # type: ignore[assignment,misc]
+    _core_ensure_writable_directory = None
+    _core_prepare_download_directory = None
+
 
 class DirectoryNotUsable(ValueError):
     """Pasta não existe e não pôde ser criada, ou existe mas não é
@@ -327,6 +338,15 @@ def ensure_directory_ready(raw_path: str) -> Path:
     """
     resolved = Path(corrigir_caminho_ios(validar_directory(raw_path))).resolve()
 
+    if _core_ensure_writable_directory is not None:
+        try:
+            return Path(_core_ensure_writable_directory(str(resolved)))
+        except (OSError, ValueError) as error:
+            detail = getattr(error, "strerror", None) or str(error)
+            raise DirectoryNotUsable(
+                f"'{resolved}' não está disponível para escrita: {detail}"
+            ) from error
+
     if resolved.exists() and not resolved.is_dir():
         raise DirectoryNotUsable(f"'{resolved}' já existe e não é uma pasta.")
 
@@ -371,6 +391,40 @@ def ensure_download_directory_ready(
     deixe-o omitido para usar o default canônico de ``resolve_library_directory``.
     """
     solicitado = validar_directory(raw_path)
+    if _core_prepare_download_directory is not None:
+        erro_preferido: Exception | None = None
+        preferido: str | None = None
+        try:
+            preferido = resolve_library_directory(solicitado)
+        except DirectoryNotUsable as error:
+            erro_preferido = error
+
+        fallback = resolve_library_directory(fallback_directory)
+        try:
+            resultado = _core_prepare_download_directory(
+                preferido,
+                fallback,
+                preferred_error=erro_preferido,
+            )
+        except DownloadDirectoryUnavailableError as error:
+            erro_primario = error.preferred_error
+            causa_primaria = (
+                str(erro_primario)
+                if isinstance(erro_primario, DirectoryNotUsable)
+                else f"não foi possível criar '{preferido or solicitado}': {erro_primario}"
+            )
+            raise DirectoryNotUsable(
+                f"O destino solicitado '{solicitado}' está indisponível "
+                f"({causa_primaria}); o diretório padrão '{fallback}' "
+                f"também não pode ser usado: {error.fallback_error}"
+            ) from error
+        except (OSError, ValueError) as error:
+            raise DirectoryNotUsable(str(error)) from error
+        reason = resultado.reason
+        if resultado.fallback_used and preferido and erro_preferido is None:
+            reason = f"não foi possível criar '{preferido}': {resultado.reason}"
+        return Path(resultado.path), reason if resultado.fallback_used else None
+
     try:
         primario = resolve_library_directory(solicitado)
         return ensure_directory_ready(primario), None

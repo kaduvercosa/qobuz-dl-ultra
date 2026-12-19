@@ -6,6 +6,8 @@ Com `--atalho`, o download roda dentro da ação **Execute Long Command** do a-S
 
 O destino de mídia configurado é tentado primeiro. Se ainda não existir, o programa o cria; se estiver realmente indisponível para escrita (por exemplo, iCloud sem acesso), o download usa o default do resolvedor de biblioteca — normalmente `~/Documents/Qobuz Downloads` — somente nessa execução e avisa a causa e o caminho efetivo. O resolvedor aplica também suas regras existentes para `QOBUZ_DL_IOS_HOME`. O valor salvo no `config.ini` permanece intacto. Se também não for possível gravar no default, o download falha com erro explícito.
 
+Esse fallback é uma decisão de preflight, antes de o álbum começar. Se o disco falhar durante uma faixa (por exemplo, `ENOSPC` depois de gravar chunks), a faixa para com o erro local e não tenta a rede segmentada nem tiers inferiores. O programa não migra nem recomeça automaticamente o álbum em outra pasta no meio da execução; corrija o armazenamento e repita o mesmo comando/destino para continuar pelo mecanismo normal de faixas concluídas. Um parcial não é tratado como arquivo final concluído.
+
 ```bash
 # No Atalho, em "Execute Long Command" (todos os links num comando só):
 qobuz-dl dl --atalho "LINK1" "LINK2" "LINK3"

@@ -38,6 +38,7 @@ import os
 import random
 import re
 import ssl
+from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from functools import lru_cache
 from typing import Any, Awaitable, Callable, Mapping, Optional, Union
@@ -67,6 +68,7 @@ __all__ = [
     "DownloadAborted",
     "DownloadError",
     "DownloadResult",
+    "LocalDownloadIOError",
     "PermanentDownloadError",
     "SizeMismatchError",
     "download_file",
@@ -104,6 +106,39 @@ class DownloadAborted(DownloadError):
     """``should_abort()`` pediu para interromper (ex.: Ctrl+C)."""
 
 
+class LocalDownloadIOError(OSError):
+    """Falha local de disco; preserva errno, argumentos e a exceção original."""
+
+    def __init__(self, original: OSError, operation: str) -> None:
+        self.original_error = original
+        self.operation = operation
+        super().__init__(*original.args)
+
+
+def _local_io_call(
+    operation: str, function: Callable[..., Any], *args: Any, **kwargs: Any
+) -> Any:
+    try:
+        return function(*args, **kwargs)
+    except LocalDownloadIOError:
+        raise
+    except OSError as error:
+        raise LocalDownloadIOError(error, operation) from error
+
+
+# Reused by the legacy encrypted-segment path in downloads/downloader.py.
+local_io_call = _local_io_call
+
+
+@contextmanager
+def _open_local_file(path: str, mode: str, **kwargs: Any) -> Any:
+    handle = _local_io_call("abrir arquivo temporário", open, path, mode, **kwargs)
+    try:
+        yield handle
+    finally:
+        _local_io_call("fechar arquivo temporário", handle.close)
+
+
 class _Retry(Exception):
     """Interno: esta tentativa falhou, mas outra pode dar certo."""
 
@@ -126,11 +161,13 @@ class _PartsIndisponivel(Exception):
 
 def _remove_partial_or_raise(part: str) -> None:
     """Remove um parcial inválido; nunca continua usando-o se falhar."""
-    fileio.safe_remove(part)
-    if os.path.lexists(part):
-        raise DownloadError(
-            f"Não foi possível remover o arquivo parcial inválido: {part}"
-        )
+    if not os.path.lexists(part):
+        return
+    try:
+        _local_io_call("remover arquivo parcial", os.remove, part)
+    except LocalDownloadIOError as error:
+        if error.errno != errno.ENOENT:
+            raise
 
 
 # ----------------------------------------------------------------------------
@@ -493,7 +530,12 @@ async def download_file(
 
     dest = os.fspath(dest)
     part = fileio.part_path(dest)
-    os.makedirs(os.path.dirname(os.path.abspath(dest)), exist_ok=True)
+    _local_io_call(
+        "criar diretório do download",
+        os.makedirs,
+        os.path.dirname(os.path.abspath(dest)),
+        exist_ok=True,
+    )
 
     # Nunca retoma um parcial de uma chamada anterior: o nome temporário pode
     # ter sido usado por outra faixa/qualidade e emendar conteúdos distintos.
@@ -610,7 +652,11 @@ async def _attempt(
     if inspect.isawaitable(url):
         url = await url
 
-    offset = os.path.getsize(part) if os.path.exists(part) else 0
+    offset = (
+        _local_io_call("consultar tamanho do parcial", os.path.getsize, part)
+        if os.path.exists(part)
+        else 0
+    )
 
     req_headers = dict(headers or {})
     # Com Content-Length conferido, o corpo precisa vir sem compressão.
@@ -696,7 +742,7 @@ async def _attempt(
             # meio do aiter_bytes(), a próxima tentativa precisa enxergar no
             # filesystem exatamente os bytes já recebidos para montar o Range
             # correto. O fsync abaixo continua garantindo persistência.
-            with open(part, mode, buffering=0) as fh:
+            with _open_local_file(part, mode, buffering=0) as fh:
                 try:
                     # Os helpers aiter_bytes/aiter_raw podem agrupar um chunk
                     # até confirmar o fim do stream; em uma queda isso perde
@@ -715,7 +761,13 @@ async def _attempt(
                         _check_abort(should_abort)
                         if not chunk:
                             continue
-                        await loop.run_in_executor(None, fh.write, chunk)
+                        await loop.run_in_executor(
+                            None,
+                            _local_io_call,
+                            "gravar chunk recebido",
+                            fh.write,
+                            chunk,
+                        )
                         await rede.consumir(len(chunk))  # --limit-rate
                         written += len(chunk)
                         state.received += len(chunk)
@@ -728,9 +780,21 @@ async def _attempt(
                     # A ReadError pode acontecer depois de vários chunks. Não
                     # deixe o buffer do descritor decidir se a próxima Range
                     # começa em zero ou no ponto real da interrupção.
-                    await loop.run_in_executor(None, _flush_and_fsync, fh)
+                    await loop.run_in_executor(
+                        None,
+                        _local_io_call,
+                        "sincronizar arquivo parcial",
+                        _flush_and_fsync,
+                        fh,
+                    )
                     raise
-                await loop.run_in_executor(None, _flush_and_fsync, fh)
+                await loop.run_in_executor(
+                    None,
+                    _local_io_call,
+                    "sincronizar arquivo parcial",
+                    _flush_and_fsync,
+                    fh,
+                )
 
             if overrun:
                 _remove_partial_or_raise(part)
@@ -743,7 +807,14 @@ async def _attempt(
                 raise _Retry(f"download incompleto ({written}/{target} bytes)")
 
     digest = await loop.run_in_executor(
-        None, _finalize, part, dest, expected_sha256, compute_sha256
+        None,
+        _local_io_call,
+        "finalizar arquivo baixado",
+        _finalize,
+        part,
+        dest,
+        expected_sha256,
+        compute_sha256,
     )
     if already_complete and on_progress is not None:
         on_progress(written, target)
@@ -845,10 +916,12 @@ async def _download_em_partes(
     faixas = _divide_em_faixas(total, n_parts)
 
     def _prealoca() -> None:
-        with open(part, "wb") as fh:
+        with _open_local_file(part, "wb") as fh:
             fh.truncate(total)
 
-    await loop.run_in_executor(None, _prealoca)
+    await loop.run_in_executor(
+        None, _local_io_call, "pré-alocar arquivo segmentado", _prealoca
+    )
 
     # HTTP/2 junta tudo numa só conexão TCP: para ter conexões de verdade,
     # as partes usam um cliente HTTP/1.1 próprio (fechado ao fim).
@@ -891,14 +964,20 @@ async def _download_em_partes(
                     cr = _parse_content_range(r.headers.get("content-range"))
                     if cr is None or cr[0] != pos or cr[1] != fim or cr[2] != total:
                         raise _PartsIndisponivel("Content-Range inesperado numa parte")
-                    with open(part, "r+b", buffering=0) as fh:
+                    with _open_local_file(part, "r+b", buffering=0) as fh:
                         fh.seek(pos)
                         async for chunk in _iter_chunks(r):
                             _check_abort(should_abort)
                             if not chunk:
                                 continue
                             chunk = chunk[: fim - pos + 1]  # nunca passa da faixa
-                            await loop.run_in_executor(None, fh.write, chunk)
+                            await loop.run_in_executor(
+                                None,
+                                _local_io_call,
+                                "gravar chunk segmentado",
+                                fh.write,
+                                chunk,
+                            )
                             await rede.consumir(len(chunk))  # --limit-rate
                             pos += len(chunk)
                             baixados += len(chunk)
@@ -937,10 +1016,12 @@ async def _download_em_partes(
             raise _Retry(f"download incompleto ({baixados}/{total} bytes)")
 
         def _sincroniza() -> None:
-            with open(part, "r+b") as fh:
-                _flush_and_fsync(fh)
+            with _open_local_file(part, "r+b") as fh:
+                _local_io_call("sincronizar arquivo segmentado", _flush_and_fsync, fh)
 
-        await loop.run_in_executor(None, _sincroniza)
+        await loop.run_in_executor(
+            None, _local_io_call, "sincronizar arquivo segmentado", _sincroniza
+        )
     finally:
         if cliente_proprio is not None:
             try:
@@ -949,7 +1030,14 @@ async def _download_em_partes(
                 logger.debug("Falha ao fechar o cliente das partes: %s", exc)
 
     digest = await loop.run_in_executor(
-        None, _finalize, part, dest, expected_sha256, compute_sha256
+        None,
+        _local_io_call,
+        "finalizar arquivo segmentado",
+        _finalize,
+        part,
+        dest,
+        expected_sha256,
+        compute_sha256,
     )
     return DownloadResult(
         path=dest,

@@ -95,3 +95,29 @@ def test_falha_do_default_informa_ambas_as_causas(tmp_path, monkeypatch):
     assert "também não pode ser usado" in mensagem
     assert not os.path.isdir(primario_bloqueado / "alvo")
     assert not os.path.isdir(fallback_bloqueado / "alvo")
+
+
+def test_preflight_cli_usa_caminho_efetivo_retorno_pelo_core(tmp_path, monkeypatch):
+    """A fronteira consumida pela CLI mantém o caminho efetivo validado pelo core."""
+    destinos = pytest.importorskip("ultra_core.auxiliares.destinos")
+    DownloadDirectory = destinos.DownloadDirectory
+
+    from qobuz_dl import cli
+
+    pedido = tmp_path / "pedido"
+    efetivo_core = tmp_path / "destino-validado-pelo-core"
+    efetivo_core.mkdir()
+    chamadas = []
+
+    def prepare(preferred, fallback, *, preferred_error=None):
+        chamadas.append((preferred, fallback, preferred_error))
+        return DownloadDirectory(path=str(efetivo_core))
+
+    monkeypatch.setattr(paths, "_core_prepare_download_directory", prepare)
+
+    efetivo, causa = cli.ensure_download_directory_ready(str(pedido))
+
+    assert efetivo == efetivo_core
+    assert causa is None
+    assert chamadas and chamadas[0][0] == str(pedido)
+    assert not pedido.exists()

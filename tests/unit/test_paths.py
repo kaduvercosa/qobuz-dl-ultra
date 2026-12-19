@@ -5,11 +5,19 @@ import stat
 from unittest.mock import patch
 
 import pytest
+import qobuz_dl.configuracao.paths as paths_module
 from qobuz_dl.paths import (
     DirectoryNotUsable,
     ensure_directory_ready,
     resolve_library_directory,
 )
+
+
+@pytest.fixture(autouse=True)
+def use_local_directory_fallback(monkeypatch):
+    """These tests cover the legacy fallback's Path-based error behavior."""
+    monkeypatch.setattr(paths_module, "_core_ensure_writable_directory", None)
+
 
 # ---------------------------------------------------------------------------
 # DirectoryNotUsable

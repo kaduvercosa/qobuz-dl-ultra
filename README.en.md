@@ -71,6 +71,8 @@ eval "$(qobuz-dl completion bash)"                 # in ~/.bashrc (zsh and fish 
 
 `config.ini` lives in the user config directory (`CONFIG_DIR` overrides it); `qobuz-dl config path` prints it and `qobuz-dl config show` lists the values with credentials hidden. A commented model is in [`docs/config.example.ini`](docs/config.example.ini). The auth token goes to the OS keyring (or to `config.ini` with `disable_keyring = true`, for headless servers). Folder and file name formats are documented in [`docs/TEMPLATES.md`](docs/TEMPLATES.md).
 
+The configured download directory is created and write-tested before a download begins. If it is unavailable at that point, the program may use the platform's canonical default for this operation only; it does not change `config.ini`. A local disk failure after an album has started (for example, `ENOSPC` after chunks were written) stops that track with its error and `errno`: it does not trigger segmented network recovery, lower the quality tier, or migrate/restart the album in another directory. This avoids splitting album state between destinations. Fix or free storage, then rerun the same command and destination to resume through the normal completed-track mechanism; incomplete temporary files are never promoted as completed tracks.
+
 ## Development
 
 ```bash

@@ -1,5 +1,6 @@
 from pathlib import Path
 from types import SimpleNamespace
+import errno
 
 import pytest
 
@@ -139,6 +140,54 @@ async def test_download_and_tag_direct_fallback_to_segments(monkeypatch, tmp_pat
     )
     assert result is True
     assert calls == ["direct", "segments"]
+
+
+async def test_erro_local_apos_chunk_para_sem_segmentos_ou_downgrade(
+    monkeypatch, tmp_path
+):
+    obj = make_obj(tmp_path, monkeypatch, quality=27)
+    monkeypatch.setattr(downloader.abort_event, "is_set", lambda: False)
+    tier_requests = []
+    segments = []
+    failure_cause = OSError(errno.ENOSPC, "No space left on device")
+    local_failure = downloader.LocalDownloadIOError(
+        failure_cause, "gravar chunk recebido"
+    )
+    local_failure.__cause__ = failure_cause
+
+    async def fresh_url(item_id, fmt_id=None, force_segments=False):
+        tier_requests.append((fmt_id, force_segments))
+        return {"url": "https://example.test/audio"}
+
+    async def direct(*args, **kwargs):
+        # A falha ocorre depois de bytes já terem sido persistidos no .part.
+        Path(args[1] + ".part").write_bytes(b"primeiro-chunk")
+        raise local_failure
+
+    async def segmented(*args, **kwargs):
+        segments.append(True)
+
+    obj.client.get_track_url = fresh_url
+    monkeypatch.setattr(downloader, "tqdm_download", direct)
+    monkeypatch.setattr(downloader, "tqdm_download_segments", segmented)
+
+    outcome = {}
+    result = await obj._download_and_tag(
+        str(tmp_path),
+        1,
+        {"url": "initial"},
+        metadata(),
+        metadata(),
+        True,
+        False,
+        outcome_out=outcome,
+    )
+
+    assert result is False
+    assert tier_requests == [(27, False)]
+    assert segments == []
+    assert "outcome" not in outcome
+    assert not (tmp_path / "01 - Song.flac").exists()
 
 
 async def test_download_and_tag_permanent_failure(monkeypatch, tmp_path):

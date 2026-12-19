@@ -20,6 +20,8 @@ publicar, renomeie a seção para a nova versão e a data.
 - `library review [PASTA]`: auditoria local somente leitura de tags, capas, letras, temporários antigos e pastas vazias. `--duplicates` e `--catalog` são análises opcionais; JSON inclui todos os achados e HTML os achados locais. O relatório nunca sobrescreve um arquivo existente.
 - `tags --report` também identifica faixas sem letra embutida ou arquivo `.lrc`; um `.lrc` existente conta como letra.
 - `tags --calcular-replaygain` preenche GAIN/PEAK ausentes ou zerados com análise local EBU R128; valores válidos da API e do arquivo são preservados, e `--dry-run` mostra o diff sem gravar.
+- Destino de download indisponível usa o default canônico da plataforma/runtime só na operação atual; avisa o caminho efetivo e preserva o `config.ini`.
+- Falhas locais de gravação após o início não são retentadas como rede nem acionam qualidade inferior ou troca de pasta; a faixa incompleta não é promovida.
 
 ## [2.7.7] - 2026-12-16
 

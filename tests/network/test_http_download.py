@@ -8,6 +8,7 @@ cedo SEM erro, servidor que ignora Range, 429/503, etc.
 """
 
 import hashlib
+import errno
 import os
 
 import httpx
@@ -204,6 +205,43 @@ async def test_conexao_que_cai_no_meio_e_retomada_por_range(tmp_path):
     segunda = cliente.requests[1]["headers"]
     assert segunda["Range"] == "bytes=3000-"
     assert segunda["If-Range"] == ETAG  # protege contra arquivo trocado no servidor
+
+
+async def test_erro_de_disco_apos_chunk_nao_vira_retry_de_rede(
+    tmp_path, monkeypatch
+):
+    destino = tmp_path / "faixa.bin"
+    cliente = servidor(data=b"conteudo-em-varios-chunks" * 100)
+    original_call = hd._local_io_call
+    gravacoes = 0
+
+    def falha_no_segundo_chunk(operation, function, *args, **kwargs):
+        nonlocal gravacoes
+        if operation == "gravar chunk recebido":
+            gravacoes += 1
+            if gravacoes == 2:
+                causa = OSError(errno.ENOSPC, "No space left on device")
+                raise hd.LocalDownloadIOError(causa, operation) from causa
+        return original_call(operation, function, *args, **kwargs)
+
+    monkeypatch.setattr(hd, "_local_io_call", falha_no_segundo_chunk)
+
+    with pytest.raises(hd.LocalDownloadIOError) as erro:
+        await hd.download_file(
+            cliente,
+            "http://x/f",
+            destino,
+            max_attempts=4,
+            backoff_base=0,
+        )
+
+    assert gravacoes == 2  # o primeiro chunk já foi gravado
+    assert erro.value.errno == errno.ENOSPC
+    assert isinstance(erro.value.__cause__, OSError)
+    assert erro.value.__cause__.errno == errno.ENOSPC
+    assert len(cliente.requests) == 1
+    assert not destino.exists()
+    assert not (tmp_path / "faixa.bin.part").exists()
 
 
 async def test_resposta_que_termina_cedo_sem_erro_e_retomada(tmp_path):
@@ -490,12 +528,22 @@ async def test_falha_claramente_se_nao_consegue_remover_parcial_inicial(
         arquivo.write(b"parcial antigo")
 
     # Simula um erro de limpeza (por exemplo, arquivo bloqueado/permissão).
-    monkeypatch.setattr(hd.fileio, "safe_remove", lambda _path: None)
+    original_remove = hd.os.remove
+
+    def refuse_partial(path):
+        if os.fspath(path) == parcial:
+            raise PermissionError(errno.EACCES, "Permission denied", parcial)
+        return original_remove(path)
+
+    monkeypatch.setattr(hd.os, "remove", refuse_partial)
     cliente = servidor()
 
-    with pytest.raises(hd.DownloadError, match="Não foi possível remover"):
+    with pytest.raises(hd.LocalDownloadIOError, match="Permission denied") as erro:
         await hd.download_file(cliente, "http://x/faixa", destino)
 
     # Não deve iniciar um download nem anexar conteúdo ao parcial antigo.
+    assert erro.value.errno == errno.EACCES
+    assert isinstance(erro.value.__cause__, OSError)
+    assert erro.value.__cause__.errno == errno.EACCES
     assert cliente.requests == []
     assert open(parcial, "rb").read() == b"parcial antigo"

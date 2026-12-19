@@ -6,6 +6,8 @@
 # Ponto de entrada tipico: Download(...).download_id_by_type(...).
 # ============================================================================
 import asyncio
+import errno
+from contextlib import asynccontextmanager
 import logging
 import os
 import re
@@ -93,8 +95,10 @@ from qobuz_dl.rede.concurrency import run_bounded
 from qobuz_dl.rede.http_download import (
     DownloadAborted,
     DownloadError,
+    LocalDownloadIOError,
     download_file,
     http2_ativo,
+    local_io_call,
     make_client,
 )
 from qobuz_dl.rede.http_download import (
@@ -3284,6 +3288,12 @@ class Download:
                         ui.warn(f"Faixa indisponivel, pulando: {e}")
                         _registrar_resultado("skipped")
                         return False
+                    except LocalDownloadIOError as e:
+                        ui.error(
+                            f"Falha local de disco ao baixar a faixa [{track_no}]: "
+                            f"{e} (errno={e.errno})"
+                        )
+                        return False
                     except Exception as e:
                         # [FIX] Antes este bloco so' avisava sobre "bloqueio Akamai"
                         # e tentava o caminho segmentado; agora tambem loga o
@@ -3323,6 +3333,13 @@ class Download:
                                 final_fmt = attempt_fmt
                                 _stream_entregue = fresh_track_dict
                                 break
+                            except LocalDownloadIOError as seg_e:
+                                ui.error(
+                                    "Falha local de disco no download segmentado "
+                                    f"da faixa [{track_no}]: {seg_e} "
+                                    f"(errno={seg_e.errno})"
+                                )
+                                return False
                             except Exception as seg_e:
                                 # [FIX] Antes esse erro era engolido em silencio pelo
                                 # "except Exception: pass" la embaixo -- agora e'
@@ -3342,6 +3359,12 @@ class Download:
                             )
                             continue
 
+            except LocalDownloadIOError as e:
+                ui.error(
+                    f"Falha local de disco ao preparar a faixa [{track_no}]: "
+                    f"{e} (errno={e.errno})"
+                )
+                return False
             except _PermanentDownloadError as e:
                 if abort_event.is_set():
                     return False
@@ -4850,8 +4873,33 @@ async def tqdm_download_segments(
                         await rede.consumir(len(chunk))  # --limit-rate
                 return seg_data
 
+    async def write_segment_file(file: Any, data: bytes) -> None:
+        """Disco cheio/permissão é erro local, nunca motivo de retry de rede."""
+        try:
+            await file.write(data)
+        except LocalDownloadIOError:
+            raise
+        except OSError as error:
+            raise LocalDownloadIOError(error, "gravar segmento descriptografado") from error
+
+    @asynccontextmanager
+    async def open_segment_file():
+        opened = False
+        try:
+            async with aiofiles.open(tmp_fname, "wb") as file:
+                opened = True
+                yield file
+        except LocalDownloadIOError:
+            raise
+        except OSError as error:
+            if opened:
+                raise
+            raise LocalDownloadIOError(
+                error, "abrir arquivo segmentado temporário"
+            ) from error
+
     try:
-        async with aiofiles.open(tmp_fname, "wb") as file:
+        async with open_segment_file() as file:
             with tqdm(
                 total=total_size,
                 unit="iB",
@@ -4884,7 +4932,7 @@ async def tqdm_download_segments(
                         raw_key,
                         segment_uuid,
                     )
-                    await file.write(decrypted_data)
+                    await write_segment_file(file, decrypted_data)
 
                 if n_segments >= 2:
                     # Mantém no máximo ``workers`` segmentos em memória e
@@ -4904,7 +4952,7 @@ async def tqdm_download_segments(
                                     raw_key,
                                     segment_uuid,
                                 )
-                                await file.write(decrypted_data)
+                                await write_segment_file(file, decrypted_data)
 
         if abort_event.is_set():
             return
@@ -4912,8 +4960,10 @@ async def tqdm_download_segments(
             ui.step(f" {ui.tree_last()} Montando o arquivo FLAC final")
 
         try:
-            os.remove(remux_tmp_fname)
-        except FileNotFoundError:
+            local_io_call("remover remux temporário antigo", os.remove, remux_tmp_fname)
+        except LocalDownloadIOError as error:
+            if error.errno != errno.ENOENT:
+                raise
             # Primeira tentativa ou temporário já limpo: nada a remover.
             pass
 
@@ -4936,12 +4986,24 @@ async def tqdm_download_segments(
         _, stderr = await remux.communicate()
 
         if remux.returncode != 0:
+            stderr_text = stderr.decode(errors="replace")
+            io_failures = (
+                ("no space left on device", errno.ENOSPC),
+                ("disk quota exceeded", getattr(errno, "EDQUOT", errno.ENOSPC)),
+                ("permission denied", errno.EACCES),
+                ("read-only file system", errno.EROFS),
+                ("input/output error", errno.EIO),
+            )
+            for marker, error_number in io_failures:
+                if marker in stderr_text.lower():
+                    cause = OSError(error_number, stderr_text.strip(), remux_tmp_fname)
+                    raise LocalDownloadIOError(cause, "gravar FLAC temporário") from cause
             raise ConnectionError(
-                f"Falha no remux do FFmpeg para {fname}: {stderr.decode()}"
+                f"Falha no remux do FFmpeg para {fname}: {stderr_text}"
             )
         if not os.path.isfile(remux_tmp_fname) or os.path.getsize(remux_tmp_fname) == 0:
             raise ConnectionError(f"Remux do FFmpeg não gerou um FLAC válido: {fname}")
-        replace_atomic(remux_tmp_fname, fname)
+        local_io_call("promover FLAC segmentado", replace_atomic, remux_tmp_fname, fname)
 
         ui.done(
             ui.tail(
@@ -4957,6 +5019,9 @@ async def tqdm_download_segments(
     except (KeyboardInterrupt, SystemExit):
         abort_event.set()
         return
+
+    except LocalDownloadIOError:
+        raise
 
     except Exception as e:
         if not abort_event.is_set():

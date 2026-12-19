@@ -93,7 +93,7 @@ async def _pico_de_heads(*, http2, n_segments=40, workers=2):
         if http2:
             client._qdl_http2 = True  # o que make_client marca com HTTP/2 ligado
         # O download falha logo depois da fase de HEAD (pasta inexistente).
-        with pytest.raises(Exception, match="Download fatiado falhou"):
+        with pytest.raises(downloader.LocalDownloadIOError) as error:
             await downloader.tqdm_download_segments(
                 {
                     "n_segments": n_segments,
@@ -106,6 +106,8 @@ async def _pico_de_heads(*, http2, n_segments=40, workers=2):
                 session=client,
                 segment_workers=workers,
             )
+        assert error.value.operation == "abrir arquivo segmentado temporário"
+        assert error.value.errno is not None
     return pico
 
 
