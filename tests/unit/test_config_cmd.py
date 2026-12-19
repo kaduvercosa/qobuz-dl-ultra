@@ -220,6 +220,43 @@ def test_set_com_nova_cria_a_opcao(ini):
     assert "inventada = 1" in open(ini, encoding="utf-8").read()
 
 
+def test_preferencias_salva_opcoes_de_categorias_diferentes(ini, monkeypatch):
+    respostas = iter(["1", "2", "4", "2", "0", "s"])
+    monkeypatch.setattr("builtins.input", lambda _prompt="": next(respostas))
+
+    assert _rodar(ini, action="preferencias") == 0
+
+    texto = open(ini, encoding="utf-8").read()
+    assert "default_quality = 6" in texto
+    assert "folder_format = {album_artist}/{year} - {album_title}" in texto
+    assert "# qualidade acima; abaixo, o resto" in texto
+
+
+def test_preferencias_canceladas_nao_gravam_alteracoes(ini, monkeypatch):
+    respostas = iter(["1", "2", "q"])
+    monkeypatch.setattr("builtins.input", lambda _prompt="": next(respostas))
+    antes = open(ini, encoding="utf-8").read()
+
+    assert _rodar(ini, action="preferencias") == 0
+
+    assert open(ini, encoding="utf-8").read() == antes
+
+
+def test_preferencias_exigem_confirmacao_para_gravar(ini, monkeypatch):
+    respostas = iter(["2", "2", "0", "n"])
+    monkeypatch.setattr("builtins.input", lambda _prompt="": next(respostas))
+    antes = open(ini, encoding="utf-8").read()
+
+    assert _rodar(ini, action="preferencias") == 0
+
+    assert open(ini, encoding="utf-8").read() == antes
+
+
+def test_preferencias_nao_aceitam_json(ini, capsys):
+    assert _rodar(ini, action="preferencias", json=True) == 1
+    assert "não aceita --json" in capsys.readouterr().out
+
+
 def test_set_sem_valor_e_erro_de_uso(ini):
     assert _rodar(ini, action="set", key="default_quality") == 2
 
