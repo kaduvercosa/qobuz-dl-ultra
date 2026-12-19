@@ -145,14 +145,18 @@ def build_authorize_url(
 def code_from_callback(url: str, expected_state: str) -> str:
     """Extrai um código de uso único sem registrá-lo nem aceitar outro state."""
     parsed = urlsplit((url or "").strip().strip("'\"<>"))
-    if parsed.scheme not in {"http", "https"} or (parsed.hostname or "").lower() not in {
+    if parsed.scheme not in {"http", "https"} or (
+        parsed.hostname or ""
+    ).lower() not in {
         "localhost",
         "127.0.0.1",
     }:
         raise ValueError("Cole a URL de retorno localhost do TIDAL.")
     values = parse_qs(parsed.query)
     if values.get("state", [""])[0] != expected_state:
-        raise ValueError("O state do retorno TIDAL não confere; tente o login novamente.")
+        raise ValueError(
+            "O state do retorno TIDAL não confere; tente o login novamente."
+        )
     if values.get("error"):
         raise ValueError("O TIDAL recusou ou cancelou a autorização.")
     code = (values.get("code") or [""])[0].strip()
@@ -233,9 +237,7 @@ async def login(
         except Exception:
             # A abertura automática é opcional; o link já foi impresso.
             pass
-    callback = ask(
-        "Cole a URL localhost de retorno exibida pelo navegador: "
-    )
+    callback = ask("Cole a URL localhost de retorno exibida pelo navegador: ")
     code = code_from_callback(callback, state)
     token = await _post_token(
         {
@@ -270,7 +272,9 @@ async def _refresh(data: dict[str, Any]) -> dict[str, Any]:
     )
     refreshed = dict(data)
     refreshed["access_token"] = str(token["access_token"])
-    refreshed["refresh_token"] = str(token.get("refresh_token") or data["refresh_token"])
+    refreshed["refresh_token"] = str(
+        token.get("refresh_token") or data["refresh_token"]
+    )
     refreshed["expires_at"] = time.time() + float(token.get("expires_in") or 3600)
     refreshed["country_code"] = str(
         token.get("country_code") or data.get("country_code") or "US"
@@ -350,8 +354,12 @@ def _artist_names(track: dict[str, Any], included: dict[tuple[str, str], dict]) 
             for ref in refs:
                 if not isinstance(ref, dict):
                     continue
-                resource = included.get((str(ref.get("type") or ""), str(ref.get("id") or "")))
-                attributes = resource.get("attributes") if isinstance(resource, dict) else None
+                resource = included.get(
+                    (str(ref.get("type") or ""), str(ref.get("id") or ""))
+                )
+                attributes = (
+                    resource.get("attributes") if isinstance(resource, dict) else None
+                )
                 if isinstance(attributes, dict) and attributes.get("name"):
                     names.append(str(attributes["name"]).strip())
             if names:
@@ -375,17 +383,25 @@ def _tracks_from_page(document: dict[str, Any]) -> list[dict[str, str]]:
             continue
         resource = ref
         if not isinstance(ref.get("attributes"), dict):
-            resource = included.get((str(ref.get("type") or ""), str(ref.get("id") or "")), {})
+            resource = included.get(
+                (str(ref.get("type") or ""), str(ref.get("id") or "")), {}
+            )
         if str(resource.get("type") or "").lower() not in {"track", "tracks"}:
             relationships = resource.get("relationships")
-            relation = relationships.get("item") if isinstance(relationships, dict) else None
+            relation = (
+                relationships.get("item") if isinstance(relationships, dict) else None
+            )
             item_ref = relation.get("data") if isinstance(relation, dict) else None
             if isinstance(item_ref, dict):
                 resource = included.get(
                     (str(item_ref.get("type") or ""), str(item_ref.get("id") or "")),
                     {},
                 )
-        attrs = resource.get("attributes") if isinstance(resource.get("attributes"), dict) else {}
+        attrs = (
+            resource.get("attributes")
+            if isinstance(resource.get("attributes"), dict)
+            else {}
+        )
         title = str(attrs.get("title") or attrs.get("name") or "").strip()
         if not title:
             continue
@@ -467,14 +483,18 @@ async def fetch_playlist(
         if not next_cursor:
             break
         if next_cursor in seen_cursors:
-            raise ValueError("A paginação TIDAL repetiu o cursor; importação interrompida.")
+            raise ValueError(
+                "A paginação TIDAL repetiu o cursor; importação interrompida."
+            )
         seen_cursors.add(next_cursor)
         cursor = next_cursor
     else:
         raise ValueError("A playlist excede o limite seguro de 5000 faixas.")
 
     if not tracks:
-        raise ValueError("A playlist TIDAL está vazia ou não expôs metadados de faixas.")
+        raise ValueError(
+            "A playlist TIDAL está vazia ou não expôs metadados de faixas."
+        )
     return {"platform": "tidal", "name": name, "tracks": tracks}
 
 

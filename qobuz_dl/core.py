@@ -4057,7 +4057,9 @@ class QobuzDL:
         ui.emit("")
 
         while True:
-            allowed_choices = ("0", "1", "2", "3") if remote_write_allowed else ("0", "1")
+            allowed_choices = (
+                ("0", "1", "2", "3") if remote_write_allowed else ("0", "1")
+            )
             choice = input(
                 "  Escolha (0-3): " if remote_write_allowed else "  Escolha (0-1): "
             ).strip()

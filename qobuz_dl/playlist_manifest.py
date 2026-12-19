@@ -102,9 +102,7 @@ async def export_qobuz_playlist(
         name = _text(page.get("name") or page.get("title")) or name
         block = page.get("tracks")
         items = block.get("items") if isinstance(block, dict) else []
-        tracks.extend(
-            entry for item in items or [] if (entry := _track_manifest(item))
-        )
+        tracks.extend(entry for item in items or [] if (entry := _track_manifest(item)))
 
     if not tracks:
         raise ValueError("A playlist Qobuz está vazia ou não expôs metadados.")
