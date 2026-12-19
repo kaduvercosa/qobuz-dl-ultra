@@ -349,3 +349,49 @@ def ensure_directory_ready(raw_path: str) -> Path:
         ) from error
 
     return resolved
+
+
+def ensure_download_directory_ready(
+    raw_path: str | os.PathLike[str],
+    *,
+    fallback_directory: str | os.PathLike[str] | None = None,
+) -> tuple[Path, str | None]:
+    """Prepare o destino pedido; se estiver indisponível, prepare o default.
+
+    O default da aplicação é resolvido pelo mesmo helper que serve às demais
+    operações de biblioteca (incluindo ``Documents`` no iOS/a-Shell). O valor
+    solicitado nunca é regravado na configuração: o chamador recebe apenas o
+    caminho efetivo desta operação e a causa do fallback, se houver.
+
+    A inexistência não é motivo para fallback: ``ensure_directory_ready`` cria
+    a pasta e seus pais primeiro. Só uma falha real de criação/acesso/escrita
+    aciona o fallback. Se nem ele puder ser preparado, a exceção explicita as
+    duas causas para impedir qualquer gravação fora de um destino validado.
+    ``fallback_directory`` é um ponto de injeção para testes; em produção,
+    deixe-o omitido para usar o default canônico de ``resolve_library_directory``.
+    """
+    solicitado = validar_directory(raw_path)
+    try:
+        primario = resolve_library_directory(solicitado)
+        return ensure_directory_ready(primario), None
+    except DirectoryNotUsable as erro_primario:
+        causa_primaria = str(erro_primario)
+
+    fallback: str | None = None
+    try:
+        fallback = resolve_library_directory(fallback_directory)
+        efetivo = ensure_directory_ready(fallback)
+    except DirectoryNotUsable as erro_fallback:
+        if fallback is not None:
+            fallback_label = fallback
+        elif fallback_directory is not None:
+            fallback_label = os.fspath(fallback_directory)
+        else:
+            fallback_label = "default da plataforma/runtime"
+        raise DirectoryNotUsable(
+            f"O destino solicitado '{solicitado}' está indisponível "
+            f"({causa_primaria}); o diretório padrão '{fallback_label}' "
+            f"também não pode ser usado: {erro_fallback}"
+        ) from erro_fallback
+
+    return efetivo, causa_primaria

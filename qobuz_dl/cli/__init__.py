@@ -43,8 +43,8 @@ from qobuz_dl.configuracao.config_padroes import valor_bool, valor_texto
 from qobuz_dl.configuracao.constants import DEFAULT_MULTIPLE_DISC_TRACK
 from qobuz_dl.configuracao.paths import (
     DirectoryNotUsable,
-    caminho_externo_usavel,
     corrigir_caminho_ios,
+    ensure_download_directory_ready,
     expandir_se_possivel,
     validar_directory,
 )
@@ -3535,31 +3535,22 @@ async def async_main() -> None:
         else default_folder
     )
     # -d vazio/raiz: erro claro (exit 2), sem tentar criar pasta na raiz
-    # do aparelho nem cair em silêncio no nome padrão.
+    # do aparelho nem cair em silêncio no nome padrão. O destino pedido é
+    # criado e testado antes do download; só uma falha real seleciona o
+    # diretório default da plataforma, sem alterar config.ini.
     try:
-        validar_directory(directory_to_use)
-    except DirectoryNotUsable as exc:
-        print(f"Erro de configuração: {exc}", file=sys.stderr)
-        sys.exit(2)
-    # ~/... e absoluto dentro do container sem Documents resolvem para
-    # dentro de Documents preservando as subpastas; relativo/absoluto sem
-    # acesso continua caindo em Documents pelo nome da pasta, e pasta
-    # externa usável (iCloud/Arquivos) fica onde está.
-    directory_to_use = corrigir_caminho_ios(directory_to_use)
-    home_dir = os.environ.get("HOME", "")
-    if "Containers/Data/Application" in home_dir:
-        docs_dir = os.path.join(home_dir, "Documents")
-        if not directory_to_use.startswith(docs_dir) and not caminho_externo_usavel(
+        effective_path, fallback_cause = ensure_download_directory_ready(
             directory_to_use
-        ):
-            base_name = os.path.basename(directory_to_use.rstrip("/\\"))
-            directory_to_use = os.path.join(
-                docs_dir, base_name if base_name else "Qobuz Downloads"
-            )
-    if os.name == "nt":
-        directory_to_use = os.path.abspath(directory_to_use)
-        if not directory_to_use.startswith("\\\\?\\"):
-            directory_to_use = "\\\\?\\" + directory_to_use
+        )
+    except DirectoryNotUsable as exc:
+        ui.error(f"Não há destino de download utilizável: {exc}")
+        sys.exit(2)
+    directory_to_use = os.fspath(effective_path)
+    if fallback_cause is not None:
+        ui.warn(
+            f"Destino solicitado indisponível ({fallback_cause}); usando "
+            f"'{directory_to_use}' somente nesta operação. config.ini não foi alterado."
+        )
 
     settings = QobuzDLSettings.from_arguments_configparser(arguments, config)
     # --since/--before inválidos no config.ini: erro claro (exit 2) só

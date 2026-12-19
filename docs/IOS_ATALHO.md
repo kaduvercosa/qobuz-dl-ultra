@@ -4,6 +4,8 @@
 
 Com `--atalho`, o download roda dentro da ação **Execute Long Command** do a-Shell e avisa cada etapa no banner do iOS (barra de progresso e Dynamic Island).
 
+O destino de mídia configurado é tentado primeiro. Se ainda não existir, o programa o cria; se estiver realmente indisponível para escrita (por exemplo, iCloud sem acesso), o download usa o default do resolvedor de biblioteca — normalmente `~/Documents/Qobuz Downloads` — somente nessa execução e avisa a causa e o caminho efetivo. O resolvedor aplica também suas regras existentes para `QOBUZ_DL_IOS_HOME`. O valor salvo no `config.ini` permanece intacto. Se também não for possível gravar no default, o download falha com erro explícito.
+
 ```bash
 # No Atalho, em "Execute Long Command" (todos os links num comando só):
 qobuz-dl dl --atalho "LINK1" "LINK2" "LINK3"

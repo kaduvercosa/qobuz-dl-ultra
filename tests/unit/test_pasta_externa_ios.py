@@ -109,9 +109,9 @@ def test_fora_do_ios_nao_muda(tmp_path, monkeypatch, home_nao_ios):
 
 
 def test_dl_usa_o_mesmo_criterio():
-    """Guarda estática: o bloco do `dl` no cli.py não remapeia pasta externa usável."""
+    """O CLI delega paths externos e fallback ao preflight canônico."""
     codigo = CLI.read_text(encoding="utf-8")
-    assert "caminho_externo_usavel(" in codigo
+    assert "ensure_download_directory_ready(" in codigo
     assert (
         "not os.path.isabs(directory_to_use) and not directory_to_use.startswith"
         not in codigo

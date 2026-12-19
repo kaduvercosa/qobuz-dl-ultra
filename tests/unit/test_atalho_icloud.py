@@ -127,8 +127,8 @@ def test_tags_e_lyrics_aceitam_o_atalho_no_ios(nuvem, tmp_path, monkeypatch):
 
 def test_cli_usa_o_atalho_no_dl_e_na_config():
     codigo = CLI.read_text(encoding="utf-8")
-    # corrigir_caminho_ios expande o atalho icloud: e, no iOS, corrige
-    # ~/... para Documents (ver test_directory_ios.py).
-    assert "directory_to_use = corrigir_caminho_ios(directory_to_use)" in codigo
+    # O preflight de download resolve icloud:, aplica as regras iOS e só usa
+    # fallback quando o destino pedido não puder ser gravado.
+    assert "ensure_download_directory_ready(" in codigo
     assert "expandir_se_possivel(cfg.default_folder)" in codigo
     assert "directory_to_use = os.path.expanduser(directory_to_use)" not in codigo
