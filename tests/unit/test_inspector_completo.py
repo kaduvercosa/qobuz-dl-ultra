@@ -68,6 +68,8 @@ def biblioteca(tmp_path_factory):
         "-metadata", "isrc=GBAHT2000123", "-metadata", "QOBUZTRACKID=555",
         "-metadata", "QOBUZALBUMID=0060075", completo,
     )  # fmt: skip
+    with open(os.path.splitext(completo)[0] + ".lrc", "w", encoding="utf-8") as f:
+        f.write("[00:00.00] letra de teste\n")
     pobre = str(pasta / "02 pobre.flac")
     _ffmpeg(*base, "-c:a", "flac", "-metadata", "title=Pobre", pobre)
     mp3 = str(pasta / "03 mp3.mp3")
@@ -234,6 +236,10 @@ def test_resumo_completo_marca_o_que_nao_decodifica(biblioteca, capsys):
 
 def test_resumo_de_pasta_sem_problemas(biblioteca, tmp_path, capsys):
     shutil.copy(biblioteca["completo"], tmp_path / "01 completo.flac")
+    shutil.copy(
+        os.path.splitext(biblioteca["completo"])[0] + ".lrc",
+        tmp_path / "01 completo.lrc",
+    )
     _, saida = _rodar(str(tmp_path), capsys, resumo=True)
     assert "Nenhum problema encontrado" in saida
     assert "O QUE FALTA CORRIGIR" not in saida

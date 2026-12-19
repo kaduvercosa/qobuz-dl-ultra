@@ -1,10 +1,13 @@
 """Relatório da biblioteca: aponta o que está faltando ou estranho nas tags.
 
-`tags --report [ARQUIVO]` varre a pasta (só leitura, sem login, sem rede) e
+`tags --report [ARQUIVO]` e `library review [PASTA]` varrem a pasta
+(só leitura, sem login, sem rede) e
 gera um relatório HTML (padrão) ou CSV (se o nome terminar em ``.csv``) com os
 problemas por álbum e por faixa: sem capa, capa pequena ou retangular, sem
 ISRC, sem ou com ID Qobuz inválido, sem artista do álbum, sem data, sem número
-da faixa. O objetivo é saber ONDE rodar o `tags` antes de rodá-lo.
+da faixa ou sem letra embutida/arquivo `.lrc`. `library review` também lista
+temporários antigos e pastas vazias; duplicatas e comparação com o catálogo
+local são opcionais. O objetivo é saber ONDE rodar os comandos corretivos.
 
 Nada é gravado nos arquivos de música; o relatório é um arquivo novo.
 """
@@ -63,6 +66,10 @@ ISSUES = {
     "no_track_number": ("Sem número da faixa", "Falta TRACKNUMBER."),
     "no_title": ("Sem título", "Falta o título da faixa."),
     "no_artist": ("Sem artista", "Falta o artista da faixa."),
+    "no_lyrics": (
+        "Sem letra",
+        "Não há letra embutida nem arquivo .lrc ao lado; `qobuz-dl lyrics` pode preencher.",
+    ),
 }
 
 _TRACK_ID = re.compile(r"^\d+$")
@@ -112,6 +119,7 @@ def _read_flac(path: str):
         "date": get("DATE", "YEAR", "ORIGINALDATE"),
         "tracknumber": get("TRACKNUMBER"),
         "isrc": get("ISRC"),
+        "lyrics": get("LYRICS", "UNSYNCEDLYRICS", "SYNCEDLYRICS"),
     }
     covers = [bytes(picture.data) for picture in audio.pictures]
     return fields, covers
@@ -140,9 +148,26 @@ def _read_mp3(path: str):
         "date": text("TDRC") or text("TYER") or text("TDOR"),
         "tracknumber": text("TRCK"),
         "isrc": isrc,
+        "lyrics": _mp3_lyrics(tags),
     }
     covers = [bytes(frame.data) for frame in tags.getall("APIC")] if tags else []
     return fields, covers
+
+
+def _mp3_lyrics(tags) -> str:
+    """Retorna a primeira letra ID3, sincronizada ou não."""
+    if tags is None:
+        return ""
+    for frame in tags.getall("USLT"):
+        texto = str(getattr(frame, "text", "") or "").strip()
+        if texto:
+            return texto
+    for frame in tags.getall("SYLT"):
+        for item in getattr(frame, "text", ()) or ():
+            texto = str(item[0] if isinstance(item, (tuple, list)) else item).strip()
+            if texto:
+                return texto
+    return ""
 
 
 def _cover_size(covers: list):
@@ -163,6 +188,7 @@ def diagnose(
     album_id: str,
     has_cover: bool,
     cover_size: Optional[tuple],
+    has_lyrics: Optional[bool] = None,
 ) -> list:
     """Códigos de ISSUES para os campos de UMA faixa (compartilhado com `inspect`).
 
@@ -195,7 +221,20 @@ def diagnose(
     ):
         if not fields.get(key):
             issues.append(code)
+    if has_lyrics is False:
+        issues.append("no_lyrics")
     return issues
+
+
+def _has_lrc_sidecar(path: str) -> bool:
+    """A letra externa conta como presente se o .lrc irmão não estiver vazio."""
+    try:
+        with open(
+            os.path.splitext(path)[0] + ".lrc", encoding="utf-8", errors="replace"
+        ) as handle:
+            return any(line.strip() for line in handle)
+    except OSError:
+        return False
 
 
 def inspect_file(path: str) -> dict:
@@ -233,7 +272,10 @@ def inspect_file(path: str) -> dict:
 
     size = _cover_size(covers) if covers else None
     record["cover"] = size
-    record["issues"] += diagnose(fields, track_id, album_id, bool(covers), size)
+    has_lyrics = bool(fields.get("lyrics")) or _has_lrc_sidecar(path)
+    record["issues"] += diagnose(
+        fields, track_id, album_id, bool(covers), size, has_lyrics=has_lyrics
+    )
     return record
 
 
@@ -355,7 +397,7 @@ def _esc(value) -> str:
     return html.escape(str(value), quote=True)
 
 
-def to_html(records: list, root: str = "") -> str:
+def to_html(records: list, root: str = "", extras: Optional[dict] = None) -> str:
     """Relatório HTML autossuficiente (CSS/JS embutidos, sem rede)."""
     summary = summarize(records)
     total, bad = summary["total"], summary["with_issues"]
@@ -389,6 +431,34 @@ def to_html(records: list, root: str = "") -> str:
         parts.append("</table>")
     else:
         parts.append("<p class='ok'>Nenhum problema encontrado.</p>")
+
+    if extras:
+        parts.append("<h2>Outros pontos da biblioteca</h2><ul>")
+        for key, label in (
+            ("temporarios_abandonados", "Temporários antigos — não removidos"),
+            ("pastas_vazias", "Pastas vazias — não removidas"),
+        ):
+            values = extras.get(key)
+            if values is not None:
+                parts.append(f"<li><b>{_esc(label)}:</b> {len(values)}</li>")
+                for value in values:
+                    parts.append(f"<li class='path'>{_esc(value)}</li>")
+        if "duplicatas" in extras:
+            groups = extras["duplicatas"]
+            parts.append(f"<li><b>Grupos de duplicatas:</b> {len(groups)}</li>")
+            for group in groups:
+                parts.append("<li class='path'>" + _esc(" · ".join(group)) + "</li>")
+        if "catalogo" in extras:
+            catalog = extras["catalogo"]
+            if catalog.get("status"):
+                parts.append(f"<li><b>Catálogo:</b> {_esc(catalog['status'])}</li>")
+            else:
+                parts.append(
+                    "<li><b>Comparação com catálogo local:</b> "
+                    + _esc(", ".join(f"{k}: {v}" for k, v in catalog.items()))
+                    + "</li>"
+                )
+        parts.append("</ul>")
 
     parts.append("<h2>Por álbum</h2>")
     parts.append(
@@ -425,16 +495,24 @@ def to_html(records: list, root: str = "") -> str:
     return "".join(parts)
 
 
-def write_report(records: list, destination: str, root: str = "") -> str:
+def write_report(
+    records: list,
+    destination: str,
+    root: str = "",
+    extras: Optional[dict] = None,
+    *,
+    overwrite: bool = True,
+) -> str:
     """Grava o relatório em `destination` (CSV se terminar em .csv, senão HTML)."""
     destination = os.path.abspath(os.path.expanduser(destination))
     folder = os.path.dirname(destination)
     os.makedirs(folder, exist_ok=True)
     as_csv = destination.lower().endswith(".csv")
-    content = to_csv(records, root) if as_csv else to_html(records, root)
+    content = to_csv(records, root) if as_csv else to_html(records, root, extras)
     # utf-8-sig no CSV: o Excel reconhece os acentos.
+    mode = "w" if overwrite else "x"
     with open(
-        destination, "w", encoding="utf-8-sig" if as_csv else "utf-8", newline=""
+        destination, mode, encoding="utf-8-sig" if as_csv else "utf-8", newline=""
     ) as handle:
         handle.write(content)
     return destination

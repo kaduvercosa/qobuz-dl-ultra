@@ -6,6 +6,7 @@ import os
 import shutil
 import subprocess
 import sys
+from types import SimpleNamespace
 
 import pytest
 
@@ -93,6 +94,82 @@ class TestHtml:
     def test_biblioteca_sem_problemas(self):
         assert "Nenhum problema encontrado" in lr.to_html([_rec()], "/m")
 
+    def test_pontos_adicionais_e_catalogo_com_status(self):
+        texto = lr.to_html(
+            [_rec()],
+            "/m",
+            {
+                "temporarios_abandonados": ["Album/.download.part"],
+                "pastas_vazias": ["Album/Disco vazio"],
+                "duplicatas": [["01.flac", "copia.flac"]],
+                "catalogo": {"status": "catalogo_local_ausente"},
+            },
+        )
+        assert "Temporários antigos" in texto
+        assert "Disco vazio" in texto
+        assert "Grupos de duplicatas" in texto and "copia.flac" in texto
+        assert "catalogo_local_ausente" in texto
+
+    def test_catalogo_comparado_sem_status_no_html(self):
+        texto = lr.to_html(
+            [_rec()],
+            "/m",
+            {"catalogo": {"pastas_analisadas": 2, "correspondencias": 1}},
+        )
+        assert "Comparação com catálogo local" in texto
+        assert "pastas_analisadas: 2" in texto
+
+    def test_pontos_adicionais_sem_catalogo(self):
+        texto = lr.to_html(
+            [_rec()],
+            "/m",
+            {"temporarios_abandonados": ["Album/.download.part"]},
+        )
+        assert "Temporários antigos" in texto
+        assert ".download.part" in texto
+        assert "Comparação com catálogo local" not in texto
+
+
+class TestLyricsMp3:
+    def test_sem_tags_retorna_vazio(self):
+        assert lr._mp3_lyrics(None) == ""
+
+    def test_prefere_letra_uslt(self):
+        tags = SimpleNamespace(
+            getall=lambda frame: [SimpleNamespace(text="  letra USLT  ")]
+            if frame == "USLT"
+            else []
+        )
+        assert lr._mp3_lyrics(tags) == "letra USLT"
+
+    def test_letra_sylt_sincronizada(self):
+        tags = SimpleNamespace(
+            getall=lambda frame: [SimpleNamespace(text=[("", 0), (" letra SYLT ", 1)])]
+            if frame == "SYLT"
+            else []
+        )
+        assert lr._mp3_lyrics(tags) == "letra SYLT"
+
+    def test_letra_sylt_texto_plano_e_sem_letra(self):
+        tags = SimpleNamespace(
+            getall=lambda frame: [SimpleNamespace(text=["  ", " letra simples "])]
+            if frame == "SYLT"
+            else []
+        )
+        assert lr._mp3_lyrics(tags) == "letra simples"
+        sem_letra = SimpleNamespace(getall=lambda _frame: [])
+        assert lr._mp3_lyrics(sem_letra) == ""
+
+    def test_frames_de_letra_vazios_sao_ignorados(self):
+        tags = SimpleNamespace(
+            getall=lambda frame: (
+                [SimpleNamespace(text=" \t ")]
+                if frame == "USLT"
+                else [SimpleNamespace(text=[])]
+            )
+        )
+        assert lr._mp3_lyrics(tags) == ""
+
 
 class TestGravacao:
     def test_html_por_padrao_e_csv_pela_extensao(self, tmp_path):
@@ -108,6 +185,16 @@ class TestGravacao:
         arquivo.write_text("x")
         with pytest.raises(OSError):
             lr.write_report([_rec()], str(arquivo / "r.html"))
+
+    def test_modo_seguro_nao_sobrescreve_relatorio_existente(self, tmp_path):
+        destination = tmp_path / "review.html"
+        destination.write_text("conteúdo que deve ser preservado", encoding="utf-8")
+        with pytest.raises(FileExistsError):
+            lr.write_report([_rec()], str(destination), overwrite=False)
+        assert (
+            destination.read_text(encoding="utf-8")
+            == "conteúdo que deve ser preservado"
+        )
 
 
 # --------------------------------------------------------------------------
@@ -208,6 +295,7 @@ class TestInspecaoReal:
         _audio(arq, fmt)
         _capa(capa, "600x600")
         _gravar(fmt, arq, capa)
+        (tmp_path / f"a.lrc").write_text("[00:01.00] letra", encoding="utf-8")
         r = lr.inspect_file(arq)
         assert r["issues"] == [], r
         assert r["track_id"] == "555" and r["album_id"] == "alb123"
@@ -225,6 +313,7 @@ class TestInspecaoReal:
             "no_date",
             "no_title",
             "no_artist",
+            "no_lyrics",
         } <= issues
 
     def test_capa_pequena_e_retangular(self, tmp_path, fmt):
@@ -243,7 +332,17 @@ class TestInspecaoReal:
         item = _item()
         item["isrc"] = ""
         _gravar(fmt, arq, capa, item)
+        (tmp_path / "a.lrc").write_text("[00:01.00] letra", encoding="utf-8")
         assert lr.inspect_file(arq)["issues"] == ["no_isrc"]
+
+    def test_lrc_externo_conta_como_letra(self, tmp_path, fmt):
+        arq = str(tmp_path / f"a.{fmt}")
+        _audio(arq, fmt)
+        lrc = tmp_path / "a.lrc"
+        lrc.write_text("[00:01.00] letra", encoding="utf-8")
+        assert "no_lyrics" not in lr.inspect_file(arq)["issues"]
+        lrc.write_text("  \n\t\n", encoding="utf-8")
+        assert "no_lyrics" in lr.inspect_file(arq)["issues"]
 
 
 @real

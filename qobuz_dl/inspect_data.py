@@ -472,7 +472,9 @@ def _letras(caminho: str, campos: dict) -> dict:
 # --------------------------------------------------------------------------
 # Diagnóstico
 # --------------------------------------------------------------------------
-def _diagnostico(caminho: str, campos: dict, capas: list) -> list:
+def _diagnostico(
+    caminho: str, campos: dict, capas: list, letras: Optional[dict] = None
+) -> list:
     from qobuz_dl.retro_tagger import extract_track_id
     from qobuz_dl.retro_tags import extract_album_id
 
@@ -502,6 +504,12 @@ def _diagnostico(caminho: str, campos: dict, capas: list) -> list:
         album_id,
         bool(capas),
         (maior["largura"], maior["altura"]) if maior else None,
+        has_lyrics=bool(
+            letras
+            and (
+                letras.get("embutida") or (letras.get("lrc") or {}).get("linhas", 0) > 0
+            )
+        ),
     )
     return [
         {"codigo": c, "rotulo": ISSUES[c][0], "dica": ISSUES[c][1]} for c in codigos
@@ -524,6 +532,7 @@ def ler_arquivo(caminho: str) -> dict:
     tags = _fundir(brutas)
     campos = _campos(tags)
     capas = _capas(audio)
+    letras = _letras(caminho, campos)
     tecnico = _tecnico(audio, caminho, ext)
     info = audio.info
     return {
@@ -533,8 +542,8 @@ def ler_arquivo(caminho: str) -> dict:
         "tags": tags,
         "grupos": agrupar_tags(campos, tags),
         "capas": capas,
-        "letras": _letras(caminho, campos),
-        "problemas": _diagnostico(caminho, campos, capas),
+        "letras": letras,
+        "problemas": _diagnostico(caminho, campos, capas, letras),
         "_sample_rate": getattr(info, "sample_rate", None),
         "_bits": getattr(info, "bits_per_sample", None),
         "_bitrate": getattr(info, "bitrate", None),

@@ -159,6 +159,10 @@ qobuz-dl scan --dry-run --json rel.json  # classifica sem gravar e salva o relat
 
 qobuz-dl library                         # status do catálogo
 qobuz-dl library --json                  # o mesmo em JSON (status, missing, list, history, reconcile)
+qobuz-dl library review [PASTA]          # revisão local somente leitura: tags, capas, letras e limpeza
+qobuz-dl library review [PASTA] --json   # detalhes completos em JSON
+qobuz-dl library review [PASTA] --report # HTML/CSV, sem sobrescrever arquivo existente
+qobuz-dl library review [PASTA] --duplicates --catalog # análises opcionais, também locais
 qobuz-dl stats --json                    # estatísticas em JSON (--artistas inclui a lista de artistas)
 qobuz-dl library missing                 # favoritos ainda não baixados
 qobuz-dl library history                 # últimas sincronizações
