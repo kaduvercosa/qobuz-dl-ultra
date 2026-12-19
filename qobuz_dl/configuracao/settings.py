@@ -1,0 +1,723 @@
+# # ============================================================================
+# # settings.py -- objeto central de configuração do Qobuz-DL.
+# # Reúne valores da CLI e do config.ini para serem consumidos pelo restante do projeto.
+# # ============================================================================
+import os
+from collections.abc import Sequence
+from typing import Any, Optional
+
+from qobuz_dl.constants import (
+    DEFAULT_FOLDER,
+    DEFAULT_MULTIPLE_DISC_TRACK,
+    DEFAULT_TRACK,
+    DEFAULT_VARIOUS_ARTISTS_ALIASES,
+)
+from qobuz_dl.provedores_letra import (  # noqa: F401  (reexporta para quem já importa daqui)
+    PROVEDORES_DE_LETRA,
+    PROVEDORES_ROTULOS,
+    normalizar_provedores_de_letra,
+)
+from qobuz_dl.config_padroes import valor_bool, valor_texto, valor_tipado
+from qobuz_dl.utils import normalize_label_filter
+
+_MISSING = object()
+MAX_DOWNLOAD_WORKERS = 16
+MAX_SEGMENT_WORKERS = 16
+# Conexões de segmento que o programa pode manter abertas AO MESMO TEMPO, somando
+# todas as faixas em paralelo (o cliente HTTP aceita 32 no total).
+SEGMENT_CONNECTION_BUDGET = 16
+# Conexões por arquivo no download em partes (opcional; 1 = fluxo único).
+MAX_DOWNLOAD_PARTS = 4
+
+
+def download_parts_efetivo(parts, max_workers) -> int:
+    """Partes por arquivo, respeitando o orçamento de conexões entre as faixas.
+
+    Com várias faixas ao mesmo tempo, cada uma usa no máximo
+    ``SEGMENT_CONNECTION_BUDGET // max_workers`` conexões (mínimo 1), então o
+    total de conexões não passa do orçamento e o a-Shell não estoura o limite
+    de arquivos abertos.
+    """
+    try:
+        pedido = int(parts)
+    except (TypeError, ValueError):
+        pedido = 1
+    try:
+        paralelas = max(1, int(max_workers))
+    except (TypeError, ValueError):
+        paralelas = 1
+    teto = max(1, SEGMENT_CONNECTION_BUDGET // paralelas)
+    return max(1, min(pedido, MAX_DOWNLOAD_PARTS, teto))
+
+
+def segment_workers_default(max_workers, cpu_count=None) -> int:
+    """segment_workers padrão por faixa, dividindo o orçamento de conexões.
+
+    Sem paralelismo (max_workers = 1) é o valor de sempre: min(8, 2xCPUs), no
+    mínimo 2. Com várias faixas ao mesmo tempo, cada uma recebe uma fatia do
+    orçamento (16 // max_workers), nunca menos que 2: o total de conexões fica
+    estável em vez de crescer com max_workers.
+    """
+    try:
+        paralelas = max(1, int(max_workers))
+    except (TypeError, ValueError):
+        paralelas = 1
+    base = min(8, max(2, (cpu_count or os.cpu_count() or 4) * 2))
+    return max(2, min(base, SEGMENT_CONNECTION_BUDGET // paralelas))
+
+
+def _bounded_workers(value, default, maximum):
+    """Normaliza concorrência para impedir zero, negativos e explosão de tarefas."""
+    try:
+        parsed = int(value)
+    except (TypeError, ValueError):
+        parsed = default
+    if parsed <= 0:
+        parsed = default
+    return min(parsed, maximum)
+
+
+# # Resolve uma opção em que o valor da CLI, quando fornecido, substitui o config.ini.
+def _parse_names_with_comma(value) -> tuple:
+    """Normaliza a lista de nomes com vírgula (config.ini usa ";" como separador)."""
+    if not value:
+        return ()
+    itens: Sequence[object]
+    if isinstance(value, str):
+        itens = value.split(";")
+    else:
+        itens = list(value)
+    return tuple(
+        item.strip() for item in itens if isinstance(item, str) and "," in item
+    )
+
+
+def _parse_various_artists_aliases(value) -> frozenset:
+    """Normaliza a lista de nomes de 'Various Artists' (separados por vírgula)."""
+    if not value:
+        return frozenset()
+    itens = value.split(",") if isinstance(value, str) else list(value)
+    return frozenset(
+        str(item).strip().casefold() for item in itens if str(item).strip()
+    )
+
+
+def _embed_lyrics_config(arguments, config, section) -> bool:
+    """--no-embed-lyrics força False; `lyrics` canônico manda sobre
+    `embed_lyrics` antigo; sem nenhum dos dois, o padrão histórico é True
+    (fetch_lyrics sozinho não desliga embutir)."""
+    if getattr(arguments, "no_embed_lyrics", False):
+        return False
+    if config.has_option(section, "lyrics"):
+        return valor_bool(config, section, "lyrics", True)
+    return config.getboolean(section, "embed_lyrics", fallback=True)
+
+
+def _merge_bool_opt_out(arguments, dest, config_value):
+    """Merge boolean option where CLI true overrides config true (opt-out pattern)."""
+    cli_value = getattr(arguments, dest, _MISSING)
+    if cli_value is _MISSING or cli_value is None:
+        return bool(config_value)
+    return bool(cli_value)
+
+
+def _provedores_de_letra_da_config(arguments: Any, config: Any, section: str) -> tuple:
+    """`--provedor` (CLI) vale mais que `lyrics_providers` do config.ini.
+
+    Valor inválido no config.ini avisa e volta a usar todas as fontes (como o
+    `interactive_layout`); na CLI o argparse já recusou antes de chegar aqui.
+    """
+    da_cli = getattr(arguments, "lyrics_providers", None)
+    if da_cli:
+        try:
+            return normalizar_provedores_de_letra(da_cli)
+        except ValueError:
+            return ()
+    texto = config.get(section, "lyrics_providers", fallback="")
+    try:
+        return normalizar_provedores_de_letra(texto)
+    except ValueError as exc:
+        from qobuz_dl import ui
+
+        ui.warn(f"lyrics_providers no config.ini: {exc}; usando todas as fontes.")
+        return ()
+
+
+# # Resolve opção opt-in: no_<opção> tem prioridade para desligar, depois a CLI para ligar.
+def _merge_bool_opt_in(arguments, dest, config_value):
+    """Merge boolean option where CLI true overrides config false (opt-in pattern)."""
+    if getattr(arguments, f"no_{dest}", False):
+        return False
+    if getattr(arguments, dest, False):
+        return True
+    return bool(config_value)
+
+
+# # Estado imutável por convenção durante uma operação; downloader e tagging leem estes atributos.
+def _flag_ou_config(arguments: Any, config: Any, section: str, nome: str) -> bool:
+    """True se a flag foi passada na linha de comando ou ligada no config.ini."""
+    return bool(
+        getattr(arguments, nome, False)
+        or config.getboolean(section, nome, fallback=False)
+    )
+
+
+class QobuzDLSettings:
+    """
+    Central configuration object for Qobuz-DL Ultimate Edition.
+    """
+
+    # ------------------------------------------------------------------
+    # Campos. Todos são atribuídos em ``__init__`` (a partir de ``kwargs``);
+    # as anotações abaixo documentam o tipo de cada um para o mypy/IDE.
+    # ------------------------------------------------------------------
+    # Conta e pastas
+    email: Optional[str]
+    password: Optional[str]
+    user_auth_token: str
+    app_id: Optional[str]
+    secrets: Optional[list[str]]
+    default_folder: str
+    default_quality: Any  # int (6/27) ou texto vindo do config.ini
+    default_limit: Any  # int ou texto vindo do config.ini
+    library_root: Optional[str]  # preenchido por QobuzDL.__init__
+    folder_format: Optional[str]
+    fallback_folder_format: str
+    track_format: Optional[str]
+    multiple_disc_prefix: str
+    multiple_disc_one_dir: bool
+    multiple_disc_track_format: str
+
+    # Comportamento do download
+    no_m3u: bool
+    playlist_dedupe: bool
+    albums_only: bool
+    no_fallback: bool
+    no_database: bool
+    smart_discography: bool
+    filter_label: Any  # ver utils.normalize_label_filter
+    interactive_sort_date: bool
+    interactive_skip_quality: bool
+    dry_run: bool
+    tag_only: bool
+    since_date: Optional[str]
+    before_date: Optional[str]
+    legacy_charmap: bool
+    verify_after_download: bool
+    progress_json: bool
+    check_storage: bool
+    write_sentinel: bool
+    max_workers: int
+    segment_workers: int
+    download_parts: int
+    progress_bar: bool
+    retries: int
+    requests_per_minute: int
+    playlist_folder: str
+
+    # Estado de execução do lote/playlist: zerado em ``__init__`` e atualizado
+    # por core.py/downloader.py durante o download (não vem do config.ini).
+    pl_success: int
+    pl_existing: int
+    pl_skipped: int
+    pl_failed: int
+
+    # Tags (``no_*`` desliga a tag correspondente)
+    musicbrainz: bool
+    multi_value_tags: bool
+    continuous_track_numbers: bool
+    artists_with_comma: tuple[str, ...]
+    various_artists_aliases: frozenset[str]
+    no_album_artist_tag: bool
+    no_album_title_tag: bool
+    no_track_artist_tag: bool
+    no_track_title_tag: bool
+    no_release_date_tag: bool
+    no_media_type_tag: bool
+    no_release_type_tag: bool
+    no_link_tags: bool
+    no_genre_tag: bool
+    no_track_number_tag: bool
+    no_track_total_tag: bool
+    no_disc_number_tag: bool
+    no_disc_total_tag: bool
+    no_composer_tag: bool
+    no_conductor_tag: bool
+    no_credits_tag: bool
+    no_ensemble_tag: bool
+    no_work_tag: bool
+    no_explicit_tag: bool
+    no_copyright_tag: bool
+    no_label_tag: bool
+    no_upc_tag: bool
+    no_isrc_tag: bool
+    no_replaygain_tag: bool
+    no_album_url_tag: bool
+
+    # Letras
+    lrc_files: bool
+    embed_lyrics: bool
+    _lyrics_translation_lang: str  # use a propriedade lyrics_translation_lang
+    fetch_translation: bool
+    pipeline: bool
+    adaptive_workers: bool
+    only_synced_lyrics: bool
+    lyrics_word_sync: bool
+    lyrics_providers: tuple[str, ...]  # () = todas as fontes da cascata
+
+    # Capas
+    embed_art: bool
+    cover_og_quality: bool
+    no_cover: bool
+    embedded_art_size: str
+    saved_art_size: str
+
+    # # Constrói o objeto a partir de kwargs, aplicando defaults quando uma opção não foi informada.
+    def __init__(self, **kwargs):
+        self.email = kwargs.get("email")
+        self.password = kwargs.get("password")
+        self.default_folder = kwargs.get("default_folder", "QobuzDownloads")
+        self.default_quality = kwargs.get("default_quality", 27)
+        self.default_limit = kwargs.get("default_limit", 500)
+        self.no_m3u = kwargs.get("no_m3u", False)
+        # Ao baixar um álbum/faixa, tira das playlists a cópia duplicada e
+        # deixa só a do álbum (a playlist aponta pra ela). Ver playlist_links.py.
+        self.playlist_dedupe = kwargs.get("playlist_dedupe", True)
+        # Raiz dos downloads; preenchida por QobuzDL.__init__.
+        self.library_root = kwargs.get("library_root")
+        self.albums_only = kwargs.get("albums_only", False)
+        self.no_fallback = kwargs.get("no_fallback", False)
+        self.no_database = kwargs.get("no_database", False)
+        self.app_id = kwargs.get("app_id")
+        self.secrets = kwargs.get("secrets")
+        self.folder_format = kwargs.get("folder_format")
+        self.fallback_folder_format = kwargs.get(
+            "fallback_folder_format", DEFAULT_FOLDER
+        )
+        self.track_format = kwargs.get("track_format")
+        self.smart_discography = kwargs.get("smart_discography", False)
+        # --filter-label: só baixa lançamentos desta gravadora (nome ou ID).
+        self.filter_label = kwargs.get("filter_label")
+        # --sort-date / interactive_sort_date: busca interativa do mais novo ao mais antigo.
+        self.interactive_sort_date = kwargs.get("interactive_sort_date", False)
+        # --skip-quality / interactive_skip_quality: o interativo não pergunta a qualidade.
+        self.interactive_skip_quality = kwargs.get("interactive_skip_quality", False)
+        self.dry_run = kwargs.get("dry_run", False)
+        self.tag_only = kwargs.get("tag_only", False)
+        self.musicbrainz = kwargs.get("musicbrainz", False)
+        # --since/--before (lote 3): ano isolado expande para o ano
+        # inteiro (inclusivo nos dois lados). Data inválida NÃO derruba
+        # a construção das settings (tags/inspect leem o mesmo config):
+        # fica crua aqui e `validar_datas()` levanta no caminho do dl.
+        from qobuz_dl.utils import normalizar_data_lancamento
+
+        def _data(valor: Any, *, fim: bool = False) -> Optional[str]:
+            try:
+                return normalizar_data_lancamento(valor, fim=fim)
+            except ValueError:
+                return str(valor).strip() or None
+
+        self.since_date = _data(kwargs.get("since_date"))
+        self.before_date = _data(kwargs.get("before_date"), fim=True)
+        self.legacy_charmap = kwargs.get("legacy_charmap", False)
+        self.verify_after_download = kwargs.get("verify_after_download", False)
+        self.progress_json = kwargs.get("progress_json", False)
+        # Chaves canônicas ligadas no lote 2 (antes sem efeito aqui):
+        # progress_bar=false/--no-progress desliga as barras tqdm;
+        # retries = tentativas do download de áudio (padrão 5, o de sempre);
+        # requests_per_minute limita a API (padrão 480 = 8/s, o de sempre;
+        # QOBUZ_API_RATE_LIMIT continua mandando quando presente);
+        # playlist_folder é o template da pasta da playlist.
+        self.progress_bar = bool(kwargs.get("progress_bar", True))
+        try:
+            self.retries = max(1, int(kwargs.get("retries", 5) or 5))
+        except (TypeError, ValueError):
+            self.retries = 5
+        try:
+            self.requests_per_minute = max(
+                0, int(kwargs.get("requests_per_minute", 480) or 0)
+            )
+        except (TypeError, ValueError):
+            self.requests_per_minute = 480
+        self.playlist_folder = str(
+            kwargs.get("playlist_folder") or "Playlist/{playlist_title}"
+        )
+        # Itens do resumo rico de playlist/lote (título/status/qualidade),
+        # preenchidos pelo downloader; zerados por quem orquestra.
+        self.pl_itens: list = []
+        self.check_storage = kwargs.get("check_storage", True)
+        self.pl_success = 0
+        self.pl_existing = 0
+        self.pl_skipped = 0
+        self.pl_failed = 0
+
+        self.no_album_artist_tag = kwargs.get("no_album_artist_tag", False)
+        self.no_album_title_tag = kwargs.get("no_album_title_tag", False)
+        self.no_track_artist_tag = kwargs.get("no_track_artist_tag", False)
+        self.no_track_title_tag = kwargs.get("no_track_title_tag", False)
+        self.no_release_date_tag = kwargs.get("no_release_date_tag", False)
+        self.no_media_type_tag = kwargs.get("no_media_type_tag", False)
+        self.no_release_type_tag = kwargs.get("no_release_type_tag", False)
+        self.no_link_tags = kwargs.get("no_link_tags", False)
+        self.no_genre_tag = kwargs.get("no_genre_tag", False)
+        self.no_track_number_tag = kwargs.get("no_track_number_tag", False)
+        self.no_track_total_tag = kwargs.get("no_track_total_tag", False)
+        self.no_disc_number_tag = kwargs.get("no_disc_number_tag", False)
+        self.no_disc_total_tag = kwargs.get("no_disc_total_tag", False)
+        self.no_composer_tag = kwargs.get("no_composer_tag", False)
+        self.no_conductor_tag = kwargs.get("no_conductor_tag", False)
+        self.no_credits_tag = kwargs.get("no_credits_tag", False)
+        self.no_ensemble_tag = kwargs.get("no_ensemble_tag", False)
+        self.no_work_tag = kwargs.get("no_work_tag", False)
+        self.no_explicit_tag = kwargs.get("no_explicit_tag", False)
+        self.no_copyright_tag = kwargs.get("no_copyright_tag", False)
+        self.no_label_tag = kwargs.get("no_label_tag", False)
+        self.no_upc_tag = kwargs.get("no_upc_tag", False)
+        self.no_isrc_tag = kwargs.get("no_isrc_tag", False)
+        self.no_replaygain_tag = kwargs.get("no_replaygain_tag", False)
+        self.no_album_url_tag = kwargs.get("no_album_url_tag", False)
+
+        self.lrc_files = kwargs.get("lrc_files", True)
+        self.embed_lyrics = kwargs.get("embed_lyrics", True)
+        self.lyrics_translation_lang = kwargs.get("lyrics_translation_lang", "pt")
+        self.fetch_translation = kwargs.get("fetch_translation", True)
+        # Pipeline de download (rede e pós-processamento se sobrepõem) e teto
+        # adaptativo de downloads simultâneos (opcional).
+        self.pipeline = bool(kwargs.get("pipeline", True))
+        self.adaptive_workers = bool(kwargs.get("adaptive_workers", False))
+        self.only_synced_lyrics = kwargs.get("only_synced_lyrics", False)
+        self.lyrics_word_sync = kwargs.get("lyrics_word_sync", False)
+        self.lyrics_providers = normalizar_provedores_de_letra(
+            kwargs.get("lyrics_providers", ())
+        )
+
+        self.multi_value_tags = kwargs.get("multi_value_tags", False)
+        # # Álbum com vários discos: False (padrão) = TRACKNUMBER por disco; True =
+        # # numeração seguida de 1 a N (DISCNUMBER/DISCTOTAL continuam gravados).
+        self.continuous_track_numbers = kwargs.get("continuous_track_numbers", False)
+        # # Nomes de artista que contêm vírgula (ex.: "Tyler, The Creator") e que
+        # # não podem ser quebrados em dois. Aceita lista/tupla ou texto com ";".
+        self.artists_with_comma = _parse_names_with_comma(
+            kwargs.get("artists_with_comma")
+        )
+        # Nomes de albúm-artista que marcam coletânea (COMPILATION=1)
+        # Configurável em config.ini: various_artists_aliases = Various Artists, VA, Artisti Vari
+        self.various_artists_aliases = _parse_various_artists_aliases(
+            kwargs.get("various_artists_aliases", DEFAULT_VARIOUS_ARTISTS_ALIASES)
+        )
+
+        self.embed_art = kwargs.get("embed_art", False)
+        self.cover_og_quality = kwargs.get("og_cover", True)
+        self.no_cover = kwargs.get("no_cover", False)
+        # # Resolução da capa que será embutida no áudio.
+        self.embedded_art_size = kwargs.get("embedded_art_size", "org")
+        # # Resolução da capa salva como arquivo separado.
+        self.saved_art_size = kwargs.get("saved_art_size", "org")
+
+        self.multiple_disc_prefix = kwargs.get("multiple_disc_prefix", "CD")
+        self.multiple_disc_one_dir = kwargs.get("multiple_disc_one_dir", False)
+        self.multiple_disc_track_format = kwargs.get(
+            "multiple_disc_track_format", DEFAULT_MULTIPLE_DISC_TRACK
+        )
+
+        self.max_workers = _bounded_workers(
+            kwargs.get("max_workers", 3), 1, MAX_DOWNLOAD_WORKERS
+        )
+
+        # # Workers de segmentos por faixa; sem valor explícito, divide o orçamento
+        # # de conexões entre as faixas em paralelo (ver segment_workers_default).
+        default_segment_workers = segment_workers_default(self.max_workers)
+        self.segment_workers = _bounded_workers(
+            kwargs.get("segment_workers", 0),
+            default_segment_workers,
+            MAX_SEGMENT_WORKERS,
+        )
+
+        # # Conexões por arquivo no download em partes (1 = desligado, como sempre foi).
+        self.download_parts = _bounded_workers(
+            kwargs.get("download_parts", 1), 1, MAX_DOWNLOAD_PARTS
+        )
+
+        self.user_auth_token = kwargs.get("user_auth_token", "")
+
+        # # Sentinela .streamrip.json por álbum (dedup pelo disco; ver sentinel.py).
+        self.write_sentinel = kwargs.get("write_sentinel", True)
+        self.delay = float(kwargs.get("delay", 0) or 0)
+
+    def validar_datas(self) -> None:
+        """Levanta ``ValueError`` se since/before estiverem inválidos.
+
+        Chamado só no caminho de download (cli): config com data ruim
+        não quebra `tags`/`inspect`, que leem as mesmas settings.
+        """
+        from qobuz_dl.utils import normalizar_data_lancamento
+
+        self.since_date = normalizar_data_lancamento(self.since_date)
+        self.before_date = normalizar_data_lancamento(self.before_date, fim=True)
+        if self.since_date and self.before_date and self.since_date > self.before_date:
+            raise ValueError(
+                f"since_date ({self.since_date}) depois de before_date "
+                f"({self.before_date}): nenhum lançamento entra no intervalo"
+            )
+
+    @property
+    def lyrics_translation_lang(self) -> str:
+        """Idioma da tradução das letras; vazio = NÃO procurar tradução.
+
+        Só há idioma quando o usuário escolheu tradução no `qobuz-dl -r`
+        (``fetch_translation``). Download, BiniLyrics e o comando `lyrics` leem
+        este valor: vazio, ninguém pede nem monta letra traduzida/bilíngue.
+        """
+        if not self.fetch_translation:
+            return ""
+        return self._lyrics_translation_lang
+
+    @lyrics_translation_lang.setter
+    def lyrics_translation_lang(self, value) -> None:
+        self._lyrics_translation_lang = value or ""
+
+    # # Converte argparse + ConfigParser em kwargs normalizados para QobuzDLSettings.
+    @staticmethod
+    def from_arguments_configparser(arguments, config):
+        # # Prefere a seção [qobuz], mas permite configparser sem essa seção usando DEFAULT.
+        """Create QobuzDLSettings from argparse Namespace and ConfigParser."""
+        section = "qobuz" if config.has_section("qobuz") else "DEFAULT"
+
+        kwargs = {
+            "email": config.get(section, "email", fallback=""),
+            "password": config.get(section, "password", fallback=""),
+            # Chaves canônicas (directory/quality) com migração das antigas
+            # (default_folder/default_quality): a nova manda quando existe.
+            "default_folder": getattr(arguments, "directory", None)
+            or valor_texto(config, section, "directory")
+            or "QobuzDownloads",
+            "default_quality": getattr(arguments, "quality", None)
+            or valor_texto(config, section, "quality")
+            or "27",
+            "default_limit": config.get(section, "default_limit", fallback="500"),
+            "no_m3u": getattr(arguments, "no_m3u", False)
+            or config.getboolean(section, "no_m3u", fallback=False),
+            "albums_only": getattr(arguments, "albums_only", False)
+            or config.getboolean(section, "albums_only", fallback=False),
+            "no_fallback": getattr(arguments, "no_fallback", False)
+            or not valor_bool(config, section, "allow_quality_fallback", True),
+            "no_database": getattr(arguments, "no_db", False)
+            or config.getboolean(section, "no_database", fallback=False),
+            "app_id": config.get(section, "app_id", fallback=""),
+            # # Segredos separados por vírgula; entradas vazias são descartadas.
+            "secrets": [
+                s for s in config.get(section, "secrets", fallback="").split(",") if s
+            ],
+            "folder_format": getattr(arguments, "folder_format", None)
+            or config.get(section, "folder_format", fallback=DEFAULT_FOLDER),
+            "fallback_folder_format": getattr(arguments, "fallback_folder_format", None)
+            or config.get(section, "fallback_folder_format", fallback=DEFAULT_FOLDER),
+            "track_format": getattr(arguments, "track_format", None)
+            or config.get(section, "track_format", fallback=DEFAULT_TRACK),
+            "smart_discography": getattr(arguments, "smart_discography", False)
+            or config.getboolean(section, "smart_discography", fallback=False),
+            "filter_label": normalize_label_filter(
+                getattr(arguments, "filter_label", None)
+            ),
+            "interactive_sort_date": _merge_bool_opt_in(
+                arguments,
+                "sort_date",
+                config.getboolean(section, "interactive_sort_date", fallback=False),
+            ),
+            "interactive_skip_quality": _merge_bool_opt_in(
+                arguments,
+                "skip_quality",
+                config.getboolean(section, "interactive_skip_quality", fallback=False),
+            ),
+            "dry_run": getattr(arguments, "dry_run", False),
+            "tag_only": getattr(arguments, "tag_only", False),
+            "since_date": getattr(arguments, "since", None)
+            or config.get(section, "since_date", fallback="")
+            or None,
+            "before_date": getattr(arguments, "before", None)
+            or config.get(section, "before_date", fallback="")
+            or None,
+            "verify_after_download": getattr(arguments, "verify_after_download", False)
+            or config.getboolean(section, "verify_after_download", fallback=False),
+            "progress_json": getattr(arguments, "progress_json", False)
+            or config.getboolean(section, "progress_json", fallback=False),
+            "progress_bar": (
+                False
+                if getattr(arguments, "no_progress", False)
+                else valor_bool(config, section, "progress_bar", True)
+            ),
+            "retries": valor_tipado(config, section, "retries", 5),
+            "requests_per_minute": valor_tipado(
+                config, section, "requests_per_minute", 480
+            ),
+            "playlist_folder": valor_texto(config, section, "playlist_folder")
+            or "Playlist/{playlist_title}",
+            "check_storage": (
+                arguments.check_storage
+                if hasattr(arguments, "check_storage")
+                else config.getboolean(section, "check_storage", fallback=True)
+            ),
+            "various_artists_aliases": config.get(
+                section,
+                "various_artists_aliases",
+                fallback=DEFAULT_VARIOUS_ARTISTS_ALIASES,
+            ),
+            "embed_art": getattr(arguments, "embed_art", None)
+            or config.getboolean(section, "embed_art", fallback=True),
+            "og_cover": getattr(arguments, "og_cover", None)
+            or config.getboolean(section, "og_cover", fallback=True),
+            # no_cover = não salvar cover.jpg (= save_cover_file invertido);
+            # embed_art continua chave separada, como sempre foi aqui.
+            "no_cover": getattr(arguments, "no_cover", False)
+            or not valor_bool(config, section, "save_cover_file", True),
+            "embedded_art_size": getattr(arguments, "embedded_art_size", None)
+            or valor_texto(config, section, "embedded_art_size")
+            or "org",
+            "saved_art_size": getattr(arguments, "saved_art_size", None)
+            or valor_texto(config, section, "saved_art_size")
+            or "org",
+            "multiple_disc_prefix": getattr(arguments, "multiple_disc_prefix", None)
+            or config.get(section, "multiple_disc_prefix", fallback="CD"),
+            "multiple_disc_one_dir": getattr(arguments, "multiple_disc_one_dir", False)
+            or config.getboolean(section, "multiple_disc_one_dir", fallback=False),
+            "multiple_disc_track_format": getattr(
+                arguments, "multiple_disc_track_format", None
+            )
+            or config.get(
+                section,
+                "multiple_disc_track_format",
+                fallback=DEFAULT_MULTIPLE_DISC_TRACK,
+            ),
+            "no_album_artist_tag": getattr(arguments, "no_album_artist_tag", False)
+            or config.getboolean(section, "no_album_artist_tag", fallback=False),
+            "no_album_title_tag": getattr(arguments, "no_album_title_tag", False)
+            or config.getboolean(section, "no_album_title_tag", fallback=False),
+            "no_track_artist_tag": getattr(arguments, "no_track_artist_tag", False)
+            or config.getboolean(section, "no_track_artist_tag", fallback=False),
+            "no_track_title_tag": getattr(arguments, "no_track_title_tag", False)
+            or config.getboolean(section, "no_track_title_tag", fallback=False),
+            "no_release_date_tag": getattr(arguments, "no_release_date_tag", False)
+            or config.getboolean(section, "no_release_date_tag", fallback=False),
+            "no_media_type_tag": getattr(arguments, "no_media_type_tag", False)
+            or config.getboolean(section, "no_media_type_tag", fallback=False),
+            "no_release_type_tag": _flag_ou_config(
+                arguments, config, section, "no_release_type_tag"
+            ),
+            "no_link_tags": _flag_ou_config(arguments, config, section, "no_link_tags"),
+            "no_genre_tag": getattr(arguments, "no_genre_tag", False)
+            or config.getboolean(section, "no_genre_tag", fallback=False),
+            "no_track_number_tag": getattr(arguments, "no_track_number_tag", False)
+            or config.getboolean(section, "no_track_number_tag", fallback=False),
+            "no_track_total_tag": getattr(arguments, "no_track_total_tag", False)
+            or config.getboolean(section, "no_track_total_tag", fallback=False),
+            "no_disc_number_tag": getattr(arguments, "no_disc_number_tag", False)
+            or config.getboolean(section, "no_disc_number_tag", fallback=False),
+            "no_disc_total_tag": getattr(arguments, "no_disc_total_tag", False)
+            or config.getboolean(section, "no_disc_total_tag", fallback=False),
+            "no_composer_tag": getattr(arguments, "no_composer_tag", False)
+            or config.getboolean(section, "no_composer_tag", fallback=False),
+            "no_conductor_tag": getattr(arguments, "no_conductor_tag", False)
+            or config.getboolean(section, "no_conductor_tag", fallback=False),
+            "no_credits_tag": getattr(arguments, "no_credits_tag", False)
+            or config.getboolean(section, "no_credits_tag", fallback=False),
+            "musicbrainz": getattr(arguments, "musicbrainz", False)
+            or config.getboolean(section, "musicbrainz", fallback=False),
+            "no_ensemble_tag": getattr(arguments, "no_ensemble_tag", False)
+            or config.getboolean(section, "no_ensemble_tag", fallback=False),
+            "no_work_tag": getattr(arguments, "no_work_tag", False)
+            or config.getboolean(section, "no_work_tag", fallback=False),
+            "no_explicit_tag": getattr(arguments, "no_explicit_tag", False)
+            or config.getboolean(section, "no_explicit_tag", fallback=False),
+            "no_copyright_tag": getattr(arguments, "no_copyright_tag", False)
+            or config.getboolean(section, "no_copyright_tag", fallback=False),
+            "no_label_tag": getattr(arguments, "no_label_tag", False)
+            or config.getboolean(section, "no_label_tag", fallback=False),
+            "no_upc_tag": getattr(arguments, "no_upc_tag", False)
+            or config.getboolean(section, "no_upc_tag", fallback=False),
+            "no_isrc_tag": getattr(arguments, "no_isrc_tag", False)
+            or config.getboolean(section, "no_isrc_tag", fallback=False),
+            "no_replaygain_tag": getattr(arguments, "no_replaygain_tag", False)
+            or config.getboolean(section, "no_replaygain_tag", fallback=False),
+            "no_album_url_tag": getattr(arguments, "no_album_url_tag", False)
+            or config.getboolean(section, "no_album_url_tag", fallback=False),
+            "max_workers": getattr(arguments, "max_workers", None)
+            or config.get(section, "max_workers", fallback="3"),
+            "segment_workers": getattr(arguments, "segment_workers", None)
+            or config.get(section, "segment_workers", fallback="0"),
+            "download_parts": getattr(arguments, "download_parts", None)
+            or config.get(section, "download_parts", fallback="1"),
+            "pipeline": not getattr(arguments, "no_pipeline", False)
+            and config.getboolean(section, "pipeline", fallback=True),
+            "adaptive_workers": getattr(arguments, "adaptive_workers", False)
+            or config.getboolean(section, "adaptive_workers", fallback=False),
+            "user_auth_token": config.get(section, "user_auth_token", fallback=""),
+            # # --no-sentinel força False; senão vale write_sentinel do config.ini (padrão True).
+            "write_sentinel": (
+                False
+                if getattr(arguments, "no_sentinel", False)
+                else config.getboolean(section, "write_sentinel", fallback=True)
+            ),
+            # # Compatibilidade entre o nome positivo lrc_files e a opção negativa no_lrc_files.
+            "lrc_files": _merge_bool_opt_out(
+                arguments,
+                "lrc_files",
+                valor_bool(config, section, "save_lrc", True),
+            ),
+            # # --no-embed-lyrics força False; caso contrário, usa o valor do config.ini.
+            "embed_lyrics": _embed_lyrics_config(arguments, config, section),
+            # Prioridade: idioma da conta > preferência antiga > pt
+            "lyrics_translation_lang": (
+                config.get(section, "account_language", fallback="").strip().lower()
+                or config.get(section, "lyrics_translation_lang", fallback="pt")
+                .strip()
+                .lower()
+            ),
+            "fetch_translation": config.getboolean(
+                section, "fetch_translation", fallback=True
+            ),
+            # only_synced_lyrics: aqui a letra gravada já é sempre a
+            # sincronizada (o motor do núcleo descarta a plana); a chave é
+            # aceita/documentada por paridade com o tidal, onde ela liga
+            # de verdade o descarte da plana.
+            "only_synced_lyrics": _merge_bool_opt_in(
+                arguments,
+                "only_synced_lyrics",
+                config.getboolean(section, "only_synced_lyrics", fallback=False),
+            ),
+            # # --lyrics-word-sync liga o LRC por palavra (fonte BiniLyrics).
+            "lyrics_word_sync": _merge_bool_opt_in(
+                arguments,
+                "lyrics_word_sync",
+                config.getboolean(section, "lyrics_word_sync", fallback=False),
+            ),
+            # # --provedor NOME[,NOME] restringe a busca de letras a essas fontes.
+            "lyrics_providers": _provedores_de_letra_da_config(
+                arguments, config, section
+            ),
+            # # Opcional: nomes com vírgula extras, separados por ";" (ex.:
+            # # artists_with_comma = Tyler, The Creator; Earth, Wind & Fire).
+            "artists_with_comma": config.get(
+                section, "artists_with_comma", fallback=""
+            ),
+            # # --continuous-track-numbers liga a numeração 1..N em álbuns multi-disco.
+            "continuous_track_numbers": _merge_bool_opt_in(
+                arguments,
+                "continuous_track_numbers",
+                config.getboolean(section, "continuous_track_numbers", fallback=False),
+            ),
+            # # --no-multi-tags força False; caso contrário, CLI tem precedência sobre config.ini.
+            # delay (segundos entre faixas): --delay manda; senão o config.
+            "delay": getattr(arguments, "delay", 0)
+            or valor_tipado(config, section, "delay", 0),
+            "multi_value_tags": (
+                False
+                if getattr(arguments, "no_multi_tags", False)
+                else getattr(
+                    arguments,
+                    "multi_value_tags",
+                    config.getboolean(section, "multi_value_tags", fallback=False),
+                )
+            ),
+        }
+
+        return QobuzDLSettings(**kwargs)

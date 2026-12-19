@@ -1,27 +1,19 @@
 """`platform_fetcher.py`: playlist por link (ListenBrainz e Deezer), sem rede."""
 
 import asyncio
-import importlib.util
-import os
+from importlib import import_module
 
 import pytest
 
 pytestmark = pytest.mark.unit
 
-_CAMINHO = os.path.join(
-    os.path.dirname(__file__), "..", "..", "qobuz_dl", "platform_fetcher.py"
-)
 _UUID = "d4d1a5a3-0e5f-4b7a-9b6e-2f0f3c7a1b11"
 
 
 @pytest.fixture
 def pf():
-    # Carregado por caminho, com outro nome: outros testes trocam
-    # sys.modules["qobuz_dl.platform_fetcher"] por um stub e não podem se misturar.
-    spec = importlib.util.spec_from_file_location("platform_fetcher_real", _CAMINHO)
-    modulo = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(modulo)
-    return modulo
+    # Usa o módulo canônico isolado dos stubs do caminho público antigo.
+    return import_module("qobuz_dl.playlists.platform_fetcher")
 
 
 def _rodar(corrotina):

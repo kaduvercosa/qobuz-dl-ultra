@@ -53,7 +53,12 @@ def recarrega_com_cor_forcada(tmp_path, monkeypatch):
     monkeypatch.setenv("FORCE_COLOR", "1")
     monkeypatch.delenv("NO_COLOR", raising=False)
 
-    for nome in ("qobuz_dl.color", "qobuz_dl.interactive_ui"):
+    for nome in (
+        "qobuz_dl.color",
+        "qobuz_dl.interactive_ui",
+        "qobuz_dl.ui.color",
+        "qobuz_dl.ui.interactive_ui",
+    ):
         sys.modules.pop(nome, None)
     color = importlib.import_module("qobuz_dl.color")
     interactive_ui = importlib.import_module("qobuz_dl.interactive_ui")
@@ -62,7 +67,12 @@ def recarrega_com_cor_forcada(tmp_path, monkeypatch):
 
     os.environ["NO_COLOR"] = "1"
     os.environ.pop("FORCE_COLOR", None)
-    for nome in ("qobuz_dl.color", "qobuz_dl.interactive_ui"):
+    for nome in (
+        "qobuz_dl.color",
+        "qobuz_dl.interactive_ui",
+        "qobuz_dl.ui.color",
+        "qobuz_dl.ui.interactive_ui",
+    ):
         sys.modules.pop(nome, None)
     importlib.import_module("qobuz_dl.color")
     importlib.import_module("qobuz_dl.interactive_ui")

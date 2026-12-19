@@ -43,7 +43,7 @@ def _chaves_lidas() -> set[str]:
 
 
 def _chaves_do_assistente() -> set[str]:
-    fonte = _fonte("qobuz_dl", "assistente.py")
+    fonte = _fonte("qobuz_dl", "auxiliares", "assistente.py")
     chaves = set(re.findall(r'\.set\("(\w+)"', fonte))
     chaves |= set(re.findall(r'secao\.setdefault\("(\w+)"', fonte))
     chaves |= set(re.findall(r'config\[SECAO\]\["(\w+)"\]', fonte))

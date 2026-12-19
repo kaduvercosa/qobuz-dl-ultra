@@ -87,8 +87,8 @@ from ultra_core.ui.terminal import (
 )
 from ultra_core.ui.texto import quebrar_linha_ansi, quebrar_linhas
 
-from qobuz_dl import color as _color
-from qobuz_dl.color import (
+from qobuz_dl.ui import color as _color
+from qobuz_dl.ui.color import (
     ACCENT_DARK,
     BG,  # noqa: F401 -- constante histórica/monkeypatch
     ERROR,
