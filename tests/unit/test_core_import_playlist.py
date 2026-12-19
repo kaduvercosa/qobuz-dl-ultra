@@ -254,3 +254,33 @@ async def test_tidal_import_nao_oferece_escrita_remota(monkeypatch):
         app, "https://tidal.com/browse/playlist/public"
     )
     assert len(chamadas) == 1
+
+
+async def test_import_url_encaminha_config_separada_da_origem(monkeypatch):
+    import importlib
+
+    _silence_output(monkeypatch)
+    chamadas = []
+
+    async def fetch_playlist_from_url(source, *, config_file=None):
+        chamadas.append((source, config_file))
+        return {
+            "platform": "tidal",
+            "name": "Mix",
+            "tracks": [{"artist": "A", "title": "T"}],
+        }
+
+    fetcher = importlib.import_module("qobuz_dl.platform_fetcher")
+    monkeypatch.setattr(fetcher, "fetch_playlist_from_url", fetch_playlist_from_url)
+    monkeypatch.setattr("builtins.input", lambda *_args: "0")
+    await core.QobuzDL.import_playlist_from_url_or_file(
+        _build_app(),
+        "https://tidal.com/browse/playlist/p",
+        source_credentials_file="/profiles/qobuz/config.ini",
+    )
+    assert chamadas == [
+        (
+            "https://tidal.com/browse/playlist/p",
+            "/profiles/qobuz/config.ini",
+        )
+    ]

@@ -279,6 +279,35 @@ class TestMatchExternalTracks:
         assert await cliente.match_external_tracks([item]) == [17]
         assert recebidos == [item]
 
+
+async def test_auto_aceita_correspondencia_fuzzy_limítrofe(cliente, monkeypatch):
+    async def search_tracks(_query, *, limit):
+        assert limit == 5
+        return {
+            "tracks": {
+                "items": [
+                    {
+                        "id": 81,
+                        "performer": {"name": "Artista"},
+                        "title": "Versão alternativa",
+                    }
+                ]
+            }
+        }
+
+    mensagens = []
+    monkeypatch.setattr(cliente, "search_tracks", search_tracks)
+    monkeypatch.setattr(fuzzy, "ratio", lambda *_args: 0.68)
+    monkeypatch.setattr(ui, "emit", mensagens.append)
+
+    result = await cliente.get_track_ids_from_list(
+        [{"artist": "Artista", "title": "Faixa original"}],
+        auto=True,
+    )
+
+    assert result == [81]
+    assert any("--auto" in message for message in mensagens)
+
     async def test_match_externo_preserva_ordem_de_isrc_e_fuzzy(self, cliente, monkeypatch):
         async def por_isrc(isrc):
             return 11 if isrc == "EXATO" else None
