@@ -15,8 +15,9 @@ from typing import Any, Optional
 
 import platformdirs
 
-from qobuz_dl import apple_links, perfil
-from qobuz_dl.apple_cover import (  # noqa: F401  (reexporta o que foi movido)
+from qobuz_dl.apple import links as apple_links
+from qobuz_dl.configuracao import perfil
+from qobuz_dl.apple.cover import (  # noqa: F401  (reexporta o que foi movido)
     _APPLE_FALLBACK_COUNTRIES,
     _APPLE_SINGLE,
     _EDICOES_ALBUM,
@@ -42,9 +43,9 @@ from qobuz_dl.apple_cover import (  # noqa: F401  (reexporta o que foi movido)
     termo_de_busca,
     titulo_album_comparavel,
 )
-from qobuz_dl.color import INFO as CYAN
-from qobuz_dl.color import OFF, RED
-from qobuz_dl.color import WARNING as YELLOW
+from qobuz_dl.ui.color import INFO as CYAN
+from qobuz_dl.ui.color import OFF, RED
+from qobuz_dl.ui.color import WARNING as YELLOW
 
 logger = logging.getLogger(__name__)
 logger.setLevel(logging.INFO)
@@ -916,7 +917,7 @@ async def find_apple_cover(
 
 def is_ios() -> bool:
     """True em iOS/iPadOS (a-Shell); mesma detecção do tidal (ver auth.py)."""
-    from qobuz_dl.auth import is_ios as _is_ios
+    from qobuz_dl.api.auth import is_ios as _is_ios
 
     return _is_ios()
 

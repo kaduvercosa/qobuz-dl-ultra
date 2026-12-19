@@ -134,7 +134,9 @@ def test_estado_final_da_faixa_vale(tmp_path):
 
 
 def test_motivo_existente_ainda_esta_no_downloader():
-    codigo = (RAIZ / "qobuz_dl" / "downloads" / "downloader.py").read_text(encoding="utf-8")
+    codigo = (RAIZ / "qobuz_dl" / "downloads" / "downloader.py").read_text(
+        encoding="utf-8"
+    )
     assert events.MOTIVO_EXISTENTE in codigo, (
         "o downloader mudou o texto do motivo de arquivo existente; ajuste "
         "events.MOTIVO_EXISTENTE (senão toda faixa velha conta como nova)"

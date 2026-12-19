@@ -83,9 +83,7 @@ def test_configuration_legacy_import_aliases_domain_module():
 
 
 def test_legacy_aliases_cover_application_and_core_modules():
-    assert import_module("qobuz_dl.commands") is import_module(
-        "qobuz_dl.cli.commands"
-    )
+    assert import_module("qobuz_dl.commands") is import_module("qobuz_dl.cli.commands")
     assert import_module("qobuz_dl.core") is import_module("qobuz_dl.nucleo.core")
     assert import_module("qobuz_dl.constants") is import_module(
         "qobuz_dl.configuracao.constants"

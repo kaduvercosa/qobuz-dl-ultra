@@ -30,7 +30,7 @@ from ultra_core.ui.seletor import (
     tema_seletor,
 )
 
-from qobuz_dl import color as _color
+from . import color as _color
 from qobuz_dl.ui import LAYOUTS_INTERATIVOS as LAYOUTS_INTERATIVOS
 
 # Accent da TUI: o do config.ini quando a cor está ligada; sem cor, o

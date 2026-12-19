@@ -32,30 +32,35 @@ import keyring
 import send2trash
 
 # Módulos internos do ecossistema QOBUZ-DL
-from qobuz_dl import auth as _auth
-from qobuz_dl import fuzzy, perfil, rede, ui, update_check
-from qobuz_dl.config_padroes import valor_bool, valor_texto
-from qobuz_dl.bundle import Bundle
-from qobuz_dl.color import (
+from qobuz_dl.api import auth as _auth
+from qobuz_dl.auxiliares import fuzzy, update_check
+from qobuz_dl.configuracao import perfil
+from qobuz_dl import rede, ui
+from qobuz_dl.configuracao.config_padroes import valor_bool, valor_texto
+from qobuz_dl.api.bundle import Bundle
+from qobuz_dl.ui.color import (
     ANSI_BOLD,
     MUTED,
     OFF,
     RESET,
 )
-from qobuz_dl.color import HIGHLIGHT as ACCENT
+from qobuz_dl.ui.color import HIGHLIGHT as ACCENT
 from .commands import qobuz_dl_args
-from qobuz_dl.core import QobuzDL
-from qobuz_dl.constants import DEFAULT_MULTIPLE_DISC_TRACK
-from qobuz_dl.downloader import DEFAULT_FOLDER, DEFAULT_TRACK
-from qobuz_dl.paths import (
+from qobuz_dl.nucleo.core import QobuzDL
+from qobuz_dl.configuracao.constants import DEFAULT_MULTIPLE_DISC_TRACK
+from qobuz_dl.downloads.downloader import DEFAULT_FOLDER, DEFAULT_TRACK
+from qobuz_dl.configuracao.paths import (
     DirectoryNotUsable,
     caminho_externo_usavel,
     corrigir_caminho_ios,
     expandir_se_possivel,
     validar_directory,
 )
-from qobuz_dl.settings import QobuzDLSettings, _provedores_de_letra_da_config
-from qobuz_dl.utils import checar_binarios_externos, get_config_paths
+from qobuz_dl.configuracao.settings import (
+    QobuzDLSettings,
+    _provedores_de_letra_da_config,
+)
+from qobuz_dl.auxiliares.utils import checar_binarios_externos, get_config_paths
 
 logger = logging.getLogger(__name__)
 
