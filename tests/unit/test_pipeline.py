@@ -44,6 +44,7 @@ async def test_throttle_corta_pela_metade_com_cooldown_e_minimo():
     mudancas = []
     lim = AdaptiveLimiter(
         8,
+        initial_limit=8,
         cooldown=5.0,
         clock=lambda: agora[0],
         on_change=lambda o, n, m: mudancas.append((o, n)),
@@ -62,7 +63,7 @@ async def test_throttle_corta_pela_metade_com_cooldown_e_minimo():
 
 
 async def test_sucessos_sobem_um_por_vez_ate_o_maximo():
-    lim = AdaptiveLimiter(4, grow_after=2, cooldown=0)
+    lim = AdaptiveLimiter(4, initial_limit=4, grow_after=2, cooldown=0)
     lim.on_throttle()
     assert lim.limit == 2
     for _ in range(4):
@@ -74,7 +75,7 @@ async def test_sucessos_sobem_um_por_vez_ate_o_maximo():
 
 
 async def test_falha_zera_a_sequencia_de_sucessos():
-    lim = AdaptiveLimiter(4, grow_after=3, cooldown=0)
+    lim = AdaptiveLimiter(4, initial_limit=4, grow_after=3, cooldown=0)
     lim.on_throttle()  # 4 -> 2
     lim.on_success()
     lim.on_success()
@@ -85,7 +86,7 @@ async def test_falha_zera_a_sequencia_de_sucessos():
 
 
 async def test_cortar_o_teto_nao_derruba_quem_ja_esta_em_uso():
-    lim = AdaptiveLimiter(4, cooldown=0)
+    lim = AdaptiveLimiter(4, initial_limit=4, cooldown=0)
     for _ in range(4):
         await lim.acquire()
     lim.on_throttle()
@@ -263,7 +264,18 @@ async def test_build_slots_so_liga_com_paralelismo_e_configuracao():
 async def test_build_slots_adaptativo_usa_o_limitador():
     cfg = _Cfg(pipeline=True, adaptive_workers=True)
     sem, pipe = build_slots(4, cfg, parallel=True, on_change=None)
-    assert isinstance(sem, AdaptiveLimiter) and pipe.limiter is sem and sem.limit == 4
+    assert isinstance(sem, AdaptiveLimiter) and pipe.limiter is sem and sem.limit == 2
+
+
+async def test_limitador_adaptativo_comeca_baixo_e_sobe_ate_o_teto():
+    lim = AdaptiveLimiter(8)
+    assert lim.limit == 2
+    for _ in range(4):
+        lim.on_success()
+    assert lim.limit == 3
+    for _ in range(100):
+        lim.on_success()
+    assert lim.limit == 8
 
 
 async def test_faixa_que_baixou_conta_como_sucesso_e_falha_corta_o_teto():
@@ -278,7 +290,7 @@ async def test_faixa_que_baixou_conta_como_sucesso_e_falha_corta_o_teto():
         return True
 
     await resolve_pending([await pipe.run(faixa)])
-    assert sem.limit == 2
+    assert sem.limit == 1
 
 
 async def test_falha_no_mesmo_instante_do_download_sobe_para_o_chamador():

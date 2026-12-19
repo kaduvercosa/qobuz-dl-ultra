@@ -79,9 +79,10 @@ def adaptive_enabled(settings: Any) -> bool:
 class AdaptiveLimiter:
     """Semáforo cujo teto sobe e desce (AIMD), usado como vaga de download.
 
-    Começa no máximo configurado. ``on_throttle`` corta o teto pela metade (no
-    mínimo ``min_limit``), no máximo uma vez a cada ``cooldown`` segundos, para
-    uma rajada de falhas simultâneas não derrubar o teto até o mínimo.
+    Começa conservadoramente em até dois workers e cresce até o teto configurado.
+    ``on_throttle`` corta o teto pela metade (no mínimo ``min_limit``), no máximo
+    uma vez a cada ``cooldown`` segundos, para uma rajada de falhas simultâneas
+    não derrubar o teto até o mínimo.
     ``on_success`` sobe 1 a cada ``grow_after`` sucessos seguidos, até o máximo.
     Vagas já em uso não são tiradas: o corte vale para as próximas.
     """
@@ -91,6 +92,7 @@ class AdaptiveLimiter:
         max_limit: int,
         *,
         min_limit: int = 1,
+        initial_limit: Optional[int] = None,
         grow_after: int = 4,
         cooldown: float = 5.0,
         on_change: Optional[OnChange] = None,
@@ -98,7 +100,10 @@ class AdaptiveLimiter:
     ) -> None:
         self.max_limit = max(1, int(max_limit))
         self.min_limit = max(1, min(int(min_limit), self.max_limit))
-        self._limit = self.max_limit
+        initial = (
+            min(2, self.max_limit) if initial_limit is None else int(initial_limit)
+        )
+        self._limit = max(self.min_limit, min(initial, self.max_limit))
         self._grow_after = max(1, int(grow_after))
         self._cooldown = cooldown
         self._on_change = on_change
