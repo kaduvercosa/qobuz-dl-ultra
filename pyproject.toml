@@ -219,7 +219,7 @@ exclude_also = [
 
 [tool.mypy]
 # Checagem rigida para prever erros. O que ja existia fica no
-# mypy-baseline.txt e so' erro NOVO derruba o CI (ver
+# mypy-baseline.txt (gerado na raiz) e so' erro NOVO derruba o CI (ver
 # .github/workflows/tests.yml, job "verificacao-de-tipos"). Ao corrigir
 # itens, regenere o baseline (workflow "Gerar mypy-baseline" com forcar).
 python_version = "3.10"

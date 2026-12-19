@@ -130,5 +130,5 @@ def test_nenhum_codigo_ou_teste_usa_os_nomes_antigos():
 
 
 def test_ui_nao_usa_global_para_o_estado():
-    fonte = (RAIZ / "qobuz_dl" / "ui.py").read_text(encoding="utf-8")
+    fonte = (RAIZ / "qobuz_dl" / "ui" / "__init__.py").read_text(encoding="utf-8")
     assert not re.search(r"(?m)^\s*global\s+_", fonte)

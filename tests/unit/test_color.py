@@ -222,10 +222,11 @@ def modulo_recarregado(monkeypatch):
     aparecia em certas ordens do pytest-randomly).
     """
     original = sys.modules.get("qobuz_dl.color")
+    original_impl = sys.modules.get("qobuz_dl.ui.color")
 
     def _recarregar():
-        if "qobuz_dl.color" in sys.modules:
-            del sys.modules["qobuz_dl.color"]
+        sys.modules.pop("qobuz_dl.color", None)
+        sys.modules.pop("qobuz_dl.ui.color", None)
         return importlib.import_module("qobuz_dl.color")
 
     yield _recarregar
@@ -239,6 +240,13 @@ def modulo_recarregado(monkeypatch):
             pacote.color = original
     else:
         sys.modules.pop("qobuz_dl.color", None)
+    if original_impl is not None:
+        sys.modules["qobuz_dl.ui.color"] = original_impl
+        pacote_ui = sys.modules.get("qobuz_dl.ui")
+        if pacote_ui is not None:
+            pacote_ui.color = original_impl
+    else:
+        sys.modules.pop("qobuz_dl.ui.color", None)
 
 
 class TestColorOnRegressao:
