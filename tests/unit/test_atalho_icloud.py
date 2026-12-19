@@ -16,7 +16,7 @@ from qobuz_dl.retro_tags import resolve_library_dir
 
 pytestmark = pytest.mark.unit
 
-CLI = Path(__file__).resolve().parents[2] / "qobuz_dl" / "cli.py"
+CLI = Path(__file__).resolve().parents[2] / "qobuz_dl" / "cli" / "__init__.py"
 
 
 @pytest.fixture

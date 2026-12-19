@@ -14,7 +14,7 @@ import pytest
 
 pytestmark = pytest.mark.unit
 
-CLI = Path(__file__).resolve().parents[2] / "qobuz_dl" / "cli.py"
+CLI = Path(__file__).resolve().parents[2] / "qobuz_dl" / "cli" / "__init__.py"
 
 # Nomes que carregam a pasta padrão lida do config.ini.
 NOMES = frozenset({"default_folder", "cfg_dir"})

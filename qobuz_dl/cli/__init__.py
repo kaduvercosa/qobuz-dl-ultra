@@ -43,7 +43,7 @@ from qobuz_dl.color import (
     RESET,
 )
 from qobuz_dl.color import HIGHLIGHT as ACCENT
-from qobuz_dl.commands import qobuz_dl_args
+from .commands import qobuz_dl_args
 from qobuz_dl.core import QobuzDL
 from qobuz_dl.constants import DEFAULT_MULTIPLE_DISC_TRACK
 from qobuz_dl.downloader import DEFAULT_FOLDER, DEFAULT_TRACK

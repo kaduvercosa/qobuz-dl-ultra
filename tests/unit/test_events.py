@@ -220,7 +220,9 @@ def test_modulos_so_usam_a_biblioteca_padrao_no_import():
         "typing", "urllib", "qobuz_dl",
     }  # fmt: skip
     for nome in ("events.py", "hooks.py"):
-        arvore = ast.parse((RAIZ / "qobuz_dl" / nome).read_text(encoding="utf-8"))
+        arvore = ast.parse(
+            (RAIZ / "qobuz_dl" / "auxiliares" / nome).read_text(encoding="utf-8")
+        )
         for no in arvore.body:
             if isinstance(no, ast.Import):
                 modulos = {a.name.split(".")[0] for a in no.names}

@@ -1,3 +1,9 @@
+from .compatibilidade.imports_legados import (
+    instalar_aliases_legados as _instalar_aliases_legados,
+)
+
+_instalar_aliases_legados()
+
 import os as _os
 import sys as _sys
 from typing import Any
