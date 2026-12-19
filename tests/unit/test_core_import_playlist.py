@@ -93,7 +93,9 @@ async def test_cancelar_no_menu_nao_chama_cliente(monkeypatch):
         chamado.append(True)
         return []
 
-    app = _build_app(client=SimpleNamespace(get_track_ids_from_list=get_track_ids_from_list))
+    app = _build_app(
+        client=SimpleNamespace(get_track_ids_from_list=get_track_ids_from_list)
+    )
 
     await core.QobuzDL.import_playlist_from_url_or_file(app, "lista.csv")
     assert chamado == []
@@ -227,7 +229,9 @@ async def test_tidal_import_nao_oferece_escrita_remota(monkeypatch):
         }
 
     real_fetcher = importlib.import_module("qobuz_dl.platform_fetcher")
-    monkeypatch.setattr(real_fetcher, "fetch_playlist_from_url", fetch_playlist_from_url)
+    monkeypatch.setattr(
+        real_fetcher, "fetch_playlist_from_url", fetch_playlist_from_url
+    )
     monkeypatch.setattr("builtins.input", lambda *_: "1")
 
     chamadas = []
@@ -288,7 +292,9 @@ async def test_import_url_encaminha_config_separada_da_origem(monkeypatch):
 
 async def test_dry_run_mostra_matching_sem_menu_baixar_ou_criar_playlist(monkeypatch):
     saida = []
-    monkeypatch.setattr(core.ui, "emit", lambda texto, **kwargs: saida.append(str(texto)))
+    monkeypatch.setattr(
+        core.ui, "emit", lambda texto, **kwargs: saida.append(str(texto))
+    )
     monkeypatch.setattr(
         playlist_import,
         "parse_playlist_file",
@@ -344,7 +350,9 @@ async def test_dry_run_com_zero_correspondencias_nao_falha_nem_grava(monkeypatch
     async def get_track_ids_from_list(tracks):
         return []
 
-    app = _build_app(client=SimpleNamespace(get_track_ids_from_list=get_track_ids_from_list))
+    app = _build_app(
+        client=SimpleNamespace(get_track_ids_from_list=get_track_ids_from_list)
+    )
     app.download_from_playlist_file = lambda **kwargs: pytest.fail("não deve baixar")
 
     resultado = await core.QobuzDL.import_playlist_from_url_or_file(

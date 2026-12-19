@@ -242,6 +242,7 @@ exclude = [
     "^tests/",
     "^build/",
     "^dist/",
+    "^tools/",
 ]
 
 # Módulos já 100% anotados: aqui função sem type hint passa a ser erro, para o
@@ -348,6 +349,7 @@ ignore = [
 max-complexity = 55
 
 [tool.ruff.lint.per-file-ignores]
+"tools/vulture_whitelist.py" = ["B018", "F821"]
 "downloader.py" = ["F401"]
 "core.py" = ["F401"]
 "qobuz_dl/bundle.py" = ["F401"]

@@ -1618,6 +1618,10 @@ async def retag_directory(
                         track_progress.mark(file_path, "not_searched")
                     return
                 journal_locked_offline = False
+                # Todos os caminhos em que não é definido saem por `return`;
+                # o valor inicial só silencia o possibly-undefined do mypy
+                # (try/except/finally).
+                resultado: Any = None
                 try:
                     if journal is not None and not dry_run:
                         await journal_lock.acquire()

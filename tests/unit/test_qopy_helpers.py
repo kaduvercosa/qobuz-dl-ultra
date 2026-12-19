@@ -308,7 +308,9 @@ async def test_auto_aceita_correspondencia_fuzzy_limítrofe(cliente, monkeypatch
     assert result == [81]
     assert any("--auto" in message for message in mensagens)
 
-    async def test_match_externo_preserva_ordem_de_isrc_e_fuzzy(self, cliente, monkeypatch):
+    async def test_match_externo_preserva_ordem_de_isrc_e_fuzzy(
+        self, cliente, monkeypatch
+    ):
         async def por_isrc(isrc):
             return 11 if isrc == "EXATO" else None
 

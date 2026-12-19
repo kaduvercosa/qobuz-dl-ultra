@@ -1371,6 +1371,7 @@ async def _auth_command(
                 != "oauth"
             ):
                 config.set(section, "auth_method", "web_player")
+            onde = ""  # sobrescrito abaixo; o except OSError já sai com return
             try:
                 onde = _salvar_login(
                     config,
@@ -1765,10 +1766,11 @@ async def _handle_commands(qobuz: QobuzDL, arguments: Any) -> None:
             except (ValueError, OSError) as exc:
                 ui.error(str(exc))
                 sys.exit(1)
-            ui.ok(
-                f"Manifesto salvo: {len(payload['tracks'])} faixas de "
-                f"'{payload['name']}'."
-            )
+            else:
+                ui.ok(
+                    f"Manifesto salvo: {len(payload['tracks'])} faixas de "
+                    f"'{payload['name']}'."
+                )
         else:
             if hasattr(arguments, "limit"):
                 qobuz.interactive_limit = arguments.limit

@@ -109,7 +109,9 @@ async def test_export_mapeia_url_invalida_caminho_vazio_e_playlist_sem_faixas(
     with pytest.raises(ValueError, match="URL Qobuz inválida"):
         await export_qobuz_playlist(Client(), "bad-url", str(tmp_path / "x.json"))
 
-    monkeypatch.setattr("qobuz_dl.utils.get_url_info", lambda _url: ("playlist", "12345"))
+    monkeypatch.setattr(
+        "qobuz_dl.utils.get_url_info", lambda _url: ("playlist", "12345")
+    )
     with pytest.raises(ValueError, match="caminho"):
         await export_qobuz_playlist(Client(), "playlist-url", " ")
 
@@ -189,9 +191,7 @@ def test_write_sem_force_remove_arquivo_incompleto_quando_write_falha(
     assert not (tmp_path / "manifest.json").exists()
 
 
-def test_write_sem_force_suprime_falha_na_limpeza_do_incompleto(
-    tmp_path, monkeypatch
-):
+def test_write_sem_force_suprime_falha_na_limpeza_do_incompleto(tmp_path, monkeypatch):
     real_fdopen = playlist_manifest.os.fdopen
 
     class BrokenFile:
@@ -242,4 +242,3 @@ def test_write_force_suprime_falha_na_limpeza_do_temporario(tmp_path, monkeypatc
             {"format": "ultra-playlist"},
             force=True,
         )
-

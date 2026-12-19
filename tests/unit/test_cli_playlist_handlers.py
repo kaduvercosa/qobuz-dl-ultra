@@ -51,7 +51,9 @@ async def test_import_playlist_handler_encaminha_dry_run(monkeypatch):
     monkeypatch.setattr(cli, "_remove_leftovers", lambda *_args: None)
     monkeypatch.setattr(cli, "_garantir_assinatura_ativa", AsyncMock(return_value=True))
     importar = AsyncMock()
-    qobuz = SimpleNamespace(directory="/downloads", import_playlist_from_url_or_file=importar)
+    qobuz = SimpleNamespace(
+        directory="/downloads", import_playlist_from_url_or_file=importar
+    )
     args = SimpleNamespace(
         command="import-playlist",
         SOURCE="lista.csv",
@@ -73,9 +75,7 @@ async def test_import_playlist_handler_encaminha_dry_run(monkeypatch):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("error", [ValueError("link inválido"), OSError("disco cheio")])
-async def test_export_playlist_handler_mostra_erro_e_falha(
-    monkeypatch, error, capsys
-):
+async def test_export_playlist_handler_mostra_erro_e_falha(monkeypatch, error, capsys):
     monkeypatch.setattr(cli.signal, "signal", lambda *_args: None)
     monkeypatch.setattr(cli, "_remove_leftovers", lambda *_args: None)
     monkeypatch.setattr(
@@ -108,7 +108,11 @@ async def test_tidal_login_handler_sucesso_com_config_corrompido(
         return "BR"
 
     monkeypatch.setattr(tidal_source, "login_and_store", login_and_store)
-    monkeypatch.setattr(cli, "_load_cli_config", lambda *_args: (_ for _ in ()).throw(KeyError("config")))
+    monkeypatch.setattr(
+        cli,
+        "_load_cli_config",
+        lambda *_args: (_ for _ in ()).throw(KeyError("config")),
+    )
     monkeypatch.setattr(
         "sys.argv",
         [
@@ -139,7 +143,11 @@ async def test_tidal_login_handler_exibe_erro_de_autorizacao(
         raise ValueError("Client ID inválido")
 
     monkeypatch.setattr(tidal_source, "login_and_store", login_and_store)
-    monkeypatch.setattr(cli, "_load_cli_config", lambda *_args: (_ for _ in ()).throw(KeyError("config")))
+    monkeypatch.setattr(
+        cli,
+        "_load_cli_config",
+        lambda *_args: (_ for _ in ()).throw(KeyError("config")),
+    )
     monkeypatch.setattr("sys.argv", ["qobuz-dl", "tidal-login"])
 
     with pytest.raises(SystemExit) as exc:
@@ -161,7 +169,11 @@ async def test_tidal_logout_handler_reporta_se_havia_credenciais(
     monkeypatch, isolate_async_main, found, message, capsys
 ):
     monkeypatch.setattr(tidal_source, "logout", lambda _path: found)
-    monkeypatch.setattr(cli, "_load_cli_config", lambda *_args: (_ for _ in ()).throw(KeyError("config")))
+    monkeypatch.setattr(
+        cli,
+        "_load_cli_config",
+        lambda *_args: (_ for _ in ()).throw(KeyError("config")),
+    )
     monkeypatch.setattr("sys.argv", ["qobuz-dl", "tidal-logout"])
 
     with pytest.raises(SystemExit) as exc:

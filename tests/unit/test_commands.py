@@ -119,15 +119,18 @@ class TestParserPrincipal:
         assert export.command == "export-playlist"
         assert export.output == "mix.json"
         assert export.force is False
-        assert parser.parse_args(
-            [
-                "export-playlist",
-                "https://play.qobuz.com/playlist/12345",
-                "-o",
-                "mix.json",
-                "--force",
-            ]
-        ).force is True
+        assert (
+            parser.parse_args(
+                [
+                    "export-playlist",
+                    "https://play.qobuz.com/playlist/12345",
+                    "-o",
+                    "mix.json",
+                    "--force",
+                ]
+            ).force
+            is True
+        )
 
     def test_import_playlist_aceita_previa_dry_run(self, parser):
         args = parser.parse_args(["import-playlist", "--dry-run", "lista.csv"])

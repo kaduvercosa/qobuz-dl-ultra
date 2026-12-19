@@ -129,9 +129,7 @@ def test_tidal_delega_para_cliente_read_only(pf, monkeypatch):
     )
     assert result["platform"] == "tidal"
     assert result["tracks"][0]["isrc"] == "AB123"
-    assert calls == [
-        ("https://tidal.com/browse/playlist/abc", "/tmp/config.ini")
-    ]
+    assert calls == [("https://tidal.com/browse/playlist/abc", "/tmp/config.ini")]
 
 
 def test_listenbrainz(pf, monkeypatch):

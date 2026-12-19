@@ -94,7 +94,9 @@ def test_login_pkce_pede_somente_escopos_de_leitura(monkeypatch):
             client_id="public-client-id",
             no_browser=True,
             ask=ask,
-            open_browser=lambda _url: pytest.fail("no-browser não deve abrir navegador"),
+            open_browser=lambda _url: pytest.fail(
+                "no-browser não deve abrir navegador"
+            ),
             show=shown.append,
             store=store,
         )
@@ -215,7 +217,9 @@ def test_fetch_recusa_playlist_privada():
     )
 
     async def get_json(url, _token, _params=None):
-        return {"data": {"id": "p1", "attributes": {"name": "Privada", "public": False}}}
+        return {
+            "data": {"id": "p1", "attributes": {"name": "Privada", "public": False}}
+        }
 
     with pytest.raises(ValueError, match="somente playlists públicas"):
         run(
@@ -262,15 +266,11 @@ class _HttpClient:
 
 def _mock_http_client(monkeypatch, response=None, error=None):
     client = _HttpClient(response, error)
-    monkeypatch.setattr(
-        "qobuz_dl.http_download.make_client", lambda **_kwargs: client
-    )
+    monkeypatch.setattr("qobuz_dl.http_download.make_client", lambda **_kwargs: client)
     return client
 
 
-def test_credentials_store_separado_usa_config_e_servico_proprio(
-    tmp_path, monkeypatch
-):
+def test_credentials_store_separado_usa_config_e_servico_proprio(tmp_path, monkeypatch):
     config_file = tmp_path / "config.ini"
     config_file.write_text("[qobuz]\n", encoding="utf-8")
     captured = {}
@@ -398,9 +398,7 @@ async def test_post_token_trata_rede_http_status_json_e_token(monkeypatch):
     with pytest.raises(ValueError, match="HTTP 401"):
         await tidal_source._post_token({"grant_type": "refresh_token"})
 
-    _mock_http_client(
-        monkeypatch, response=_HttpResponse(200, ValueError("not json"))
-    )
+    _mock_http_client(monkeypatch, response=_HttpResponse(200, ValueError("not json")))
     with pytest.raises(ValueError, match="resposta OAuth inválida"):
         await tidal_source._post_token({"grant_type": "refresh_token"})
 
@@ -460,24 +458,29 @@ async def test_refresh_preserva_refresh_token_e_rejeita_sessao_sem_refresh(monke
 
 def test_artist_names_cobre_campos_diretos_e_relacionamentos():
     assert (
-        tidal_source._artist_names({"attributes": {"artistName": "  A  "}}, {})
-        == "A"
+        tidal_source._artist_names({"attributes": {"artistName": "  A  "}}, {}) == "A"
     )
-    assert tidal_source._artist_names(
-        {"attributes": {"artist": {"name": "B"}}}, {}
-    ) == "B"
-    assert tidal_source._artist_names(
-        {"attributes": {"artists": [{"name": "C"}, "D", {"name": ""}]}}, {}
-    ) == "C, D"
+    assert (
+        tidal_source._artist_names({"attributes": {"artist": {"name": "B"}}}, {}) == "B"
+    )
+    assert (
+        tidal_source._artist_names(
+            {"attributes": {"artists": [{"name": "C"}, "D", {"name": ""}]}}, {}
+        )
+        == "C, D"
+    )
     included = {("artists", "a"): {"attributes": {"name": "E"}}}
-    assert tidal_source._artist_names(
-        {
-            "relationships": {
-                "artists": {"data": [None, {"type": "artists", "id": "a"}]}
-            }
-        },
-        included,
-    ) == "E"
+    assert (
+        tidal_source._artist_names(
+            {
+                "relationships": {
+                    "artists": {"data": [None, {"type": "artists", "id": "a"}]}
+                }
+            },
+            included,
+        )
+        == "E"
+    )
     assert tidal_source._artist_names({}, {}) == ""
 
 
@@ -486,9 +489,12 @@ def test_tracks_from_page_rejeita_estrutura_e_ignora_itens_sem_titulo():
         tidal_source._resource({"data": None})
     with pytest.raises(ValueError, match="lista de faixas"):
         tidal_source._tracks_from_page({"data": None})
-    assert tidal_source._tracks_from_page(
-        {"data": [None, {"type": "tracks", "id": "missing"}], "included": []}
-    ) == []
+    assert (
+        tidal_source._tracks_from_page(
+            {"data": [None, {"type": "tracks", "id": "missing"}], "included": []}
+        )
+        == []
+    )
     assert tidal_source._tracks_from_page(
         {
             "data": [{"type": "playlistItems", "id": "item"}],
@@ -591,7 +597,13 @@ async def test_fetch_playlist_rejeita_lista_vazia_e_cursor_repetido():
             return {"data": {"attributes": {"public": True}}}
         calls["items"] += 1
         return {
-            "data": [{"type": "tracks", "id": str(calls["items"]), "attributes": {"title": "T"}}],
+            "data": [
+                {
+                    "type": "tracks",
+                    "id": str(calls["items"]),
+                    "attributes": {"title": "T"},
+                }
+            ],
             "links": {
                 "next": "https://openapi.tidal.com/v2/playlists/p/relationships/items?page%5Bcursor%5D=same"
             },
