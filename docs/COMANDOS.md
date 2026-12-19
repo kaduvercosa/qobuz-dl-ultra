@@ -858,7 +858,7 @@ Casa sua pasta de música com o catálogo (tag de ID, UPC, nome, fuzzy) e grava 
 
 ## library
 
-Status e manutenção do catálogo local (missing, history, reconcile, reset-stuck).
+Status e manutenção do catálogo local; `review` audita tags, capas, letras, temporários e pastas vazias sem API nem alterações. `--duplicates` e `--catalog` ativam análises locais opcionais.
 
 **Uso:** `qobuz-dl library [ação] [opções]`
 
@@ -868,12 +868,15 @@ Status e manutenção do catálogo local (missing, history, reconcile, reset-stu
 
 | Opção | Valor | O que faz | Padrão |
 | :--- | :--- | :--- | :--- |
-| `ação` | `ação` | uma de: status, missing, list, history, reconcile, reset-stuck, unmark | `status` |
+| `ação` | `ação` | uma de: status, missing, list, history, review, reconcile, reset-stuck, unmark | `status` |
 | `ALVO` | `ALVO` | pasta (reconcile) ou ID do álbum (unmark) |  |
 | `--limit` | `N` | limita a listagem |  |
 | `--fix` |  | reconcile: devolve a not_downloaded o que sumiu do disco |  |
 | `--dry-run` |  | reconcile: só reporta |  |
-| `--json` |  | saída em JSON (status, missing, list, history e reconcile) |  |
+| `--json` |  | saída em JSON (inclui o relatório completo em review) |  |
+| `--report` | `ARQUIVO` | com review, grava HTML/CSV sem sobrescrever um arquivo existente |  |
+| `--duplicates` |  | com review, calcula duplicatas locais (pode demorar em bibliotecas grandes) |  |
+| `--catalog` |  | com review, compara sentinelas com o catálogo local sem gravar alterações |  |
 | `-v`, `--verbose` |  | mostra mensagens de diagnóstico (nível DEBUG) |  |
 | `--quiet` |  | mostra apenas avisos e erros (bom para cron/scripts) |  |
 | `--no-color` |  | desliga as cores ANSI (respeita também a variável NO_COLOR) |  |

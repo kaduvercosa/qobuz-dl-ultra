@@ -1876,7 +1876,7 @@ _COMMAND_DESCRIPTIONS_PT = {
     "sync-favorites": "Sincroniza os favoritos da conta com o catálogo local (novos/removidos) e baixa o que falta.",
     "artists": "Lista artistas seguidos em ordem alfabética ou sorteia um para você conferir no Qobuz e marcar como revisado.",
     "scan": "Casa sua pasta de música com o catálogo (tag de ID, UPC, nome, fuzzy) e grava sentinelas.",
-    "library": "Status e manutenção do catálogo local (missing, history, reconcile, reset-stuck).",
+    "library": "Status e manutenção do catálogo local; `review` audita tags, capas, letras, temporários e pastas vazias sem API nem alterações. `--duplicates` e `--catalog` ativam análises locais opcionais.",
     "organize": "Reaplica folder_format/track_format aos arquivos existentes, sem rede; use --dry-run para revisar e --undo para restaurar a organização anterior.",
     "doctor": "Diagnostica ambiente, config, bancos e sentinelas (--fix corrige o seguro).",
     "import-playlist": "Importa playlists públicas do ListenBrainz, Deezer e TIDAL ou arquivos TXT/CSV/JSON; usa ISRC exato se houver.",

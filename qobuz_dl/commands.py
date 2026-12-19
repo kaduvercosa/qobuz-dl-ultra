@@ -1990,6 +1990,7 @@ LIBRARY_ACTIONS = [
     "missing",
     "list",
     "history",
+    "review",
     "reconcile",
     "reset-stuck",
     "unmark",
@@ -2004,7 +2005,8 @@ def library_args(subparsers: Any) -> Any:
         usage="qobuz-dl library [ação] [opções]",
         description=(
             "Consulta e mantém o catálogo local. Ações: status (padrão), missing "
-            "(favoritos não baixados), list, history (sincronizações), reconcile "
+            "(favoritos não baixados), list, history (sincronizações), review "
+            "(auditoria local, só leitura), reconcile "
             "(sentinelas do disco ⇄ catálogo), reset-stuck, unmark <ID>."
         ),
         help="status e manutenção do catálogo local (library.db)",
@@ -2040,7 +2042,28 @@ def library_args(subparsers: Any) -> Any:
         "--json",
         action="store_true",
         default=False,
-        help="saída em JSON (status, missing, list, history e reconcile)",
+        help="saída em JSON (inclui o relatório completo em review)",
+    )
+    lib.add_argument(
+        "--report",
+        dest="report",
+        nargs="?",
+        const="relatorio_biblioteca.html",
+        default=None,
+        metavar="ARQUIVO",
+        help="com review, grava HTML/CSV sem sobrescrever um arquivo existente",
+    )
+    lib.add_argument(
+        "--duplicates",
+        action="store_true",
+        default=False,
+        help="com review, calcula duplicatas locais (pode demorar em bibliotecas grandes)",
+    )
+    lib.add_argument(
+        "--catalog",
+        action="store_true",
+        default=False,
+        help="com review, compara sentinelas com o catálogo local sem gravar alterações",
     )
     return lib
 

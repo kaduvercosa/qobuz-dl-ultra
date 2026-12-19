@@ -496,6 +496,14 @@ Banco de downloads, `--sync-db`, duplicatas, `tags`, `lyrics` e demais comandos 
 
 `sync-favorites`, `scan`, `library` e `artists` mantêm um catálogo local (`library.db`): [`docs/BIBLIOTECA.md`](docs/BIBLIOTECA.md#️-catálogo-local-scan-e-sync-de-favoritos-novo-na-26).
 
+**Revisão segura da biblioteca:** `qobuz-dl library review [PASTA]` verifica tags, capas, letras, temporários antigos e pastas vazias sem login, sem rede e sem alterar os arquivos. `--json` imprime todos os achados; `--report` salva HTML/CSV sem sobrescrever um arquivo existente. `--duplicates` ativa a varredura local de duplicatas (pode demorar) e `--catalog` compara com o catálogo local em modo de simulação.
+
+```sh
+qobuz-dl library review ~/Music
+qobuz-dl library review ~/Music --report ~/review.html
+qobuz-dl library review ~/Music --json
+```
+
 ### 🔔 Eventos em JSON e Hooks pós-download (novo)
 
 Tudo desligado por padrão. Serve para ligar o programa a um painel, a um Atalho do iOS, a um script, ao seu servidor de música ou ao celular, sem interface web.

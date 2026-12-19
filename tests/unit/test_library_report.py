@@ -109,6 +109,16 @@ class TestGravacao:
         with pytest.raises(OSError):
             lr.write_report([_rec()], str(arquivo / "r.html"))
 
+    def test_modo_seguro_nao_sobrescreve_relatorio_existente(self, tmp_path):
+        destination = tmp_path / "review.html"
+        destination.write_text("conteúdo que deve ser preservado", encoding="utf-8")
+        with pytest.raises(FileExistsError):
+            lr.write_report([_rec()], str(destination), overwrite=False)
+        assert (
+            destination.read_text(encoding="utf-8")
+            == "conteúdo que deve ser preservado"
+        )
+
 
 # --------------------------------------------------------------------------
 # Leitura de arquivos de verdade
@@ -208,6 +218,7 @@ class TestInspecaoReal:
         _audio(arq, fmt)
         _capa(capa, "600x600")
         _gravar(fmt, arq, capa)
+        (tmp_path / f"a.lrc").write_text("[00:01.00] letra", encoding="utf-8")
         r = lr.inspect_file(arq)
         assert r["issues"] == [], r
         assert r["track_id"] == "555" and r["album_id"] == "alb123"
@@ -225,6 +236,7 @@ class TestInspecaoReal:
             "no_date",
             "no_title",
             "no_artist",
+            "no_lyrics",
         } <= issues
 
     def test_capa_pequena_e_retangular(self, tmp_path, fmt):
@@ -243,7 +255,17 @@ class TestInspecaoReal:
         item = _item()
         item["isrc"] = ""
         _gravar(fmt, arq, capa, item)
+        (tmp_path / "a.lrc").write_text("[00:01.00] letra", encoding="utf-8")
         assert lr.inspect_file(arq)["issues"] == ["no_isrc"]
+
+    def test_lrc_externo_conta_como_letra(self, tmp_path, fmt):
+        arq = str(tmp_path / f"a.{fmt}")
+        _audio(arq, fmt)
+        lrc = tmp_path / "a.lrc"
+        lrc.write_text("[00:01.00] letra", encoding="utf-8")
+        assert "no_lyrics" not in lr.inspect_file(arq)["issues"]
+        lrc.write_text("  \n\t\n", encoding="utf-8")
+        assert "no_lyrics" in lr.inspect_file(arq)["issues"]
 
 
 @real
