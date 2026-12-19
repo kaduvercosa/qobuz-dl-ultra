@@ -17,18 +17,40 @@ from typing import Any
 
 from ultra_core.letras import comentario as _nucleo
 from ultra_core.letras.comentario import (
-    PREFIX as PREFIX,
     _SEPARATOR as _SEPARATOR,
-    _SPLIT_RE as _SPLIT_RE,
+)
+from ultra_core.letras.comentario import (
     _SOURCE_RE as _SOURCE_RE,
+)
+from ultra_core.letras.comentario import (
+    _SPLIT_RE as _SPLIT_RE,
+)
+from ultra_core.letras.comentario import (
+    PREFIX as PREFIX,
+)
+from ultra_core.letras.comentario import (
     build_line as build_line,
-    source_from_comment as source_from_comment,
+)
+from ultra_core.letras.comentario import (
     extract_flac_lines as extract_flac_lines,
-    split_segments as split_segments,
-    separator_of as separator_of,
+)
+from ultra_core.letras.comentario import (
     extract_mp3_segments as extract_mp3_segments,
+)
+from ultra_core.letras.comentario import (
     merge_flac as merge_flac,
+)
+from ultra_core.letras.comentario import (
     merge_mp3 as merge_mp3,
+)
+from ultra_core.letras.comentario import (
+    separator_of as separator_of,
+)
+from ultra_core.letras.comentario import (
+    source_from_comment as source_from_comment,
+)
+from ultra_core.letras.comentario import (
+    split_segments as split_segments,
 )
 
 # Nomes privados e módulos importados que o `import *` não traz, mas que

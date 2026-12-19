@@ -81,12 +81,13 @@ def _tabela(linhas) -> list[str]:
 
 
 def gerar() -> str:
-    from qobuz_dl.cli import _COMMAND_DESCRIPTIONS_PT
     from qobuz_dl.commands import (
         CODIGOS_DE_SAIDA,
         SAIDA_POR_COMANDO,
         qobuz_dl_args,
     )
+
+    from qobuz_dl.cli import _COMMAND_DESCRIPTIONS_PT
 
     parser = qobuz_dl_args(default_folder="~/Qobuz Downloads")
     acao = _subparsers(parser)

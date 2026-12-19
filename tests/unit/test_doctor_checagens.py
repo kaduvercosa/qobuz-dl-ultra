@@ -9,9 +9,9 @@ from collections import namedtuple
 from types import SimpleNamespace
 
 import pytest
+from qobuz_dl.doctor import FAIL, PASS, WARN, Check
 
 from qobuz_dl import doctor
-from qobuz_dl.doctor import FAIL, PASS, WARN, Check
 
 pytestmark = pytest.mark.unit
 

@@ -9,11 +9,11 @@ from types import SimpleNamespace
 import pytest
 from prompt_toolkit.input import create_pipe_input
 from prompt_toolkit.output import DummyOutput
+from qobuz_dl.library_db import LibraryDB
 
 from qobuz_dl import library_cmd as lc
 from qobuz_dl import library_scan as ls
 from qobuz_dl import sentinel as sn
-from qobuz_dl.library_db import LibraryDB
 
 
 @pytest.fixture(autouse=True)

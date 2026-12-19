@@ -3,8 +3,6 @@
 import asyncio
 
 import pytest
-
-from qobuz_dl import pipeline as pl
 from qobuz_dl.pipeline import (
     AdaptiveLimiter,
     Pipeline,
@@ -13,6 +11,8 @@ from qobuz_dl.pipeline import (
     resolve_pending,
     run_in_pipeline,
 )
+
+from qobuz_dl import pipeline as pl
 
 pytestmark = pytest.mark.unit
 

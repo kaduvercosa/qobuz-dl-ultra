@@ -5,7 +5,6 @@ test_playlist_import_listenbrainz.py; aqui ficam as peças isoladas.
 """
 
 import pytest
-
 from qobuz_dl.playlist_import import (
     _artista_titulo_do_item,
     _json_para_lista,

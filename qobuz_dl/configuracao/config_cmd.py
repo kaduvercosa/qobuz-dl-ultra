@@ -32,12 +32,22 @@ from typing import Any, Container, Optional
 
 from ultra_core.configuracao import (
     ErroConfig,
-    completar as _completar_nucleo,
-    dados_visiveis as _dados_visiveis_nucleo,
     definir_no_texto,
     gravar_texto,
+)
+from ultra_core.configuracao import (
+    completar as _completar_nucleo,
+)
+from ultra_core.configuracao import (
+    dados_visiveis as _dados_visiveis_nucleo,
+)
+from ultra_core.configuracao import (
     ler_config as _ler_config_nucleo,
+)
+from ultra_core.configuracao import (
     secao_padrao as _secao_padrao_nucleo,
+)
+from ultra_core.configuracao import (
     validar_valor as _validar_tabela,
 )
 

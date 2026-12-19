@@ -7,9 +7,9 @@ a Apple devolvia outra faixa/versão/edição e a capa era trocada mesmo assim.
 import io
 
 import pytest
+from qobuz_dl.utils import get_apple_hq_cover
 
 from qobuz_dl import apple_memoria as memoria
-from qobuz_dl.utils import get_apple_hq_cover
 
 pytestmark = pytest.mark.unit
 

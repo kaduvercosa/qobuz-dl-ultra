@@ -3,7 +3,6 @@
 import asyncio
 
 import pytest
-
 from qobuz_dl.concurrency import run_bounded
 
 pytestmark = pytest.mark.unit

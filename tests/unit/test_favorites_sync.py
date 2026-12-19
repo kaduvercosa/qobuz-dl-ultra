@@ -3,9 +3,9 @@
 import asyncio
 
 import pytest
+from qobuz_dl.library_db import LibraryDB
 
 from qobuz_dl import favorites_sync as fs
-from qobuz_dl.library_db import LibraryDB
 
 
 class FakeClient:

@@ -16,11 +16,19 @@ from typing import Any
 
 from ultra_core.letras import provedores_extra as _nucleo
 from ultra_core.letras.provedores_extra import (
-    binilyrics as binilyrics,
-    request_sync as request_sync,
-    logger as logger,
-    _LRC_STAMP as _LRC_STAMP,
     _ISRC as _ISRC,
+)
+from ultra_core.letras.provedores_extra import (
+    _LRC_STAMP as _LRC_STAMP,
+)
+from ultra_core.letras.provedores_extra import (
+    binilyrics as binilyrics,
+)
+from ultra_core.letras.provedores_extra import (
+    logger as logger,
+)
+from ultra_core.letras.provedores_extra import (
+    request_sync as request_sync,
 )
 
 from qobuz_dl import __version__

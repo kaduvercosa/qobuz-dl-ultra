@@ -14,9 +14,9 @@ import subprocess
 import sys
 
 import pytest
+from qobuz_dl.settings import QobuzDLSettings
 
 from qobuz_dl import metadata, tags_journal
-from qobuz_dl.settings import QobuzDLSettings
 
 FFMPEG = shutil.which("ffmpeg")
 

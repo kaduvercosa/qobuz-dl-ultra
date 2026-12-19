@@ -23,16 +23,16 @@ from ultra_core.biblioteca.nomes import (
 )
 
 from qobuz_dl import ui
+from qobuz_dl.download_utils import (
+    format_release_type,
+    process_folder_format_with_subdirs,
+)
 from qobuz_dl.qualidade_real import (
     agregar_qualidades,
     qualidade_de_registro,
     qualidade_do_arquivo,
     valores_template_agregado,
     valores_template_faixa,
-)
-from qobuz_dl.download_utils import (
-    format_release_type,
-    process_folder_format_with_subdirs,
 )
 
 logger = logging.getLogger(__name__)

@@ -14,24 +14,43 @@ from prompt_toolkit.utils import get_cwidth
 from ultra_core.ui.cor import ACCENT_PADRAO_RGB, Accent
 from ultra_core.ui.seletor import (
     LARGURA_MAXIMA_COMPACTO_AUTO as LARGURA_MAXIMA_COMPACTO_AUTO,
+)
+from ultra_core.ui.seletor import (
     LAYOUTS as LAYOUTS,
+)
+from ultra_core.ui.seletor import (
     LINHAS_DETALHE as LINHAS_DETALHE,
+)
+from ultra_core.ui.seletor import (
     _fit as _fit,
+)
+from ultra_core.ui.seletor import (
     _linhas_do_titulo as _linhas_do_titulo,
+)
+from ultra_core.ui.seletor import (
     compact_detail_lines as compact_detail_lines,
+)
+from ultra_core.ui.seletor import (
     compact_fragments as compact_fragments,
+)
+from ultra_core.ui.seletor import (
     compact_row_texts as compact_row_texts,
+)
+from ultra_core.ui.seletor import (
+    degrau_qualidade,
     duracao_curta,
     layout_tabela,
     qualidade_curta,
-    degrau_qualidade,
-    resolver_layout as resolve_layout,  # noqa: F401 -- nome histórico
     tema_prompt,
     tema_seletor,
 )
+from ultra_core.ui.seletor import (
+    resolver_layout as resolve_layout,  # noqa: F401 -- nome histórico
+)
+
+from qobuz_dl.ui import LAYOUTS_INTERATIVOS as LAYOUTS_INTERATIVOS
 
 from . import color as _color
-from qobuz_dl.ui import LAYOUTS_INTERATIVOS as LAYOUTS_INTERATIVOS
 
 # Accent da TUI: o do config.ini quando a cor está ligada; sem cor, o
 # azul-aço padrão (como sempre foi: _ACCENT vazio caía no hex fixo).

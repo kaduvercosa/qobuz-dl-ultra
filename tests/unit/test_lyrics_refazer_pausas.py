@@ -9,9 +9,9 @@ do Qobuz (`_qobuz_lines_to_lrc`), para a comparação das pausas ser a de verdad
 from types import SimpleNamespace
 
 import pytest
+from qobuz_dl.lyrics_engine import LyricsEngine, pause_marks
 
 from qobuz_dl import retro_tagger as rt
-from qobuz_dl.lyrics_engine import LyricsEngine, pause_marks
 
 pytestmark = pytest.mark.unit
 

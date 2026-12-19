@@ -17,11 +17,19 @@ from typing import Any
 
 from ultra_core.letras import provedores as _nucleo
 from ultra_core.letras.provedores import (
-    PROVEDORES_DE_LETRA as PROVEDORES_DE_LETRA,
-    PROVEDORES_ROTULOS as PROVEDORES_ROTULOS,
     _APELIDOS_PROVEDOR as _APELIDOS_PROVEDOR,
-    normalizar_provedores_de_letra as normalizar_provedores_de_letra,
+)
+from ultra_core.letras.provedores import (
+    PROVEDORES_DE_LETRA as PROVEDORES_DE_LETRA,
+)
+from ultra_core.letras.provedores import (
+    PROVEDORES_ROTULOS as PROVEDORES_ROTULOS,
+)
+from ultra_core.letras.provedores import (
     OpcoesLetra as OpcoesLetra,
+)
+from ultra_core.letras.provedores import (
+    normalizar_provedores_de_letra as normalizar_provedores_de_letra,
 )
 
 # Nomes privados e módulos importados que o `import *` não traz, mas que

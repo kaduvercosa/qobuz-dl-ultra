@@ -5,7 +5,6 @@ import pytest
 
 from qobuz_dl import cli, tidal_source
 
-
 pytestmark = pytest.mark.unit
 
 

@@ -21,26 +21,68 @@ from typing import Any
 from ultra_core.biblioteca import sentinela as _nucleo
 from ultra_core.biblioteca.sentinela import (
     AUDIO_EXTENSIONS as AUDIO_EXTENSIONS,
+)
+from ultra_core.biblioteca.sentinela import (
     CAMPOS_QUALIDADE as CAMPOS_QUALIDADE,
+)
+from ultra_core.biblioteca.sentinela import (
     SENTINEL_FILENAME as SENTINEL_FILENAME,
+)
+from ultra_core.biblioteca.sentinela import (
     SUPPORTED_SOURCES as SUPPORTED_SOURCES,
+)
+from ultra_core.biblioteca.sentinela import (
     SentinelRecord as SentinelRecord,
+)
+from ultra_core.biblioteca.sentinela import (
     SentinelValidationError as SentinelValidationError,
+)
+from ultra_core.biblioteca.sentinela import (
     _inside as _inside,
+)
+from ultra_core.biblioteca.sentinela import (
     _positive_int as _positive_int,
+)
+from ultra_core.biblioteca.sentinela import (
     build_payload as build_payload,
+)
+from ultra_core.biblioteca.sentinela import (
     count_audio_files as count_audio_files,
+)
+from ultra_core.biblioteca.sentinela import (
     discover_sentinels as discover_sentinels,
+)
+from ultra_core.biblioteca.sentinela import (
     extrair_qualidade as extrair_qualidade,
+)
+from ultra_core.biblioteca.sentinela import (
     has_sentinel as has_sentinel,
+)
+from ultra_core.biblioteca.sentinela import (
     montar_qualidade as montar_qualidade,
+)
+from ultra_core.biblioteca.sentinela import (
     normalizar_payload as normalizar_payload,
+)
+from ultra_core.biblioteca.sentinela import (
     read_sentinel as read_sentinel,
+)
+from ultra_core.biblioteca.sentinela import (
     remove_sentinel as remove_sentinel,
+)
+from ultra_core.biblioteca.sentinela import (
     sentinel_downloaded_at as sentinel_downloaded_at,
+)
+from ultra_core.biblioteca.sentinela import (
     sentinel_identity as sentinel_identity,
+)
+from ultra_core.biblioteca.sentinela import (
     utc_now_iso as utc_now_iso,
+)
+from ultra_core.biblioteca.sentinela import (
     validate_folder as validate_folder,
+)
+from ultra_core.biblioteca.sentinela import (
     write_sentinel as write_sentinel,
 )
 

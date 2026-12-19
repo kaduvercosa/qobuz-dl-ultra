@@ -36,31 +36,60 @@ from ultra_core.biblioteca.nomes import (
     truncar_nome_faixa,
 )
 
-from qobuz_dl.api import musicbrainz
-from qobuz_dl.auxiliares import postprocess, vigia
-from qobuz_dl.biblioteca import historico
-from qobuz_dl.apple import links as apple_links
-from qobuz_dl.tags import metadata
-from qobuz_dl.ui import progresso_bytes
 from qobuz_dl import rede, ui
-from qobuz_dl.ui.color import (
-    OFF,
-    RED,
-    RESET,
+from qobuz_dl.api import musicbrainz
+from qobuz_dl.apple import links as apple_links
+from qobuz_dl.auxiliares import postprocess, vigia
+from qobuz_dl.auxiliares.utils import (
+    album_titulo_completo,
+    classify_release_type,
+    data_no_intervalo,
+    get_apple_hq_cover,
+    qobuz_provas_de_identidade,
+    qobuz_release_kind,
+    qobuz_track_title,
+    verify_audio_integrity,
 )
-from qobuz_dl.ui.color import (
-    WARNING as YELLOW,
-)
-from qobuz_dl.rede.concurrency import run_bounded
+from qobuz_dl.biblioteca import historico
+from qobuz_dl.biblioteca.db import handle_download_id
 from qobuz_dl.configuracao.constants import (
     DEFAULT_FOLDER,
     DEFAULT_MULTIPLE_DISC_TRACK,
     DEFAULT_TRACK,
 )
-from qobuz_dl.biblioteca.db import handle_download_id
-from qobuz_dl.nucleo.exceptions import NonStreamable
+from qobuz_dl.configuracao.settings import QobuzDLSettings, download_parts_efetivo
 from qobuz_dl.downloads.executors import heavy_executor, lyrics_executor
 from qobuz_dl.downloads.fileio import replace_atomic
+from qobuz_dl.downloads.pipeline import (
+    build_slots,
+    current_handoff,
+    resolve_pending,
+)
+from qobuz_dl.downloads.reuso import (
+    adotar_copia_com_origem,
+    esperado_do_qobuz,
+    pasta_de_origem,
+)
+from qobuz_dl.downloads.storage import (
+    InsufficientStorageError,
+    ensure_free_space,
+    estimate_audio_bytes,
+    format_bytes,
+)
+from qobuz_dl.downloads.track_identity import (
+    STATE_IN_PROGRESS,
+    STATE_NEW,
+    build_name_stems,
+    release_claims,
+    resolve_output_path,
+)
+from qobuz_dl.letras.lyrics_engine import LYRICS_NETWORK_BUDGET, LyricsEngine
+from qobuz_dl.nucleo.exceptions import NonStreamable
+from qobuz_dl.playlists.playlist_links import (
+    absorb_playlist_copies,
+    scan_dest_folder,
+)
+from qobuz_dl.rede.concurrency import run_bounded
 from qobuz_dl.rede.http_download import (
     DownloadAborted,
     DownloadError,
@@ -71,15 +100,8 @@ from qobuz_dl.rede.http_download import (
 from qobuz_dl.rede.http_download import (
     PermanentDownloadError as HttpPermanentDownloadError,
 )
-from qobuz_dl.downloads.pipeline import (
-    build_slots,
-    current_handoff,
-    resolve_pending,
-)
-from qobuz_dl.playlists.playlist_links import (
-    absorb_playlist_copies,
-    scan_dest_folder,
-)
+from qobuz_dl.rede.resilient_http import http_budget, request_async
+from qobuz_dl.tags import metadata
 from qobuz_dl.tags.qualidade_real import (
     QualidadeReal,
     agregado_para_dict,
@@ -96,38 +118,15 @@ from qobuz_dl.tags.qualidade_real import (
     valores_template_agregado,
     valores_template_faixa,
 )
-from qobuz_dl.rede.resilient_http import http_budget, request_async
-from qobuz_dl.downloads.reuso import (
-    adotar_copia_com_origem,
-    esperado_do_qobuz,
-    pasta_de_origem,
+from qobuz_dl.ui import progresso_bytes
+from qobuz_dl.ui.color import (
+    OFF,
+    RED,
+    RESET,
 )
-from qobuz_dl.configuracao.settings import QobuzDLSettings, download_parts_efetivo
-from qobuz_dl.downloads.storage import (
-    InsufficientStorageError,
-    ensure_free_space,
-    estimate_audio_bytes,
-    format_bytes,
+from qobuz_dl.ui.color import (
+    WARNING as YELLOW,
 )
-from qobuz_dl.downloads.track_identity import (
-    STATE_IN_PROGRESS,
-    STATE_NEW,
-    build_name_stems,
-    release_claims,
-    resolve_output_path,
-)
-from qobuz_dl.auxiliares.utils import (
-    data_no_intervalo,
-    album_titulo_completo,
-    classify_release_type,
-    get_apple_hq_cover,
-    qobuz_provas_de_identidade,
-    qobuz_release_kind,
-    qobuz_track_title,
-    verify_audio_integrity,
-)
-
-from qobuz_dl.letras.lyrics_engine import LYRICS_NETWORK_BUDGET, LyricsEngine
 
 # Ordem de fallback de qualidade quando o tier pedido falha por motivo de rede/servidor (NAO usado para faixas indisponiveis -- ver _PermanentDownloadError). 27=Hi-Res >96kHz | 7=Hi-Res 96kHz | 6=CD 16bit/44.1kHz | 5=MP3 320kbps
 FALLBACK_TIERS = [27, 7, 6, 5]

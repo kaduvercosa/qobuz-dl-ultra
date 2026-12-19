@@ -9,11 +9,11 @@ ficavam parados, embora os arquivos já estivessem baixados.
 from unittest.mock import MagicMock
 
 import pytest
+from qobuz_dl.lyrics_engine import LyricsCandidate, LyricsEngine
 
 from qobuz_dl import lyrics_engine as le
 from qobuz_dl import resilient_http as rh
 from qobuz_dl import ui
-from qobuz_dl.lyrics_engine import LyricsCandidate, LyricsEngine
 
 pytestmark = pytest.mark.unit
 

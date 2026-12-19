@@ -4,12 +4,12 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
-
-from qobuz_dl import retro_tagger as rt
 from qobuz_dl.commands import qobuz_dl_args
 from qobuz_dl.lyrics_engine import LyricsCandidate, LyricsEngine
 from qobuz_dl.lyrics_progress import LyricsProgress
 from qobuz_dl.settings import QobuzDLSettings
+
+from qobuz_dl import retro_tagger as rt
 
 pytestmark = pytest.mark.unit
 

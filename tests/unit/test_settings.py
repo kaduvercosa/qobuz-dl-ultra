@@ -17,7 +17,6 @@ import configparser
 import types
 
 import pytest
-
 from qobuz_dl.constants import (
     DEFAULT_FOLDER,
     DEFAULT_MULTIPLE_DISC_TRACK,

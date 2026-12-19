@@ -3,9 +3,9 @@
 import os
 
 import pytest
+from qobuz_dl.utils import get_config_paths
 
 from qobuz_dl import perfil
-from qobuz_dl.utils import get_config_paths
 
 pytestmark = pytest.mark.unit
 

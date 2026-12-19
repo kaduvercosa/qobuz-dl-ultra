@@ -8,9 +8,9 @@ import asyncio
 
 import httpx
 import pytest
+from qobuz_dl.exceptions import AuthenticationError
 
 from qobuz_dl import qopy
-from qobuz_dl.exceptions import AuthenticationError
 
 
 class FakeSession:

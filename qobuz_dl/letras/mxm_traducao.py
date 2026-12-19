@@ -17,53 +17,147 @@ from typing import Any
 
 from ultra_core.letras import mxm_traducao as _nucleo
 from ultra_core.letras.mxm_traducao import (
-    PAUSE_SYMBOL as PAUSE_SYMBOL,
-    MIN_COBERTURA as MIN_COBERTURA,
-    MAX_IGUAIS as MAX_IGUAIS,
-    MAX_SOBRAS as MAX_SOBRAS,
-    RAZAO_TAMANHO as RAZAO_TAMANHO,
-    RAZAO_TAMANHO_CJK as RAZAO_TAMANHO_CJK,
-    MIN_EVIDENCIA_IDIOMA as MIN_EVIDENCIA_IDIOMA,
-    MARGEM_IDIOMA as MARGEM_IDIOMA,
-    MIN_EVIDENCIA_ORIGINAL as MIN_EVIDENCIA_ORIGINAL,
-    _LRC_TAG_RE as _LRC_TAG_RE,
-    _TOKEN_RE as _TOKEN_RE,
-    _VOCABLE_RE as _VOCABLE_RE,
-    _STOPWORDS as _STOPWORDS,
-    _LATIN as _LATIN,
-    _SCRIPTS as _SCRIPTS,
-    MIN_SCRIPT as MIN_SCRIPT,
-    lang_base as lang_base,
-    normalize_line as normalize_line,
-    is_vocable_only as is_vocable_only,
-    _tokens as _tokens,
-    detect_language as detect_language,
-    _is_cjk as _is_cjk,
-    script_share as script_share,
-    Par as Par,
-    status_entries as status_entries,
-    _as_fraction as _as_fraction,
-    status_allows as status_allows,
-    _primeiro as _primeiro,
-    _par_do_item as _par_do_item,
-    parse_translation_list as parse_translation_list,
-    Linha as Linha,
-    parse_lrc as parse_lrc,
-    Veredito as Veredito,
-    _recusa as _recusa,
-    _Ctx as _Ctx,
-    _linhas_da_letra as _linhas_da_letra,
-    _ja_no_idioma as _ja_no_idioma,
-    _mapa_de as _mapa_de,
-    _preparar as _preparar,
-    _ck_cobertura as _ck_cobertura,
-    _ck_versao as _ck_versao,
-    _ck_copia as _ck_copia,
-    _ck_tamanho as _ck_tamanho,
-    _ck_alfabeto as _ck_alfabeto,
-    _ck_idioma as _ck_idioma,
     _CHECAGENS as _CHECAGENS,
+)
+from ultra_core.letras.mxm_traducao import (
+    _LATIN as _LATIN,
+)
+from ultra_core.letras.mxm_traducao import (
+    _LRC_TAG_RE as _LRC_TAG_RE,
+)
+from ultra_core.letras.mxm_traducao import (
+    _SCRIPTS as _SCRIPTS,
+)
+from ultra_core.letras.mxm_traducao import (
+    _STOPWORDS as _STOPWORDS,
+)
+from ultra_core.letras.mxm_traducao import (
+    _TOKEN_RE as _TOKEN_RE,
+)
+from ultra_core.letras.mxm_traducao import (
+    _VOCABLE_RE as _VOCABLE_RE,
+)
+from ultra_core.letras.mxm_traducao import (
+    MARGEM_IDIOMA as MARGEM_IDIOMA,
+)
+from ultra_core.letras.mxm_traducao import (
+    MAX_IGUAIS as MAX_IGUAIS,
+)
+from ultra_core.letras.mxm_traducao import (
+    MAX_SOBRAS as MAX_SOBRAS,
+)
+from ultra_core.letras.mxm_traducao import (
+    MIN_COBERTURA as MIN_COBERTURA,
+)
+from ultra_core.letras.mxm_traducao import (
+    MIN_EVIDENCIA_IDIOMA as MIN_EVIDENCIA_IDIOMA,
+)
+from ultra_core.letras.mxm_traducao import (
+    MIN_EVIDENCIA_ORIGINAL as MIN_EVIDENCIA_ORIGINAL,
+)
+from ultra_core.letras.mxm_traducao import (
+    MIN_SCRIPT as MIN_SCRIPT,
+)
+from ultra_core.letras.mxm_traducao import (
+    PAUSE_SYMBOL as PAUSE_SYMBOL,
+)
+from ultra_core.letras.mxm_traducao import (
+    RAZAO_TAMANHO as RAZAO_TAMANHO,
+)
+from ultra_core.letras.mxm_traducao import (
+    RAZAO_TAMANHO_CJK as RAZAO_TAMANHO_CJK,
+)
+from ultra_core.letras.mxm_traducao import (
+    Linha as Linha,
+)
+from ultra_core.letras.mxm_traducao import (
+    Par as Par,
+)
+from ultra_core.letras.mxm_traducao import (
+    Veredito as Veredito,
+)
+from ultra_core.letras.mxm_traducao import (
     _aprovar as _aprovar,
+)
+from ultra_core.letras.mxm_traducao import (
+    _as_fraction as _as_fraction,
+)
+from ultra_core.letras.mxm_traducao import (
+    _ck_alfabeto as _ck_alfabeto,
+)
+from ultra_core.letras.mxm_traducao import (
+    _ck_cobertura as _ck_cobertura,
+)
+from ultra_core.letras.mxm_traducao import (
+    _ck_copia as _ck_copia,
+)
+from ultra_core.letras.mxm_traducao import (
+    _ck_idioma as _ck_idioma,
+)
+from ultra_core.letras.mxm_traducao import (
+    _ck_tamanho as _ck_tamanho,
+)
+from ultra_core.letras.mxm_traducao import (
+    _ck_versao as _ck_versao,
+)
+from ultra_core.letras.mxm_traducao import (
+    _Ctx as _Ctx,
+)
+from ultra_core.letras.mxm_traducao import (
+    _is_cjk as _is_cjk,
+)
+from ultra_core.letras.mxm_traducao import (
+    _ja_no_idioma as _ja_no_idioma,
+)
+from ultra_core.letras.mxm_traducao import (
+    _linhas_da_letra as _linhas_da_letra,
+)
+from ultra_core.letras.mxm_traducao import (
+    _mapa_de as _mapa_de,
+)
+from ultra_core.letras.mxm_traducao import (
+    _par_do_item as _par_do_item,
+)
+from ultra_core.letras.mxm_traducao import (
+    _preparar as _preparar,
+)
+from ultra_core.letras.mxm_traducao import (
+    _primeiro as _primeiro,
+)
+from ultra_core.letras.mxm_traducao import (
+    _recusa as _recusa,
+)
+from ultra_core.letras.mxm_traducao import (
+    _tokens as _tokens,
+)
+from ultra_core.letras.mxm_traducao import (
+    detect_language as detect_language,
+)
+from ultra_core.letras.mxm_traducao import (
+    is_vocable_only as is_vocable_only,
+)
+from ultra_core.letras.mxm_traducao import (
+    lang_base as lang_base,
+)
+from ultra_core.letras.mxm_traducao import (
+    normalize_line as normalize_line,
+)
+from ultra_core.letras.mxm_traducao import (
+    parse_lrc as parse_lrc,
+)
+from ultra_core.letras.mxm_traducao import (
+    parse_translation_list as parse_translation_list,
+)
+from ultra_core.letras.mxm_traducao import (
+    script_share as script_share,
+)
+from ultra_core.letras.mxm_traducao import (
+    status_allows as status_allows,
+)
+from ultra_core.letras.mxm_traducao import (
+    status_entries as status_entries,
+)
+from ultra_core.letras.mxm_traducao import (
     verify as verify,
 )
 

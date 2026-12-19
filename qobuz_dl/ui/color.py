@@ -31,15 +31,17 @@ from ultra_core.ui.cor import (
     MAGENTA,
     NEGRITO,
     PRESETS_ACCENT,
-    RESET as _RESET_NUCLEO,
     VERDE,
     VERMELHO,
     VERMELHO_CLARO,
     Accent,
     detectar_cor,
-    escurecer,
     escape_rgb,
+    escurecer,
     preview_accent,
+)
+from ultra_core.ui.cor import (
+    RESET as _RESET_NUCLEO,
 )
 
 just_fix_windows_console()

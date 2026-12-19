@@ -28,53 +28,119 @@ from typing import Any
 
 from ultra_core.letras import engine as _nucleo
 from ultra_core.letras.engine import (
-    logger as logger,
-    LYRICS_NETWORK_BUDGET as LYRICS_NETWORK_BUDGET,
-    ENV_MXM_TRADUCAO_LEGADO as ENV_MXM_TRADUCAO_LEGADO,
-    ENV_MXM_ISRC_LEGADO as ENV_MXM_ISRC_LEGADO,
-    LYRICS_MAX_COOLDOWN_WAIT as LYRICS_MAX_COOLDOWN_WAIT,
-    MIN_PAUSE_DURATION_MS as MIN_PAUSE_DURATION_MS,
-    _LRC_TIMESTAMP_RE as _LRC_TIMESTAMP_RE,
-    has_lrc_timestamps as has_lrc_timestamps,
-    RANK_QOBUZ_BILINGUAL as RANK_QOBUZ_BILINGUAL,
-    RANK_QOBUZ_SYNCED as RANK_QOBUZ_SYNCED,
-    RANK_BINILYRICS as RANK_BINILYRICS,
-    RANK_MUSIXMATCH as RANK_MUSIXMATCH,
-    RANK_LRCLIB as RANK_LRCLIB,
-    RANK_PLAIN as RANK_PLAIN,
-    lyrics_source_rank as lyrics_source_rank,
     _ARTIST_SPLIT_RE as _ARTIST_SPLIT_RE,
-    _TITLE_FEAT_RE as _TITLE_FEAT_RE,
-    _TITLE_VERSION_RE as _TITLE_VERSION_RE,
-    _TITLE_VERSION_PAREN_RE as _TITLE_VERSION_PAREN_RE,
-    _LRC_TS_CAPTURE_RE as _LRC_TS_CAPTURE_RE,
+)
+from ultra_core.letras.engine import (
     _LAST_LINE_SLACK_S as _LAST_LINE_SLACK_S,
-    MAX_QUERY_VARIANTS as MAX_QUERY_VARIANTS,
-    artist_variants as artist_variants,
-    title_variants as title_variants,
-    query_variants as query_variants,
-    _artist_with_ampersand as _artist_with_ampersand,
-    lrc_fits_duration as lrc_fits_duration,
-    PAUSE_SYMBOL as PAUSE_SYMBOL,
+)
+from ultra_core.letras.engine import (
+    _LRC_TIMESTAMP_RE as _LRC_TIMESTAMP_RE,
+)
+from ultra_core.letras.engine import (
+    _LRC_TS_CAPTURE_RE as _LRC_TS_CAPTURE_RE,
+)
+from ultra_core.letras.engine import (
     _PAUSE_LINE_RE as _PAUSE_LINE_RE,
-    _fim_confiavel as _fim_confiavel,
-    pause_marks as pause_marks,
-    LyricsQuery as LyricsQuery,
-    LyricsCandidate as LyricsCandidate,
-    LyricsResult as LyricsResult,
+)
+from ultra_core.letras.engine import (
+    _TITLE_FEAT_RE as _TITLE_FEAT_RE,
+)
+from ultra_core.letras.engine import (
+    _TITLE_VERSION_PAREN_RE as _TITLE_VERSION_PAREN_RE,
+)
+from ultra_core.letras.engine import (
+    _TITLE_VERSION_RE as _TITLE_VERSION_RE,
 )
 from ultra_core.letras.engine import (  # noqa: F401  (nomes usados via módulo)
     COMM,
     FLAC,
     ID3,
-    ID3NoHeaderError,
     TXXX,
     USLT,
-    lyricsgenius,
+    ID3NoHeaderError,
     binilyrics,
     lyrics_comment,
+    lyricsgenius,
     mxm_traducao,
     tqdm,
+)
+from ultra_core.letras.engine import (
+    ENV_MXM_ISRC_LEGADO as ENV_MXM_ISRC_LEGADO,
+)
+from ultra_core.letras.engine import (
+    ENV_MXM_TRADUCAO_LEGADO as ENV_MXM_TRADUCAO_LEGADO,
+)
+from ultra_core.letras.engine import (
+    LYRICS_MAX_COOLDOWN_WAIT as LYRICS_MAX_COOLDOWN_WAIT,
+)
+from ultra_core.letras.engine import (
+    LYRICS_NETWORK_BUDGET as LYRICS_NETWORK_BUDGET,
+)
+from ultra_core.letras.engine import (
+    MAX_QUERY_VARIANTS as MAX_QUERY_VARIANTS,
+)
+from ultra_core.letras.engine import (
+    MIN_PAUSE_DURATION_MS as MIN_PAUSE_DURATION_MS,
+)
+from ultra_core.letras.engine import (
+    PAUSE_SYMBOL as PAUSE_SYMBOL,
+)
+from ultra_core.letras.engine import (
+    RANK_BINILYRICS as RANK_BINILYRICS,
+)
+from ultra_core.letras.engine import (
+    RANK_LRCLIB as RANK_LRCLIB,
+)
+from ultra_core.letras.engine import (
+    RANK_MUSIXMATCH as RANK_MUSIXMATCH,
+)
+from ultra_core.letras.engine import (
+    RANK_PLAIN as RANK_PLAIN,
+)
+from ultra_core.letras.engine import (
+    RANK_QOBUZ_BILINGUAL as RANK_QOBUZ_BILINGUAL,
+)
+from ultra_core.letras.engine import (
+    RANK_QOBUZ_SYNCED as RANK_QOBUZ_SYNCED,
+)
+from ultra_core.letras.engine import (
+    LyricsCandidate as LyricsCandidate,
+)
+from ultra_core.letras.engine import (
+    LyricsQuery as LyricsQuery,
+)
+from ultra_core.letras.engine import (
+    LyricsResult as LyricsResult,
+)
+from ultra_core.letras.engine import (
+    _artist_with_ampersand as _artist_with_ampersand,
+)
+from ultra_core.letras.engine import (
+    _fim_confiavel as _fim_confiavel,
+)
+from ultra_core.letras.engine import (
+    artist_variants as artist_variants,
+)
+from ultra_core.letras.engine import (
+    has_lrc_timestamps as has_lrc_timestamps,
+)
+from ultra_core.letras.engine import (
+    logger as logger,
+)
+from ultra_core.letras.engine import (
+    lrc_fits_duration as lrc_fits_duration,
+)
+from ultra_core.letras.engine import (
+    lyrics_source_rank as lyrics_source_rank,
+)
+from ultra_core.letras.engine import (
+    pause_marks as pause_marks,
+)
+from ultra_core.letras.engine import (
+    query_variants as query_variants,
+)
+from ultra_core.letras.engine import (
+    title_variants as title_variants,
 )
 
 from qobuz_dl import __version__

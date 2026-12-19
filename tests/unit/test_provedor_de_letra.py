@@ -7,15 +7,15 @@ import configparser
 from unittest.mock import MagicMock
 
 import pytest
-
-from qobuz_dl import commands, ui
-from qobuz_dl import lyrics_engine as le
 from qobuz_dl.lyrics_engine import LyricsCandidate, LyricsEngine
 from qobuz_dl.provedores_letra import (
     PROVEDORES_DE_LETRA,
     normalizar_provedores_de_letra,
 )
 from qobuz_dl.settings import QobuzDLSettings
+
+from qobuz_dl import commands, ui
+from qobuz_dl import lyrics_engine as le
 
 pytestmark = pytest.mark.unit
 

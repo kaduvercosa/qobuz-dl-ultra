@@ -23,6 +23,8 @@ from typing import Any
 
 from ultra_core.biblioteca.nomes import (
     format_release_type as format_release_type,
+)
+from ultra_core.biblioteca.nomes import (
     limpar_nome,
     renderizar_template,
     truncar_componente_pasta,

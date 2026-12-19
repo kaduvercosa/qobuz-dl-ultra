@@ -24,8 +24,14 @@
 # pelo núcleo.
 from ultra_core.biblioteca.nomes import (
     DEFAULT_FOLDER as DEFAULT_FOLDER,
+)
+from ultra_core.biblioteca.nomes import (
     DEFAULT_TRACK as DEFAULT_TRACK,
+)
+from ultra_core.biblioteca.nomes import (
     OK_MAX_CHARACTER_LENGTH as OK_MAX_CHARACTER_LENGTH,
+)
+from ultra_core.biblioteca.nomes import (
     PLAYLIST_FOLDER as PLAYLIST_FOLDER,
 )
 

@@ -14,13 +14,13 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
-
-from qobuz_dl import qopy
 from qobuz_dl.exceptions import (
     AuthenticationError,
     InvalidAppSecretError,
     InvalidQuality,
 )
+
+from qobuz_dl import qopy
 
 pytestmark = pytest.mark.unit
 

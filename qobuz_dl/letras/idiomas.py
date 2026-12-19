@@ -17,9 +17,15 @@ from typing import Any
 
 from ultra_core.letras import idiomas as _nucleo
 from ultra_core.letras.idiomas import (
-    DESCONHECIDO as DESCONHECIDO,
-    _ISO_639_1_PARA_2 as _ISO_639_1_PARA_2,
     _INDEFINIDOS as _INDEFINIDOS,
+)
+from ultra_core.letras.idiomas import (
+    _ISO_639_1_PARA_2 as _ISO_639_1_PARA_2,
+)
+from ultra_core.letras.idiomas import (
+    DESCONHECIDO as DESCONHECIDO,
+)
+from ultra_core.letras.idiomas import (
     uslt_lang as uslt_lang,
 )
 

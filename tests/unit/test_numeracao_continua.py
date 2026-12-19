@@ -8,9 +8,8 @@ O nome do arquivo é sempre por disco (CD 02/01 - Temporal).
 
 import mutagen.id3 as id3
 import pytest
-from mutagen.flac import FLAC
-
 import qobuz_dl.metadata as metadata
+from mutagen.flac import FLAC
 from qobuz_dl.metadata import _numeracao_continua
 from qobuz_dl.settings import QobuzDLSettings
 

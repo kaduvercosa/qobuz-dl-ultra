@@ -29,13 +29,20 @@ from ultra_core.ui.cor import (
 )
 from ultra_core.ui.paineis import (
     ComandoInfo,
+)
+from ultra_core.ui.paineis import (
     render_ajuda_comando as _render_ajuda_nucleo,
+)
+from ultra_core.ui.paineis import (
     render_aviso_update as _render_aviso_nucleo,
+)
+from ultra_core.ui.paineis import (
     render_doctor as _render_doctor_nucleo,
+)
+from ultra_core.ui.paineis import (
     render_home as _render_home_nucleo,
 )
-from ultra_core.ui.terminal import TerminalUI
-from ultra_core.ui.terminal import BOX_RULE
+from ultra_core.ui.terminal import BOX_RULE, TerminalUI
 from ultra_core.ui.texto import largura_celulas, quebrar_linhas
 
 from qobuz_dl import ui

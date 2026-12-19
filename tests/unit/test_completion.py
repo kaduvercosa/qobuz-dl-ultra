@@ -5,9 +5,9 @@ import subprocess
 import sys
 
 import pytest
+from qobuz_dl.commands import qobuz_dl_args
 
 from qobuz_dl import completion
-from qobuz_dl.commands import qobuz_dl_args
 
 pytestmark = pytest.mark.unit
 

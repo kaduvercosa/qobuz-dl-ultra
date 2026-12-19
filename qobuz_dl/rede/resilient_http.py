@@ -17,26 +17,64 @@ from typing import Any
 
 from ultra_core import http_resiliente as _nucleo
 from ultra_core.http_resiliente import (
-    logger as logger,
     _MAX_ATTEMPTS as _MAX_ATTEMPTS,
+)
+from ultra_core.http_resiliente import (
     _MAX_RETRY_AFTER as _MAX_RETRY_AFTER,
-    _lock as _lock,
-    _cooldowns as _cooldowns,
+)
+from ultra_core.http_resiliente import (
     HttpBudgetExceeded as HttpBudgetExceeded,
-    _Budget as _Budget,
-    _budget as _budget,
-    http_budget as http_budget,
-    _check_budget as _check_budget,
-    _host as _host,
-    _retry_after as _retry_after,
-    _delay as _delay,
-    _publish_cooldown as _publish_cooldown,
-    _wait_host as _wait_host,
+)
+from ultra_core.http_resiliente import (
     _await_host as _await_host,
-    request_sync as request_sync,
-    request_async as request_async,
+)
+from ultra_core.http_resiliente import (
+    _Budget as _Budget,
+)
+from ultra_core.http_resiliente import (
+    _budget as _budget,
+)
+from ultra_core.http_resiliente import (
+    _check_budget as _check_budget,
+)
+from ultra_core.http_resiliente import (
+    _cooldowns as _cooldowns,
+)
+from ultra_core.http_resiliente import (
+    _delay as _delay,
+)
+from ultra_core.http_resiliente import (
+    _host as _host,
+)
+from ultra_core.http_resiliente import (
+    _lock as _lock,
+)
+from ultra_core.http_resiliente import (
+    _publish_cooldown as _publish_cooldown,
+)
+from ultra_core.http_resiliente import (
     _reset_state_for_tests as _reset_state_for_tests,
+)
+from ultra_core.http_resiliente import (
+    _retry_after as _retry_after,
+)
+from ultra_core.http_resiliente import (
+    _wait_host as _wait_host,
+)
+from ultra_core.http_resiliente import (
     bounded_worker_count as bounded_worker_count,
+)
+from ultra_core.http_resiliente import (
+    http_budget as http_budget,
+)
+from ultra_core.http_resiliente import (
+    logger as logger,
+)
+from ultra_core.http_resiliente import (
+    request_async as request_async,
+)
+from ultra_core.http_resiliente import (
+    request_sync as request_sync,
 )
 
 # Nomes privados e módulos importados que o `import *` não traz, mas que

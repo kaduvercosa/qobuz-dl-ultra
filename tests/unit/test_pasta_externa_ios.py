@@ -10,10 +10,10 @@ import os
 from pathlib import Path
 
 import pytest
-
-from qobuz_dl import paths
 from qobuz_dl.paths import caminho_externo_usavel
 from qobuz_dl.retro_tags import resolve_library_dir
+
+from qobuz_dl import paths
 
 pytestmark = pytest.mark.unit
 

@@ -31,14 +31,32 @@ from typing import Any
 from ultra_core.biblioteca import dedup as _nucleo
 from ultra_core.biblioteca.dedup import (
     DEDUP_SCHEMA_VERSION as DEDUP_SCHEMA_VERSION,
+)
+from ultra_core.biblioteca.dedup import (
     _nome_curto_do_caminho as _nome_curto_do_caminho,
+)
+from ultra_core.biblioteca.dedup import (
     a_is_downloaded as a_is_downloaded,
+)
+from ultra_core.biblioteca.dedup import (
     a_mark_downloaded as a_mark_downloaded,
+)
+from ultra_core.biblioteca.dedup import (
     caminho_dedup as caminho_dedup,
+)
+from ultra_core.biblioteca.dedup import (
     get_record as get_record,
+)
+from ultra_core.biblioteca.dedup import (
     is_downloaded as is_downloaded,
+)
+from ultra_core.biblioteca.dedup import (
     mark_downloaded as mark_downloaded,
+)
+from ultra_core.biblioteca.dedup import (
     purge as purge,
+)
+from ultra_core.biblioteca.dedup import (
     remove_record as remove_record,
 )
 

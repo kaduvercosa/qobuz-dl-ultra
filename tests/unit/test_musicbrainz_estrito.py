@@ -3,7 +3,6 @@
 import asyncio
 
 import pytest
-
 import qobuz_dl.musicbrainz as mb
 
 pytestmark = pytest.mark.unit

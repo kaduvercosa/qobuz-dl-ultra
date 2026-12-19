@@ -5,9 +5,9 @@ ISRC diferente = outra versão (só informa). O resto nunca é agrupado.
 """
 
 import pytest
+from qobuz_dl.identidade import LeituraFaixa
 
 from qobuz_dl import identidade as ident
-from qobuz_dl.identidade import LeituraFaixa
 
 pytestmark = pytest.mark.unit
 

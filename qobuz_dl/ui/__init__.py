@@ -42,13 +42,29 @@ from typing import Any
 from ultra_core.ui import terminal as _terminal_nucleo
 from ultra_core.ui.apresentacao import (
     Apresentacao as Apresentacao,
+)
+from ultra_core.ui.apresentacao import (
     BlocoItem as BlocoItem,
+)
+from ultra_core.ui.apresentacao import (
     DiffCampo as DiffCampo,
+)
+from ultra_core.ui.apresentacao import (
     ItemResumo as ItemResumo,
+)
+from ultra_core.ui.apresentacao import (
     LinhaResumo as LinhaResumo,
+)
+from ultra_core.ui.apresentacao import (
     Par as Par,
+)
+from ultra_core.ui.apresentacao import (
     colorir_rotulo as colorir_rotulo,
+)
+from ultra_core.ui.apresentacao import (
     juntar_blocos as juntar_blocos,
+)
+from ultra_core.ui.apresentacao import (
     parece_rotulo as parece_rotulo,
 )
 from ultra_core.ui.cor import (
@@ -56,34 +72,72 @@ from ultra_core.ui.cor import (
     CINZA,
     ESMAECIDO,
     NEGRITO,
-    RESET as _RESET_NUCLEO,
     VERDE,
     VERMELHO,
     Accent,
     detectar_unicode,
     escape_rgb,
 )
+from ultra_core.ui.cor import (
+    RESET as _RESET_NUCLEO,
+)
 from ultra_core.ui.terminal import (
     ALBUM_BOX_COLS as ALBUM_BOX_COLS,
+)
+from ultra_core.ui.terminal import (
     BOX_MAX as BOX_MAX,
+)
+from ultra_core.ui.terminal import (
     BOX_MIN as BOX_MIN,
+)
+from ultra_core.ui.terminal import (
     BOX_RULE as BOX_RULE,
+)
+from ultra_core.ui.terminal import (
     COMPACT_WIDTH as COMPACT_WIDTH,
+)
+from ultra_core.ui.terminal import (
     ESTILOS_CAIXA,
-    FALLBACK as FALLBACK,
-    LAYOUT_MEDIUM as LAYOUT_MEDIUM,
-    LAYOUT_NARROW as LAYOUT_NARROW,
-    LAYOUT_WIDE as LAYOUT_WIDE,
-    LAYOUTS_INTERATIVOS as LAYOUTS_INTERATIVOS,
-    MAX_WIDTH as MAX_WIDTH,
-    MEDIUM as MEDIUM,
-    MIN_WIDTH as MIN_WIDTH,
-    NARROW as NARROW,
-    PAINEL_COLS as PAINEL_COLS,
-    REPORT_MAX_WIDTH as REPORT_MAX_WIDTH,
-    REPORT_MIN_WIDTH as REPORT_MIN_WIDTH,
-    Painel as _PainelNucleo,
     TerminalUI,
+)
+from ultra_core.ui.terminal import (
+    FALLBACK as FALLBACK,
+)
+from ultra_core.ui.terminal import (
+    LAYOUT_MEDIUM as LAYOUT_MEDIUM,
+)
+from ultra_core.ui.terminal import (
+    LAYOUT_NARROW as LAYOUT_NARROW,
+)
+from ultra_core.ui.terminal import (
+    LAYOUT_WIDE as LAYOUT_WIDE,
+)
+from ultra_core.ui.terminal import (
+    LAYOUTS_INTERATIVOS as LAYOUTS_INTERATIVOS,
+)
+from ultra_core.ui.terminal import (
+    MAX_WIDTH as MAX_WIDTH,
+)
+from ultra_core.ui.terminal import (
+    MEDIUM as MEDIUM,
+)
+from ultra_core.ui.terminal import (
+    MIN_WIDTH as MIN_WIDTH,
+)
+from ultra_core.ui.terminal import (
+    NARROW as NARROW,
+)
+from ultra_core.ui.terminal import (
+    PAINEL_COLS as PAINEL_COLS,
+)
+from ultra_core.ui.terminal import (
+    REPORT_MAX_WIDTH as REPORT_MAX_WIDTH,
+)
+from ultra_core.ui.terminal import (
+    REPORT_MIN_WIDTH as REPORT_MIN_WIDTH,
+)
+from ultra_core.ui.terminal import (
+    Painel as _PainelNucleo,
 )
 from ultra_core.ui.texto import quebrar_linha_ansi, quebrar_linhas
 

@@ -21,15 +21,17 @@ import sqlite3
 
 import pytest
 from mutagen.flac import FLAC
-from ultra_core.biblioteca import catalogo as catalogo_nucleo
-from ultra_core.biblioteca import nomes as nomes_nucleo
-
-from qobuz_dl import constants, library_scan as ls, sentinel as sn
-from qobuz_dl.biblioteca import VOCABULARIO
 from qobuz_dl.db import create_db, get_stats, handle_download_id
 from qobuz_dl.download_utils import process_folder_format_with_subdirs
 from qobuz_dl.library_db import SCHEMA_VERSION, LibraryDB
 from qobuz_dl.utils import clean_filename
+from ultra_core.biblioteca import catalogo as catalogo_nucleo
+from ultra_core.biblioteca import nomes as nomes_nucleo
+
+from qobuz_dl import constants
+from qobuz_dl import library_scan as ls
+from qobuz_dl import sentinel as sn
+from qobuz_dl.biblioteca import VOCABULARIO
 
 from .test_metadata_tagging import _flac_minimo
 

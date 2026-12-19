@@ -23,36 +23,96 @@ from typing import Any, Optional
 
 from ultra_core.biblioteca import scan as _nucleo
 from ultra_core.biblioteca.scan import (
-    CHAVES_ID_ALBUM_PADRAO as CHAVES_ID_ALBUM_PADRAO,
-    Candidate as Candidate,
-    DedupWriter as DedupWriter,
-    FolderMeta as FolderMeta,
-    LibraryIndex as LibraryIndex,
-    MatchResult as MatchResult,
-    ProgressCb as ProgressCb,
     _DISC_DIR_RE as _DISC_DIR_RE,
+)
+from ultra_core.biblioteca.scan import (
     _LEADING_THE_RE as _LEADING_THE_RE,
+)
+from ultra_core.biblioteca.scan import (
     _PAREN_SUFFIX_RE as _PAREN_SUFFIX_RE,
+)
+from ultra_core.biblioteca.scan import (
     _STATE_PREFIX_RE as _STATE_PREFIX_RE,
+)
+from ultra_core.biblioteca.scan import (
     _WHITESPACE_RE as _WHITESPACE_RE,
+)
+from ultra_core.biblioteca.scan import (
+    CHAVES_ID_ALBUM_PADRAO as CHAVES_ID_ALBUM_PADRAO,
+)
+from ultra_core.biblioteca.scan import (
+    Candidate as Candidate,
+)
+from ultra_core.biblioteca.scan import (
+    DedupWriter as DedupWriter,
+)
+from ultra_core.biblioteca.scan import (
+    FolderMeta as FolderMeta,
+)
+from ultra_core.biblioteca.scan import (
+    LibraryIndex as LibraryIndex,
+)
+from ultra_core.biblioteca.scan import (
+    MatchResult as MatchResult,
+)
+from ultra_core.biblioteca.scan import (
+    ProgressCb as ProgressCb,
+)
+from ultra_core.biblioteca.scan import (
     _bit_depth_matches as _bit_depth_matches,
+)
+from ultra_core.biblioteca.scan import (
     _cand as _cand,
+)
+from ultra_core.biblioteca.scan import (
     _compat as _compat,
+)
+from ultra_core.biblioteca.scan import (
     _first as _first,
+)
+from ultra_core.biblioteca.scan import (
     _is_audio as _is_audio,
+)
+from ultra_core.biblioteca.scan import (
     _parse_folder_name as _parse_folder_name,
+)
+from ultra_core.biblioteca.scan import (
     _read_tags as _read_tags,
+)
+from ultra_core.biblioteca.scan import (
     _review_item as _review_item,
+)
+from ultra_core.biblioteca.scan import (
     _track_count_matches as _track_count_matches,
+)
+from ultra_core.biblioteca.scan import (
     apply_review_choice as apply_review_choice,
+)
+from ultra_core.biblioteca.scan import (
     audio_files as audio_files,
+)
+from ultra_core.biblioteca.scan import (
     build_library_index as build_library_index,
+)
+from ultra_core.biblioteca.scan import (
     find_album_folders as find_album_folders,
+)
+from ultra_core.biblioteca.scan import (
     folder_state as folder_state,
+)
+from ultra_core.biblioteca.scan import (
     is_disc_folder as is_disc_folder,
+)
+from ultra_core.biblioteca.scan import (
     mark_album_downloaded as mark_album_downloaded,
+)
+from ultra_core.biblioteca.scan import (
     normalize as normalize,
+)
+from ultra_core.biblioteca.scan import (
     reconcile_sentinels as reconcile_sentinels,
+)
+from ultra_core.biblioteca.scan import (
     unmark_album_downloaded as unmark_album_downloaded,
 )
 

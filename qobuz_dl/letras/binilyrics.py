@@ -17,43 +17,117 @@ from typing import Any
 
 from ultra_core.letras import binilyrics as _nucleo
 from ultra_core.letras.binilyrics import (
-    API_URL as API_URL,
-    SOURCE_LABEL as SOURCE_LABEL,
-    DURATION_TOLERANCE_S as DURATION_TOLERANCE_S,
-    MAX_TTML_BYTES as MAX_TTML_BYTES,
-    NS_ITUNES as NS_ITUNES,
-    NS_TTM as NS_TTM,
-    NS_XML as NS_XML,
-    _TIMING_RANK as _TIMING_RANK,
-    TTMLSpan as TTMLSpan,
-    TTMLLine as TTMLLine,
-    TTMLDocument as TTMLDocument,
-    _UNIT_MS as _UNIT_MS,
-    parse_time as parse_time,
-    format_timestamp as format_timestamp,
-    _word_tag as _word_tag,
-    _normalize as _normalize,
-    _VERSION_PATTERNS as _VERSION_PATTERNS,
-    _title_parts as _title_parts,
-    _artist_set as _artist_set,
-    _timing_rank as _timing_rank,
-    select_candidate as select_candidate,
-    _local as _local,
-    _attr as _attr,
-    _collapse as _collapse,
     _PAPEIS_FORA_DA_LETRA as _PAPEIS_FORA_DA_LETRA,
-    _fora_da_letra as _fora_da_letra,
-    _texto_visivel as _texto_visivel,
-    _verdadeiro as _verdadeiro,
+)
+from ultra_core.letras.binilyrics import (
+    _TIMING_RANK as _TIMING_RANK,
+)
+from ultra_core.letras.binilyrics import (
+    _UNIT_MS as _UNIT_MS,
+)
+from ultra_core.letras.binilyrics import (
+    _VERSION_PATTERNS as _VERSION_PATTERNS,
+)
+from ultra_core.letras.binilyrics import (
+    API_URL as API_URL,
+)
+from ultra_core.letras.binilyrics import (
+    DURATION_TOLERANCE_S as DURATION_TOLERANCE_S,
+)
+from ultra_core.letras.binilyrics import (
+    MAX_TTML_BYTES as MAX_TTML_BYTES,
+)
+from ultra_core.letras.binilyrics import (
+    NS_ITUNES as NS_ITUNES,
+)
+from ultra_core.letras.binilyrics import (
+    NS_TTM as NS_TTM,
+)
+from ultra_core.letras.binilyrics import (
+    NS_XML as NS_XML,
+)
+from ultra_core.letras.binilyrics import (
+    SOURCE_LABEL as SOURCE_LABEL,
+)
+from ultra_core.letras.binilyrics import (
+    TTMLDocument as TTMLDocument,
+)
+from ultra_core.letras.binilyrics import (
+    TTMLLine as TTMLLine,
+)
+from ultra_core.letras.binilyrics import (
+    TTMLSpan as TTMLSpan,
+)
+from ultra_core.letras.binilyrics import (
+    _artist_set as _artist_set,
+)
+from ultra_core.letras.binilyrics import (
+    _attr as _attr,
+)
+from ultra_core.letras.binilyrics import (
+    _collapse as _collapse,
+)
+from ultra_core.letras.binilyrics import (
     _collect_spans as _collect_spans,
-    parse_ttml as parse_ttml,
+)
+from ultra_core.letras.binilyrics import (
+    _fora_da_letra as _fora_da_letra,
+)
+from ultra_core.letras.binilyrics import (
+    _local as _local,
+)
+from ultra_core.letras.binilyrics import (
+    _normalize as _normalize,
+)
+from ultra_core.letras.binilyrics import (
+    _texto_visivel as _texto_visivel,
+)
+from ultra_core.letras.binilyrics import (
     _timed_lines as _timed_lines,
-    to_plain as to_plain,
-    to_line_lrc as to_line_lrc,
-    to_word_lrc as to_word_lrc,
+)
+from ultra_core.letras.binilyrics import (
+    _timing_rank as _timing_rank,
+)
+from ultra_core.letras.binilyrics import (
+    _title_parts as _title_parts,
+)
+from ultra_core.letras.binilyrics import (
+    _verdadeiro as _verdadeiro,
+)
+from ultra_core.letras.binilyrics import (
+    _word_tag as _word_tag,
+)
+from ultra_core.letras.binilyrics import (
+    format_timestamp as format_timestamp,
+)
+from ultra_core.letras.binilyrics import (
+    parse_time as parse_time,
+)
+from ultra_core.letras.binilyrics import (
+    parse_ttml as parse_ttml,
+)
+from ultra_core.letras.binilyrics import (
     pick_translation_lang as pick_translation_lang,
+)
+from ultra_core.letras.binilyrics import (
+    select_candidate as select_candidate,
+)
+from ultra_core.letras.binilyrics import (
+    to_line_lrc as to_line_lrc,
+)
+from ultra_core.letras.binilyrics import (
+    to_plain as to_plain,
+)
+from ultra_core.letras.binilyrics import (
+    to_word_lrc as to_word_lrc,
+)
+from ultra_core.letras.binilyrics import (
     translation_is_automatic as translation_is_automatic,
+)
+from ultra_core.letras.binilyrics import (
     translation_lrc as translation_lrc,
+)
+from ultra_core.letras.binilyrics import (
     translation_plain as translation_plain,
 )
 

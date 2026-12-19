@@ -8,7 +8,6 @@ mudou é o aviso com a causa.
 import logging
 
 import pytest
-
 from qobuz_dl.exceptions import AuthenticationError
 from qobuz_dl.qopy import Client
 

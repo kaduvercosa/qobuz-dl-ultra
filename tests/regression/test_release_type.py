@@ -22,7 +22,6 @@ classificação em si quanto essa consistência entre os dois campos.
 """
 
 import pytest
-
 from qobuz_dl.downloader import Download, format_release_type
 from qobuz_dl.utils import classify_release_type
 

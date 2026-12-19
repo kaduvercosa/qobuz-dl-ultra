@@ -3,9 +3,9 @@
 import io
 
 import pytest
+from qobuz_dl.apple_cover import faixas_equivalentes, numeros_do_titulo
 
 from qobuz_dl import apple_certeza as certeza
-from qobuz_dl.apple_cover import faixas_equivalentes, numeros_do_titulo
 
 pytestmark = pytest.mark.unit
 

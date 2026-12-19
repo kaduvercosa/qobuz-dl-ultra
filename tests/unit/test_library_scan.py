@@ -4,10 +4,10 @@ import asyncio
 from pathlib import Path
 
 import pytest
+from qobuz_dl.library_db import LibraryDB
 
 from qobuz_dl import library_scan as ls
 from qobuz_dl import sentinel as sn
-from qobuz_dl.library_db import LibraryDB
 
 
 @pytest.fixture(autouse=True)

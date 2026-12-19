@@ -11,14 +11,14 @@ import os
 from types import SimpleNamespace
 
 import pytest
-
-from qobuz_dl import fileio, http_download
 from qobuz_dl.http_download import (
     ChecksumMismatchError,
     DownloadAborted,
     PermanentDownloadError,
     _Retry,
 )
+
+from qobuz_dl import fileio, http_download
 
 pytestmark = pytest.mark.unit
 

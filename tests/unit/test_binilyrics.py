@@ -7,10 +7,10 @@ estrutura -- spans fragmentados, agentes, seções, sobreposição e traduções
 from unittest.mock import MagicMock
 
 import pytest
+from qobuz_dl.lyrics_engine import LyricsEngine
 
 from qobuz_dl import binilyrics as bl
 from qobuz_dl import lyrics_engine as le
-from qobuz_dl.lyrics_engine import LyricsEngine
 
 TTML_WORD = """<?xml version="1.0" encoding="UTF-8"?>
 <tt xmlns="http://www.w3.org/ns/ttml"

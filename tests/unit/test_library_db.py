@@ -1,7 +1,6 @@
 """Testes do catálogo local (library.db)."""
 
 import pytest
-
 from qobuz_dl.library_db import (
     STATUS_COMPLETE,
     STATUS_DOWNLOADING,

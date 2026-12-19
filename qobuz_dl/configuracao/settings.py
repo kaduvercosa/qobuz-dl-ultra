@@ -6,6 +6,7 @@ import os
 from collections.abc import Sequence
 from typing import Any, Optional
 
+from qobuz_dl.config_padroes import valor_bool, valor_texto, valor_tipado
 from qobuz_dl.constants import (
     DEFAULT_FOLDER,
     DEFAULT_MULTIPLE_DISC_TRACK,
@@ -17,7 +18,6 @@ from qobuz_dl.provedores_letra import (  # noqa: F401  (reexporta para quem já 
     PROVEDORES_ROTULOS,
     normalizar_provedores_de_letra,
 )
-from qobuz_dl.config_padroes import valor_bool, valor_texto, valor_tipado
 from qobuz_dl.utils import normalize_label_filter
 
 _MISSING = object()

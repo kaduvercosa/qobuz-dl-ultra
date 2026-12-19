@@ -4,7 +4,6 @@ larguras/cabeçalhos/bordas por categoria de item.
 """
 
 import pytest
-
 from qobuz_dl.core import _get_table_layout
 
 

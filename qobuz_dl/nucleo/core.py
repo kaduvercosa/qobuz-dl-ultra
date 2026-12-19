@@ -37,9 +37,22 @@ try:
 except ImportError as exc:
     sys.exit(f"Erro ao importar um componente de prompt_toolkit: {exc}")
 
-from qobuz_dl.api.bundle import Bundle
+from qobuz_dl import ui
 from qobuz_dl.api import qopy
+from qobuz_dl.api.bundle import Bundle
 from qobuz_dl.auxiliares import events, postprocess
+from qobuz_dl.auxiliares.utils import classify_release_type as _classify_release_type
+from qobuz_dl.auxiliares.utils import (
+    create_and_return_dir,
+    data_no_intervalo,
+    filter_chunks_by_date,
+    filter_chunks_by_label,
+    format_duration,
+    get_url_info,
+    make_m3u,
+    smart_discography_filter,
+    sort_by_release_date,
+)
 from qobuz_dl.biblioteca.artist_role import funcao_do_artista
 from qobuz_dl.biblioteca.db import create_db, handle_download_id
 from qobuz_dl.biblioteca.faixa_existente import (
@@ -53,22 +66,9 @@ from qobuz_dl.nucleo.exceptions import NonStreamable
 from qobuz_dl.playlists.playlist_links import link_existing_track, playlist_root
 from qobuz_dl.rede.concurrency import run_bounded
 from qobuz_dl.tags import metadata
-from qobuz_dl import ui
 from qobuz_dl.ui.color import ANSI_BOLD, ANSI_CLEAR_SCREEN, GREEN, OFF, RED, RESET
 from qobuz_dl.ui.color import INFO as CYAN
 from qobuz_dl.ui.color import WARNING as YELLOW
-from qobuz_dl.auxiliares.utils import classify_release_type as _classify_release_type
-from qobuz_dl.auxiliares.utils import (
-    create_and_return_dir,
-    data_no_intervalo,
-    filter_chunks_by_date,
-    filter_chunks_by_label,
-    format_duration,
-    get_url_info,
-    make_m3u,
-    smart_discography_filter,
-    sort_by_release_date,
-)
 
 HEADER_STAGGER_DELAY = 1.5
 

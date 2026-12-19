@@ -35,10 +35,14 @@ from ultra_core.configuracao import (
     CHAVES_COMUNS,
     ChaveConfig,
     ErroConfig,
-    faltando as _faltando_nucleo,
     tabela_completa,
-    validar_valor as _validar_nucleo,
     valor_bruto,
+)
+from ultra_core.configuracao import (
+    faltando as _faltando_nucleo,
+)
+from ultra_core.configuracao import (
+    validar_valor as _validar_nucleo,
 )
 
 from qobuz_dl.constants import (

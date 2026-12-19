@@ -7,7 +7,6 @@ do celular (a-Shell, ~40 colunas). Agora mostra só o nome do arquivo/pasta.
 import logging
 
 import pytest
-
 from qobuz_dl.db import (
     _nome_curto_do_caminho,
     create_db,

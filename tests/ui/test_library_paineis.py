@@ -11,11 +11,11 @@ import re
 from types import SimpleNamespace
 
 import pytest
+from qobuz_dl.library_db import LibraryDB
 
 from qobuz_dl import library_cmd as lc
 from qobuz_dl import library_scan as ls
 from qobuz_dl import ui
-from qobuz_dl.library_db import LibraryDB
 
 pytestmark = pytest.mark.ui
 

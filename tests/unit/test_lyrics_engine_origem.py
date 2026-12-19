@@ -1,9 +1,9 @@
 """Origem da letra gravada no metadata: COMMENT e frame USLT do MP3."""
 
 import pytest
+from qobuz_dl.lyrics_engine import LyricsEngine
 
 from qobuz_dl import lyrics_engine as le
-from qobuz_dl.lyrics_engine import LyricsEngine
 
 pytestmark = pytest.mark.unit
 

@@ -10,9 +10,9 @@ import inspect
 import os
 
 import pytest
+from qobuz_dl.db import create_db, handle_download_id
 
 from qobuz_dl import downloader, reuso
-from qobuz_dl.db import create_db, handle_download_id
 
 pytestmark = pytest.mark.unit
 

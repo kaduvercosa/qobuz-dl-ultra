@@ -122,8 +122,9 @@ def test_tui_criterios():
 
 
 def test_cinza_igual_ao_nucleo():
-    from qobuz_dl import ui
     from qobuz_dl.color import GRAY, GRAY_DIM
+
+    from qobuz_dl import ui
 
     if GRAY:  # cor ligada neste ambiente
         assert GRAY_DIM in ui.faint("x")
@@ -132,7 +133,6 @@ def test_cinza_igual_ao_nucleo():
 
 def test_m3u8_newline_final(tmp_path):
     from mutagen.flac import FLAC
-
     from qobuz_dl.utils import make_m3u
 
     # FLAC mínimo via mutagen: usa um arquivo de áudio real dos fixtures

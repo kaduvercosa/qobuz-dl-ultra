@@ -15,8 +15,6 @@ import time
 from types import SimpleNamespace
 
 import pytest
-
-from qobuz_dl import doctor, paths
 from qobuz_dl.paths import (
     DirectoryNotUsable,
     corrigir_caminho_ios,
@@ -27,6 +25,8 @@ from qobuz_dl.paths import (
 from qobuz_dl.retro_tags import resolve_library_dir
 from qobuz_dl.storage import check_free_space, ensure_free_space
 from qobuz_dl.utils import create_and_return_dir
+
+from qobuz_dl import doctor, paths
 
 pytestmark = pytest.mark.unit
 

@@ -11,9 +11,9 @@ import sys
 from datetime import datetime
 
 import pytest
+from qobuz_dl.commands import qobuz_dl_args
 
 from qobuz_dl import cli
-from qobuz_dl.commands import qobuz_dl_args
 
 pytestmark = pytest.mark.unit
 

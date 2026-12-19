@@ -144,7 +144,12 @@ def build_authorize_url(
 
 def code_from_callback(url: str, expected_state: str) -> str:
     """Extrai um código de uso único sem registrá-lo nem aceitar outro state."""
-    parsed = urlsplit((url or "").strip().strip("'\"<>"))
+    texto = (url or "").strip().strip("'\"<>")
+    if texto and "://" not in texto:
+        # O Safari esconde o `http://` na barra de endereço; sem o esquema o
+        # urlsplit leria "localhost" como esquema e recusaria a URL.
+        texto = f"http://{texto}"
+    parsed = urlsplit(texto)
     if parsed.scheme not in {"http", "https"} or (
         parsed.hostname or ""
     ).lower() not in {

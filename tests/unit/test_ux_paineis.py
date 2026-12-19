@@ -8,10 +8,10 @@ import sys
 from types import SimpleNamespace
 
 import pytest
-
-from qobuz_dl import cli, doctor
 from qobuz_dl.doctor import FAIL, PASS, WARN, Check
 from qobuz_dl.home_screen import render_checks
+
+from qobuz_dl import cli, doctor
 
 pytestmark = pytest.mark.unit
 

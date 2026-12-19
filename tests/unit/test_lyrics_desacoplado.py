@@ -9,10 +9,11 @@ import threading
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
-from qobuz_dl import __version__
 from qobuz_dl.lyrics_engine import USER_AGENT_PADRAO, LyricsEngine
 from qobuz_dl.lyrics_providers_extra import USER_AGENT, ExtraLyricsProviders
 from qobuz_dl.provedores_letra import OpcoesLetra
+
+from qobuz_dl import __version__
 
 
 def test_user_agent_padrao_continua_o_do_qobuz():
@@ -82,9 +83,9 @@ def test_shims_reexportam_o_nucleo_com_estado_compartilhado():
     import ultra_core.http_resiliente as http_nucleo
     import ultra_core.letras.binilyrics as bini_nucleo
     import ultra_core.letras.engine as engine_nucleo
+    from qobuz_dl.lyrics_engine import LyricsEngine as EngineShim
 
     from qobuz_dl import binilyrics, resilient_http
-    from qobuz_dl.lyrics_engine import LyricsEngine as EngineShim
 
     assert binilyrics.parse_ttml is bini_nucleo.parse_ttml
     # Cooldown/orçamento: o mesmo objeto que o núcleo usa por dentro.

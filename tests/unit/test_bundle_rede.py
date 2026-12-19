@@ -6,9 +6,9 @@ from functools import partial
 
 import httpx
 import pytest
+from qobuz_dl.bundle import Bundle
 
 from qobuz_dl import bundle as bundle_mod
-from qobuz_dl.bundle import Bundle
 
 pytestmark = pytest.mark.unit
 

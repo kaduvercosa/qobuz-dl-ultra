@@ -17,9 +17,9 @@ import asyncio
 from types import SimpleNamespace
 
 import pytest
+from qobuz_dl.downloader import Download
 
 from qobuz_dl import downloader
-from qobuz_dl.downloader import Download
 
 pytestmark = pytest.mark.unit
 

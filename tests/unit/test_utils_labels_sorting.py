@@ -6,9 +6,9 @@ testes -- só eram exercitados de forma indireta pelo fluxo de download.
 """
 
 import pytest
+from qobuz_dl.utils import PartialFormatter
 
 from qobuz_dl import utils
-from qobuz_dl.utils import PartialFormatter
 
 pytestmark = pytest.mark.unit
 

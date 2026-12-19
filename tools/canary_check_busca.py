@@ -45,7 +45,6 @@ from typing import Any
 
 from qobuz_dl.qopy import Client
 
-
 MAX_ALBUNS = 5
 
 # Variantes da chamada album/get testadas quando a resposta vem sem faixas.
@@ -178,7 +177,9 @@ async def checar() -> list[str]:
             f"{len(com_problema)} de {len(testados)} álbuns testados vieram "
             "sem os campos essenciais (os primeiros resultados da busca)."
         )
-        problemas.append(f"Primeiro álbum com problema: {_resumo_album(album_id, meta)}")
+        problemas.append(
+            f"Primeiro álbum com problema: {_resumo_album(album_id, meta)}"
+        )
         variantes = await _testar_variantes(client, album_id)
         problemas.append(
             "Variantes de album/get testadas nesse álbum: " + "; ".join(variantes)

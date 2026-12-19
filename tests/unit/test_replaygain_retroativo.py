@@ -176,6 +176,7 @@ def test_fallback_desligado_pelo_config_nao_calcula(monkeypatch, tmp_path):
 
 def test_medicao_usa_ffmpeg_resolvido_pelo_doctor(monkeypatch, tmp_path):
     from ultra_core import replaygain
+
     from qobuz_dl import utils
 
     chamadas = {}
@@ -272,6 +273,7 @@ def test_medicao_suporta_ultra_core_sem_modulo_replaygain(monkeypatch, tmp_path)
 
 def test_medicao_continua_quando_inspect_nao_le_a_assinatura(monkeypatch, tmp_path):
     from ultra_core import replaygain
+
     from qobuz_dl import utils
 
     monkeypatch.setattr(utils, "encontrar_binario", lambda _nome: "/app/bin/ffmpeg")
@@ -294,6 +296,7 @@ def test_medicao_continua_quando_inspect_nao_le_a_assinatura(monkeypatch, tmp_pa
 
 def test_medicao_usa_callback_de_erro_do_ultra_core(monkeypatch, tmp_path):
     from ultra_core import replaygain
+
     from qobuz_dl import utils
 
     monkeypatch.setattr(utils, "encontrar_binario", lambda _nome: "/app/bin/ffmpeg")
@@ -313,6 +316,7 @@ def test_medicao_usa_callback_de_erro_do_ultra_core(monkeypatch, tmp_path):
 
 def test_medicao_sem_callback_retorna_motivo_generico(monkeypatch, tmp_path):
     from ultra_core import replaygain
+
     from qobuz_dl import utils
 
     monkeypatch.setattr(utils, "encontrar_binario", lambda _nome: "/app/bin/ffmpeg")
@@ -330,6 +334,7 @@ def test_medicao_sem_callback_retorna_motivo_generico(monkeypatch, tmp_path):
 
 def test_medicao_isola_excecao_do_ultra_core(monkeypatch, tmp_path):
     from ultra_core import replaygain
+
     from qobuz_dl import utils
 
     monkeypatch.setattr(utils, "encontrar_binario", lambda _nome: "/app/bin/ffmpeg")

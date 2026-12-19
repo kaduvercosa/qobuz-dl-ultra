@@ -273,8 +273,9 @@ def test_lista_mostra_urls_e_marca_varios_artistas(tmp_path, monkeypatch):
 
 
 def test_lista_de_texto_fica_alinhada_na_largura_da_tela():
-    from qobuz_dl import ui
     from qobuz_dl.artist_checklist import roster_lines, row_from_artist
+
+    from qobuz_dl import ui
 
     artists = [
         {"source_artist_id": "1", "name": "Ana", "pending_count": 2},

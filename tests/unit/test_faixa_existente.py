@@ -12,9 +12,9 @@ import os
 import sqlite3
 
 import pytest
+from qobuz_dl.qualidade_real import QualidadeReal
 
 from qobuz_dl import faixa_existente as fe
-from qobuz_dl.qualidade_real import QualidadeReal
 from qobuz_dl import playlist_links as pl
 
 pytestmark = pytest.mark.unit

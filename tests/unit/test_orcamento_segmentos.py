@@ -7,7 +7,6 @@ import configparser
 from types import SimpleNamespace
 
 import pytest
-
 from qobuz_dl.settings import (
     SEGMENT_CONNECTION_BUDGET,
     QobuzDLSettings,

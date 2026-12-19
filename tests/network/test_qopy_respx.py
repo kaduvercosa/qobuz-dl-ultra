@@ -1,7 +1,6 @@
 import httpx
 import pytest
 import respx
-
 from qobuz_dl.http_download import make_client
 from qobuz_dl.qopy import Client
 

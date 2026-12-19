@@ -11,7 +11,6 @@ import configparser
 import types
 
 import pytest
-
 from qobuz_dl.commands import qobuz_dl_args
 from qobuz_dl.download_utils import resposta_e_amostra
 from qobuz_dl.settings import QobuzDLSettings

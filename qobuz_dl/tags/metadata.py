@@ -37,14 +37,14 @@ from ultra_core.tags import (
 )
 
 from qobuz_dl.apple import links as apple_links
-from qobuz_dl.configuracao.settings import QobuzDLSettings
-from qobuz_dl.letras import lyrics_comment
-from qobuz_dl.tags import link_tags
 from qobuz_dl.auxiliares.utils import (
     classify_release_type,
     encontrar_binario,
     get_album_artist,
 )
+from qobuz_dl.configuracao.settings import QobuzDLSettings
+from qobuz_dl.letras import lyrics_comment
+from qobuz_dl.tags import link_tags
 
 logger = logging.getLogger(__name__)
 

@@ -6,6 +6,7 @@ from unittest.mock import MagicMock
 
 from qobuz_dl.lyrics_engine import LyricsEngine
 from qobuz_dl.settings import QobuzDLSettings
+
 from tests.manual import listar_opcoes_musixmatch as lo
 
 LRC = "[00:01.00]I love you so much\n[00:05.00]You and me forever"

@@ -2,7 +2,6 @@ import configparser
 from types import SimpleNamespace
 
 import pytest
-
 from qobuz_dl.settings import QobuzDLSettings
 
 pytestmark = pytest.mark.unit

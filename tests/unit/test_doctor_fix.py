@@ -4,9 +4,9 @@ import os
 import stat
 
 import pytest
+from qobuz_dl.commands import qobuz_dl_args
 
 from qobuz_dl import doctor
-from qobuz_dl.commands import qobuz_dl_args
 
 posix = pytest.mark.skipif(os.name != "posix", reason="permissões POSIX")
 

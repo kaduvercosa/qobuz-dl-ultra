@@ -15,9 +15,9 @@ from types import SimpleNamespace
 import mutagen.id3 as id3
 import pytest
 from mutagen.flac import FLAC
+from qobuz_dl.settings import QobuzDLSettings
 
 from qobuz_dl import apple_links, inspector, link_tags, metadata, retro_tags
-from qobuz_dl.settings import QobuzDLSettings
 
 pytestmark = pytest.mark.unit
 

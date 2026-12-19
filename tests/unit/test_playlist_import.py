@@ -13,7 +13,6 @@ também está coberta, não só o parsing em si.
 import json
 
 import pytest
-
 from qobuz_dl.playlist_import import parse_playlist_file
 
 pytestmark = pytest.mark.unit
