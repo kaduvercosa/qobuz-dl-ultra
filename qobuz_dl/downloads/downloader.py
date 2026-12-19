@@ -16,7 +16,7 @@ import signal
 import sys
 import threading
 import time
-from typing import Any, Optional
+from typing import Any, AsyncIterator, Optional
 
 import aiofiles
 import httpx
@@ -4885,7 +4885,7 @@ async def tqdm_download_segments(
             ) from error
 
     @asynccontextmanager
-    async def open_segment_file():
+    async def open_segment_file() -> AsyncIterator[Any]:
         opened = False
         try:
             async with aiofiles.open(tmp_fname, "wb") as file:

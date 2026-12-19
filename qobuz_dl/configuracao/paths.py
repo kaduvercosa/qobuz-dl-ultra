@@ -21,7 +21,7 @@ try:
         prepare_download_directory as _core_prepare_download_directory,
     )
 except ImportError:  # ultra-core < 0.8.4: preserve the local implementation
-    DownloadDirectoryUnavailableError = None  # type: ignore[assignment,misc]
+    DownloadDirectoryUnavailableError = None
     _core_ensure_writable_directory = None
     _core_prepare_download_directory = None
 
@@ -431,13 +431,13 @@ def ensure_download_directory_ready(
     except DirectoryNotUsable as erro_primario:
         causa_primaria = str(erro_primario)
 
-    fallback: str | None = None
+    fallback_path: str | None = None
     try:
-        fallback = resolve_library_directory(fallback_directory)
-        efetivo = ensure_directory_ready(fallback)
+        fallback_path = resolve_library_directory(fallback_directory)
+        efetivo = ensure_directory_ready(fallback_path)
     except DirectoryNotUsable as erro_fallback:
-        if fallback is not None:
-            fallback_label = fallback
+        if fallback_path is not None:
+            fallback_label = fallback_path
         elif fallback_directory is not None:
             fallback_label = os.fspath(fallback_directory)
         else:
