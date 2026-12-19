@@ -50,6 +50,21 @@ def _pasta(root, rel, n=1):
     return p
 
 
+def _review_record(path, issues=()):
+    return {
+        "path": str(path),
+        "folder": str(path.parent),
+        "file": path.name,
+        "artist": "Artista",
+        "album": "Álbum",
+        "title": "Faixa",
+        "cover": None,
+        "track_id": "",
+        "album_id": "",
+        "issues": list(issues),
+    }
+
+
 def test_scan_escreve_json_e_retorna_zero(tmp_path, lib):
     lib.upsert_album("qobuz", "1", "B", "A")
     _pasta(tmp_path / "m", "A - B")
@@ -262,6 +277,195 @@ def test_library_review_compara_catalogo_sem_aplicar(tmp_path, monkeypatch, caps
     assert captured["kwargs"]["sentinel_enabled"] is False
     assert captured["kwargs"]["adopt_unknown"] is False
     assert database.read_bytes() == original
+
+
+def test_catalogo_read_only_filtra_por_origem(tmp_path):
+    database = tmp_path / "biblioteca.db"
+    with sqlite3.connect(database) as connection:
+        connection.execute("CREATE TABLE albums (source TEXT, artist TEXT, title TEXT)")
+        connection.executemany(
+            "INSERT INTO albums VALUES (?, ?, ?)",
+            [
+                ("qobuz", "Artista Q", "Álbum Q"),
+                ("tidal", "Artista T", "Álbum T"),
+            ],
+        )
+
+    rows = lc._ReadOnlyLibraryIndex(str(database)).get_all_albums_for_index("tidal")
+
+    assert rows == [{"source": "tidal", "artist": "Artista T", "title": "Álbum T"}]
+
+
+def test_library_review_pasta_inexistente(tmp_path, capsys):
+    args = SimpleNamespace(action="review", TARGET=str(tmp_path / "ausente"))
+
+    assert asyncio.run(lc.cmd_library(args, directory=str(tmp_path))) == 1
+    assert "Pasta não encontrada" in capsys.readouterr().out
+
+
+def test_library_review_pasta_sem_faixas(tmp_path, monkeypatch, capsys):
+    from qobuz_dl import library_report
+
+    monkeypatch.setattr(library_report, "scan_directory", lambda _root: [])
+    args = SimpleNamespace(action="review", TARGET=str(tmp_path))
+
+    assert asyncio.run(lc.cmd_library(args, directory=str(tmp_path))) == 1
+    assert "Nenhum arquivo" in capsys.readouterr().out
+
+
+def test_library_review_inclui_duplicatas_no_json(tmp_path, monkeypatch, capsys):
+    from qobuz_dl import library_report, sync
+
+    first = tmp_path / "01.flac"
+    second = tmp_path / "02.flac"
+    first.write_bytes(b"first")
+    second.write_bytes(b"second")
+    monkeypatch.setattr(
+        library_report, "scan_directory", lambda _root: [_review_record(first)]
+    )
+
+    async def duplicates(_root):
+        return {"same-track": [str(first), str(second)]}
+
+    monkeypatch.setattr(sync, "find_duplicate_tracks", duplicates)
+    args = SimpleNamespace(
+        action="review",
+        TARGET=str(tmp_path),
+        json=True,
+        duplicates=True,
+        catalog=False,
+        report=None,
+    )
+
+    assert asyncio.run(lc.cmd_library(args, directory=str(tmp_path))) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result["duplicatas"] == [["01.flac", "02.flac"]]
+
+
+def test_library_review_catalogo_com_erro_sqlite(tmp_path, monkeypatch, capsys):
+    from qobuz_dl import fileio, library_cleanup, library_report
+
+    audio = tmp_path / "01.flac"
+    audio.write_bytes(b"fixture")
+    database = tmp_path / "library.db"
+    database.touch()
+    monkeypatch.setattr(
+        library_report, "scan_directory", lambda _root: [_review_record(audio)]
+    )
+    monkeypatch.setattr(fileio, "cleanup_stale_parts", lambda *a, **k: [])
+    monkeypatch.setattr(library_cleanup, "pastas_vazias", lambda *a, **k: [])
+    monkeypatch.setattr(lc, "library_db_path", lambda: str(database))
+
+    async def fail_scan(*_args, **_kwargs):
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(lc, "run_scan", fail_scan)
+    args = SimpleNamespace(
+        action="review",
+        TARGET=str(tmp_path),
+        json=True,
+        duplicates=False,
+        catalog=True,
+        report=None,
+    )
+
+    assert asyncio.run(lc.cmd_library(args, directory=str(tmp_path))) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result["catalogo"] == {"status": "erro_de_leitura: database is locked"}
+
+
+@pytest.mark.parametrize(
+    ("error", "message"),
+    [
+        (FileExistsError("exists"), "já existe"),
+        (PermissionError("denied"), "Não foi possível gravar"),
+    ],
+)
+def test_library_review_reporta_falha_ao_gravar_relatorio(
+    tmp_path, monkeypatch, capsys, error, message
+):
+    from qobuz_dl import fileio, library_cleanup, library_report
+
+    audio = tmp_path / "01.flac"
+    audio.write_bytes(b"fixture")
+    monkeypatch.setattr(
+        library_report, "scan_directory", lambda _root: [_review_record(audio)]
+    )
+    monkeypatch.setattr(fileio, "cleanup_stale_parts", lambda *a, **k: [])
+    monkeypatch.setattr(library_cleanup, "pastas_vazias", lambda *a, **k: [])
+
+    def fail_write(*_args, **_kwargs):
+        raise error
+
+    monkeypatch.setattr(library_report, "write_report", fail_write)
+    args = SimpleNamespace(
+        action="review",
+        TARGET=str(tmp_path),
+        json=True,
+        duplicates=False,
+        catalog=False,
+        report=str(tmp_path / "review.html"),
+    )
+
+    assert asyncio.run(lc.cmd_library(args, directory=str(tmp_path))) == 1
+    assert message in capsys.readouterr().out
+
+
+def test_library_review_modo_painel_com_opcoes_extras(tmp_path, monkeypatch, capsys):
+    from qobuz_dl import fileio, library_cleanup, library_report, sync
+
+    audio = tmp_path / "01.flac"
+    audio.write_bytes(b"fixture")
+    database = tmp_path / "library.db"
+    database.touch()
+    destination = tmp_path / "review.html"
+    monkeypatch.setattr(
+        library_report,
+        "scan_directory",
+        lambda _root: [_review_record(audio, ["no_lyrics"])],
+    )
+    monkeypatch.setattr(
+        fileio,
+        "cleanup_stale_parts",
+        lambda _root, *, dry_run: [str(tmp_path / "old.part")],
+    )
+    monkeypatch.setattr(
+        library_cleanup, "pastas_vazias", lambda *_args: [str(tmp_path / "empty")]
+    )
+
+    async def duplicates(_root):
+        return {"same-track": [str(audio), str(tmp_path / "02.flac")]}
+
+    async def scan(*_args, **_kwargs):
+        return {
+            "scanned": 1,
+            "auto_matched": [],
+            "adopted": [],
+            "review": [],
+            "unmatched": [],
+            "incomplete": [],
+        }
+
+    monkeypatch.setattr(sync, "find_duplicate_tracks", duplicates)
+    monkeypatch.setattr(lc, "library_db_path", lambda: str(database))
+    monkeypatch.setattr(lc, "run_scan", scan)
+    monkeypatch.setattr(
+        library_report, "write_report", lambda *_a, **_k: str(destination)
+    )
+    args = SimpleNamespace(
+        action="review",
+        TARGET=str(tmp_path),
+        json=False,
+        duplicates=True,
+        catalog=True,
+        report=str(destination),
+    )
+
+    assert asyncio.run(lc.cmd_library(args, directory=str(tmp_path))) == 0
+    output = capsys.readouterr().out
+    assert "Grupos de duplicatas" in output
+    assert "Catálogo local" in output
+    assert "Relatório" in output
 
 
 def test_parser_library_review():

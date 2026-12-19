@@ -6,6 +6,7 @@ import os
 import shutil
 import subprocess
 import sys
+from types import SimpleNamespace
 
 import pytest
 
@@ -92,6 +93,62 @@ class TestHtml:
 
     def test_biblioteca_sem_problemas(self):
         assert "Nenhum problema encontrado" in lr.to_html([_rec()], "/m")
+
+    def test_pontos_adicionais_e_catalogo_com_status(self):
+        texto = lr.to_html(
+            [_rec()],
+            "/m",
+            {
+                "temporarios_abandonados": ["Album/.download.part"],
+                "pastas_vazias": ["Album/Disco vazio"],
+                "duplicatas": [["01.flac", "copia.flac"]],
+                "catalogo": {"status": "catalogo_local_ausente"},
+            },
+        )
+        assert "Temporários antigos" in texto
+        assert "Disco vazio" in texto
+        assert "Grupos de duplicatas" in texto and "copia.flac" in texto
+        assert "catalogo_local_ausente" in texto
+
+    def test_catalogo_comparado_sem_status_no_html(self):
+        texto = lr.to_html(
+            [_rec()],
+            "/m",
+            {"catalogo": {"pastas_analisadas": 2, "correspondencias": 1}},
+        )
+        assert "Comparação com catálogo local" in texto
+        assert "pastas_analisadas: 2" in texto
+
+
+class TestLyricsMp3:
+    def test_sem_tags_retorna_vazio(self):
+        assert lr._mp3_lyrics(None) == ""
+
+    def test_prefere_letra_uslt(self):
+        tags = SimpleNamespace(
+            getall=lambda frame: [SimpleNamespace(text="  letra USLT  ")]
+            if frame == "USLT"
+            else []
+        )
+        assert lr._mp3_lyrics(tags) == "letra USLT"
+
+    def test_letra_sylt_sincronizada(self):
+        tags = SimpleNamespace(
+            getall=lambda frame: [SimpleNamespace(text=[("", 0), (" letra SYLT ", 1)])]
+            if frame == "SYLT"
+            else []
+        )
+        assert lr._mp3_lyrics(tags) == "letra SYLT"
+
+    def test_letra_sylt_texto_plano_e_sem_letra(self):
+        tags = SimpleNamespace(
+            getall=lambda frame: [SimpleNamespace(text=["  ", " letra simples "])]
+            if frame == "SYLT"
+            else []
+        )
+        assert lr._mp3_lyrics(tags) == "letra simples"
+        sem_letra = SimpleNamespace(getall=lambda _frame: [])
+        assert lr._mp3_lyrics(sem_letra) == ""
 
 
 class TestGravacao:
