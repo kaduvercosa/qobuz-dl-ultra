@@ -392,7 +392,7 @@ class Client:
                 )
                 if not refreshed:
                     raise
-                self.session.headers.update({"X-App-Id": self.id})
+                self._aplicar_app_id_no_cliente()
                 self.uat = None
                 self.user_auth_token = None
                 await self.auth(email, pwd, user_auth_token)
@@ -411,7 +411,7 @@ class Client:
                 refreshed = await refresh_bundle("segredos ausentes ou inválidos")
                 if not refreshed:
                     raise
-                self.session.headers.update({"X-App-Id": self.id})
+                self._aplicar_app_id_no_cliente()
                 await self.cfg_setup()
             else:
                 if (
@@ -423,7 +423,7 @@ class Client:
                     # explicitamente; falhas de rede não disparam scraping.
                     refreshed = await refresh_bundle("segredos locais rejeitados")
                     if refreshed:
-                        self.session.headers.update({"X-App-Id": self.id})
+                        self._aplicar_app_id_no_cliente()
                         await self.cfg_setup()
             _log_startup_timing(
                 "cfg_setup/validação dos segredos", time.perf_counter() - cfg_started
@@ -433,6 +433,11 @@ class Client:
             raise
         _log_startup_timing("Client.create total", time.perf_counter() - total_started)
         return self
+
+    def _aplicar_app_id_no_cliente(self) -> None:
+        """Grava o App ID atual no cabeçalho do cliente HTTP (se já existir)."""
+        if self.session is not None:
+            self.session.headers.update({"X-App-Id": self.id})
 
     async def close(self) -> None:
         if self.session is not None:

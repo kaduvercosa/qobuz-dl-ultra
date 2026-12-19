@@ -25,6 +25,14 @@ revogado, este check falha por ISSO, não por mudança na API da Qobuz --
 o problema vai aparecer como "login falhou" na mensagem, então já dá
 pra distinguir sem precisar investigar mais.
 
+Para não dar alarme falso por causa de UM álbum esquisito (sem faixas,
+indisponível, só livreto), o check testa os primeiros resultados da busca
+(até MAX_ALBUNS). Só falha se NENHUM deles trouxer os campos essenciais;
+se só alguns falharem, apenas avisa. Quando falha, mostra os dados do
+álbum (id, tracks_count, product_type, streamable) e repete a chamada
+album/get com variantes de parâmetros (extra=tracks, limit/offset) para
+indicar qual delas traz a lista de faixas de volta.
+
 Uso: QOBUZ_EMAIL=... QOBUZ_TOKEN=... python tools/canary_check_busca.py
 Saída: código 0 se tudo certo, código 1 (com mensagem clara) se algo
 quebrou -- mesmo padrão do canary_check.py, pensado pra virar falha de CI.
@@ -33,13 +41,64 @@ quebrou -- mesmo padrão do canary_check.py, pensado pra virar falha de CI.
 import asyncio
 import os
 import sys
+from typing import Any
 
 from qobuz_dl.qopy import Client
 
 
+MAX_ALBUNS = 5
+
+# Variantes da chamada album/get testadas quando a resposta vem sem faixas.
+VARIANTES_ALBUM_GET: tuple[tuple[str, dict[str, Any]], ...] = (
+    ("extra=tracks", {"extra": "tracks"}),
+    ("limit=50, offset=0", {"limit": 50, "offset": 0}),
+)
+
+
+def _como_dict(valor: Any) -> dict[str, Any]:
+    return valor if isinstance(valor, dict) else {}
+
+
+def _campos_faltando(meta: dict[str, Any]) -> list[str]:
+    """Nomes dos campos essenciais ausentes/vazios na metadata do álbum."""
+    campos_essenciais = {
+        "id": meta.get("id"),
+        "title": meta.get("title"),
+        "artist.name": _como_dict(meta.get("artist")).get("name"),
+        "tracks.items": _como_dict(meta.get("tracks")).get("items"),
+    }
+    return [nome for nome, valor in campos_essenciais.items() if not valor]
+
+
+def _resumo_album(album_id: Any, meta: dict[str, Any]) -> str:
+    return (
+        f"id={album_id!r}, tracks_count={meta.get('tracks_count')!r}, "
+        f"product_type={meta.get('product_type')!r}, "
+        f"release_type={meta.get('release_type')!r}, "
+        f"streamable={meta.get('streamable')!r}"
+    )
+
+
+async def _testar_variantes(client: Any, album_id: Any) -> list[str]:
+    """Repete album/get com parâmetros extras e diz qual traz tracks.items."""
+    linhas: list[str] = []
+    for rotulo, extras in VARIANTES_ALBUM_GET:
+        try:
+            meta = _como_dict(await client.api_call("album/get", id=album_id, **extras))
+        except Exception as e:
+            linhas.append(f"{rotulo}: lançou {type(e).__name__}: {e}")
+            continue
+        itens = _como_dict(meta.get("tracks")).get("items")
+        if itens:
+            linhas.append(f"{rotulo}: TROUXE {len(itens)} faixas")
+        else:
+            linhas.append(f"{rotulo}: continua sem tracks.items")
+    return linhas
+
+
 async def checar() -> list[str]:
     """Devolve uma lista de problemas encontrados (vazia = tudo ok)."""
-    problemas = []
+    problemas: list[str] = []
 
     email = os.environ.get("QOBUZ_EMAIL")
     token = os.environ.get("QOBUZ_TOKEN")
@@ -74,34 +133,56 @@ async def checar() -> list[str]:
             )
             return problemas
 
-        primeiro = albuns[0]
-        album_id = primeiro.get("id")
-        if not album_id:
+        candidatos = [a for a in albuns if a.get("id")][:MAX_ALBUNS]
+        if not candidatos:
             problemas.append(
-                f"Item de álbum sem campo 'id' -- item bruto: {primeiro!r}"
+                f"Item de álbum sem campo 'id' -- item bruto: {albuns[0]!r}"
             )
             return problemas
 
-        meta: dict = {}
-        try:
-            meta = await client.get_album_meta(album_id)
-        except Exception as e:
-            problemas.append(f"get_album_meta() lançou {type(e).__name__}: {e}")
+        # (album_id, metadata, campos faltando) de cada álbum testado.
+        testados: list[tuple[Any, dict[str, Any], list[str]]] = []
+        for item in candidatos:
+            album_id = item["id"]
+            try:
+                meta = _como_dict(await client.get_album_meta(album_id))
+            except Exception as e:
+                problemas.append(
+                    f"get_album_meta({album_id!r}) lançou {type(e).__name__}: {e}"
+                )
+                return problemas
+            testados.append((album_id, meta, _campos_faltando(meta)))
+
+        com_problema = [t for t in testados if t[2]]
+        if not com_problema:
             return problemas
 
-        campos_essenciais = {
-            "id": meta.get("id"),
-            "title": meta.get("title"),
-            "artist.name": (meta.get("artist") or {}).get("name"),
-            "tracks.items": (meta.get("tracks") or {}).get("items"),
-        }
-        faltando = [nome for nome, valor in campos_essenciais.items() if not valor]
-        if faltando:
-            problemas.append(
-                f"Metadata do álbum veio sem os campos {faltando} -- a Qobuz "
-                "pode ter mudado o formato da resposta. Chaves de nível "
-                f"superior recebidas: {sorted(meta.keys())}"
+        if len(com_problema) < len(testados):
+            # Alguns álbuns ok: provavelmente é o álbum, não a API. Só avisa.
+            print(
+                f"AVISO -- {len(com_problema)} de {len(testados)} álbuns "
+                "testados vieram incompletos (a API parece estar ok):"
             )
+            for album_id, meta, faltando in com_problema:
+                print(f"  - {faltando} em {_resumo_album(album_id, meta)}")
+            return problemas
+
+        # Nenhum álbum trouxe os campos essenciais: alarme de verdade.
+        album_id, meta, faltando = com_problema[0]
+        problemas.append(
+            f"Metadata do álbum veio sem os campos {faltando} -- a Qobuz "
+            "pode ter mudado o formato da resposta. Chaves de nível "
+            f"superior recebidas: {sorted(meta.keys())}"
+        )
+        problemas.append(
+            f"{len(com_problema)} de {len(testados)} álbuns testados vieram "
+            "sem os campos essenciais (os primeiros resultados da busca)."
+        )
+        problemas.append(f"Primeiro álbum com problema: {_resumo_album(album_id, meta)}")
+        variantes = await _testar_variantes(client, album_id)
+        problemas.append(
+            "Variantes de album/get testadas nesse álbum: " + "; ".join(variantes)
+        )
     finally:
         await client.close()
 

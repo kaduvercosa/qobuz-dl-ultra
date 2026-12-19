@@ -136,25 +136,29 @@ class TestLyricsMp3:
 
     def test_prefere_letra_uslt(self):
         tags = SimpleNamespace(
-            getall=lambda frame: [SimpleNamespace(text="  letra USLT  ")]
-            if frame == "USLT"
-            else []
+            getall=lambda frame: (
+                [SimpleNamespace(text="  letra USLT  ")] if frame == "USLT" else []
+            )
         )
         assert lr._mp3_lyrics(tags) == "letra USLT"
 
     def test_letra_sylt_sincronizada(self):
         tags = SimpleNamespace(
-            getall=lambda frame: [SimpleNamespace(text=[("", 0), (" letra SYLT ", 1)])]
-            if frame == "SYLT"
-            else []
+            getall=lambda frame: (
+                [SimpleNamespace(text=[("", 0), (" letra SYLT ", 1)])]
+                if frame == "SYLT"
+                else []
+            )
         )
         assert lr._mp3_lyrics(tags) == "letra SYLT"
 
     def test_letra_sylt_texto_plano_e_sem_letra(self):
         tags = SimpleNamespace(
-            getall=lambda frame: [SimpleNamespace(text=["  ", " letra simples "])]
-            if frame == "SYLT"
-            else []
+            getall=lambda frame: (
+                [SimpleNamespace(text=["  ", " letra simples "])]
+                if frame == "SYLT"
+                else []
+            )
         )
         assert lr._mp3_lyrics(tags) == "letra simples"
         sem_letra = SimpleNamespace(getall=lambda _frame: [])
