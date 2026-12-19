@@ -256,6 +256,7 @@ Importa playlists públicas do ListenBrainz, Deezer e TIDAL ou arquivos TXT/CSV/
 | `URL_OU_ARQUIVO` | `URL_OU_ARQUIVO` | link de playlist pública (ListenBrainz, Deezer, TIDAL) ou arquivo exportado (.txt, .csv, .json). |  |
 | `--name`, `-n` | `NOME` | Nome da pasta local onde as faixas serão salvas (padrão: nome do arquivo). |  |
 | `--auto` |  | Aceita automaticamente correspondências duvidosas (>=60%% de similaridade). |  |
+| `--dry-run` |  | consulta a origem e faz o matching, mas só mostra quantas faixas foram encontradas; não baixa nem cria playlist no Qobuz. |  |
 | `-v`, `--verbose` |  | mostra mensagens de diagnóstico (nível DEBUG) |  |
 | `--quiet` |  | mostra apenas avisos e erros (bom para cron/scripts) |  |
 | `--no-color` |  | desliga as cores ANSI (respeita também a variável NO_COLOR) |  |

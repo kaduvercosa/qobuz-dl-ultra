@@ -1749,6 +1749,7 @@ async def _handle_commands(qobuz: QobuzDL, arguments: Any) -> None:
                 source=arguments.SOURCE,
                 name=str(getattr(arguments, "name", "") or ""),
                 auto=getattr(arguments, "auto", False),
+                dry_run=getattr(arguments, "dry_run", False),
                 source_credentials_file=CONFIG_FILE,
             )
         elif arguments.command == "export-playlist":

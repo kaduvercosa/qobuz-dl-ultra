@@ -3969,12 +3969,14 @@ class QobuzDL:
         name: Optional[str] = None,
         auto: bool = False,
         source_credentials_file: Optional[str] = None,
+        dry_run: bool = False,
     ) -> Any:
         """Comando `import-playlist`/`ip`: importa uma playlist de outra
         plataforma (URL do Spotify/Deezer/Apple Music) ou de um arquivo
         exportado (TXT/CSV/JSON). Faz o "matching" das faixas no Qobuz e
         então pergunta ao usuário o que fazer: (1) baixar, (2) criar a
-        mesma playlist na conta Qobuz, ou (3) as duas coisas.
+        mesma playlist na conta Qobuz, ou (3) as duas coisas. Com
+        ``dry_run=True``, só calcula a correspondência e mostra um resumo.
 
         Delega a extração de faixas para:
           - platform_fetcher.fetch_playlist_from_url()  (se `source` é URL)
@@ -4022,6 +4024,38 @@ class QobuzDL:
         if not tracks_list:
             ui.warn("Nenhuma faixa encontrada.")
             return
+
+        async def match_tracks() -> list[Any]:
+            usa_isrc = platform_label == "Tidal" or any(
+                isinstance(track, dict) and str(track.get("isrc") or "").strip()
+                for track in tracks_list
+            )
+            if usa_isrc:
+                return await self.client.match_external_tracks(tracks_list, auto=auto)
+            return await self.client.get_track_ids_from_list(tracks_list)
+
+        if dry_run:
+            ui.step(f"Fazendo matching de {len(tracks_list)} faixas no Qobuz...")
+            track_ids = await match_tracks()
+            nao_encontradas = max(0, len(tracks_list) - len(track_ids))
+            ap = ui.apresentacao()
+            ap.emitir(
+                ap.painel(
+                    "PRÉVIA DA IMPORTAÇÃO",
+                    pares=[
+                        ui.Par("Playlist", playlist_name),
+                        ui.Par("Origem", platform_label),
+                        ui.Par("Faixas de origem", len(tracks_list)),
+                        ui.Par("Encontradas no Qobuz", len(track_ids)),
+                        ui.Par("Sem correspondência", nao_encontradas),
+                    ],
+                    linhas=[
+                        "Simulação somente leitura: nenhum áudio foi baixado.",
+                        "Nenhuma playlist foi criada ou alterada no Qobuz.",
+                    ],
+                )
+            )
+            return track_ids
 
         ap = ui.apresentacao()
         ui.emit("")
@@ -4079,14 +4113,7 @@ class QobuzDL:
         do_copy_qobuz = remote_write_allowed and choice in ("2", "3")
 
         ui.step(f"Fazendo matching de {len(tracks_list)} faixas no Qobuz...")
-        usa_isrc = platform_label == "Tidal" or any(
-            isinstance(track, dict) and str(track.get("isrc") or "").strip()
-            for track in tracks_list
-        )
-        if usa_isrc:
-            track_ids = await self.client.match_external_tracks(tracks_list, auto=auto)
-        else:
-            track_ids = await self.client.get_track_ids_from_list(tracks_list)
+        track_ids = await match_tracks()
 
         if not track_ids:
             ui.error("Nenhuma faixa encontrada no Qobuz. Encerrando.")
