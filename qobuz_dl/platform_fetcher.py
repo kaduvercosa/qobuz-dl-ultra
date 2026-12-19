@@ -10,6 +10,8 @@
 #     - ListenBrainz  https://listenbrainz.org/playlist/<id>   (API pública)
 #     - Deezer        https://www.deezer.com/br/playlist/<id> e link.deezer.com
 #                     (API pública; playlist privada não abre)
+#     - TIDAL         https://tidal.com/browse/playlist/<id> (OpenAPI v2, OAuth
+#                     somente leitura e Client ID fornecido pelo usuário)
 #   Spotify, Apple Music, YouTube Music etc. pedem login ou raspagem de site, e
 #   isso quebra sem aviso: nesses casos o erro explica como exportar a playlist
 #   (Exportify, Soundiiz, TuneMyMusic) e importar o ARQUIVO, que já funciona.
@@ -45,8 +47,6 @@ _PLATAFORMAS_SEM_LINK = {
     "youtube.com": "YouTube",
     "www.youtube.com": "YouTube",
     "music.youtube.com": "YouTube Music",
-    "tidal.com": "Tidal",
-    "listen.tidal.com": "Tidal",
     "soundcloud.com": "SoundCloud",
 }
 
@@ -88,6 +88,10 @@ def identificar(url: str) -> tuple[str, str]:
     """``(plataforma, id)`` de um link suportado. ValueError se não for."""
     partes = urlsplit(url.strip())
     host = (partes.hostname or "").lower()
+    if host in ("tidal.com", "www.tidal.com", "listen.tidal.com"):
+        from qobuz_dl.tidal_source import playlist_id_from_url
+
+        return "tidal", playlist_id_from_url(url)
     if host.endswith("listenbrainz.org"):
         achou = _RE_LISTENBRAINZ.search(partes.path)
         if achou:
@@ -114,7 +118,7 @@ def identificar(url: str) -> tuple[str, str]:
             "qobuz-dl import-playlist ARQUIVO"
         )
     raise ValueError(
-        "Link não reconhecido. Por link, funcionam ListenBrainz e Deezer; para "
+        "Link não reconhecido. Por link, funcionam ListenBrainz, Deezer e TIDAL; para "
         "outras plataformas exporte para CSV/JSON e importe o arquivo."
     )
 
@@ -198,7 +202,9 @@ async def _resolver_deezer_curto(url: str) -> str:
     return str(resposta.url)
 
 
-async def fetch_playlist_from_url(url: str) -> dict[str, Any]:
+async def fetch_playlist_from_url(
+    url: str, *, config_file: Optional[str] = None
+) -> dict[str, Any]:
     """Playlist do link como ``{"platform", "name", "tracks"}``.
 
     Levanta ``ValueError`` com mensagem pronta para a pessoa (link não
@@ -211,4 +217,8 @@ async def fetch_playlist_from_url(url: str) -> dict[str, Any]:
             raise ValueError("O link curto do Deezer não leva a uma playlist.")
     if plataforma == "listenbrainz":
         return await _listenbrainz(ident)
+    if plataforma == "tidal":
+        from qobuz_dl.tidal_source import fetch_playlist
+
+        return await fetch_playlist(url, config_file=config_file)
     return await _deezer(ident)

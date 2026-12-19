@@ -65,6 +65,8 @@ def _instalar_cliente_falso(monkeypatch, response=None, error=None):
         (f"https://listenbrainz.org/playlist/{_UUID.upper()}", ("listenbrainz", _UUID)),
         ("https://www.deezer.com/br/playlist/1234567", ("deezer", "1234567")),
         ("https://deezer.com/playlist/99?utm=x", ("deezer", "99")),
+        ("https://tidal.com/browse/playlist/abc-123", ("tidal", "abc-123")),
+        ("https://listen.tidal.com/playlist/abc-123", ("tidal", "abc-123")),
     ],
 )
 def test_identifica_links_suportados(pf, url, esperado):
@@ -99,6 +101,37 @@ def test_spotify_orienta_a_exportar_arquivo(pf):
     with pytest.raises(ValueError) as exc:
         pf.identificar("https://open.spotify.com/playlist/abc")
     assert "import-playlist ARQUIVO" in str(exc.value)
+
+
+def test_tidal_nao_aceita_host_parecido(pf):
+    with pytest.raises(ValueError, match="não reconhecido"):
+        pf.identificar("https://tidal.com.attacker.invalid/browse/playlist/abc")
+
+
+def test_tidal_delega_para_cliente_read_only(pf, monkeypatch):
+    from qobuz_dl import tidal_source
+
+    calls = []
+
+    async def fetch(url, *, config_file=None):
+        calls.append((url, config_file))
+        return {
+            "platform": "tidal",
+            "name": "Mix",
+            "tracks": [{"artist": "X", "title": "Y", "isrc": "AB123"}],
+        }
+
+    monkeypatch.setattr(tidal_source, "fetch_playlist", fetch)
+    result = _rodar(
+        pf.fetch_playlist_from_url(
+            "https://tidal.com/browse/playlist/abc", config_file="/tmp/config.ini"
+        )
+    )
+    assert result["platform"] == "tidal"
+    assert result["tracks"][0]["isrc"] == "AB123"
+    assert calls == [
+        ("https://tidal.com/browse/playlist/abc", "/tmp/config.ini")
+    ]
 
 
 def test_listenbrainz(pf, monkeypatch):

@@ -183,11 +183,24 @@ async def test_get_track_lyrics_url(cliente):
 
 class TestBuscaPorIsrcEUpc:
     async def test_isrc_normaliza_e_devolve_o_id(self, cliente):
-        fake = cliente.instalar({"tracks": {"items": [{"id": 55}, {"id": 56}]}})
+        fake = cliente.instalar(
+            {
+                "tracks": {
+                    "items": [
+                        {"id": 55, "isrc": "USABC1234567"},
+                        {"id": 56, "isrc": "OUTRO"},
+                    ]
+                }
+            }
+        )
         assert await cliente.search_by_isrc("  usabc1234567 ") == 55
         epoint, kw = fake.chamadas[0]
         assert epoint == "catalog/search"
-        assert kw == {"query": "USABC1234567", "type": "tracks", "limit": 1}
+        assert kw == {"query": "USABC1234567", "type": "tracks", "limit": 5}
+
+    async def test_isrc_nao_trata_resultado_aproximado_como_exato(self, cliente):
+        cliente.instalar({"tracks": {"items": [{"id": 55, "isrc": "OUTRO"}]}})
+        assert await cliente.search_by_isrc("USABC1234567") is None
 
     async def test_upc_apara_mas_nao_muda_a_caixa(self, cliente):
         fake = cliente.instalar({"albums": {"items": [{"id": "alb"}]}})
@@ -218,9 +231,7 @@ class TestBuscaPorIsrcEUpc:
 
 
 class TestMatchExternalTracks:
-    """Só o caminho com ISRC: faixas SEM ISRC hoje nem entram na fila fuzzy
-    (o `append` está dentro do `if isrc`); como o método não é chamado em
-    nenhum lugar do projeto, esse comportamento não é travado aqui."""
+    """ISRC exato primeiro; sem match, todos os itens seguem para fuzzy."""
 
     async def test_isrc_exato_nao_usa_o_fuzzy(self, cliente, monkeypatch):
         ids = {"AAA": 1, "BBB": 2}
@@ -242,7 +253,7 @@ class TestMatchExternalTracks:
 
         recebido = []
 
-        async def fuzzy(lista):
+        async def fuzzy(lista, *, auto=False):
             recebido.extend(lista)
             return [99]
 
@@ -255,6 +266,34 @@ class TestMatchExternalTracks:
 
     async def test_lista_vazia(self, cliente):
         assert await cliente.match_external_tracks([]) == []
+
+    async def test_faixas_sem_isrc_tambem_seguem_para_fuzzy(self, cliente, monkeypatch):
+        recebidos = []
+
+        async def fuzzy(lista, *, auto=False):
+            recebidos.extend(lista)
+            return [17]
+
+        monkeypatch.setattr(cliente, "get_track_ids_from_list", fuzzy)
+        item = {"title": "Faixa sem código", "artist": "Artista"}
+        assert await cliente.match_external_tracks([item]) == [17]
+        assert recebidos == [item]
+
+    async def test_match_externo_preserva_ordem_de_isrc_e_fuzzy(self, cliente, monkeypatch):
+        async def por_isrc(isrc):
+            return 11 if isrc == "EXATO" else None
+
+        async def fuzzy(lista, *, auto=False):
+            return [22]
+
+        monkeypatch.setattr(cliente, "search_by_isrc", por_isrc)
+        monkeypatch.setattr(cliente, "get_track_ids_from_list", fuzzy)
+        tracks = [
+            {"title": "A", "artist": "Artista", "isrc": "EXATO"},
+            {"title": "B", "artist": "Artista"},
+            {"title": "C", "artist": "Artista", "isrc": "MISS"},
+        ]
+        assert await cliente.match_external_tracks(tracks) == [11, 22, 22]
 
 
 # ---------------------------------------------------------------------------

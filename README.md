@@ -557,7 +557,7 @@ eval "$(qobuz-dl completion bash)"     # coloque no ~/.bashrc (zsh: ~/.zshrc, co
 qobuz-dl completion fish | source      # ~/.config/fish/config.fish
 ```
 
-**Importar playlist por link: `import-playlist`.** Além de arquivos (TXT, CSV, JSON), aceita o link de uma playlist **pública** do ListenBrainz (`listenbrainz.org/playlist/...`) ou do Deezer. Arquivos JSON do ListenBrainz (playlist JSPF ou histórico de escutas) também funcionam. Spotify, Apple Music e YouTube não abrem por link sem login: exporte para CSV/JSON (Exportify, Soundiiz, TuneMyMusic) e importe o arquivo.
+**Importar e transportar playlists.** `import-playlist` aceita arquivos TXT/CSV/JSON, links públicos do ListenBrainz e Deezer e links de playlists TIDAL. Para TIDAL, configure antes um Client ID próprio no portal de desenvolvedores e rode `qobuz-dl tidal-login`; a autorização PKCE pede somente `playlists.read user.read`, e o importador não altera playlists TIDAL. O matching usa ISRC exato quando disponível e depois recorre ao matching existente. Para levar uma playlist Qobuz ao TIDAL Ultra, rode `qobuz-dl export-playlist <URL_QOBUZ> --output mix.ultra.json` e importe o JSON com `tidal-dl import-playlist mix.ultra.json`; o manifesto contém apenas metadados, não áudio ou credenciais. `tidal-logout` remove o token TIDAL deste perfil. Spotify, Apple Music e YouTube não abrem por link sem login: exporte para CSV/JSON e importe o arquivo.
 
 **Variáveis de ambiente.** Os dois programas ultra leem os mesmos sufixos, trocando só o prefixo (`QOBUZ_DL_*` aqui, `TIDAL_DL_*` no tidal-dl-ultra):
 
