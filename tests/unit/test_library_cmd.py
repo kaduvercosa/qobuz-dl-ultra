@@ -468,6 +468,29 @@ def test_library_review_modo_painel_com_opcoes_extras(tmp_path, monkeypatch, cap
     assert "Relatório" in output
 
 
+def test_library_review_painel_sem_opcoes_extras(tmp_path, monkeypatch, capsys):
+    from qobuz_dl import fileio, library_cleanup, library_report
+
+    audio = tmp_path / "01.flac"
+    audio.write_bytes(b"fixture")
+    monkeypatch.setattr(
+        library_report, "scan_directory", lambda _root: [_review_record(audio)]
+    )
+    monkeypatch.setattr(fileio, "cleanup_stale_parts", lambda *a, **k: [])
+    monkeypatch.setattr(library_cleanup, "pastas_vazias", lambda *a, **k: [])
+    args = SimpleNamespace(
+        action="review",
+        TARGET=str(tmp_path),
+        json=False,
+        duplicates=False,
+        catalog=False,
+        report=None,
+    )
+
+    assert asyncio.run(lc.cmd_library(args, directory=str(tmp_path))) == 0
+    assert "Nenhum áudio, tag, capa ou pasta foi alterado" in capsys.readouterr().out
+
+
 def test_parser_library_review():
     from qobuz_dl.commands import qobuz_dl_args
 

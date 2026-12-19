@@ -119,6 +119,16 @@ class TestHtml:
         assert "Comparação com catálogo local" in texto
         assert "pastas_analisadas: 2" in texto
 
+    def test_pontos_adicionais_sem_catalogo(self):
+        texto = lr.to_html(
+            [_rec()],
+            "/m",
+            {"temporarios_abandonados": ["Album/.download.part"]},
+        )
+        assert "Temporários antigos" in texto
+        assert ".download.part" in texto
+        assert "Comparação com catálogo local" not in texto
+
 
 class TestLyricsMp3:
     def test_sem_tags_retorna_vazio(self):
@@ -149,6 +159,16 @@ class TestLyricsMp3:
         assert lr._mp3_lyrics(tags) == "letra simples"
         sem_letra = SimpleNamespace(getall=lambda _frame: [])
         assert lr._mp3_lyrics(sem_letra) == ""
+
+    def test_frames_de_letra_vazios_sao_ignorados(self):
+        tags = SimpleNamespace(
+            getall=lambda frame: (
+                [SimpleNamespace(text=" \t ")]
+                if frame == "USLT"
+                else [SimpleNamespace(text=[])]
+            )
+        )
+        assert lr._mp3_lyrics(tags) == ""
 
 
 class TestGravacao:
