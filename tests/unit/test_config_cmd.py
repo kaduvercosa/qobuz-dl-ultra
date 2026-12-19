@@ -220,6 +220,174 @@ def test_set_com_nova_cria_a_opcao(ini):
     assert "inventada = 1" in open(ini, encoding="utf-8").read()
 
 
+def test_preferencias_salva_opcoes_de_categorias_diferentes(ini, monkeypatch):
+    respostas = iter(["1", "2", "4", "2", "0", "s"])
+    monkeypatch.setattr("builtins.input", lambda _prompt="": next(respostas))
+
+    assert _rodar(ini, action="preferencias") == 0
+
+    texto = open(ini, encoding="utf-8").read()
+    assert "default_quality = 6" in texto
+    assert "folder_format = {album_artist}/{year} - {album_title}" in texto
+    assert "# qualidade acima; abaixo, o resto" in texto
+
+
+def test_preferencias_canceladas_nao_gravam_alteracoes(ini, monkeypatch):
+    respostas = iter(["1", "2", "q"])
+    monkeypatch.setattr("builtins.input", lambda _prompt="": next(respostas))
+    antes = open(ini, encoding="utf-8").read()
+
+    assert _rodar(ini, action="preferencias") == 0
+
+    assert open(ini, encoding="utf-8").read() == antes
+
+
+def test_preferencias_exigem_confirmacao_para_gravar(ini, monkeypatch):
+    respostas = iter(["2", "2", "0", "n"])
+    monkeypatch.setattr("builtins.input", lambda _prompt="": next(respostas))
+    antes = open(ini, encoding="utf-8").read()
+
+    assert _rodar(ini, action="preferencias") == 0
+
+    assert open(ini, encoding="utf-8").read() == antes
+
+
+def test_preferencias_nao_aceitam_json(ini, capsys):
+    assert _rodar(ini, action="preferencias", json=True) == 1
+    assert "não aceita --json" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    ("chave", "valor", "esperado"),
+    [
+        ("folder_format", "{artist}/{album}", "Formato personalizado"),
+        ("track_format", "{track_title}", "Formato personalizado"),
+        ("allow_quality_fallback", "", "(vazio)"),
+    ],
+)
+def test_rotulo_preferencia_mostra_formato_personalizado_ou_vazio(
+    chave, valor, esperado
+):
+    item = {"chave": chave, "opcoes": ()}
+    assert config_cmd._rotulo_preferencia(item, valor) == esperado
+
+
+def test_preferencias_saida_por_eof_cancela_sem_gravar(ini, monkeypatch, capsys):
+    def encerrar(_prompt=""):
+        raise EOFError
+
+    monkeypatch.setattr("builtins.input", encerrar)
+    antes = open(ini, encoding="utf-8").read()
+
+    assert _rodar(ini, action="preferencias") == 0
+
+    assert open(ini, encoding="utf-8").read() == antes
+    assert "canceladas" in capsys.readouterr().out
+
+
+def test_preferencias_ignoram_entradas_invalidas_e_voltam(ini, monkeypatch, capsys):
+    respostas = iter(["x", "99", "1", "99", "", "0", "0"])
+    monkeypatch.setattr("builtins.input", lambda _prompt="": next(respostas))
+
+    assert _rodar(ini, action="preferencias") == 0
+
+    saida = capsys.readouterr().out
+    assert "Escolha um número da lista" in saida
+    assert "Escolha uma opção da lista" in saida
+    assert "Nenhuma preferência foi alterada" in saida
+
+
+def test_preferencias_eof_no_submenu_cancela_sem_gravar(ini, monkeypatch, capsys):
+    respostas = iter(["1"])
+
+    def entrada(_prompt=""):
+        try:
+            return next(respostas)
+        except StopIteration as erro:
+            raise EOFError from erro
+
+    monkeypatch.setattr("builtins.input", entrada)
+    antes = open(ini, encoding="utf-8").read()
+
+    assert _rodar(ini, action="preferencias") == 0
+
+    assert open(ini, encoding="utf-8").read() == antes
+    assert "canceladas" in capsys.readouterr().out
+
+
+def test_preferencias_sair_no_submenu_descarta(ini, monkeypatch, capsys):
+    respostas = iter(["1", "q"])
+    monkeypatch.setattr("builtins.input", lambda _prompt="": next(respostas))
+    antes = open(ini, encoding="utf-8").read()
+
+    assert _rodar(ini, action="preferencias") == 0
+
+    assert open(ini, encoding="utf-8").read() == antes
+    assert "canceladas" in capsys.readouterr().out
+
+
+def test_preferencias_eof_na_confirmacao_descarta(ini, monkeypatch, capsys):
+    respostas = iter(["1", "2", "0"])
+
+    def entrada(_prompt=""):
+        try:
+            return next(respostas)
+        except StopIteration as erro:
+            raise EOFError from erro
+
+    monkeypatch.setattr("builtins.input", entrada)
+    antes = open(ini, encoding="utf-8").read()
+
+    assert _rodar(ini, action="preferencias") == 0
+
+    assert open(ini, encoding="utf-8").read() == antes
+    assert "Preferências não gravadas" in capsys.readouterr().out
+
+
+def test_preferencias_nao_grava_se_validacao_rejeitar(ini, monkeypatch, capsys):
+    respostas = iter(["1", "2", "0", "s"])
+    monkeypatch.setattr("builtins.input", lambda _prompt="": next(respostas))
+
+    def rejeitar(*_args):
+        raise config_cmd.ErroConfig("valor inválido para teste")
+
+    monkeypatch.setattr(config_cmd, "_validar_tabela", rejeitar)
+    antes = open(ini, encoding="utf-8").read()
+
+    assert _rodar(ini, action="preferencias") == 1
+
+    assert open(ini, encoding="utf-8").read() == antes
+    assert "Não alterei nada: valor inválido para teste" in capsys.readouterr().out
+
+
+def test_preferencias_aceita_chave_sem_regra_da_tabela(ini, monkeypatch):
+    respostas = iter(["1", "2", "0", "s"])
+    monkeypatch.setattr("builtins.input", lambda _prompt="": next(respostas))
+    tabela = dict(config_cmd.TABELA)
+    tabela.pop("default_quality")
+    monkeypatch.setattr(config_cmd, "TABELA", tabela)
+
+    assert _rodar(ini, action="preferencias") == 0
+
+    assert "default_quality = 6" in open(ini, encoding="utf-8").read()
+
+
+def test_preferencias_informa_falha_ao_gravar(ini, monkeypatch, capsys):
+    respostas = iter(["1", "2", "0", "s"])
+    monkeypatch.setattr("builtins.input", lambda _prompt="": next(respostas))
+
+    def falhar_gravacao(*_args):
+        raise PermissionError("sem permissão")
+
+    monkeypatch.setattr(config_cmd, "_gravar_texto", falhar_gravacao)
+
+    assert _rodar(ini, action="preferencias") == 1
+
+    assert (
+        "Não consegui gravar as preferências: sem permissão" in capsys.readouterr().out
+    )
+
+
 def test_set_sem_valor_e_erro_de_uso(ini):
     assert _rodar(ini, action="set", key="default_quality") == 2
 

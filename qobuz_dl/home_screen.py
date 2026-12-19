@@ -81,8 +81,8 @@ EXEMPLOS = {
     "library": ("library [ação] [opções]", "library missing --limit 20"),
     "doctor": ("doctor [--fix] [--json]", "doctor"),
     "config": (
-        "config [show|path|get|set|reset|completar|perfis] [CHAVE] [VALOR]",
-        "config set default_quality 27",
+        "config [show|path|get|set|reset|completar|perfis|preferencias] [CHAVE] [VALOR]",
+        "config preferencias",
     ),
     "duplicates": (
         "duplicates [PASTA] [--mover | --desfazer | --historico]",
