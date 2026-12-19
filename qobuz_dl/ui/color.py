@@ -120,7 +120,9 @@ def _find_config_file() -> str:
             else:
                 config_dir = os.path.join(home_dir, ".config")
 
-    from qobuz_dl import perfil  # só biblioteca padrão: sem ciclo de importação
+    from qobuz_dl.configuracao import (
+        perfil,
+    )  # só biblioteca padrão: sem ciclo de importação
 
     return os.path.join(
         perfil.subpasta(os.path.join(config_dir, "qobuz-dl")), "config.ini"

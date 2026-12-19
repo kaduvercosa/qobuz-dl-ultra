@@ -49,8 +49,9 @@ import time
 from dataclasses import dataclass
 from typing import Any, Awaitable, Callable, Optional
 
-from qobuz_dl import indice_biblioteca, vigia
-from qobuz_dl.indice_biblioteca import ArquivoIndexado
+from qobuz_dl.auxiliares import vigia
+from qobuz_dl.biblioteca import indice_biblioteca
+from qobuz_dl.biblioteca.indice_biblioteca import ArquivoIndexado
 
 logger = logging.getLogger(__name__)
 
@@ -81,7 +82,7 @@ class FaixaExistente:
 
     @property
     def descricao(self) -> str:
-        from qobuz_dl.qualidade_real import QualidadeReal, rotulo_resumo
+        from qobuz_dl.tags.qualidade_real import QualidadeReal, rotulo_resumo
 
         if isinstance(self.qualidade_real, QualidadeReal):
             return rotulo_resumo(self.qualidade_real)
@@ -90,7 +91,7 @@ class FaixaExistente:
 
 def _qualidade_da_linha(linha: dict[str, Any]) -> Any:
     """Qualidade real das colunas do banco (formato/bits/taxa gravados)."""
-    from qobuz_dl.qualidade_real import qualidade_de_registro
+    from qobuz_dl.tags.qualidade_real import qualidade_de_registro
 
     return qualidade_de_registro(
         linha.get("file_format"), linha.get("bit_depth"), linha.get("sampling_rate")

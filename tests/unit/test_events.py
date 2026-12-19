@@ -134,7 +134,9 @@ def test_estado_final_da_faixa_vale(tmp_path):
 
 
 def test_motivo_existente_ainda_esta_no_downloader():
-    codigo = (RAIZ / "qobuz_dl" / "downloads" / "downloader.py").read_text(encoding="utf-8")
+    codigo = (RAIZ / "qobuz_dl" / "downloads" / "downloader.py").read_text(
+        encoding="utf-8"
+    )
     assert events.MOTIVO_EXISTENTE in codigo, (
         "o downloader mudou o texto do motivo de arquivo existente; ajuste "
         "events.MOTIVO_EXISTENTE (senão toda faixa velha conta como nova)"
@@ -220,7 +222,9 @@ def test_modulos_so_usam_a_biblioteca_padrao_no_import():
         "typing", "urllib", "qobuz_dl",
     }  # fmt: skip
     for nome in ("events.py", "hooks.py"):
-        arvore = ast.parse((RAIZ / "qobuz_dl" / nome).read_text(encoding="utf-8"))
+        arvore = ast.parse(
+            (RAIZ / "qobuz_dl" / "auxiliares" / nome).read_text(encoding="utf-8")
+        )
         for no in arvore.body:
             if isinstance(no, ast.Import):
                 modulos = {a.name.split(".")[0] for a in no.names}

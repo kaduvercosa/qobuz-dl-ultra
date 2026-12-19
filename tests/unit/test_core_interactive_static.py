@@ -7,7 +7,7 @@ import pytest
 pytestmark = pytest.mark.unit
 
 
-CORE = Path(__file__).parents[2] / "qobuz_dl" / "core.py"
+CORE = Path(__file__).parents[2] / "qobuz_dl" / "nucleo" / "core.py"
 
 
 def _interactive_source():

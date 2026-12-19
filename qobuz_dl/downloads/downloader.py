@@ -36,55 +36,51 @@ from ultra_core.biblioteca.nomes import (
     truncar_nome_faixa,
 )
 
-import qobuz_dl.metadata as metadata
-import qobuz_dl.postprocess as postprocess
-from qobuz_dl import (
-    apple_links,
-    historico,
-    musicbrainz,
-    progresso_bytes,
-    rede,
-    ui,
-    vigia,
-)
-from qobuz_dl.color import (
+from qobuz_dl.api import musicbrainz
+from qobuz_dl.auxiliares import postprocess, vigia
+from qobuz_dl.biblioteca import historico
+from qobuz_dl.apple import links as apple_links
+from qobuz_dl.tags import metadata
+from qobuz_dl.ui import progresso_bytes
+from qobuz_dl import rede, ui
+from qobuz_dl.ui.color import (
     OFF,
     RED,
     RESET,
 )
-from qobuz_dl.color import (
+from qobuz_dl.ui.color import (
     WARNING as YELLOW,
 )
-from qobuz_dl.concurrency import run_bounded
-from qobuz_dl.constants import (
+from qobuz_dl.rede.concurrency import run_bounded
+from qobuz_dl.configuracao.constants import (
     DEFAULT_FOLDER,
     DEFAULT_MULTIPLE_DISC_TRACK,
     DEFAULT_TRACK,
 )
-from qobuz_dl.db import handle_download_id
-from qobuz_dl.exceptions import NonStreamable
-from qobuz_dl.executors import heavy_executor, lyrics_executor
-from qobuz_dl.fileio import replace_atomic
-from qobuz_dl.http_download import (
+from qobuz_dl.biblioteca.db import handle_download_id
+from qobuz_dl.nucleo.exceptions import NonStreamable
+from qobuz_dl.downloads.executors import heavy_executor, lyrics_executor
+from qobuz_dl.downloads.fileio import replace_atomic
+from qobuz_dl.rede.http_download import (
     DownloadAborted,
     DownloadError,
     download_file,
     http2_ativo,
     make_client,
 )
-from qobuz_dl.http_download import (
+from qobuz_dl.rede.http_download import (
     PermanentDownloadError as HttpPermanentDownloadError,
 )
-from qobuz_dl.pipeline import (
+from qobuz_dl.downloads.pipeline import (
     build_slots,
     current_handoff,
     resolve_pending,
 )
-from qobuz_dl.playlist_links import (
+from qobuz_dl.playlists.playlist_links import (
     absorb_playlist_copies,
     scan_dest_folder,
 )
-from qobuz_dl.qualidade_real import (
+from qobuz_dl.tags.qualidade_real import (
     QualidadeReal,
     agregado_para_dict,
     agregar_qualidades,
@@ -100,23 +96,27 @@ from qobuz_dl.qualidade_real import (
     valores_template_agregado,
     valores_template_faixa,
 )
-from qobuz_dl.resilient_http import http_budget, request_async
-from qobuz_dl.reuso import adotar_copia_com_origem, esperado_do_qobuz, pasta_de_origem
-from qobuz_dl.settings import QobuzDLSettings, download_parts_efetivo
-from qobuz_dl.storage import (
+from qobuz_dl.rede.resilient_http import http_budget, request_async
+from qobuz_dl.downloads.reuso import (
+    adotar_copia_com_origem,
+    esperado_do_qobuz,
+    pasta_de_origem,
+)
+from qobuz_dl.configuracao.settings import QobuzDLSettings, download_parts_efetivo
+from qobuz_dl.downloads.storage import (
     InsufficientStorageError,
     ensure_free_space,
     estimate_audio_bytes,
     format_bytes,
 )
-from qobuz_dl.track_identity import (
+from qobuz_dl.downloads.track_identity import (
     STATE_IN_PROGRESS,
     STATE_NEW,
     build_name_stems,
     release_claims,
     resolve_output_path,
 )
-from qobuz_dl.utils import (
+from qobuz_dl.auxiliares.utils import (
     data_no_intervalo,
     album_titulo_completo,
     classify_release_type,

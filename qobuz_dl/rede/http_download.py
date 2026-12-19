@@ -44,7 +44,8 @@ from typing import Any, Awaitable, Callable, Mapping, Optional, Union
 
 import httpx
 
-from qobuz_dl import fileio, rede
+from qobuz_dl.downloads import fileio
+from qobuz_dl import rede
 
 logger = logging.getLogger(__name__)
 

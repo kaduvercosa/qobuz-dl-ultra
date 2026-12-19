@@ -35,7 +35,7 @@ from typing import Any, Optional
 from ultra_core.tags import VocabularioServico
 from ultra_core.tags import links as _links_nucleo
 
-from qobuz_dl import apple_links
+from qobuz_dl.apple import links as apple_links
 
 # (rótulo da linha no COMMENT, campo no FLAC, descrição do frame WXXX no MP3)
 # Os nomes dizem "APP" no Qobuz porque são links open.qobuz.com (abrem direto no

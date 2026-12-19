@@ -15,10 +15,7 @@ import pytest
 pytestmark = pytest.mark.unit
 
 DOWNLOADER = (
-    Path(__file__).resolve().parents[2]
-    / "qobuz_dl"
-    / "downloads"
-    / "downloader.py"
+    Path(__file__).resolve().parents[2] / "qobuz_dl" / "downloads" / "downloader.py"
 )
 
 

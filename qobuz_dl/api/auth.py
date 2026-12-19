@@ -43,7 +43,7 @@ import re
 from dataclasses import asdict, dataclass, field, replace
 from typing import Any, Callable, Mapping, Optional
 
-from qobuz_dl import perfil
+from qobuz_dl.configuracao import perfil
 
 logger = logging.getLogger(__name__)
 

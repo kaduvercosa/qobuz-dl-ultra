@@ -37,22 +37,28 @@ try:
 except ImportError as exc:
     sys.exit(f"Erro ao importar um componente de prompt_toolkit: {exc}")
 
-import qobuz_dl.postprocess as postprocess
-from qobuz_dl import downloader, events, qopy, ui
-from qobuz_dl.artist_role import funcao_do_artista
-from qobuz_dl.bundle import Bundle
-from qobuz_dl.color import ANSI_BOLD, ANSI_CLEAR_SCREEN, GREEN, OFF, RED, RESET
-from qobuz_dl.color import INFO as CYAN
-from qobuz_dl.color import WARNING as YELLOW
-from qobuz_dl.concurrency import run_bounded
-from qobuz_dl.db import create_db, handle_download_id
-from qobuz_dl.exceptions import NonStreamable
-from qobuz_dl.faixa_existente import arquivos_da_faixa, localizar_faixa_ja_baixada
-from qobuz_dl.pipeline import build_slots, resolve_pending, run_in_pipeline
-from qobuz_dl.playlist_links import link_existing_track, playlist_root
-from qobuz_dl.settings import QobuzDLSettings
-from qobuz_dl.utils import classify_release_type as _classify_release_type
-from qobuz_dl.utils import (
+from qobuz_dl.api.bundle import Bundle
+from qobuz_dl.api import qopy
+from qobuz_dl.auxiliares import events, postprocess
+from qobuz_dl.biblioteca.artist_role import funcao_do_artista
+from qobuz_dl.biblioteca.db import create_db, handle_download_id
+from qobuz_dl.biblioteca.faixa_existente import (
+    arquivos_da_faixa,
+    localizar_faixa_ja_baixada,
+)
+from qobuz_dl.configuracao.settings import QobuzDLSettings
+from qobuz_dl.downloads import downloader
+from qobuz_dl.downloads.pipeline import build_slots, resolve_pending, run_in_pipeline
+from qobuz_dl.nucleo.exceptions import NonStreamable
+from qobuz_dl.playlists.playlist_links import link_existing_track, playlist_root
+from qobuz_dl.rede.concurrency import run_bounded
+from qobuz_dl.tags import metadata
+from qobuz_dl import ui
+from qobuz_dl.ui.color import ANSI_BOLD, ANSI_CLEAR_SCREEN, GREEN, OFF, RED, RESET
+from qobuz_dl.ui.color import INFO as CYAN
+from qobuz_dl.ui.color import WARNING as YELLOW
+from qobuz_dl.auxiliares.utils import classify_release_type as _classify_release_type
+from qobuz_dl.auxiliares.utils import (
     create_and_return_dir,
     data_no_intervalo,
     filter_chunks_by_date,
@@ -87,7 +93,7 @@ def pasta_playlist(directory: Any, nome: Any, settings: Any = None) -> str:
 # Assim a TUI de seleção fica com a cor consistente com o resto do programa,
 # sem precisar duplicar a escolha de cor em outro lugar.
 # --------------------------------------------------------------------------
-from qobuz_dl.interactive_ui import (
+from qobuz_dl.ui.interactive_ui import (
     _align_text,
     _center_text,
     _get_table_layout,
@@ -1876,8 +1882,6 @@ class QobuzDL:
         preservados (`preserve_cover_info`), os links do serviço são
         regravados.
         """
-        from qobuz_dl import metadata
-
         titulo = item.get("title") or f"ID {item.get('id')}"
         achados = await arquivos_da_faixa(
             self.downloads_db, item.get("id"), self.directory
