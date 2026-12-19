@@ -94,7 +94,7 @@ def _read_credentials(store: Any) -> Optional[dict[str, Any]]:
     stored = store.load()
     if not isinstance(stored, Credentials):
         return None
-    extra = stored.extra if isinstance(stored.extra, dict) else {}
+    extra = stored.extra
     if stored.auth_method != _CREDENTIAL_METHOD or not stored.user_auth_token:
         return None
     return {
@@ -257,7 +257,7 @@ async def login(
         "country_code": str(token.get("country_code") or "US"),
     }
     _save_credentials(store or credentials_store(), data)
-    return data["country_code"]
+    return str(data["country_code"])
 
 
 async def _refresh(data: dict[str, Any]) -> dict[str, Any]:
@@ -326,7 +326,8 @@ def _resource(document: dict[str, Any]) -> dict[str, Any]:
 
 
 def _artist_names(track: dict[str, Any], included: dict[tuple[str, str], dict]) -> str:
-    attrs = track.get("attributes") if isinstance(track.get("attributes"), dict) else {}
+    attributes = track.get("attributes")
+    attrs = attributes if isinstance(attributes, dict) else {}
     for key in ("artistName", "artist", "artists", "performer"):
         value = attrs.get(key)
         if isinstance(value, str) and value.strip():
@@ -397,11 +398,8 @@ def _tracks_from_page(document: dict[str, Any]) -> list[dict[str, str]]:
                     (str(item_ref.get("type") or ""), str(item_ref.get("id") or "")),
                     {},
                 )
-        attrs = (
-            resource.get("attributes")
-            if isinstance(resource.get("attributes"), dict)
-            else {}
-        )
+        attributes = resource.get("attributes")
+        attrs = attributes if isinstance(attributes, dict) else {}
         title = str(attrs.get("title") or attrs.get("name") or "").strip()
         if not title:
             continue
