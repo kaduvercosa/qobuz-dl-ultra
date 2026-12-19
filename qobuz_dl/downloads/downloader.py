@@ -16,7 +16,7 @@ import signal
 import sys
 import threading
 import time
-from typing import Any, Optional
+from typing import Any, AsyncIterator, Optional
 
 import aiofiles
 import httpx
@@ -4880,10 +4880,12 @@ async def tqdm_download_segments(
         except LocalDownloadIOError:
             raise
         except OSError as error:
-            raise LocalDownloadIOError(error, "gravar segmento descriptografado") from error
+            raise LocalDownloadIOError(
+                error, "gravar segmento descriptografado"
+            ) from error
 
     @asynccontextmanager
-    async def open_segment_file():
+    async def open_segment_file() -> AsyncIterator[Any]:
         opened = False
         try:
             async with aiofiles.open(tmp_fname, "wb") as file:
@@ -4997,13 +4999,17 @@ async def tqdm_download_segments(
             for marker, error_number in io_failures:
                 if marker in stderr_text.lower():
                     cause = OSError(error_number, stderr_text.strip(), remux_tmp_fname)
-                    raise LocalDownloadIOError(cause, "gravar FLAC temporário") from cause
+                    raise LocalDownloadIOError(
+                        cause, "gravar FLAC temporário"
+                    ) from cause
             raise ConnectionError(
                 f"Falha no remux do FFmpeg para {fname}: {stderr_text}"
             )
         if not os.path.isfile(remux_tmp_fname) or os.path.getsize(remux_tmp_fname) == 0:
             raise ConnectionError(f"Remux do FFmpeg não gerou um FLAC válido: {fname}")
-        local_io_call("promover FLAC segmentado", replace_atomic, remux_tmp_fname, fname)
+        local_io_call(
+            "promover FLAC segmentado", replace_atomic, remux_tmp_fname, fname
+        )
 
         ui.done(
             ui.tail(

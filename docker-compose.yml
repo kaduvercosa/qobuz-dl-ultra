@@ -15,7 +15,7 @@
 #                    (Keyring, pasta de download) e executa o seu comando
 #
 # Pastas no host (ao lado deste arquivo; são criadas sozinhas):
-#   ./config  -> config.ini e banco de dados
+#   ./config  -> config.ini, credentials.json e bancos locais
 #   ./musicas -> downloads
 # Para usar outras (ex.: pasta compartilhada do NAS), troque o começo das duas
 # linhas "volumes" (o que vem antes dos ":"), nos DOIS serviços.
@@ -55,7 +55,7 @@ services:
       permissoes:
         condition: service_completed_successfully
     environment:
-      # Sem chaveiro no container: o token fica no config.ini (permissão 600).
+      # Sem chaveiro no container: o login fica em credentials.json (permissão 600).
       PYTHON_KEYRING_BACKEND: keyring.backends.fail.Keyring
     volumes:
       # Monte a PASTA de config, não o config.ini: o programa grava o arquivo

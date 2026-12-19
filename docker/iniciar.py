@@ -19,6 +19,7 @@ Pode rodar a cada comando: se está tudo certo, não imprime nada.
 from __future__ import annotations
 
 import configparser
+import json
 import os
 import shutil
 import subprocess
@@ -33,8 +34,8 @@ MUSIC_DIR = "/home/qobuz/QobuzDownloads"
 OBRIGATORIAS = ("email", "app_id", "secrets", "default_limit", "default_quality")
 
 # Faz qualquer tentativa de usar o Keyring falhar de forma previsível: o
-# programa então guarda o token no config.ini (protegido por chmod 600), em vez
-# de "salvar" num cofre que some junto com o container.
+# programa então guarda o login em credentials.json (permissão 0600), no
+# volume persistente de configuração, em vez de depender de um cofre ausente.
 os.environ.setdefault("PYTHON_KEYRING_BACKEND", "keyring.backends.fail.Keyring")
 
 
@@ -110,7 +111,7 @@ def rodar_assistente() -> None:
         "    - Pasta de download: pode apertar Enter. Depois eu aponto "
         "para a pasta montada.\n"
         "    - Keyring: tanto faz a resposta. Nesta imagem ele fica desativado "
-        "e o token\n      é guardado no config.ini (permissão 600).\n"
+        "e o login\n      é guardado em credentials.json (permissão 600).\n"
     )
     codigo = subprocess.run([sys.executable, "-m", "qobuz_dl", "-r"]).returncode
     if codigo != 0:
@@ -134,8 +135,23 @@ def consertar(config_file: str) -> str:
     if any(not q.get(k, "").strip() for k in OBRIGATORIAS):
         return "invalido"
 
-    # Sem Keyring o programa lê o token de auth_token (ou de password).
-    if not (q.get("auth_token", "").strip() or q.get("password", "").strip()):
+    # O login atual fica no credentials.json (keyring está indisponível no
+    # container); aceita também o formato legado ainda presente no config.ini.
+    credenciais_path = os.path.join(os.path.dirname(config_file), "credentials.json")
+    try:
+        with open(credenciais_path, encoding="utf-8") as arquivo:
+            credenciais = json.load(arquivo)
+    except (OSError, ValueError):
+        credenciais = {}
+    login_no_arquivo = isinstance(credenciais, dict) and bool(
+        str(
+            credenciais.get("user_auth_token") or credenciais.get("password") or ""
+        ).strip()
+    )
+    login_no_ini = bool(
+        q.get("auth_token", "").strip() or q.get("password", "").strip()
+    )
+    if not (login_no_arquivo or login_no_ini):
         return "sem_token"
 
     mudancas = []

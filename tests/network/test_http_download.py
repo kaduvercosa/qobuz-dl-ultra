@@ -207,9 +207,7 @@ async def test_conexao_que_cai_no_meio_e_retomada_por_range(tmp_path):
     assert segunda["If-Range"] == ETAG  # protege contra arquivo trocado no servidor
 
 
-async def test_erro_de_disco_apos_chunk_nao_vira_retry_de_rede(
-    tmp_path, monkeypatch
-):
+async def test_erro_de_disco_apos_chunk_nao_vira_retry_de_rede(tmp_path, monkeypatch):
     destino = tmp_path / "faixa.bin"
     cliente = servidor(data=b"conteudo-em-varios-chunks" * 100)
     original_call = hd._local_io_call
