@@ -42,9 +42,7 @@ async def test_favorites_namespace_preserva_paginacao_e_argumentos(monkeypatch):
     get_page.assert_awaited_once_with(
         fav_type="albums", limit=25, offset=50, strict=True
     )
-    get_all.assert_awaited_once_with(
-        fav_type="tracks", page_size=90, max_pages=400
-    )
+    get_all.assert_awaited_once_with(fav_type="tracks", page_size=90, max_pages=400)
 
 
 @pytest.mark.asyncio
@@ -62,9 +60,7 @@ async def test_playlists_namespace_delega_listagem_criacao_e_insercao(monkeypatc
     added = await client.playlists.add_tracks(playlist_id, ["1", "2"])
 
     assert added is True
-    list_page.assert_awaited_once_with(
-        limit=15, playlist_type="subscriber", offset=30
-    )
+    list_page.assert_awaited_once_with(limit=15, playlist_type="subscriber", offset=30)
     create.assert_awaited_once_with("Favoritas", "", True)
     add_tracks.assert_awaited_once_with("pl-1", ["1", "2"])
 
@@ -75,9 +71,7 @@ async def test_streaming_namespace_delega_url_sem_alterar_download(monkeypatch):
     get_url = AsyncMock(return_value={"url": "https://example.invalid/audio"})
     monkeypatch.setattr(client, "get_track_url", get_url)
 
-    result = await client.streaming.get_track_url(
-        "track-1", 27, force_segments=True
-    )
+    result = await client.streaming.get_track_url("track-1", 27, force_segments=True)
 
     assert result["url"].endswith("/audio")
     get_url.assert_awaited_once_with("track-1", 27, True)
