@@ -25,9 +25,10 @@ updates:
           - "*"
     commit-message:
       prefix: "ci"
-    labels:
-      - "dependencies"
-      - "github-actions"
+    # Sem `labels`: as labels "dependencies"/"github-actions"/"python"
+    # não existem neste repositório (conferido em 2026-12-20) e a
+    # ferramenta não cria label. Se um dia elas forem criadas na
+    # interface do GitHub, dá para voltar a listá-las aqui.
     open-pull-requests-limit: 10
 
   # Dependências Python declaradas em pyproject.toml (a fonte de verdade
@@ -58,7 +59,5 @@ updates:
           - "*"
     commit-message:
       prefix: "deps"
-    labels:
-      - "dependencies"
-      - "python"
+    # Sem `labels` pelo mesmo motivo do bloco github-actions acima.
     open-pull-requests-limit: 10
