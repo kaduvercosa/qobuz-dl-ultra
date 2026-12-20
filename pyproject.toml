@@ -36,11 +36,12 @@ classifiers = [
 
 dependencies = [
     # Núcleo compartilhado com o tidal-dl-ultra (letras, tags/metadados,
-    # biblioteca, UI/config unificadas e, desde a 0.9.0, o pool de
-    # workers com backpressure); Python puro, instala no a-Shell. Faixa
-    # estreita: minor novo pode mudar a API interna que os shims em
+    # biblioteca, UI/config unificadas e o pool de workers com
+    # backpressure, com o contrato de cancelamento da 0.9.1); Python
+    # puro, instala no a-Shell. Faixa estreita: minor novo pode mudar
+    # a API interna que os shims em
     # qobuz_dl/ reexportam.
-    "ultra-core>=0.9.0,<0.10",
+    "ultra-core>=0.9.1,<0.10",
     "pathvalidate",
     "httpx[http2]",
     "aiosqlite",

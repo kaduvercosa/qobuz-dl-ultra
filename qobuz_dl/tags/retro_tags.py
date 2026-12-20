@@ -34,12 +34,13 @@ from typing import Any, Optional, TypedDict
 import httpx
 import mutagen.id3 as id3
 from mutagen.flac import FLAC
+from ultra_core.pool import run_pool
 
 from qobuz_dl import lyrics_comment, metadata, ui
 from qobuz_dl.color import GRAY, GREEN, OFF
 from qobuz_dl.color import WARNING as YELLOW
 from qobuz_dl.http_download import make_client
-from qobuz_dl.rede.concurrency import run_pool_protegido
+from qobuz_dl.rede.concurrency import falha_de_item_nao_eh_fatal
 
 
 async def _aguardar_executor(loop, func, *args):
@@ -2223,16 +2224,17 @@ async def retag_directory(
                 )
                 logger.exception("Falha inesperada ao processar %s", file_path)
 
-        # Pool do núcleo (ultra-core 0.9.0, via run_pool_protegido):
-        # workers fixos + fila limitada
-        # com backpressure, igual aos downloads e ao retroativo de letras.
+        # Pool do núcleo (ultra-core 0.9.1, direto): workers fixos + fila
+        # limitada com backpressure, igual aos downloads e ao retroativo
+        # de letras.
         # A falha de um arquivo já é tratada dentro do worker (conta em
         # stats["errors"] e o lote segue); cancelamento propaga.
-        await run_pool_protegido(
+        await run_pool(
             enumerate(files, 1),
             process_worker,
             workers=worker_count,
             queue_size=worker_count * 2,
+            is_fatal=falha_de_item_nao_eh_fatal,
         )
         completed = True
         if track_progress:

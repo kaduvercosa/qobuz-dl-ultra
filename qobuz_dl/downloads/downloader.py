@@ -37,6 +37,7 @@ from ultra_core.biblioteca.nomes import (
     sufixo_qualidade,
     truncar_nome_faixa,
 )
+from ultra_core.pool import run_pool
 
 from qobuz_dl import rede, ui
 from qobuz_dl.api import musicbrainz
@@ -91,7 +92,7 @@ from qobuz_dl.playlists.playlist_links import (
     absorb_playlist_copies,
     scan_dest_folder,
 )
-from qobuz_dl.rede.concurrency import run_bounded, run_pool_protegido
+from qobuz_dl.rede.concurrency import falha_de_item_nao_eh_fatal, run_bounded
 from qobuz_dl.rede.http_download import (
     DownloadAborted,
     DownloadError,
@@ -4796,9 +4797,8 @@ async def tqdm_download_segments(
             logger.debug(f"HEAD falhou para segmento (assumindo tamanho 0): {e}")
             return 0
 
-    # Consulta tamanhos pelo pool do núcleo (ultra-core 0.9.0, via
-    # run_pool_protegido): workers
-    # fixos + fila limitada com backpressure. Criar uma task por segmento
+    # Consulta tamanhos pelo pool do núcleo (ultra-core 0.9.1, direto):
+    # workers fixos + fila limitada com backpressure. Criar uma task por segmento
     # de uma faixa longa causava uma rajada de conexões antes mesmo do
     # download. get_seg_size nunca levanta (falha vira tamanho 0), então
     # o resultado é só a lista de tamanhos na ordem dos segmentos.
@@ -4807,11 +4807,12 @@ async def tqdm_download_segments(
     async def _tamanho_do_segmento(_worker_index: int, seg_num: int) -> int:
         return await get_seg_size(seg_num)
 
-    sizes = await run_pool_protegido(
+    sizes = await run_pool(
         range(n_segments + 1),
         _tamanho_do_segmento,
         workers=max(1, tamanho_lote),
         queue_size=max(1, tamanho_lote) * 2,
+        is_fatal=falha_de_item_nao_eh_fatal,
     )
     # get_seg_size não levanta Exception (falha vira 0); o isinstance
     # só separa o tipo do pool (resultado ou exceção por item).
@@ -4965,11 +4966,12 @@ async def tqdm_download_segments(
 
                     for inicio in range(2, n_segments + 1, workers):
                         lote = range(inicio, min(inicio + workers, n_segments + 1))
-                        results = await run_pool_protegido(
+                        results = await run_pool(
                             lote,
                             _busca_segmento,
                             workers=max(1, len(lote)),
                             queue_size=max(1, len(lote)) * 2,
+                            is_fatal=falha_de_item_nao_eh_fatal,
                         )
                         for resultado in results:
                             if isinstance(resultado, BaseException):
