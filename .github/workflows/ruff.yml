@@ -31,8 +31,13 @@ jobs:
       - name: Instala o Ruff
         run: pip install ruff
 
+      # Repositorio inteiro (pacote, testes, tools e docs), igual ao
+      # ruff-autofix.yml, que ja roda `ruff check . --fix` e
+      # `ruff format .`: conferir so qobuz_dl/ deixava testes/tools
+      # fora do portao e o autofix corrigindo o que o CI nao acusava.
+      # Conferido limpo no repositorio inteiro em 2026-12-20.
       - name: Ruff check (lint)
-        run: ruff check qobuz_dl/
+        run: ruff check .
 
       - name: Ruff format --check (formatacao)
-        run: ruff format --check qobuz_dl/
+        run: ruff format --check .
