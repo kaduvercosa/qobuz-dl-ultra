@@ -32,6 +32,22 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v7
 
+      # Mesmo portão do pypi.yml: em release, a tag tem de ser o
+      # __version__ do código, senão a imagem sai com tag de versão
+      # que não é a do programa dentro dela. Em push (latest) não há
+      # tag de versão para conferir.
+      - name: Confere tag x __version__ (só em release)
+        if: github.event_name == 'release'
+        shell: bash
+        run: |
+          TAG="${GITHUB_REF_NAME#v}"
+          CODIGO=$(python3 -c "import re,pathlib; print(re.search(r'^__version__ = \"([^\"]+)\"', pathlib.Path('qobuz_dl/__init__.py').read_text(), re.M).group(1))")
+          echo "Release: $TAG | __version__ no código: $CODIGO"
+          if [ "$TAG" != "$CODIGO" ]; then
+            echo "::error::tag da release ($TAG) diferente do __version__ ($CODIGO); imagem não publicada."
+            exit 1
+          fi
+
       - name: Log in to the Container registry
         uses: docker/login-action@v4
         with:
