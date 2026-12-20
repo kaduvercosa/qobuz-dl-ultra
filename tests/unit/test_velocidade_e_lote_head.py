@@ -121,3 +121,39 @@ async def test_head_http1_segue_o_numero_de_workers():
 async def test_head_http2_usa_lote_maior():
     pico = await _pico_de_heads(http2=True, workers=2)
     assert 2 < pico <= downloader.HEAD_LOTE_H2
+
+
+async def test_segmentado_nao_engole_ctrl_c(monkeypatch, tmp_path):
+    # Ctrl+C num worker de segmento (a partir do terceiro) propaga
+    # para o comando (código 130), não vira retorno normal código 0.
+    async def handler(request):
+        numero = int(request.url.path.rsplit("/", 1)[-1])
+        if request.method == "HEAD":
+            return httpx.Response(200, headers={"content-length": "2"})
+        if numero >= 2:
+            raise SystemExit(130)
+        return httpx.Response(200, content=f"s{numero}".encode())
+
+    monkeypatch.setattr(downloader, "_get_qobuz_segment_uuid", lambda _data: b"u" * 16)
+    monkeypatch.setattr(
+        downloader,
+        "_decrypt_qobuz_segment",
+        lambda data, _key, uuid: bytes(data),
+    )
+    downloader.abort_event.clear()
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        with pytest.raises(SystemExit):
+            await downloader.tqdm_download_segments(
+                {
+                    "n_segments": 5,
+                    "url_template": "https://cdn.invalid/$SEGMENT$",
+                    "raw_key": b"k" * 16,
+                },
+                str(tmp_path / "faixa.flac"),
+                "Faixa",
+                is_parallel=True,
+                session=client,
+                segment_workers=2,
+            )
+    assert downloader.abort_event.is_set()
+    downloader.abort_event.clear()

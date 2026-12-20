@@ -39,6 +39,30 @@ from qobuz_dl import lyrics_comment, metadata, ui
 from qobuz_dl.color import GRAY, GREEN, OFF
 from qobuz_dl.color import WARNING as YELLOW
 from qobuz_dl.http_download import make_client
+from qobuz_dl.rede.concurrency import run_pool_protegido
+
+
+async def _aguardar_executor(loop, func, *args):
+    """``run_in_executor`` aguardando a thread mesmo se cancelarem.
+
+    Cancelar o ``await`` não para a thread que já começou a gravar
+    tags: sem esperar ela terminar, o fechamento do journal comparava
+    o disco antes da gravação e descartava o backup de desfazer.
+    Aqui o cancelamento só propaga depois que a thread encerra.
+    """
+    futuro = loop.run_in_executor(None, func, *args)
+    try:
+        return await asyncio.shield(futuro)
+    except asyncio.CancelledError:
+        while not futuro.done():
+            try:
+                await asyncio.shield(futuro)
+            except asyncio.CancelledError:
+                continue
+            except BaseException:
+                break
+        raise
+
 
 # Significado fixo das cores no log do `tags`:
 #   verde    = alteração aplicada
@@ -1315,16 +1339,18 @@ async def _normalizar_offline(
     before = await loop.run_in_executor(None, snapshot_tags, file_path)
     work_path = file_path
     work_dir = None
+    journal_iniciado = False
     try:
         if dry_run:
             work_dir = tempfile.mkdtemp(prefix="qdl_tags_offline_")
             work_path = os.path.join(work_dir, os.path.basename(file_path))
-            await loop.run_in_executor(None, shutil.copy2, file_path, work_path)
+            await _aguardar_executor(loop, shutil.copy2, file_path, work_path)
         elif journal is not None:
-            await loop.run_in_executor(None, journal.begin, file_path)
+            journal_iniciado = True
+            await _aguardar_executor(loop, journal.begin, file_path)
         try:
-            await loop.run_in_executor(
-                None,
+            await _aguardar_executor(
+                loop,
                 functools.partial(
                     gravar_tags,
                     work_path,
@@ -1338,9 +1364,9 @@ async def _normalizar_offline(
                 ),
             )
         finally:
-            if journal is not None and not dry_run:
-                await loop.run_in_executor(None, journal.finish, file_path)
-        after = await loop.run_in_executor(None, snapshot_tags, work_path)
+            if journal is not None and not dry_run and journal_iniciado:
+                await _aguardar_executor(loop, journal.finish, file_path)
+        after = await _aguardar_executor(loop, snapshot_tags, work_path)
     finally:
         if work_dir:
             shutil.rmtree(work_dir, ignore_errors=True)
@@ -1590,7 +1616,6 @@ async def retag_directory(
     completed = False
 
     try:
-        file_iterator = iter(enumerate(files, 1))
 
         async def process_file(index, file_path):
             nonlocal last_album_key
@@ -1956,6 +1981,7 @@ async def retag_directory(
             work_path = file_path  # arquivo que de fato recebe a gravação
             after: dict | None = None
             journal_locked = False
+            journal_iniciado = False
 
             try:
                 if journal is not None and not dry_run:
@@ -1972,10 +1998,11 @@ async def retag_directory(
                         dir=work_dir,
                     )
                     os.close(descriptor)
-                    await loop.run_in_executor(None, shutil.copy2, file_path, work_path)
+                    await _aguardar_executor(loop, shutil.copy2, file_path, work_path)
                 elif journal is not None:
                     try:
-                        await loop.run_in_executor(None, journal.begin, file_path)
+                        journal_iniciado = True
+                        await _aguardar_executor(loop, journal.begin, file_path)
                     except Exception as exc:
                         raise RuntimeError(
                             "não foi possível guardar o backup para desfazer "
@@ -1986,8 +2013,8 @@ async def retag_directory(
                     # Modo "so capas": nenhuma tag e regravada; so a imagem
                     # (e a origem da capa no comentario) quando ha capa nova.
                     if cover_path:
-                        embedded = await loop.run_in_executor(
-                            None,
+                        embedded = await _aguardar_executor(
+                            loop,
                             functools.partial(
                                 metadata.replace_cover_only,
                                 work_path,
@@ -2004,8 +2031,8 @@ async def retag_directory(
                     # Mesmo que a capa atual seja mantida (ou não haja imagem
                     # para embutir), aproveita os links capturados pela busca.
                     try:
-                        await loop.run_in_executor(
-                            None,
+                        await _aguardar_executor(
+                            loop,
                             functools.partial(
                                 metadata.update_service_links_only,
                                 work_path,
@@ -2023,8 +2050,8 @@ async def retag_directory(
                             exc_info=True,
                         )
                 else:
-                    await loop.run_in_executor(
-                        None,
+                    await _aguardar_executor(
+                        loop,
                         functools.partial(
                             tag_function,
                             work_path,
@@ -2044,7 +2071,7 @@ async def retag_directory(
                         ),
                     )
 
-                after = await loop.run_in_executor(None, snapshot_tags, work_path)
+                after = await _aguardar_executor(loop, snapshot_tags, work_path)
 
             except Exception as exc:
                 stats["errors"] += 1
@@ -2058,9 +2085,12 @@ async def retag_directory(
                 return
 
             finally:
-                if journal is not None and not dry_run:
+                # Só fecha o journal quem abriu a transação (com o lock):
+                # cancelado esperando o lock, fechar aqui descartaria o
+                # backup do arquivo que outro worker está gravando.
+                if journal is not None and not dry_run and journal_iniciado:
                     try:
-                        await loop.run_in_executor(None, journal.finish, file_path)
+                        await _aguardar_executor(loop, journal.finish, file_path)
                     except Exception as exc:  # noqa: BLE001
                         logger.debug(
                             "Falha ao fechar o registro de %s: %s", file_path, exc
@@ -2176,29 +2206,34 @@ async def retag_directory(
             if track_progress:
                 track_progress.mark(file_path, None if tags_only else cover_outcome)
 
-        async def process_worker():
-            while True:
-                next_file = next(file_iterator, None)
-                if next_file is None:
-                    return
-                index, file_path = next_file
-                label = f"[{index:0{width}d}/{len(files)}]"
-                name = os.path.basename(file_path)
-                try:
-                    await process_file(index, file_path)
-                except asyncio.CancelledError:
-                    raise
-                except Exception as exc:
-                    stats["errors"] += 1
-                    _bloco(
-                        index,
-                        name,
-                        "erro",
-                        [ui.Par("Erro", f"inesperado ao processar: {exc}")],
-                    )
-                    logger.exception("Falha inesperada ao processar %s", file_path)
+        async def process_worker(_worker_index: int, entry: tuple[int, str]) -> None:
+            index, file_path = entry
+            name = os.path.basename(file_path)
+            try:
+                await process_file(index, file_path)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                stats["errors"] += 1
+                _bloco(
+                    index,
+                    name,
+                    "erro",
+                    [ui.Par("Erro", f"inesperado ao processar: {exc}")],
+                )
+                logger.exception("Falha inesperada ao processar %s", file_path)
 
-        await asyncio.gather(*(process_worker() for _ in range(worker_count)))
+        # Pool do núcleo (ultra-core 0.9.0, via run_pool_protegido):
+        # workers fixos + fila limitada
+        # com backpressure, igual aos downloads e ao retroativo de letras.
+        # A falha de um arquivo já é tratada dentro do worker (conta em
+        # stats["errors"] e o lote segue); cancelamento propaga.
+        await run_pool_protegido(
+            enumerate(files, 1),
+            process_worker,
+            workers=worker_count,
+            queue_size=worker_count * 2,
+        )
         completed = True
         if track_progress:
             track_progress.finish()
