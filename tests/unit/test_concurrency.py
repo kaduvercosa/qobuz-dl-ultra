@@ -506,3 +506,24 @@ async def test_run_bounded_ctrl_c_sincrono_no_worker_propaga_com_limpeza(fatal):
         await run_bounded(list(range(10)), worker, limit=1)
     assert processados == [0]
     assert asyncio.all_tasks() == antes
+
+
+async def test_run_bounded_ctrl_c_num_worker_para_os_outros():
+    # Ctrl+C num worker interrompe o lote inteiro: o worker vizinho,
+    # ainda esperando rede, não pode seguir para a "gravação" depois
+    # da interrupção.
+    gravou: list[int] = []
+    vizinho_comecou = asyncio.Event()
+
+    async def worker(index: int, item: int) -> int:
+        if item == 0:
+            await vizinho_comecou.wait()
+            raise SystemExit(130)
+        vizinho_comecou.set()
+        await asyncio.sleep(10)  # esperando rede (ex.: capa)
+        gravou.append(item)  # gravação que não pode acontecer
+        return item
+
+    with pytest.raises(SystemExit):
+        await run_bounded([0, 1], worker, limit=2)
+    assert gravou == []

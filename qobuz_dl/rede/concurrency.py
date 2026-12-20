@@ -140,6 +140,17 @@ async def run_pool_protegido(
             estado["produtor_falhou"] = True
             raise
 
+    def _interromper_lote() -> None:
+        # Interrupção num worker (Ctrl+C ou CancelledError espontâneo)
+        # para o lote inteiro: cancela a task do pool para os outros
+        # workers receberem o cancelamento já -- sem isto, quem estava
+        # esperando rede seguiria para a gravação depois do Ctrl+C, e
+        # o produtor drenaria o lote inteiro pulando itens.
+        estado["externo"] = True
+        tarefa = estado.get("tarefa")
+        if isinstance(tarefa, asyncio.Task) and not tarefa.done():
+            tarefa.cancel()
+
     async def _worker_protegido(index: int, item: T) -> R:
         if estado["espontaneo"]:
             return cast(R, _CANCELAMENTO_ESPONTANEO)
@@ -149,6 +160,7 @@ async def run_pool_protegido(
             if estado["externo"]:
                 raise
             estado["espontaneo"] = True
+            _interromper_lote()
             return cast(R, _CANCELAMENTO_ESPONTANEO)
         except (KeyboardInterrupt, SystemExit) as exc:
             # Ctrl+C (o handler de SIGINT faz sys.exit(130)) pode cair
@@ -161,6 +173,7 @@ async def run_pool_protegido(
             if estado["fatal"] is None:
                 estado["fatal"] = exc
             estado["espontaneo"] = True
+            _interromper_lote()
             return cast(R, _CANCELAMENTO_ESPONTANEO)
         if estado["externo"]:
             # O worker tratou o cancelamento e retornou: sem este
@@ -178,6 +191,7 @@ async def run_pool_protegido(
             queue_size=queue_size,
         )
     )
+    estado["tarefa"] = tarefa
     try:
         resultados = await asyncio.shield(tarefa)
     except BaseException as interrupcao:
@@ -197,6 +211,13 @@ async def run_pool_protegido(
                 await asyncio.shield(tarefa)
             except BaseException:
                 continue
+        if estado["fatal"] is not None and isinstance(
+            interrupcao, asyncio.CancelledError
+        ):
+            # O cancelamento do pool foi o supervisor parando os
+            # outros workers após o Ctrl+C num deles: propaga o
+            # Ctrl+C original, não o cancelamento interno.
+            raise cast(BaseException, estado["fatal"]) from None
         if estado["produtor_marcador"] and isinstance(interrupcao, RuntimeError):
             # O RuntimeError é só o marcador do iterável: propaga a
             # interrupção de verdade (cancelamento ou Ctrl+C).

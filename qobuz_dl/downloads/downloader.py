@@ -5052,8 +5052,11 @@ async def tqdm_download_segments(
         )
 
     except (KeyboardInterrupt, SystemExit):
+        # Ctrl+C não é falha da faixa: sinaliza o abort e propaga --
+        # engolir aqui fazia o `dl` de faixa avulsa sair com código 0
+        # sem baixar (o finally limpa os temporários).
         abort_event.set()
-        return
+        raise
 
     except LocalDownloadIOError:
         raise
