@@ -308,3 +308,20 @@ async def test_reset_grava_todas_as_opcoes_inclusive_as_desligadas(
     assert salvo.getboolean("qobuz", "verify_after_download") is False
     # e a tabela não cria a opção obsoleta
     assert not salvo.has_option("qobuz", "default_folder")
+
+
+@pytest.mark.parametrize(
+    "valor, esperado",
+    [
+        ("red", "255;0;0"),
+        ("vermelho", "255;0;0"),
+        ("10;20;30", "10;20;30"),
+        # Inválido nunca bloqueia: vale a cor padrão.
+        ("lixo", "95;168;211"),
+        ("", None),
+    ],
+)
+def test_valor_tipado_accent_color(valor, esperado):
+    cfg = configparser.ConfigParser(interpolation=None)
+    cfg.read_string(f"[qobuz]\naccent_color = {valor}\n")
+    assert config_padroes.valor_tipado(cfg, "qobuz", "accent_color") == esperado

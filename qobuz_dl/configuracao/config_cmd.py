@@ -54,6 +54,7 @@ from ultra_core.configuracao import (
 from qobuz_dl import perfil, ui
 from qobuz_dl.config_padroes import CONFIG_PADROES, EXTRAS_QOBUZ, TABELA, valor_texto
 from qobuz_dl.constants import DEFAULT_FOLDER, DEFAULT_TRACK
+from qobuz_dl.ui.color import normalizar_accent
 
 ACOES = ("show", "path", "get", "set", "reset", "completar", "perfis", "preferencias")
 OCULTO = "<redacted>"
@@ -677,6 +678,18 @@ def cmd_config(
             )
             return 1
         try:
+            if chave.lower() == "accent_color" and valor.strip():
+                # Nome de cor vale (`red`/`vermelho`): grava na forma
+                # canônica R;G;B, igual aos presets do assistente. A
+                # validação do núcleo só entende R;G;B e recusava o nome.
+                canonico = normalizar_accent(valor)
+                if canonico is None:
+                    raise ConfigErro(
+                        f"accent_color inválido: {valor.strip()!r} (use um "
+                        "nome de cor, ex.: red ou vermelho, ou R;G;B, "
+                        "ex.: 255;0;0)"
+                    )
+                valor = canonico
             antigo_ini = cfg.get(secao, chave) if cfg.has_option(secao, chave) else None
             validar_valor(antigo_ini, valor)
             validar_opcao(chave, valor)

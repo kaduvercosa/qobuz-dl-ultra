@@ -301,6 +301,17 @@ def valor_tipado(
     texto = valor_texto(cfg, secao, nome)
     if texto is None:
         return fallback
+    if nome.lower() == "accent_color":
+        # Nome de cor (`red`/`vermelho`) vale e sai canônico (R;G;B);
+        # inválido nunca bloqueia: vale a cor padrão (o aviso sai no
+        # bootstrap da CLI, ver color.AVISO_ACCENT_INVALIDO). A validação
+        # do núcleo recusaria o nome, por isso o desvio fica aqui.
+        from qobuz_dl.ui.color import _DEFAULT_ACCENT_RGB, normalizar_accent
+
+        if not texto.strip():
+            return fallback
+        padrao = ";".join(str(canal) for canal in _DEFAULT_ACCENT_RGB)
+        return normalizar_accent(texto) or padrao
     chave = TABELA.get(nome.lower())
     if chave is None:
         return texto

@@ -876,8 +876,18 @@ def configure(
 
     `espelho` (modo Atalho) é aceito aqui porque o `TerminalUI.configure`
     do núcleo não o conhece; `accent`/`estilo_caixa`/`teto_caixa` são os
-    parâmetros do núcleo.
+    parâmetros do núcleo. O `accent` em texto é resolvido aqui antes de
+    descer: nome de cor (`red`/`vermelho`) vale igual ao `R;G;B`, e valor
+    inválido avisa e cai na cor padrão, sem bloquear (o núcleo sozinho só
+    entende `R;G;B` e descartava o resto em silêncio).
     """
+    if accent is not None and not isinstance(accent, Accent):
+        rgb = _color.resolver_accent_rgb(accent)
+        if rgb is not None:
+            accent = Accent(rgb=rgb)
+        elif str(accent).strip():
+            warn(_color.aviso_accent_invalido(accent, origem="informado"))
+            accent = Accent(rgb=_color._DEFAULT_ACCENT_RGB)
     _terminal.configure(
         accent=accent,
         quiet=quiet,

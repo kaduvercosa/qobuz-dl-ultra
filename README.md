@@ -257,6 +257,8 @@ Esse fallback é decidido antes de iniciar a operação; se ocorrer uma falha lo
 
 Para escolher as preferências mais usadas sem editar o arquivo manualmente, execute `qobuz-dl config preferencias`. O menu agrupa opções de downloads, biblioteca e nomes, playlists, tags/letras/capas e interface. Você pode revisar as alterações e confirmar antes de gravar; sair com `q` descarta tudo. Formatos personalizados e opções avançadas continuam disponíveis com `qobuz-dl config set`.
 
+A cor de destaque (`accent_color`) aceita nome de cor básico em inglês ou português (`red`, `vermelho`, `azul`, `green`, `amarelo`...) ou o RGB `R;G;B` (ex.: `255;0;0`): `qobuz-dl config set accent_color red` grava `255;0;0` no arquivo, e um nome escrito à mão no `config.ini` também é aplicado. Valor que não é cor não bloqueia nada (nem o login): o programa usa a cor padrão, avisa uma vez no início e o `doctor` mostra o problema como aviso.
+
 > **Chaves de configuração unificadas:** valem também os nomes canônicos compartilhados com o tidal-dl-ultra (`quality`, `directory`, `allow_quality_fallback`, `save_lrc`, `lyrics`, `save_cover_file`); os nomes antigos (`default_quality`, `no_fallback`, `no_lrc_files`, `no_cover`...) continuam sendo lidos, então nenhum `config.ini` precisa mudar. `qobuz-dl config get quality` devolve o valor mesmo se o arquivo só tiver `default_quality`, e `delay` no config.ini define a espera entre faixas (a flag `--delay` manda).
 
 > **💡 Dica para usuários que estão atualizando:** Para acessar as opções de configuração mais recentes (como `embed_lyrics` e `multi_value_tags`), basta executar `qobuz-dl -r` para redefinir e gerar um novo arquivo `config.ini`, ou adicioná-las manualmente na seção `[qobuz]`.

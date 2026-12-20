@@ -467,10 +467,21 @@ def escolher_cor(atual: str = "") -> str:
 def _nome_cor(rgb: str) -> str:
     from ultra_core.ui import PRESETS_ACCENT
 
+    from qobuz_dl.ui.color import normalizar_accent
+
+    bruto = (rgb or "").strip()
+    if not bruto:
+        return "Azul Aço (padrão)"
+    canonico = normalizar_accent(bruto)
+    if canonico is None:
+        # Inválido não bloqueia: o resumo diz a verdade (vale a padrão).
+        return f"inválida ({bruto}) -- vale a padrão"
     for preset in PRESETS_ACCENT:
-        if preset.rgb == rgb:
-            return preset.nome.replace(" (padrão)", "")
-    return f"Personalizada ({rgb})" if rgb else "Azul Aço (padrão)"
+        if preset.rgb == canonico:
+            return preset.nome.replace(" (padrão)", "").strip()
+    if bruto != canonico:
+        return f"{bruto} ({canonico})"
+    return f"Personalizada ({canonico})"
 
 
 # ---------------------------------------------------------------------------
