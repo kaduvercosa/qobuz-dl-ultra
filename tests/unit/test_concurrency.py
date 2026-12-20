@@ -341,3 +341,165 @@ async def test_run_bounded_excecao_nao_cancela_lote_nem_muda_ordem():
     assert resultados[2] == 200
     assert isinstance(resultados[3], RuntimeError)
     assert resultados[4] == 400
+
+
+# --- Cancelamento supervisionado (apontamentos devin no ultra-core
+# PRs #17/#18, reproduzidos contra o ultra-core 0.9.0 publicado) ---
+
+
+async def test_run_bounded_worker_cancelled_espontaneo_fila_cheia_nao_trava():
+    # Worker levanta CancelledError por conta própria com a fila cheia:
+    # no pool puro isso travava o lote (caminho manual do 3.10, produtor
+    # bloqueado na fila) -- aqui propaga como cancelamento, sem órfãs e
+    # sem processar o resto do lote.
+    processados: list[int] = []
+
+    async def worker(index: int, item: int) -> int:
+        processados.append(item)
+        raise asyncio.CancelledError
+
+    antes = asyncio.all_tasks()
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(run_bounded(list(range(50)), worker, limit=1), timeout=5)
+    assert processados == [0]
+    assert asyncio.all_tasks() == antes
+
+
+async def test_run_bounded_worker_autocancelado_nao_vira_keyerror():
+    # Worker que cancela a própria task no último item: no pool puro
+    # (TaskGroup) o item ficava sem resultado e subia KeyError.
+    async def worker(index: int, item: int) -> int:
+        tarefa = asyncio.current_task()
+        assert tarefa is not None
+        tarefa.cancel()
+        await asyncio.sleep(0)
+        return item
+
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(run_bounded([1], worker, limit=1), timeout=5)
+
+
+async def test_run_bounded_worker_que_engole_cancelamento_nao_trava():
+    # Worker trata o cancelamento externo e retorna normalmente: o
+    # consumidor não pode puxar o próximo item (o produtor cancelado
+    # nunca envia a sentinela e o lote travava).
+    comecou = asyncio.Event()
+    processados: list[int] = []
+
+    async def worker(index: int, item: int) -> int:
+        processados.append(item)
+        comecou.set()
+        try:
+            await asyncio.sleep(10)
+        except asyncio.CancelledError:
+            return item
+        return item
+
+    task = asyncio.create_task(run_bounded(list(range(50)), worker, limit=1))
+    await comecou.wait()
+    for _ in range(20):
+        await asyncio.sleep(0)
+    task.cancel()
+
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(task, timeout=5)
+    assert processados == [0]
+
+
+async def test_run_bounded_cancelamento_na_limpeza_nao_se_perde_nem_interrompe():
+    # Falha do iterável encerra o lote e o worker entra em limpeza
+    # assíncrona; cancelar nesse momento tem de propagar o
+    # cancelamento (não a falha do iterável) sem interromper a
+    # limpeza -- nem com um segundo cancelamento.
+    limpeza_comecou = asyncio.Event()
+    estado = {"limpeza_terminou": False}
+
+    class _IteravelQueFalha(Sequence):
+        def __len__(self) -> int:
+            return 2
+
+        def __getitem__(self, indice):
+            return indice
+
+        def __iter__(self) -> Iterator[int]:
+            yield 0
+            raise RuntimeError("iterável falhou")
+
+    async def worker(index: int, item: int) -> int:
+        try:
+            await asyncio.sleep(10)
+        finally:
+            limpeza_comecou.set()
+            await asyncio.sleep(0.3)
+            estado["limpeza_terminou"] = True
+        return item
+
+    task = asyncio.create_task(
+        run_bounded(_IteravelQueFalha(), worker, limit=1)  # type: ignore[arg-type]
+    )
+    await limpeza_comecou.wait()
+    task.cancel()
+    await asyncio.sleep(0.05)
+    task.cancel()  # segundo cancelamento não interrompe a limpeza
+
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(task, timeout=5)
+    assert estado["limpeza_terminou"] is True
+
+
+async def test_run_bounded_falha_do_iteravel_propaga_original():
+    class _IteravelQueFalha(Sequence):
+        def __len__(self) -> int:
+            return 3
+
+        def __getitem__(self, indice):
+            return indice
+
+        def __iter__(self) -> Iterator[int]:
+            yield 0
+            yield 1
+            raise RuntimeError("iterável falhou")
+
+    async def worker(index: int, item: int) -> int:
+        return item
+
+    with pytest.raises(RuntimeError, match="iterável falhou"):
+        await asyncio.wait_for(
+            run_bounded(_IteravelQueFalha(), worker, limit=1),  # type: ignore[arg-type]
+            timeout=5,
+        )
+
+
+async def test_run_bounded_excecao_fatal_do_worker_propaga():
+    # BaseException que não é cancelamento nunca vira resultado do
+    # item: propaga e encerra o lote, sem task órfã.
+    class _Fatal(BaseException):
+        pass
+
+    async def worker(index: int, item: int) -> int:
+        raise _Fatal
+
+    antes = asyncio.all_tasks()
+    with pytest.raises(_Fatal):
+        await asyncio.wait_for(run_bounded(list(range(10)), worker, limit=1), timeout=5)
+    assert asyncio.all_tasks() == antes
+
+
+@pytest.mark.parametrize("fatal", [KeyboardInterrupt, SystemExit])
+async def test_run_bounded_ctrl_c_sincrono_no_worker_propaga_com_limpeza(fatal):
+    # Ctrl+C pode cair no código síncrono do worker (ex.: gravando
+    # tags no retroativo): propaga para quem chamou com o lote
+    # encerrado, para o finally de quem chamou (fechar sessão etc.)
+    # rodar -- KeyboardInterrupt/SystemExit solto em task filha
+    # interromperia essa limpeza.
+    processados: list[int] = []
+
+    async def worker(index: int, item: int) -> int:
+        processados.append(item)
+        raise fatal
+
+    antes = asyncio.all_tasks()
+    with pytest.raises(fatal):
+        await asyncio.wait_for(run_bounded(list(range(10)), worker, limit=1), timeout=5)
+    assert processados == [0]
+    assert asyncio.all_tasks() == antes

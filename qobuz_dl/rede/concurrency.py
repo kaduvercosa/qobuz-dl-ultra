@@ -12,20 +12,49 @@ por event loop. Assim, dois fluxos paralelos independentes (ex.: dois
 álbuns de uma playlist) não multiplicam o teto configurado em
 ``max_workers`` -- cada fila controla só o backlog da própria chamada,
 e o semáforo compartilhado controla o total em execução.
+
+``run_pool_protegido`` é a única porta de entrada para o pool neste
+programa (inclusive retroativo de tags e segmentos, que não usam o
+semáforo): ele supervisiona o ``run_pool`` do ultra-core 0.9.0 nos
+pontos de cancelamento que a revisão do núcleo apontou e que o 0.9.0
+publicado ainda não trata (devin, ultra-core PRs #17/#18):
+
+- worker que levanta ``CancelledError`` por conta própria (ou se
+  autocancela) com a fila cheia travava o lote no caminho manual do
+  Python 3.10 e virava ``KeyError`` no caminho ``TaskGroup``;
+- worker que trata o cancelamento externo e retorna normalmente fazia
+  o consumidor puxar o próximo item e travar esperando sentinela que
+  o produtor cancelado nunca envia;
+- cancelamento externo durante a limpeza após falha do iterável se
+  perdia (subia a falha do iterável) ou interrompia a limpeza
+  assíncrona do worker com um segundo cancelamento.
+
+O supervisor roda o pool numa task própria, protegida por ``shield``:
+cancelamento de quem chamou cancela o pool uma única vez, aguarda a
+limpeza terminar (mesmo se cancelarem de novo) e só então propaga
+``CancelledError``. ``CancelledError`` espontâneo do worker vira um
+marcador interno: os itens restantes não são processados e, com o
+lote encerrado sem travar, o cancelamento propaga. Quando o núcleo
+corrigir esses pontos, este supervisor pode sair.
 """
 
 import asyncio
 import contextvars
 import weakref
-from collections.abc import Awaitable, Callable, Sequence
-from typing import TypeVar
+from collections.abc import Awaitable, Callable, Iterable, Sequence
+from typing import TypeVar, cast
 
 from ultra_core.pool import run_pool
 
-__all__ = ["run_bounded"]
+__all__ = ["run_bounded", "run_pool_protegido"]
 
 T = TypeVar("T")
 R = TypeVar("R")
+
+# Marcador interno: o worker levantou CancelledError sem cancelamento
+# externo pedido. Nunca aparece no resultado de quem chamou -- vira
+# CancelledError propagado depois que o lote encerra.
+_CANCELAMENTO_ESPONTANEO = object()
 
 # Um semáforo por event loop e limite: não compartilha objetos asyncio entre
 # loops diferentes e permite que testes/consumidores usem limites distintos.
@@ -55,6 +84,90 @@ def _global_semaphore(limit: int) -> asyncio.Semaphore:
         semaphore = asyncio.Semaphore(limit)
         por_limite[limit] = semaphore
     return semaphore
+
+
+async def run_pool_protegido(
+    items: Iterable[T],
+    worker: Callable[[int, T], Awaitable[R]],
+    *,
+    workers: int,
+    queue_size: int,
+) -> list[R | Exception]:
+    """``run_pool`` do núcleo com o cancelamento supervisionado.
+
+    Mesmo contrato do pool (ordem original, exceção por item sem
+    cancelar o lote, backpressure com fila limitada), mais as
+    garantias de cancelamento descritas no topo do módulo: externo
+    propaga depois da limpeza, espontâneo do worker não trava nem
+    vira ``KeyError``, e worker que engole o cancelamento não puxa o
+    próximo item.
+    """
+    # externo: quem chamou cancelou (o supervisor cancela o pool uma
+    # vez). espontaneo: um worker levantou CancelledError por conta
+    # própria; o resto do lote não processa.
+    estado: dict[str, object] = {
+        "externo": False,
+        "espontaneo": False,
+        "fatal": None,
+    }
+
+    async def _worker_protegido(index: int, item: T) -> R:
+        if estado["espontaneo"]:
+            return cast(R, _CANCELAMENTO_ESPONTANEO)
+        try:
+            resultado = await worker(index, item)
+        except asyncio.CancelledError:
+            if estado["externo"]:
+                raise
+            estado["espontaneo"] = True
+            return cast(R, _CANCELAMENTO_ESPONTANEO)
+        except (KeyboardInterrupt, SystemExit) as exc:
+            # Ctrl+C (o handler de SIGINT faz sys.exit(130)) pode cair
+            # no código síncrono de um worker. KeyboardInterrupt/
+            # SystemExit dentro de task filha tem tratamento especial
+            # no asyncio e interromperia a limpeza de quem chamou
+            # (ex.: fechar a sessão HTTP no finally do retroativo):
+            # guarda a exceção, pula o resto do lote e o supervisor a
+            # relança no contexto de quem chamou, com o lote encerrado.
+            if estado["fatal"] is None:
+                estado["fatal"] = exc
+            estado["espontaneo"] = True
+            return cast(R, _CANCELAMENTO_ESPONTANEO)
+        if estado["externo"]:
+            # O worker tratou o cancelamento e retornou: sem este
+            # relançamento, o consumidor puxaria o próximo item e o
+            # lote travaria esperando a sentinela do produtor
+            # cancelado.
+            raise asyncio.CancelledError
+        return resultado
+
+    tarefa = asyncio.create_task(
+        run_pool(items, _worker_protegido, workers=workers, queue_size=queue_size)
+    )
+    try:
+        resultados = await asyncio.shield(tarefa)
+    except BaseException:
+        # Interrupção de quem chamou (cancelamento, Ctrl+C/SystemExit
+        # do handler de SIGINT caindo nesta espera, ou falha fatal do
+        # próprio pool): cancela o pool uma única vez e aguarda a
+        # limpeza dos workers protegida de novas interrupções -- um
+        # segundo Ctrl+C/timeout não interrompe a limpeza assíncrona,
+        # e o que propaga é a interrupção original, não uma falha do
+        # iterável que estivesse encerrando o lote. Sem isto, a task
+        # do pool ficaria órfã baixando depois da interrupção.
+        estado["externo"] = True
+        tarefa.cancel()
+        while not tarefa.done():
+            try:
+                await asyncio.shield(tarefa)
+            except BaseException:
+                continue
+        raise
+    if estado["fatal"] is not None:
+        raise cast(BaseException, estado["fatal"])
+    if any(resultado is _CANCELAMENTO_ESPONTANEO for resultado in resultados):
+        raise asyncio.CancelledError
+    return resultados
 
 
 async def run_bounded(
@@ -87,7 +200,7 @@ async def run_bounded(
     aninhado = limit in _slots_seguros.get()
     if aninhado:
         # Um worker só, sem semáforo: o slot já é do worker de fora.
-        return await run_pool(items, worker, workers=1, queue_size=2)
+        return await run_pool_protegido(items, worker, workers=1, queue_size=2)
 
     semaphore = _global_semaphore(limit)
     worker_count = min(limit, len(items))
@@ -100,7 +213,7 @@ async def run_bounded(
             finally:
                 _slots_seguros.reset(marcador)
 
-    return await run_pool(
+    return await run_pool_protegido(
         items,
         _com_slot,
         workers=worker_count,

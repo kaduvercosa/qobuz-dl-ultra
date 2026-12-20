@@ -37,7 +37,6 @@ from ultra_core.biblioteca.nomes import (
     sufixo_qualidade,
     truncar_nome_faixa,
 )
-from ultra_core.pool import run_pool
 
 from qobuz_dl import rede, ui
 from qobuz_dl.api import musicbrainz
@@ -92,7 +91,7 @@ from qobuz_dl.playlists.playlist_links import (
     absorb_playlist_copies,
     scan_dest_folder,
 )
-from qobuz_dl.rede.concurrency import run_bounded
+from qobuz_dl.rede.concurrency import run_bounded, run_pool_protegido
 from qobuz_dl.rede.http_download import (
     DownloadAborted,
     DownloadError,
@@ -4783,7 +4782,9 @@ async def tqdm_download_segments(
             async for attempt in AsyncRetrying(
                 stop=stop_after_attempt(3),
                 wait=wait_exponential(multiplier=1, min=1, max=10),
-                retry=retry_if_not_exception_type((KeyboardInterrupt, SystemExit)),
+                retry=retry_if_not_exception_type(
+                    (KeyboardInterrupt, SystemExit, asyncio.CancelledError)
+                ),
                 reraise=True,
             ):
                 with attempt:
@@ -4795,7 +4796,8 @@ async def tqdm_download_segments(
             logger.debug(f"HEAD falhou para segmento (assumindo tamanho 0): {e}")
             return 0
 
-    # Consulta tamanhos pelo pool do núcleo (ultra-core 0.9.0): workers
+    # Consulta tamanhos pelo pool do núcleo (ultra-core 0.9.0, via
+    # run_pool_protegido): workers
     # fixos + fila limitada com backpressure. Criar uma task por segmento
     # de uma faixa longa causava uma rajada de conexões antes mesmo do
     # download. get_seg_size nunca levanta (falha vira tamanho 0), então
@@ -4805,13 +4807,15 @@ async def tqdm_download_segments(
     async def _tamanho_do_segmento(_worker_index: int, seg_num: int) -> int:
         return await get_seg_size(seg_num)
 
-    sizes = await run_pool(
+    sizes = await run_pool_protegido(
         range(n_segments + 1),
         _tamanho_do_segmento,
         workers=max(1, tamanho_lote),
         queue_size=max(1, tamanho_lote) * 2,
     )
-    total_size = sum(sizes)
+    # get_seg_size não levanta Exception (falha vira 0); o isinstance
+    # só separa o tipo do pool (resultado ou exceção por item).
+    total_size = sum(tamanho for tamanho in sizes if isinstance(tamanho, int))
 
     position = position_pool.acquire() if (is_parallel and position_pool) else 0
 
@@ -4847,7 +4851,9 @@ async def tqdm_download_segments(
         async for attempt in AsyncRetrying(
             stop=stop_after_attempt(SEGMENTO_TENTATIVAS),
             wait=wait_exponential(multiplier=2, min=2, max=SEGMENTO_ESPERA_MAX_S),
-            retry=retry_if_not_exception_type((KeyboardInterrupt, SystemExit)),
+            retry=retry_if_not_exception_type(
+                (KeyboardInterrupt, SystemExit, asyncio.CancelledError)
+            ),
             reraise=True,
         ):
             with attempt:
@@ -4959,7 +4965,7 @@ async def tqdm_download_segments(
 
                     for inicio in range(2, n_segments + 1, workers):
                         lote = range(inicio, min(inicio + workers, n_segments + 1))
-                        results = await run_pool(
+                        results = await run_pool_protegido(
                             lote,
                             _busca_segmento,
                             workers=max(1, len(lote)),
