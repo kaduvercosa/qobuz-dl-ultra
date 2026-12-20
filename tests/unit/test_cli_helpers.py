@@ -429,6 +429,7 @@ class TestBootstrapUi:
             (["cfg", "get", "directory"], False),
             (["artists", "--sincronizar-checklist"], False),
             (["artists", "--sincronizar-checklist=lista.txt"], False),
+            (["--version"], False),
         ],
     )
     def test_aviso_de_accent_invalido_uma_vez(self, monkeypatch, argv, avisa):

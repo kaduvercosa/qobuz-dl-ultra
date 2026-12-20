@@ -201,11 +201,12 @@ def _saida_valor_unico(argv: list) -> bool:
 
     Vale para qualquer `--json` (inclusive `inspect --json`, fora de
     `_COMANDOS_JSON`), `config path`/`config get` (um caminho/valor só),
-    `--sincronizar-checklist` (um JSON só, capturado em `main`) e o modo
-    Atalho ligado por ambiente. Nessas saídas o aviso de accent inválido
-    não entra: quem diagnostica é o `doctor` (WARN).
+    `--version` (uma linha só), `--sincronizar-checklist` (um JSON só,
+    capturado em `main`) e o modo Atalho ligado por ambiente. Nessas
+    saídas o aviso de accent inválido não entra: quem diagnostica é o
+    `doctor` (WARN).
     """
-    if "--json" in argv:
+    if "--json" in argv or "--version" in argv:
         return True
     if any(
         arg == "--sincronizar-checklist" or arg.startswith("--sincronizar-checklist=")
