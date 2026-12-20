@@ -170,6 +170,102 @@ class TestLoadAccentRgb:
         # Sem cabeçalho de seção nenhum -- configparser.MissingSectionHeaderError.
         self._preparar_config(tmp_path, monkeypatch, "isto nao e um ini valido")
         assert color._load_accent_rgb() == color._DEFAULT_ACCENT_RGB
+        # INI corrompido não vira aviso de accent: o erro do arquivo é do
+        # comando que lê a configuração, não da cor.
+        assert color._ler_accent_config()[1] is None
+
+    @pytest.mark.parametrize(
+        "valor, esperado",
+        [
+            ("red", (255, 0, 0)),
+            ("vermelho", (255, 0, 0)),
+            ("Vermelho", (255, 0, 0)),
+            ("AZUL", (0, 0, 255)),
+            ("green", (0, 128, 0)),
+            ("verde", (0, 128, 0)),
+            ("amarelo", (255, 255, 0)),
+            ("roxo", (128, 0, 128)),
+            ("ciano", (0, 255, 255)),
+            ("fúcsia", (255, 0, 255)),
+            # O `config set` já aceitava vírgula/espaço pelo núcleo, mas o
+            # boot descartava: gravado e nunca aplicado.
+            ("10,20,30", (10, 20, 30)),
+            ("10 20 30", (10, 20, 30)),
+        ],
+    )
+    def test_accent_nomeado_e_aplicado_no_boot(
+        self, tmp_path, monkeypatch, valor, esperado
+    ):
+        # Regressão: `accent_color = red` virava o azul padrão em silêncio
+        # (o núcleo só entende R;G;B). Nome válido tem de ser a cor pedida.
+        self._preparar_config(
+            tmp_path, monkeypatch, f"[qobuz]\naccent_color = {valor}\n"
+        )
+        assert color._load_accent_rgb() == esperado
+        assert color._ler_accent_config() == (esperado, None)
+
+    @pytest.mark.parametrize("valor", ["lixo", "10;20;300", "vermelho-claro"])
+    def test_accent_invalido_cai_no_padrao_com_aviso(
+        self, tmp_path, monkeypatch, valor
+    ):
+        # Inválido nunca bloqueia, mas também não é mais silêncio total:
+        # padrão + aviso dizendo o que veio e como corrigir.
+        self._preparar_config(
+            tmp_path, monkeypatch, f"[qobuz]\naccent_color = {valor}\n"
+        )
+        rgb, aviso = color._ler_accent_config()
+        assert rgb == color._DEFAULT_ACCENT_RGB
+        assert aviso is not None
+        assert valor in aviso
+        assert "cor padrão" in aviso
+        assert "config set accent_color red" in aviso
+
+    def test_accent_vazio_e_padrao_sem_aviso(self, tmp_path, monkeypatch):
+        self._preparar_config(tmp_path, monkeypatch, "[qobuz]\naccent_color =\n")
+        assert color._ler_accent_config() == (color._DEFAULT_ACCENT_RGB, None)
+
+
+class TestResolverAccent:
+    @pytest.mark.parametrize(
+        "valor, esperado",
+        [
+            ("red", "255;0;0"),
+            ("vermelho", "255;0;0"),
+            ("  Red  ", "255;0;0"),
+            ("10;20;30", "10;20;30"),
+            ("10, 20, 30", "10;20;30"),
+            ((1, 2, 3), "1;2;3"),
+            ("lixo", None),
+            ("", None),
+            (None, None),
+            ("10;20", None),
+            ("10;20;256", None),
+        ],
+    )
+    def test_normalizar_accent(self, valor, esperado):
+        assert color.normalizar_accent(valor) == esperado
+
+
+class TestConfigureAccent:
+    """`ui.configure(accent=...)` é a porta do assistente (valor atual do
+    config): nome tem de valer, inválido avisa e cai no padrão."""
+
+    @pytest.fixture(autouse=True)
+    def _restaurar_accent(self):
+        yield
+        ui.configure(color=False, accent="95;168;211")
+
+    def test_nome_de_cor_e_aplicado(self):
+        ui.configure(color=True, accent="vermelho")
+        assert ui.padrao.accent.rgb == (255, 0, 0)
+
+    def test_invalido_avisa_e_cai_no_padrao(self, monkeypatch):
+        avisos = []
+        monkeypatch.setattr(ui, "warn", avisos.append)
+        ui.configure(color=True, accent="lixo")
+        assert ui.padrao.accent.rgb == color._DEFAULT_ACCENT_RGB
+        assert len(avisos) == 1
+        assert "lixo" in avisos[0] and "cor padrão" in avisos[0]
 
 
 # --------------------------------------------------------------------

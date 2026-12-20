@@ -411,6 +411,28 @@ class TestBootstrapUi:
         cli._bootstrap_ui()
         assert recebido == esperado
 
+    @pytest.mark.parametrize(
+        "argv, avisa",
+        [
+            (["config", "show"], True),
+            (["login"], True),
+            # Saída que tem de ser só JSON/script/Atalho: sem aviso aqui
+            # (o doctor mostra o problema como WARN).
+            (["config", "show", "--json"], False),
+            (["completion", "bash"], False),
+            (["dl", "--atalho", "URL"], False),
+        ],
+    )
+    def test_aviso_de_accent_invalido_uma_vez(self, monkeypatch, argv, avisa):
+        avisos = []
+        monkeypatch.setattr(sys, "argv", ["qobuz-dl", *argv])
+        monkeypatch.setattr(cli, "AVISO_ACCENT_INVALIDO", "accent_color inválido")
+        monkeypatch.setattr(cli.ui, "configure", lambda **kw: None)
+        monkeypatch.setattr(cli.ui, "install_logging", lambda: None)
+        monkeypatch.setattr(cli.ui, "warn", avisos.append)
+        cli._bootstrap_ui()
+        assert avisos == (["accent_color inválido"] if avisa else [])
+
 
 # ---------------------------------------------------------------------------
 # tags --undo / --undo-list

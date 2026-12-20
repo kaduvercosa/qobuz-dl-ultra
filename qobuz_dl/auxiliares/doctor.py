@@ -177,6 +177,21 @@ def check_config(config_file: str) -> list[Check]:
         )
     else:
         out.append(Check(PASS, "Valores do config", "válidos"))
+    accent = (valor_texto(cfg, section, "accent_color") or "").strip()
+    if accent:
+        from qobuz_dl.ui.color import normalizar_accent
+
+        if normalizar_accent(accent) is None:
+            # Aviso, não FAIL: accent inválido cai na cor padrão e nunca
+            # bloqueia o programa (inclusive o login).
+            out.append(
+                Check(
+                    WARN,
+                    "Cor de destaque",
+                    f"accent_color = {accent} não é uma cor; vale a padrão "
+                    "(use um nome, ex.: red/vermelho, ou R;G;B)",
+                )
+            )
     from qobuz_dl import auth as _auth
 
     disable_kr = _auth.resolver_disable_keyring(cfg, section)

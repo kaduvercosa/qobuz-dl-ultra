@@ -298,3 +298,20 @@ def test_cor_nas_etapas_seguintes(tmp_path, monkeypatch, capsys):
     assert "\033[38;2;180;140;255m" in out
     etapa2 = out.split("[ ETAPA 2 DE 6")[0]
     assert "\033[38;2;180;140;255m" in etapa2
+
+
+@pytest.mark.parametrize(
+    "valor, esperado",
+    [
+        ("", "Azul Aço (padrão)"),
+        ("95;168;211", "Azul Aço"),
+        ("red", "red (255;0;0)"),
+        ("vermelho", "vermelho (255;0;0)"),
+        ("1;2;3", "Personalizada (1;2;3)"),
+        ("lixo", "inválida (lixo) -- vale a padrão"),
+    ],
+)
+def test_nome_cor_no_resumo(valor, esperado):
+    # O resumo diz a verdade: nome válido com o RGB que vale, inválido
+    # marcado como inválido (vale a padrão, sem bloquear o assistente).
+    assert assistente._nome_cor(valor) == esperado

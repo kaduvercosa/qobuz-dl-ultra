@@ -56,6 +56,7 @@ from qobuz_dl.downloads.downloader import DEFAULT_FOLDER, DEFAULT_TRACK
 from qobuz_dl.nucleo.core import QobuzDL
 from qobuz_dl.ui.color import (
     ANSI_BOLD,
+    AVISO_ACCENT_INVALIDO,
     MUTED,
     OFF,
     RESET,
@@ -208,6 +209,12 @@ def _bootstrap_ui() -> None:
         color=False if ("--no-color" in argv or atalho) else None,
     )
     ui.install_logging()
+    # Accent inválido no config.ini: a cor padrão já vale desde o import de
+    # color.py e nada bloqueia (login incluso); aqui só o aviso, uma vez.
+    # Fora dos modos cuja saída tem de ser só JSON/script/Atalho -- nesses,
+    # o `doctor` mostra o mesmo problema como WARN.
+    if AVISO_ACCENT_INVALIDO and not (atalho or so_script or _saida_so_json(argv)):
+        ui.warn(AVISO_ACCENT_INVALIDO)
 
 
 _bootstrap_ui()

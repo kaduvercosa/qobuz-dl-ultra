@@ -143,6 +143,23 @@ def test_check_config_sem_login_avisa_sem_reprovar(tmp_path, keyring_falso):
     assert niveis["Login"] == WARN
 
 
+def test_check_config_accent_invalido_avisa_sem_reprovar(tmp_path, keyring_falso):
+    # Accent inválido cai na cor padrão e nunca bloqueia: WARN, não FAIL.
+    keyring_falso()
+    texto = CONFIG_OK.format(directory="/x") + "accent_color = lixo\n"
+    r = doctor.check_config(_cfg(tmp_path, texto))
+    assert _niveis(r)["Cor de destaque"] == WARN
+    assert FAIL not in _niveis(r).values()
+
+
+@pytest.mark.parametrize("valor", ["red", "vermelho", "255;0;0"])
+def test_check_config_accent_valido_sem_aviso(tmp_path, keyring_falso, valor):
+    keyring_falso()
+    texto = CONFIG_OK.format(directory="/x") + f"accent_color = {valor}\n"
+    r = doctor.check_config(_cfg(tmp_path, texto))
+    assert "Cor de destaque" not in _niveis(r)
+
+
 def test_check_config_secao_default(tmp_path, keyring_falso):
     keyring_falso()
     texto = "[DEFAULT]\nemail=a\napp_id=1\nsecrets=s\ndefault_quality=6\n"

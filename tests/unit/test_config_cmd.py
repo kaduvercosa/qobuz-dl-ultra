@@ -220,6 +220,33 @@ def test_set_com_nova_cria_a_opcao(ini):
     assert "inventada = 1" in open(ini, encoding="utf-8").read()
 
 
+@pytest.mark.parametrize(
+    "valor, gravado",
+    [
+        ("red", "255;0;0"),
+        ("vermelho", "255;0;0"),
+        ("AZUL", "0;0;255"),
+        ("10,20,30", "10;20;30"),
+        ("10;20;30", "10;20;30"),
+    ],
+)
+def test_set_accent_color_nomeado_grava_canonico(ini, valor, gravado):
+    # Regressão: `config set accent_color red` era recusado pela validação
+    # do núcleo (só R;G;B). Nome válido entra e grava na forma canônica,
+    # igual aos presets do assistente.
+    assert _rodar(ini, action="set", key="accent_color", value=valor) == 0
+    assert f"accent_color = {gravado}" in open(ini, encoding="utf-8").read()
+
+
+def test_set_accent_color_invalido_nao_grava_e_explica(ini, capsys):
+    antes = open(ini, encoding="utf-8").read()
+    assert _rodar(ini, action="set", key="accent_color", value="lixo") == 1
+    assert open(ini, encoding="utf-8").read() == antes
+    saida = capsys.readouterr().out
+    assert "accent_color inválido" in saida
+    assert "red ou vermelho" in saida
+
+
 def test_preferencias_salva_opcoes_de_categorias_diferentes(ini, monkeypatch):
     respostas = iter(["1", "2", "4", "2", "0", "s"])
     monkeypatch.setattr("builtins.input", lambda _prompt="": next(respostas))
