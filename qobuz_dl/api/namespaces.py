@@ -4,7 +4,7 @@ Os namespaces delegam ao ``Client`` existente; não alteram autenticação,
 transporte, cache, limitação de taxa ou tratamento de erros.
 """
 
-from typing import Any
+from typing import Any, List
 
 
 class CatalogNamespace:
@@ -110,7 +110,7 @@ class PlaylistsNamespace:
     ) -> Any:
         return await self._client.create_qobuz_playlist(name, description, is_public)
 
-    async def add_tracks(self, playlist_id: str, track_ids: list) -> bool:
+    async def add_tracks(self, playlist_id: str, track_ids: List[Any]) -> bool:
         return await self._client.add_tracks_to_qobuz_playlist(playlist_id, track_ids)
 
 
