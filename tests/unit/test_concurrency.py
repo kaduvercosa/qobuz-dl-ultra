@@ -527,3 +527,32 @@ async def test_run_bounded_ctrl_c_num_worker_para_os_outros():
     with pytest.raises(SystemExit):
         await run_bounded([0, 1], worker, limit=2)
     assert gravou == []
+
+
+@pytest.mark.parametrize("interrupcao", [SystemExit, asyncio.CancelledError])
+async def test_run_bounded_iteravel_interrompido_com_worker_ativo(interrupcao):
+    # Ctrl+C caindo no produtor (iterável levanta SystemExit/
+    # CancelledError) com worker ativo: o encerramento do pool não
+    # pode travar esperando sentinela, e a interrupção propaga.
+    class _IteravelInterrompido(Sequence):
+        def __len__(self) -> int:
+            return 4
+
+        def __getitem__(self, indice):
+            return indice
+
+        def __iter__(self) -> Iterator[int]:
+            yield 0
+            yield 1
+            raise interrupcao
+
+    async def worker(index: int, item: int) -> int:
+        await asyncio.sleep(10)
+        return item
+
+    antes = asyncio.all_tasks()
+    # Sem wait_for pelo mesmo motivo do Ctrl+C no worker (SystemExit
+    # em task filha no 3.10/3.11).
+    with pytest.raises(interrupcao):
+        await run_bounded(_IteravelInterrompido(), worker, limit=1)  # type: ignore[arg-type]
+    assert asyncio.all_tasks() == antes

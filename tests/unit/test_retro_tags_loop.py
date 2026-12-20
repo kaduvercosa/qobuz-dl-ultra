@@ -2423,3 +2423,26 @@ class TestTagsEmParalelo:
         assert downloads == [("download", "https://img/album.jpg")]
         assert stats["total"] == stats["updated"] == 2
         assert _temporarios(amb.pasta) == []
+
+
+async def test_aguardar_executor_espera_thread_antes_de_propagar_cancelamento():
+    # Cancelar o await não para a thread que grava tags: o helper só
+    # propaga o cancelamento depois que ela termina, para o journal
+    # não descartar o backup antes da gravação.
+    import threading
+    import time
+
+    terminou = threading.Event()
+
+    def gravar():
+        time.sleep(0.3)
+        terminou.set()
+        return "ok"
+
+    loop = asyncio.get_running_loop()
+    task = asyncio.create_task(retro_tags._aguardar_executor(loop, gravar))
+    await asyncio.sleep(0.05)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert terminou.is_set()

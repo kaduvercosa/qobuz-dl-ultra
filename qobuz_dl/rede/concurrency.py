@@ -157,7 +157,11 @@ async def run_pool_protegido(
         try:
             resultado = await worker(index, item)
         except asyncio.CancelledError:
-            if estado["externo"]:
+            if estado["externo"] or estado["produtor_falhou"]:
+                # Cancelamento de encerramento (externo ou do pool
+                # após falha do iterável): propaga para o consumidor
+                # sair -- absorver como espontâneo devolveria o
+                # consumidor à fila sem sentinelas e travaria o lote.
                 raise
             estado["espontaneo"] = True
             _interromper_lote()
@@ -175,7 +179,7 @@ async def run_pool_protegido(
             estado["espontaneo"] = True
             _interromper_lote()
             return cast(R, _CANCELAMENTO_ESPONTANEO)
-        if estado["externo"]:
+        if estado["externo"] or estado["produtor_falhou"]:
             # O worker tratou o cancelamento e retornou: sem este
             # relançamento, o consumidor puxaria o próximo item e o
             # lote travaria esperando a sentinela do produtor
