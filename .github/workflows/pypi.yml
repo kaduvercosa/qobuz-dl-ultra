@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       manual_version:
-        description: 'Versão a forçar no PyPI (ex.: 2.5.6) -- obrigatório, sem default de propósito (ver nota abaixo)'
+        description: 'Versão a publicar no PyPI -- tem de ser igual ao __version__ do código (ex.: 2.7.8.2); obrigatório, sem default de propósito (ver nota abaixo)'
         required: true
         # ANTES: default: '2.5.2' -- um valor fixo que ficava desatualizado
         # a cada release e nunca era atualizado junto. Sem perceber, dar
@@ -42,30 +42,33 @@ jobs:
 
     - name: Extrai a versão
       id: extract_version
+      env:
+        EVENTO: ${{ github.event_name }}
+        VERSAO_MANUAL: ${{ github.event.inputs.manual_version }}
       run: |
-        if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-          VERSION="${{ github.event.inputs.manual_version }}"
+        if [ "$EVENTO" = "workflow_dispatch" ]; then
+          VERSION="$VERSAO_MANUAL"
         else
           VERSION=${GITHUB_REF_NAME#v}
         fi
-        echo "VERSION=$VERSION" >> $GITHUB_ENV
-        echo "Versão que será injetada: $VERSION"
+        echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+        echo "Versão da release: $VERSION"
 
-    - name: Sobrescreve __version__ no dispatch manual
-      # ANTES: esse valor era calculado e guardado em $VERSION, mas nunca
-      # era usado em lugar nenhum -- `python -m build` sempre lia a versão
-      # de qobuz_dl/__init__.py (via pyproject.toml, version = {attr =
-      # "qobuz_dl.__version__"}), ignorando por completo o input manual.
-      # O botão "forçar versão" não forçava nada. Este passo escreve
-      # $VERSION de volta no __init__.py ANTES do build, só quando o
-      # gatilho é o dispatch manual -- numa release publicada normal, o
-      # __init__.py já reflete a versão certa (é de lá que o "Bump
-      # version to X" de cada release parte), então não precisa reescrever.
-      if: github.event_name == 'workflow_dispatch'
+    # Portão da release: a tag (ou a versão digitada no dispatch manual)
+    # tem de ser exatamente o __version__ do código. Sem isto, uma tag
+    # errada publicava no PyPI a versão do __init__.py com nome de
+    # release diferente -- e o dispatch manual ainda sobrescrevia o
+    # __init__.py com a versão digitada, publicando código que nunca
+    # existiu no repositório com aquele número. Divergiu, falha aqui,
+    # antes do build: corrija a tag ou faça o bump e tente de novo.
+    - name: Confere tag x __version__
       run: |
-        sed -i "s/^__version__ = .*/__version__ = \"$VERSION\"/" qobuz_dl/__init__.py
-        echo "Conferindo o __init__.py atualizado:"
-        grep "^__version__" qobuz_dl/__init__.py
+        CODIGO=$(python3 -c "import re,pathlib; print(re.search(r'^__version__ = \"([^\"]+)\"', pathlib.Path('qobuz_dl/__init__.py').read_text(), re.M).group(1))")
+        echo "Release: $VERSION | __version__ no código: $CODIGO"
+        if [ "$VERSION" != "$CODIGO" ]; then
+          echo "::error::tag/versão da release ($VERSION) diferente do __version__ ($CODIGO); nada foi publicado."
+          exit 1
+        fi
 
     - name: Instala as ferramentas de build
       run: python -m pip install --upgrade pip build
