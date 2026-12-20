@@ -1,6 +1,6 @@
+import errno
 from pathlib import Path
 from types import SimpleNamespace
-import errno
 
 import pytest
 

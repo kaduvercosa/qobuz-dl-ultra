@@ -3,10 +3,10 @@
 from collections import defaultdict
 
 import pytest
-from qobuz_dl.metadata import _get_tags_to_add, translate_genre
-from qobuz_dl.settings import QobuzDLSettings
 
 from qobuz_dl import metadata
+from qobuz_dl.metadata import _get_tags_to_add, translate_genre
+from qobuz_dl.settings import QobuzDLSettings
 
 pytestmark = pytest.mark.unit
 

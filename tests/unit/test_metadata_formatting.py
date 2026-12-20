@@ -4,6 +4,7 @@ lógica de string/nome que alimenta tag_flac()/tag_mp3().
 """
 
 import pytest
+
 from qobuz_dl.metadata import (
     _format_copyright,
     _format_genres,

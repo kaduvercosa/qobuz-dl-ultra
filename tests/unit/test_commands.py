@@ -9,6 +9,7 @@ ganhar as flags esperadas).
 import io
 
 import pytest
+
 from qobuz_dl.commands import (
     ColoredArgumentParser,
     CustomHelpFormatter,

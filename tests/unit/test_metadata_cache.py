@@ -1,8 +1,7 @@
 import asyncio
 
-from qobuz_dl.metadata_cache import MetadataCache, cache_key
-
 from qobuz_dl import metadata_cache as cache_module
+from qobuz_dl.metadata_cache import MetadataCache, cache_key
 
 
 def test_cache_key_ignora_assinatura_e_timestamp():

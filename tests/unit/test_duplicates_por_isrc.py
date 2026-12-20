@@ -4,9 +4,9 @@ import os
 from types import SimpleNamespace
 
 import pytest
-from qobuz_dl.identidade import LeituraFaixa
 
 from qobuz_dl import duplicates_cmd as dup
+from qobuz_dl.identidade import LeituraFaixa
 
 pytestmark = pytest.mark.unit
 

@@ -4,6 +4,7 @@ import importlib.util
 import os
 
 import pytest
+
 from qobuz_dl.commands import CODIGOS_DE_SAIDA, SAIDA_POR_COMANDO, qobuz_dl_args
 
 RAIZ = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))

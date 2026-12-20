@@ -8,9 +8,9 @@ import signal
 from typing import Any
 
 import pytest
-from qobuz_dl.commands import SAIDA_POR_COMANDO, qobuz_dl_args
 
 from qobuz_dl import cli, fila, ui
+from qobuz_dl.commands import SAIDA_POR_COMANDO, qobuz_dl_args
 
 ALBUM = "https://play.qobuz.com/album/abc123"
 FAIXA = "https://open.qobuz.com/track/777"

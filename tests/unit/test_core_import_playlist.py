@@ -10,6 +10,7 @@ import types
 from types import SimpleNamespace
 
 import pytest
+
 import qobuz_dl.playlist_import as playlist_import
 
 platform_fetcher = types.ModuleType("qobuz_dl.platform_fetcher")

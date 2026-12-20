@@ -3,9 +3,8 @@
 import os
 import sqlite3
 
-from qobuz_dl.library_db import LibraryDB
-
 from qobuz_dl import doctor
+from qobuz_dl.library_db import LibraryDB
 
 
 def _niveis(results, nome):

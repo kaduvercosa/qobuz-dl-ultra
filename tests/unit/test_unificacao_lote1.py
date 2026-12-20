@@ -1,12 +1,12 @@
 """Lote 1 da unificação qobuz × tidal (pontuais do qobuz)."""
 
 import pytest
+
+from qobuz_dl import __version__
 from qobuz_dl.commands import qobuz_dl_args
 from qobuz_dl.metadata import ID3_LEGEND, _mime_da_capa
 from qobuz_dl.settings import QobuzDLSettings
 from qobuz_dl.utils import clean_filename
-
-from qobuz_dl import __version__
 
 
 def test_version_e_alias_search_e_delay_float(capsys):

@@ -9,9 +9,9 @@ substituído por um fake que registra os argumentos.
 import builtins
 
 import pytest
-from qobuz_dl.qopy import Client, _resolve_user_auth_token
 
 from qobuz_dl import fuzzy, ui
+from qobuz_dl.qopy import Client, _resolve_user_auth_token
 
 pytestmark = pytest.mark.unit
 

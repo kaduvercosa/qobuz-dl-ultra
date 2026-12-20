@@ -3,6 +3,7 @@
 from unittest.mock import MagicMock
 
 import pytest
+
 from qobuz_dl.lyrics_engine import LyricsCandidate, LyricsEngine, LyricsQuery
 from qobuz_dl.settings import QobuzDLSettings
 

@@ -6,11 +6,11 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
-from qobuz_dl.lyrics_engine import LyricsEngine
-from qobuz_dl.settings import QobuzDLSettings
 
 from qobuz_dl import binilyrics as bl
 from qobuz_dl import commands, retro_tagger
+from qobuz_dl.lyrics_engine import LyricsEngine
+from qobuz_dl.settings import QobuzDLSettings
 
 TTML = """<tt xmlns="http://www.w3.org/ns/ttml"
     xmlns:itunes="http://music.apple.com/lyric-ttml-internal" xml:lang="en">

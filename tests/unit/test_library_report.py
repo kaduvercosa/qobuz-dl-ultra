@@ -9,10 +9,10 @@ import sys
 from types import SimpleNamespace
 
 import pytest
-from qobuz_dl.settings import QobuzDLSettings
 
 from qobuz_dl import library_report as lr
 from qobuz_dl import metadata
+from qobuz_dl.settings import QobuzDLSettings
 
 pytestmark = pytest.mark.unit
 

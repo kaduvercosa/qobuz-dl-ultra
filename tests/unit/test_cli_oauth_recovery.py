@@ -5,9 +5,9 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-from qobuz_dl.exceptions import AuthenticationError
 
 from qobuz_dl import cli
+from qobuz_dl.exceptions import AuthenticationError
 
 pytestmark = pytest.mark.unit
 

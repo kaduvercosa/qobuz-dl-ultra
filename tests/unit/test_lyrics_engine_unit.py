@@ -37,6 +37,7 @@ de teste).
 from unittest.mock import MagicMock
 
 import pytest
+
 import qobuz_dl.lyrics_engine as le_module
 from qobuz_dl.lyrics_engine import LyricsEngine
 

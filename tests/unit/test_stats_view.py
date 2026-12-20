@@ -11,9 +11,9 @@ pra mutagen/httpx/tenacity/etc.
 import re
 
 import pytest
-from qobuz_dl.stats_view import _fmt_date, render_stats
 
 from qobuz_dl import stats_view, ui
+from qobuz_dl.stats_view import _fmt_date, render_stats
 
 
 # --------------------------------------------------------------------

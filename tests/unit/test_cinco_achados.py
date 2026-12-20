@@ -16,9 +16,9 @@ import inspect
 from types import SimpleNamespace
 
 import pytest
-from qobuz_dl.settings import QobuzDLSettings
 
 from qobuz_dl import cli, commands, core, downloader
+from qobuz_dl.settings import QobuzDLSettings
 
 from .test_metadata_tagging import _album, _item
 

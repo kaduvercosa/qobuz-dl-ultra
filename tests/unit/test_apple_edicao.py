@@ -1,6 +1,7 @@
 """Capa da Apple: a edição pedida (Deluxe x padrão) tem que ser a do candidato."""
 
 import pytest
+
 from qobuz_dl.utils import (
     album_titulo_completo,
     edicao_album,

@@ -15,10 +15,10 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from qobuz_dl.download_utils import _short_track_name
-from qobuz_dl.downloader import _indice_da_faixa, dados_resumo
 
 from qobuz_dl import downloader, ui
+from qobuz_dl.download_utils import _short_track_name
+from qobuz_dl.downloader import _indice_da_faixa, dados_resumo
 
 pytestmark = pytest.mark.ui
 

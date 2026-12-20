@@ -11,9 +11,9 @@ A rolagem e as teclas ficam com `test_core_tui_40_colunas.py` (tela real).
 import asyncio
 
 import pytest
-from qobuz_dl.interactive_ui import LINHAS_DETALHE
 
 from qobuz_dl import core, ui
+from qobuz_dl.interactive_ui import LINHAS_DETALHE
 
 pytestmark = pytest.mark.unit
 

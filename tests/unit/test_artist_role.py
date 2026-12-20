@@ -1,6 +1,7 @@
 """Funcao do artista pesquisado numa faixa (coluna FUNCAO da TUI)."""
 
 import pytest
+
 from qobuz_dl.artist_role import (
     SEM_FUNCAO,
     _parse_performers,

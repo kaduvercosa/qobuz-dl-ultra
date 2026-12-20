@@ -21,13 +21,13 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
+
+from qobuz_dl import retro_tagger
 from qobuz_dl.retro_tagger import (
     extract_track_id,
     fetch_qobuz_lyrics_raw,
     inspect_existing_lyrics,
 )
-
-from qobuz_dl import retro_tagger
 
 _PLACEHOLDER = "Linha de teste um\nLinha de teste dois"
 

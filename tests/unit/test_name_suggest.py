@@ -5,9 +5,9 @@ import subprocess
 import sys
 
 import pytest
-from qobuz_dl.settings import QobuzDLSettings
 
 from qobuz_dl import name_suggest
+from qobuz_dl.settings import QobuzDLSettings
 
 pytestmark = pytest.mark.unit
 

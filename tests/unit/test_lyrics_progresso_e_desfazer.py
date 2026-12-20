@@ -1,10 +1,10 @@
 """Lote 3 (parte pura): progresso do `lyrics` e registro para desfazer."""
 
 import pytest
-from qobuz_dl.lyrics_journal import LyricsJournal
-from qobuz_dl.lyrics_progress import LyricsProgress
 
 from qobuz_dl import lyrics_journal
+from qobuz_dl.lyrics_journal import LyricsJournal
+from qobuz_dl.lyrics_progress import LyricsProgress
 
 pytestmark = pytest.mark.unit
 

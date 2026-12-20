@@ -6,9 +6,9 @@ test_sync_fingerprint.py).
 """
 
 import pytest
-from qobuz_dl.sync import find_duplicate_tracks
 
 from qobuz_dl import sync
+from qobuz_dl.sync import find_duplicate_tracks
 
 pytestmark = pytest.mark.unit
 

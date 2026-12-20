@@ -26,11 +26,10 @@ import logging
 import time
 from typing import Any
 
+from qobuz_dl import mxm_traducao
 from qobuz_dl.lyrics_engine import LyricsEngine, has_lrc_timestamps
 from qobuz_dl.resilient_http import request_sync
 from qobuz_dl.settings import QobuzDLSettings
-
-from qobuz_dl import mxm_traducao
 
 _BASE = "https://apic-appmobile.musixmatch.com/ws/1.1/"
 _HEADERS = {

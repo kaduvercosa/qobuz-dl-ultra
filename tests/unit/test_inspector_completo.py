@@ -12,9 +12,9 @@ import subprocess
 import sys
 
 import pytest
-from qobuz_dl.commands import qobuz_dl_args
 
 from qobuz_dl import cli, inspector, ui
+from qobuz_dl.commands import qobuz_dl_args
 
 FFMPEG = shutil.which("ffmpeg")
 

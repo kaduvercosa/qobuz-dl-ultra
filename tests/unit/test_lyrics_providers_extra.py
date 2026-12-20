@@ -4,9 +4,9 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
-from qobuz_dl.lyrics_engine import LyricsCandidate, LyricsQuery
 
 from qobuz_dl import lyrics_providers_extra as providers
+from qobuz_dl.lyrics_engine import LyricsCandidate, LyricsQuery
 
 pytestmark = pytest.mark.unit
 

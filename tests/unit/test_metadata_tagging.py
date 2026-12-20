@@ -16,8 +16,9 @@ import struct
 
 import mutagen.id3 as id3
 import pytest
-import qobuz_dl.metadata as metadata
 from mutagen.flac import FLAC
+
+import qobuz_dl.metadata as metadata
 from qobuz_dl.settings import QobuzDLSettings
 
 pytestmark = pytest.mark.unit

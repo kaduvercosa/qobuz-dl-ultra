@@ -25,6 +25,7 @@ import configparser
 import os
 import shutil
 
+from qobuz_dl import lyrics_engine
 from qobuz_dl.color import (
     ANSI_BOLD,
     COLOR_ON,
@@ -37,8 +38,6 @@ from qobuz_dl.color import (
     YELLOW,
 )
 from qobuz_dl.lyrics_engine import LyricsEngine
-
-from qobuz_dl import lyrics_engine
 
 SIMBOLO = "♪ ♪ ♪"
 

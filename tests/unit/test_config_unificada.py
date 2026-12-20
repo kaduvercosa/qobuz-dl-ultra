@@ -5,6 +5,7 @@ de quem já tem config.ini."""
 import configparser
 from types import SimpleNamespace
 
+from qobuz_dl import cli, config_cmd
 from qobuz_dl.config_padroes import (
     CONFIG_PADROES,
     TABELA,
@@ -13,8 +14,6 @@ from qobuz_dl.config_padroes import (
     valor_texto,
 )
 from qobuz_dl.settings import QobuzDLSettings
-
-from qobuz_dl import cli, config_cmd
 
 
 def _cfg(texto):

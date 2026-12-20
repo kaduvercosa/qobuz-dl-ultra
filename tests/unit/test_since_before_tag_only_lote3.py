@@ -11,14 +11,14 @@ from types import SimpleNamespace
 
 import pytest
 from mutagen.flac import FLAC
+
+from qobuz_dl import commands, core, downloader
 from qobuz_dl.settings import QobuzDLSettings
 from qobuz_dl.utils import (
     data_no_intervalo,
     filter_chunks_by_date,
     normalizar_data_lancamento,
 )
-
-from qobuz_dl import commands, core, downloader
 
 from .test_metadata_tagging import _album, _flac_minimo, _item
 

@@ -93,6 +93,7 @@ dev = [
     "pytest>=8",
     "pytest-asyncio>=0.24",
     "pytest-httpx>=0.30",
+    "types-aiofiles",
     # tests/network/test_qopy_respx.py faz `import respx` no topo: sem ele a
     # coleta falha e o pytest inteiro e interrompido (por isso fica no `dev`,
     # nao so no `dev-full`).
@@ -330,7 +331,7 @@ target-version = "py310"  # igual ao requires-python (>=3.10)
 line-length = 88
 
 [tool.ruff.lint]
-select = ["E", "W", "F", "B", "C", "T"]
+select = ["E", "W", "F", "B", "C", "T", "I"]
 
 ignore = [
   "T201",
@@ -347,6 +348,9 @@ ignore = [
 
 [tool.ruff.lint.mccabe]
 max-complexity = 55
+
+[tool.ruff.lint.isort]
+known-first-party = ["qobuz_dl"]
 
 [tool.ruff.lint.per-file-ignores]
 "tools/vulture_whitelist.py" = ["B018", "F821"]

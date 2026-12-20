@@ -29,9 +29,9 @@ from unittest.mock import AsyncMock
 
 import httpx
 import pytest
-from qobuz_dl.http_download import make_client
 
 from qobuz_dl import musicbrainz, resilient_http
+from qobuz_dl.http_download import make_client
 
 # Capturado aqui, na importação do módulo -- ANTES de qualquer fixture
 # rodar -- porque sem_throttle_de_verdade (autouse) substitui

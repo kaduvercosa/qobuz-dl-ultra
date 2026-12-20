@@ -13,6 +13,8 @@ import os
 from types import SimpleNamespace
 
 import pytest
+
+from qobuz_dl import downloader
 from qobuz_dl.qualidade_real import (
     QualidadeReal,
     agregar_qualidades,
@@ -26,8 +28,6 @@ from qobuz_dl.qualidade_real import (
     valores_template_agregado,
     valores_template_faixa,
 )
-
-from qobuz_dl import downloader
 
 pytestmark = pytest.mark.unit
 

@@ -1,9 +1,9 @@
 """Branches iniciais de download_release(), sem rede nem filesystem real."""
 
 import pytest
-from qobuz_dl.exceptions import NonStreamable
 
 from qobuz_dl import downloader
+from qobuz_dl.exceptions import NonStreamable
 
 pytestmark = pytest.mark.unit
 

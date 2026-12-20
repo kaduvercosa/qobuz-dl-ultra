@@ -7,8 +7,8 @@ que quebram downloads reais: conexão que cai no meio, resposta que termina
 cedo SEM erro, servidor que ignora Range, 429/503, etc.
 """
 
-import hashlib
 import errno
+import hashlib
 import os
 
 import httpx

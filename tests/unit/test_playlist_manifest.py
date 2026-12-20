@@ -3,9 +3,9 @@ import os
 import stat
 
 import pytest
-from qobuz_dl.playlist_manifest import export_qobuz_playlist
 
 from qobuz_dl import playlist_manifest
+from qobuz_dl.playlist_manifest import export_qobuz_playlist
 
 
 class Client:

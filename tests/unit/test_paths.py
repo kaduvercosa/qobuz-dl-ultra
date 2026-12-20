@@ -5,6 +5,7 @@ import stat
 from unittest.mock import patch
 
 import pytest
+
 import qobuz_dl.configuracao.paths as paths_module
 from qobuz_dl.paths import (
     DirectoryNotUsable,

@@ -1,9 +1,9 @@
 import re
 
 import pytest
-from qobuz_dl.commands import qobuz_dl_args
 
 from qobuz_dl import home_screen as hs
+from qobuz_dl.commands import qobuz_dl_args
 
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
 LARGURAS = [24, 30, 36, 40, 46, 60, 80, 95, 96, 100, 110, 140]

@@ -28,10 +28,10 @@ from unittest.mock import AsyncMock
 
 import httpx
 import pytest
-from qobuz_dl.qopy import Client
 from tenacity import wait_none
 
 from qobuz_dl import qopy
+from qobuz_dl.qopy import Client
 
 
 def _cliente_com(user_info):

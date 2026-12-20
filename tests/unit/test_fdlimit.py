@@ -1,6 +1,7 @@
 """Limite de arquivos abertos: sobe o soft até o hard (no máx. o alvo)."""
 
 import pytest
+
 from qobuz_dl.fdlimit import TARGET_SOFT_LIMIT, raise_open_file_limit
 
 resource = pytest.importorskip("resource")

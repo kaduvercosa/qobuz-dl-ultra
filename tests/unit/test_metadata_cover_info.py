@@ -22,9 +22,9 @@ from types import SimpleNamespace
 import mutagen.id3 as id3
 import pytest
 from mutagen.flac import FLAC
-from qobuz_dl.settings import QobuzDLSettings
 
 from qobuz_dl import metadata
+from qobuz_dl.settings import QobuzDLSettings
 
 from .test_metadata_tagging import _flac_minimo, _mp3_minimo
 

@@ -1,6 +1,7 @@
 """Código de idioma do USLT (ISO 639-2 minúsculo; xxx = desconhecido)."""
 
 import pytest
+
 from qobuz_dl.idiomas import uslt_lang
 
 pytestmark = pytest.mark.unit

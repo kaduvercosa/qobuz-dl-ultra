@@ -1,6 +1,7 @@
 """Testes de cobertura total para qobuz_dl/exceptions.py."""
 
 import pytest
+
 from qobuz_dl.exceptions import (
     AuthenticationError,
     DownloadError,

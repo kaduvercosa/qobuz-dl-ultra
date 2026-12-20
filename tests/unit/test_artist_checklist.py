@@ -1,5 +1,6 @@
 """Testes da tabela com checkbox (lógica e desenho; sem terminal)."""
 
+from qobuz_dl import ui
 from qobuz_dl.artist_checklist import (
     ChecklistState,
     detail_fragments,
@@ -12,8 +13,6 @@ from qobuz_dl.artist_checklist import (
     release_lines,
     table_layout,
 )
-
-from qobuz_dl import ui
 
 
 def _artists(*names, reviewed=(), pending=None):

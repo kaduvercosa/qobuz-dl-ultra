@@ -26,6 +26,7 @@ import argparse
 import json
 import logging
 
+from qobuz_dl import mxm_traducao
 from qobuz_dl.lyrics_engine import (
     LyricsEngine,
     has_lrc_timestamps,
@@ -33,8 +34,6 @@ from qobuz_dl.lyrics_engine import (
     query_variants,
 )
 from qobuz_dl.settings import QobuzDLSettings
-
-from qobuz_dl import mxm_traducao
 
 
 def _sim(ok: bool) -> str:

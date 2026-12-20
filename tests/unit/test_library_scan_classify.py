@@ -13,9 +13,9 @@ que uma regressão aponte a regra exata que quebrou:
 from pathlib import Path
 
 import pytest
-from qobuz_dl.library_db import LibraryDB
 
 from qobuz_dl import library_scan as ls
+from qobuz_dl.library_db import LibraryDB
 
 pytestmark = pytest.mark.unit
 

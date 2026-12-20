@@ -21,9 +21,9 @@ import contextlib
 import sqlite3
 
 import pytest
-from qobuz_dl.db import create_db, get_stats, handle_download_id
 
 from qobuz_dl import db as db_module
+from qobuz_dl.db import create_db, get_stats, handle_download_id
 
 pytestmark = pytest.mark.unit
 

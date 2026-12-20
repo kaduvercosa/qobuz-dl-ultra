@@ -11,9 +11,9 @@ import os
 import stat
 
 import pytest
-from qobuz_dl.commands import qobuz_dl_args
 
 from qobuz_dl import auth, cli, rede
+from qobuz_dl.commands import qobuz_dl_args
 
 pytestmark = pytest.mark.unit
 

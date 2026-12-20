@@ -11,9 +11,9 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
-from qobuz_dl.lyrics_engine import LyricsEngine
 
 from qobuz_dl import lyrics_engine as le
+from qobuz_dl.lyrics_engine import LyricsEngine
 
 pytestmark = pytest.mark.unit
 

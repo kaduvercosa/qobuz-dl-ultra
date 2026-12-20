@@ -7,7 +7,6 @@
 # ============================================================================
 import asyncio
 import errno
-from contextlib import asynccontextmanager
 import logging
 import os
 import re
@@ -16,6 +15,7 @@ import signal
 import sys
 import threading
 import time
+from contextlib import asynccontextmanager
 from typing import Any, AsyncIterator, Optional
 
 import aiofiles

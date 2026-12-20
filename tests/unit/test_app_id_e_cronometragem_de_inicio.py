@@ -8,9 +8,9 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
-from qobuz_dl.exceptions import NonStreamable
 
 from qobuz_dl import cli, downloader, qopy
+from qobuz_dl.exceptions import NonStreamable
 
 pytestmark = pytest.mark.unit
 

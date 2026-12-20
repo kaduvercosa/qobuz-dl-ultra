@@ -11,9 +11,9 @@ Nada cinza: rótulo + ":" em accent, valor na cor padrão.
 import re
 
 import pytest
-from qobuz_dl.downloader import dados_resumo
 
 from qobuz_dl import ui
+from qobuz_dl.downloader import dados_resumo
 
 pytestmark = pytest.mark.ui
 

@@ -3,9 +3,9 @@
 import os
 
 import pytest
-from qobuz_dl.commands import qobuz_dl_args
 
 from qobuz_dl import cli
+from qobuz_dl.commands import qobuz_dl_args
 
 
 def _parse(*argv):

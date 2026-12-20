@@ -10,9 +10,9 @@ de link continuam sendo gravadas normalmente.
 import mutagen.id3 as id3
 import pytest
 from mutagen.flac import FLAC, Picture
-from qobuz_dl.settings import QobuzDLSettings
 
 from qobuz_dl import metadata
+from qobuz_dl.settings import QobuzDLSettings
 
 from .test_metadata_tagging import _album, _flac_minimo, _item, _mp3_minimo
 

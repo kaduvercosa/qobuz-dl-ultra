@@ -3,9 +3,9 @@
 from types import SimpleNamespace
 
 import pytest
-from qobuz_dl.commands import qobuz_dl_args
 
 from qobuz_dl import cli, commands
+from qobuz_dl.commands import qobuz_dl_args
 
 pytestmark = pytest.mark.unit
 

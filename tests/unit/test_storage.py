@@ -3,6 +3,7 @@
 from types import SimpleNamespace
 
 import pytest
+
 from qobuz_dl.storage import (
     InsufficientStorageError,
     check_free_space,

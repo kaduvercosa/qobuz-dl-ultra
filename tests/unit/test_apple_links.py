@@ -1,9 +1,9 @@
 """Links do Apple Music (faixa e álbum) no COMMENT: apple_links.py."""
 
 import pytest
-from qobuz_dl.apple_cover import get_apple_hq_cover
 
 from qobuz_dl import apple_links
+from qobuz_dl.apple_cover import get_apple_hq_cover
 
 pytestmark = pytest.mark.unit
 

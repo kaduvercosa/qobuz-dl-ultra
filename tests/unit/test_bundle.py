@@ -11,6 +11,7 @@ O payload base64 usado em test_get_secrets foi gerado e validado à parte
 from collections import OrderedDict
 
 import pytest
+
 from qobuz_dl.bundle import Bundle
 
 pytestmark = pytest.mark.unit

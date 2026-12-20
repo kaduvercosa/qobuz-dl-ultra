@@ -4,9 +4,9 @@ import json
 import os
 
 import pytest
-from qobuz_dl.tags_progress import Progress
 
 from qobuz_dl import tags_progress
+from qobuz_dl.tags_progress import Progress
 
 pytestmark = pytest.mark.unit
 

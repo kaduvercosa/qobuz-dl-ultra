@@ -4,6 +4,8 @@ import asyncio
 
 import httpx
 import pytest
+
+from qobuz_dl import downloader, ui
 from qobuz_dl.config_padroes import CONFIG_PADROES
 from qobuz_dl.settings import (
     MAX_DOWNLOAD_PARTS,
@@ -11,8 +13,6 @@ from qobuz_dl.settings import (
     QobuzDLSettings,
     download_parts_efetivo,
 )
-
-from qobuz_dl import downloader, ui
 
 pytestmark = pytest.mark.unit
 

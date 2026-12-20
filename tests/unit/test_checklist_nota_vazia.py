@@ -4,9 +4,8 @@ import asyncio
 import tempfile
 from pathlib import Path
 
-from qobuz_dl.library_db import LibraryDB
-
 from qobuz_dl import artist_review as ar
+from qobuz_dl.library_db import LibraryDB
 
 FOLLOWED = [
     {"source_artist_id": "1", "name": "Adele"},

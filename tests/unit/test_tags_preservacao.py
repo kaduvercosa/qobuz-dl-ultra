@@ -23,9 +23,9 @@ import asyncio
 import mutagen.id3 as id3
 import pytest
 from mutagen.flac import FLAC
-from qobuz_dl.settings import QobuzDLSettings
 
 from qobuz_dl import metadata, retro_tags
+from qobuz_dl.settings import QobuzDLSettings
 
 from .test_metadata_tagging import _album, _flac_minimo, _item, _mp3_minimo
 

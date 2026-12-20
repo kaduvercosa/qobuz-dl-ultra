@@ -3,9 +3,9 @@
 from types import SimpleNamespace
 
 import pytest
-from qobuz_dl.exceptions import NonStreamable
 
 from qobuz_dl import downloader
+from qobuz_dl.exceptions import NonStreamable
 
 pytestmark = pytest.mark.unit
 
