@@ -316,6 +316,15 @@ Definidos em `commands.py`, roteados em `cli.py::_handle_commands`. `DOWNLOAD_CO
 
 ## 9. CI, build e release
 
+> **Pendente de colar (2026-12-20):** os arquivos de workflow da fatia
+> dos portões (`qualidade.yml` bloqueante, `ruff.yml` inteiro,
+> `tests.yml` mypy sem baseline = falha + cobertura 84%, `pypi.yml`/
+> `docker.yml` tag × `__version__`, `changelog.yml` pin estável e
+> `dependabot-auto-merge.yml` desligado) estão prontos para o dono
+> colar em `.github/workflows/` -- a ferramenta não grava workflow
+> (403). A tabela abaixo descreve o estado **depois** de colar; até
+> lá valem os arquivos atuais do repositório. Apagar esta nota ao colar.
+
 | Workflow | Função |
 | :--- |:--- |
 | `tests.yml` | pytest em ubuntu (py3.10–3.14) + macOS (3.13), **bloqueante** (o `continue-on-error` dos passos é só para subir artefato/e-mail antes do `exit 1` final); cobertura (piso 84%) só em ubuntu/3.12; JUnit XML (`test-results.xml`) na matriz inteira, artefato por job + `codecov-action` com `report_type: test_results` em ubuntu/3.12 (aplicado pelo dono em 2026-12-20); jobs bloqueantes de **mypy com baseline** (baseline ausente = falha, não gera e passa) e **pip-audit** |
