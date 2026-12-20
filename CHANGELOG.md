@@ -18,13 +18,33 @@ publicar, renomeie a seção para a nova versão e a data.
 ### Alterado
 - **Pool de workers com backpressure (ultra-core 0.9.1), igual ao tidal-dl-ultra:** downloads paralelos (álbum, playlist, lote de faixas e playlist importada), retroativos de letras e de tags e os segmentos do download segmentado rodam num número fixo de workers consumindo uma fila limitada (`workers * 2`), com o produtor esperando quando a fila enche — lote enorme não enfileira tudo de uma vez nem cria uma tarefa por faixa. O `run_bounded` mantém o semáforo compartilhado entre lotes simultâneos com o mesmo limite (o teto de `--max-workers` continua valendo no total) e o tratamento de chamada aninhada; retroativo de tags e segmentos chamam o `run_pool` do núcleo direto. Ordem dos resultados, exceção comum por item sem cancelar o lote (o predicado `is_fatal` do programa nunca marca falha comum como fatal), árvore de downloads paralelos e Ctrl+C (130) sem tarefa órfã continuam iguais. O contrato de erro fatal e cancelamento agora é do núcleo (0.9.1): Ctrl+C/`SystemExit`/outro `BaseException`, erro do iterável e `CancelledError` espontâneo encerram o lote e propagam como eles mesmos, sem item novo começando depois da interrupção e com a limpeza dos workers completando uma vez — o supervisor local (`run_pool_protegido`) que cobria esses pontos sobre o 0.9.0 foi removido. Nos segmentos, o retry (tenacity) não retenta `CancelledError`, que engolia o Ctrl+C. Dependência `ultra-core>=0.9.1,<0.10` (faixa estreita de sempre); no a-Shell, atualize o núcleo junto (`pip install -U ultra-core qobuz-dl-ultra`).
 
+### Testes e manutenção
+- **Manutenção de CI/docs (sem mudança no programa):** o `dependabot.yml` não referencia mais as labels `dependencies`/`github-actions`/`python`, que não existem neste repositório (conferido em 2026-12-20; a ferramenta não cria label — se um dia forem criadas na interface do GitHub, dá para voltar a listá-las). `SKILL.md`/`docs/maintenance/todo.md` atualizados para o estado real: versão publicada **2.7.8.2** no PyPI (o cabeçalho dizia 2.7.6), piso/meta de cobertura **83%** (dizia 75%) e contagem de módulos tipados conferida no `pyproject.toml`. As seções 2.7.8, 2.7.8.1 e 2.7.8.2 abaixo foram separadas da antiga seção *Não lançado* item a item, pela primeira tag que contém cada um; em *Não lançado* ficou só o pool (ultra-core 0.9.1, já publicado no PyPI), mergeado nos PRs #69/#70 e ainda não publicado no qobuz.
+
+## [2.7.8.2] - 2026-12-19
+
+### Testes e manutenção
+- Tipagem do import opcional do ultra-core em `paths.py`: importa `ultra_core.auxiliares.destinos` via `importlib` e declara os helpers como opcionais, para o mypy aceitar o fallback do ultra-core < 0.8.4 e parar de marcar o caminho local como inalcançável.
+
+## [2.7.8.1] - 2026-12-19
+
+### Adicionado
+- Destino de download indisponível usa o default canônico da plataforma/runtime só na operação atual; avisa o caminho efetivo e preserva o `config.ini`.
+- Falhas locais de gravação após o início não são retentadas como rede nem acionam qualidade inferior ou troca de pasta; a faixa incompleta não é promovida.
+
+### Testes e manutenção
+- CI/Docker alinhados (Ruff format e armazenamento de credenciais no Docker).
+
+## [2.7.8] - 2026-12-19
+
 ### Adicionado
 - API, Apple/iTunes, auxiliares, biblioteca, configuração, downloads, letras, playlists, rede, tags e UI foram agrupados em subpacotes; imports antigos continuam funcionando. Pendências internas foram movidas para `docs/maintenance/todo.md`.
 - `library review [PASTA]`: auditoria local somente leitura de tags, capas, letras, temporários antigos e pastas vazias. `--duplicates` e `--catalog` são análises opcionais; JSON inclui todos os achados e HTML os achados locais. O relatório nunca sobrescreve um arquivo existente.
 - `tags --report` também identifica faixas sem letra embutida ou arquivo `.lrc`; um `.lrc` existente conta como letra.
 - `tags --calcular-replaygain` preenche GAIN/PEAK ausentes ou zerados com análise local EBU R128; valores válidos da API e do arquivo são preservados, e `--dry-run` mostra o diff sem gravar.
-- Destino de download indisponível usa o default canônico da plataforma/runtime só na operação atual; avisa o caminho efetivo e preserva o `config.ini`.
-- Falhas locais de gravação após o início não são retentadas como rede nem acionam qualidade inferior ou troca de pasta; a faixa incompleta não é promovida.
+
+### Testes e manutenção
+- Piso de cobertura do CI subiu para **83%** (`fail_under` no `pyproject.toml`, `--cov-fail-under` no `tests.yml` e meta do `codecov.yml` juntos).
 
 ## [2.7.7] - 2026-12-16
 
