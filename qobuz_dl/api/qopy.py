@@ -53,6 +53,12 @@ except ImportError:
     pass
 
 from qobuz_dl import ui
+from qobuz_dl.api.namespaces import (
+    CatalogNamespace,
+    FavoritesNamespace,
+    PlaylistsNamespace,
+    StreamingNamespace,
+)
 from qobuz_dl.color import GREEN, OFF, RED, RESET
 from qobuz_dl.color import INFO as CYAN
 from qobuz_dl.color import WARNING as YELLOW
@@ -222,6 +228,12 @@ class Client:
             self._metadata_cache = MetadataCache(
                 default_cache_path(), ttl=ttl, max_entries=max_entries
             )
+        # Fachadas por domínio; os métodos existentes continuam como aliases
+        # compatíveis e seguem responsáveis pelo transporte e pela lógica.
+        self.catalog = CatalogNamespace(self)
+        self.favorites = FavoritesNamespace(self)
+        self.playlists = PlaylistsNamespace(self)
+        self.streaming = StreamingNamespace(self)
 
     _CACHEABLE_ENDPOINTS = frozenset(
         {
