@@ -1,9 +1,11 @@
 """Testes do helper genérico de concorrência limitada.
 
 Desde a fatia do pool com backpressure, o ``run_bounded`` roda sobre o
-``ultra_core.pool.run_pool`` (ultra-core 0.9.0): workers fixos + fila
-limitada (``workers * 2``), mantendo aqui o semáforo compartilhado entre
-chamadas com o mesmo ``limit`` e o tratamento do aninhado.
+``ultra_core.pool.run_pool`` (ultra-core 0.9.1, direto, sem supervisor
+local): workers fixos + fila limitada (``workers * 2``), mantendo aqui
+o semáforo compartilhado entre chamadas com o mesmo ``limit`` e o
+tratamento do aninhado. O contrato de erro fatal/cancelamento é do
+núcleo; os testes abaixo travam que ele vale também pela fachada.
 """
 
 import asyncio
@@ -277,14 +279,19 @@ async def test_run_bounded_backpressure_produtor_espera_fila_cheia():
 
 async def test_run_bounded_usa_pool_do_nucleo_com_fila_limitada(monkeypatch):
     # Contrato com o ultra-core: workers = limit (limitado ao tamanho do
-    # lote) e fila de workers * 2, nunca ilimitada.
+    # lote), fila de workers * 2 (nunca ilimitada) e o predicado do
+    # programa, que nunca marca falha comum de item como fatal.
     chamadas = []
     run_pool_real = modulo_concurrency.run_pool
 
-    async def run_pool_espiao(items, worker, *, workers, queue_size):
-        chamadas.append((workers, queue_size))
+    async def run_pool_espiao(items, worker, *, workers, queue_size, is_fatal):
+        chamadas.append((workers, queue_size, is_fatal))
         return await run_pool_real(
-            items, worker, workers=workers, queue_size=queue_size
+            items,
+            worker,
+            workers=workers,
+            queue_size=queue_size,
+            is_fatal=is_fatal,
         )
 
     monkeypatch.setattr(modulo_concurrency, "run_pool", run_pool_espiao)
@@ -293,7 +300,8 @@ async def test_run_bounded_usa_pool_do_nucleo_com_fila_limitada(monkeypatch):
         return item
 
     assert await run_bounded(list(range(10)), worker, limit=3) == list(range(10))
-    assert chamadas == [(3, 6)]
+    assert [(workers, fila) for workers, fila, _ in chamadas] == [(3, 6)]
+    assert chamadas[0][2] is modulo_concurrency.falha_de_item_nao_eh_fatal
 
 
 async def test_run_bounded_cancelamento_com_fila_cheia_sem_orfas():
@@ -343,14 +351,34 @@ async def test_run_bounded_excecao_nao_cancela_lote_nem_muda_ordem():
     assert resultados[4] == 400
 
 
-# --- Cancelamento supervisionado (apontamentos devin no ultra-core
-# PRs #17/#18, reproduzidos contra o ultra-core 0.9.0 publicado) ---
+# --- Contrato de fatal/cancelamento do núcleo (ultra-core 0.9.1) ---
+# Estes casos eram cobertos pelo supervisor local ``run_pool_protegido``
+# sobre o 0.9.0 (apontamentos devin, ultra-core PRs #17/#18); com a
+# correção no núcleo, o supervisor saiu e os testes de regressão ficam,
+# agora exercitando o ``run_pool`` direto pela fachada.
+
+
+def test_supervisor_local_do_pool_foi_removido():
+    # Nada de proteção local contornando o pool: quem garante o
+    # contrato é o ultra-core 0.9.1.
+    assert not hasattr(modulo_concurrency, "run_pool_protegido")
+
+
+def test_predicado_do_programa_nunca_marca_falha_comum_como_fatal():
+    # Comportamento aprovado: Exception comum volta na posição do item
+    # (testes acima); só o que o núcleo sempre trata como fatal
+    # (BaseException, erro do iterável, CancelledError espontâneo)
+    # encerra o lote.
+    predicado = modulo_concurrency.falha_de_item_nao_eh_fatal
+    assert predicado(ValueError("falha do item")) is False
+    assert predicado(RuntimeError("falha do item")) is False
+    assert predicado(OSError("disco")) is False
 
 
 async def test_run_bounded_worker_cancelled_espontaneo_fila_cheia_nao_trava():
     # Worker levanta CancelledError por conta própria com a fila cheia:
-    # no pool puro isso travava o lote (caminho manual do 3.10, produtor
-    # bloqueado na fila) -- aqui propaga como cancelamento, sem órfãs e
+    # no pool 0.9.0 isso travava o lote (caminho manual do 3.10, produtor
+    # bloqueado na fila) -- no 0.9.1 propaga como cancelamento, sem órfãs e
     # sem processar o resto do lote.
     processados: list[int] = []
 
@@ -366,7 +394,7 @@ async def test_run_bounded_worker_cancelled_espontaneo_fila_cheia_nao_trava():
 
 
 async def test_run_bounded_worker_autocancelado_nao_vira_keyerror():
-    # Worker que cancela a própria task no último item: no pool puro
+    # Worker que cancela a própria task no último item: no pool 0.9.0
     # (TaskGroup) o item ficava sem resultado e subia KeyError.
     async def worker(index: int, item: int) -> int:
         tarefa = asyncio.current_task()
@@ -415,14 +443,22 @@ async def test_run_bounded_cancelamento_na_limpeza_nao_se_perde_nem_interrompe()
     estado = {"limpeza_terminou": False}
 
     class _IteravelQueFalha(Sequence):
+        # Três itens para a fila (workers * 2 = 2) encher e o produtor
+        # bloquear nela: só assim o consumidor pega o primeiro item e o
+        # worker entra em execução antes de o iterável falhar. Com um
+        # item só, o produtor falha antes de qualquer worker começar
+        # (item novo não começa após fatal) e não há limpeza para
+        # cancelar no meio.
         def __len__(self) -> int:
-            return 2
+            return 3
 
         def __getitem__(self, indice):
             return indice
 
         def __iter__(self) -> Iterator[int]:
             yield 0
+            yield 1
+            yield 2
             raise RuntimeError("iterável falhou")
 
     async def worker(index: int, item: int) -> int:
@@ -437,7 +473,8 @@ async def test_run_bounded_cancelamento_na_limpeza_nao_se_perde_nem_interrompe()
     task = asyncio.create_task(
         run_bounded(_IteravelQueFalha(), worker, limit=1)  # type: ignore[arg-type]
     )
-    await limpeza_comecou.wait()
+    # wait_for: se a limpeza nunca começar, o teste falha em vez de travar.
+    await asyncio.wait_for(limpeza_comecou.wait(), timeout=5)
     task.cancel()
     await asyncio.sleep(0.05)
     task.cancel()  # segundo cancelamento não interrompe a limpeza
