@@ -1,35 +1,30 @@
-# Faz o merge automatico de PRs abertos pelo Dependabot quando a
-# atualizacao e do tipo "minor" ou "patch" (nao-breaking). PRs "major"
-# ficam parados esperando sua revisao manual, por seguranca.
+# DESLIGADO de propósito (2026-12-20): o auto-merge do Dependabot
+# mergeava minor/patch assim que os checks obrigatórios passavam, sem
+# esperar a revisão (devin-ai) nem o "tudo correto" do dono -- a regra
+# vigente é merge só com CI verde, apontamentos de review resolvidos ou
+# provados sem defeito e nada pendente conhecido. PR do Dependabot
+# agora espera revisão e merge manuais, igual a qualquer outro PR.
 #
-# Pre-requisito: habilite "Allow auto-merge" em
-# Settings -> General -> Pull Requests, no repositorio no GitHub.
+# Para religar um dia: restaurar o gatilho `pull_request` e o job
+# abaixo só depois de a proteção da branch exigir todos os portões
+# (testes/cobertura, mypy, Ruff, Vulture, pip-audit) E a revisão --
+# sem isso, o `--auto` mergeia com portão vermelho ou sem review.
+# Este arquivo pode simplesmente ser apagado na interface do GitHub;
+# ele fica como registro da decisão enquanto não for.
 
-name: Dependabot auto-merge
+name: Dependabot auto-merge (desligado)
 
 on:
-  pull_request:
+  workflow_dispatch:
 
 permissions:
-  contents: write
-  pull-requests: write
+  contents: read
 
 jobs:
-  dependabot:
+  desligado:
     runs-on: ubuntu-latest
-    if: github.actor == 'dependabot[bot]'
     steps:
-      - name: Ler metadados do Dependabot
-        id: metadata
-        uses: dependabot/fetch-metadata@v3
-        with:
-          github-token: "${{ secrets.GITHUB_TOKEN }}"
-
-      - name: Habilita auto-merge para minor e patch
-        if: |
-          steps.metadata.outputs.update-type == 'version-update:semver-minor' ||
-          steps.metadata.outputs.update-type == 'version-update:semver-patch'
-        run: gh pr merge --auto --squash "$PR_URL"
-        env:
-          PR_URL: ${{ github.event.pull_request.html_url }}
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Auto-merge desligado
+        run: |
+          echo "Auto-merge do Dependabot desligado de propósito."
+          echo "Revise o PR (CI + devin-ai) e mergeie manualmente."
