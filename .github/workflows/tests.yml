@@ -63,7 +63,7 @@ jobs:
         if: matrix.os != 'ubuntu-latest' || matrix.python-version != '3.12'
         shell: bash
         run: |
-          pytest -m "not slow" -q > pytest_saida.log 2>&1
+          pytest -m "not slow" -q --junitxml=test-results.xml > pytest_saida.log 2>&1
 
       - name: Roda a suíte de testes com cobertura
         id: pytest_cov
@@ -94,11 +94,22 @@ jobs:
             } >> "$GITHUB_STEP_SUMMARY"
           fi
 
+      - name: Sobe o relatório JUnit XML como artefato
+        if: ${{ !cancelled() && hashFiles('test-results.xml') != '' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: junit-${{ matrix.os }}-py${{ matrix.python-version }}
+          path: test-results.xml
+          if-no-files-found: ignore
+
+      # codecov/test-results-action está deprecated; o envio de
+      # resultados de teste é o codecov-action com report_type.
       - name: Upload test results to Codecov
         if: ${{ !cancelled() && matrix.os == 'ubuntu-latest' && matrix.python-version == '3.12' }}
-        uses: codecov/test-results-action@v1
+        uses: codecov/codecov-action@v7
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
+          report_type: test_results
           files: ./test-results.xml
 
       - name: Envia cobertura para o Codecov
