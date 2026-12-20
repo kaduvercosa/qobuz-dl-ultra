@@ -18,9 +18,7 @@ from qobuz_dl.qopy import Client
 
 async def main() -> None:
     app_secrets = [
-        secret
-        for secret in os.environ["QOBUZ_APP_SECRETS"].split(",")
-        if secret
+        secret for secret in os.environ["QOBUZ_APP_SECRETS"].split(",") if secret
     ]
 
     client = await Client.create(

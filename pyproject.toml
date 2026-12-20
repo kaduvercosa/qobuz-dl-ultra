@@ -196,7 +196,7 @@ branch = true
 
 [tool.coverage.report]
 precision = 2
-fail_under = 83  # piso medido acima de 83% no CI; mantenha alinhado a tests.yml.
+fail_under = 84  # medido 84,75% local (suíte not slow, 2026-12-20); mantenha alinhado a tests.yml e codecov.yml.
 skip_covered = false
 exclude_also = [
     # Guarda de entrypoint (__main__.py): nunca roda sob pytest, cobrir
