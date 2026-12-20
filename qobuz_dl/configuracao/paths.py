@@ -10,17 +10,28 @@ apagando um arquivo de prova, não só lido dos bits de permissão do SO
 
 from __future__ import annotations
 
+import importlib
 import os
 import re
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
+# Os helpers de destino vêm do ultra-core >= 0.8.4. Em versões antigas o módulo
+# (ou algum dos nomes) não existe e os três ficam ``None``: o código abaixo
+# testa ``is not None`` e cai na implementação local. Importar por
+# ``importlib`` (em vez de ``from ... import`` + ``= None`` no ``except``) evita
+# que o mypy trate os nomes como sempre presentes: isso dava "Cannot assign to
+# a type" e marcava o caminho de fallback como inalcançável.
+DownloadDirectoryUnavailableError: Any
+_core_ensure_writable_directory: Callable[..., str] | None
+_core_prepare_download_directory: Callable[..., Any] | None
 try:
-    from ultra_core.auxiliares.destinos import (
-        DownloadDirectoryUnavailableError,
-        ensure_writable_directory as _core_ensure_writable_directory,
-        prepare_download_directory as _core_prepare_download_directory,
-    )
-except ImportError:  # ultra-core < 0.8.4: preserve the local implementation
+    _destinos = importlib.import_module("ultra_core.auxiliares.destinos")
+    DownloadDirectoryUnavailableError = _destinos.DownloadDirectoryUnavailableError
+    _core_ensure_writable_directory = _destinos.ensure_writable_directory
+    _core_prepare_download_directory = _destinos.prepare_download_directory
+except (ImportError, AttributeError):  # ultra-core < 0.8.4: usa a versão local
     DownloadDirectoryUnavailableError = None
     _core_ensure_writable_directory = None
     _core_prepare_download_directory = None
