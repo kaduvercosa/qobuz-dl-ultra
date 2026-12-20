@@ -1,8 +1,9 @@
 # Configuração completa do Codecov.
 #
 # O status project acompanha a cobertura total do repositório e usa a META de
-# 83%. O PISO que quebra o CI também é 83% (--cov-fail-under em tests.yml,
-# igual ao fail_under do pyproject); a suíte local mediu 83,96%. Ao subir o
+# 84%. O PISO que quebra o CI também é 84% (--cov-fail-under em tests.yml,
+# igual ao fail_under do pyproject); a suíte local mediu 84,75% em
+# 2026-12-20. Ao subir o
 # piso, altere os dois juntos.
 # O status patch acompanha apenas as linhas alteradas e é informativo,
 # portanto não bloqueia o merge.
@@ -18,7 +19,7 @@ coverage:
     project:
       default:
         enabled: true
-        target: 83%
+        target: 84%
         threshold: 0%
         if_ci_failed: error
         informational: false
