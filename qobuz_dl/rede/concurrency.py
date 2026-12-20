@@ -109,7 +109,36 @@ async def run_pool_protegido(
         "externo": False,
         "espontaneo": False,
         "fatal": None,
+        "produtor_falhou": False,
+        "produtor_marcador": False,
     }
+
+    def _itens_protegidos() -> Iterable[T]:
+        # O produtor do pool puxa daqui: se o iterável falhar, o pool
+        # já entra em encerramento (cancela os consumidores e aguarda
+        # a limpeza). Registrar a falha permite ao supervisor NÃO
+        # cancelar a task do pool nesse momento -- no caminho manual
+        # (3.10), esse cancelamento cairia no gather interno e
+        # cancelaria os workers de novo, interrompendo a limpeza.
+        # CancelledError/KeyboardInterrupt/SystemExit do iterável
+        # viram marcador: soltos na task do produtor, travariam o
+        # lote (manual) ou interromperiam a limpeza de quem chamou.
+        try:
+            yield from items
+        except asyncio.CancelledError:
+            estado["produtor_falhou"] = True
+            estado["produtor_marcador"] = True
+            estado["espontaneo"] = True
+            raise RuntimeError("iterável cancelado") from None
+        except (KeyboardInterrupt, SystemExit) as exc:
+            estado["produtor_falhou"] = True
+            estado["produtor_marcador"] = True
+            if estado["fatal"] is None:
+                estado["fatal"] = exc
+            raise RuntimeError("iterável interrompido") from None
+        except BaseException:
+            estado["produtor_falhou"] = True
+            raise
 
     async def _worker_protegido(index: int, item: T) -> R:
         if estado["espontaneo"]:
@@ -142,11 +171,16 @@ async def run_pool_protegido(
         return resultado
 
     tarefa = asyncio.create_task(
-        run_pool(items, _worker_protegido, workers=workers, queue_size=queue_size)
+        run_pool(
+            _itens_protegidos(),
+            _worker_protegido,
+            workers=workers,
+            queue_size=queue_size,
+        )
     )
     try:
         resultados = await asyncio.shield(tarefa)
-    except BaseException:
+    except BaseException as interrupcao:
         # Interrupção de quem chamou (cancelamento, Ctrl+C/SystemExit
         # do handler de SIGINT caindo nesta espera, ou falha fatal do
         # próprio pool): cancela o pool uma única vez e aguarda a
@@ -156,12 +190,19 @@ async def run_pool_protegido(
         # iterável que estivesse encerrando o lote. Sem isto, a task
         # do pool ficaria órfã baixando depois da interrupção.
         estado["externo"] = True
-        tarefa.cancel()
+        if not estado["produtor_falhou"]:
+            tarefa.cancel()
         while not tarefa.done():
             try:
                 await asyncio.shield(tarefa)
             except BaseException:
                 continue
+        if estado["produtor_marcador"] and isinstance(interrupcao, RuntimeError):
+            # O RuntimeError é só o marcador do iterável: propaga a
+            # interrupção de verdade (cancelamento ou Ctrl+C).
+            if estado["fatal"] is not None:
+                raise cast(BaseException, estado["fatal"]) from None
+            raise asyncio.CancelledError from None
         raise
     if estado["fatal"] is not None:
         raise cast(BaseException, estado["fatal"])

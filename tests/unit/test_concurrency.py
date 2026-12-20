@@ -499,7 +499,10 @@ async def test_run_bounded_ctrl_c_sincrono_no_worker_propaga_com_limpeza(fatal):
         raise fatal
 
     antes = asyncio.all_tasks()
+    # Sem wait_for: KeyboardInterrupt/SystemExit em task filha tem
+    # tratamento especial no asyncio (3.10/3.11 derruba o runner);
+    # quem chamou aguarda direto, como no programa.
     with pytest.raises(fatal):
-        await asyncio.wait_for(run_bounded(list(range(10)), worker, limit=1), timeout=5)
+        await run_bounded(list(range(10)), worker, limit=1)
     assert processados == [0]
     assert asyncio.all_tasks() == antes
