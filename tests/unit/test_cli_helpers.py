@@ -421,6 +421,14 @@ class TestBootstrapUi:
             (["config", "show", "--json"], False),
             (["completion", "bash"], False),
             (["dl", "--atalho", "URL"], False),
+            # Saídas de valor único fora de _COMANDOS_JSON: o aviso não
+            # pode preceder o JSON/caminho/valor que o script lê.
+            (["inspect", "faixa.flac", "--json"], False),
+            (["config", "path"], False),
+            (["config", "get", "accent_color"], False),
+            (["cfg", "get", "directory"], False),
+            (["artists", "--sincronizar-checklist"], False),
+            (["artists", "--sincronizar-checklist=lista.txt"], False),
         ],
     )
     def test_aviso_de_accent_invalido_uma_vez(self, monkeypatch, argv, avisa):
@@ -432,6 +440,17 @@ class TestBootstrapUi:
         monkeypatch.setattr(cli.ui, "warn", avisos.append)
         cli._bootstrap_ui()
         assert avisos == (["accent_color inválido"] if avisa else [])
+
+    def test_aviso_de_accent_invalido_fora_do_atalho_por_ambiente(self, monkeypatch):
+        avisos = []
+        monkeypatch.setenv("QOBUZ_DL_ATALHO", "1")
+        monkeypatch.setattr(sys, "argv", ["qobuz-dl", "dl", "URL"])
+        monkeypatch.setattr(cli, "AVISO_ACCENT_INVALIDO", "accent_color inválido")
+        monkeypatch.setattr(cli.ui, "configure", lambda **kw: None)
+        monkeypatch.setattr(cli.ui, "install_logging", lambda: None)
+        monkeypatch.setattr(cli.ui, "warn", avisos.append)
+        cli._bootstrap_ui()
+        assert avisos == []
 
 
 # ---------------------------------------------------------------------------

@@ -224,6 +224,30 @@ class TestLoadAccentRgb:
         self._preparar_config(tmp_path, monkeypatch, "[qobuz]\naccent_color =\n")
         assert color._ler_accent_config() == (color._DEFAULT_ACCENT_RGB, None)
 
+    def test_config_fora_de_utf8_nao_derruba_o_boot(self, tmp_path, monkeypatch):
+        # INI salvo em Windows-1252 (comentário com é): a leitura da cor no
+        # import não pode terminar em traceback nem no `-h`.
+        monkeypatch.setenv("CONFIG_DIR", str(tmp_path))
+        cfg_dir = tmp_path / "qobuz-dl"
+        cfg_dir.mkdir(parents=True, exist_ok=True)
+        (cfg_dir / "config.ini").write_bytes(
+            "# Café\n[qobuz]\naccent_color = red\n".encode("cp1252")
+        )
+        assert color._ler_accent_config() == (color._DEFAULT_ACCENT_RGB, None)
+
+    @pytest.mark.parametrize(
+        "valor, esperado", [("vermelho", (255, 0, 0)), ("255;0;0", (255, 0, 0))]
+    )
+    def test_accent_so_na_secao_default_e_aplicado(
+        self, tmp_path, monkeypatch, valor, esperado
+    ):
+        # `config set`/`doctor` usam [DEFAULT] quando não há [qobuz]; o
+        # boot tem de ler a mesma seção, senão a cor gravada é ignorada.
+        self._preparar_config(
+            tmp_path, monkeypatch, f"[DEFAULT]\naccent_color = {valor}\n"
+        )
+        assert color._ler_accent_config() == (esperado, None)
+
 
 class TestResolverAccent:
     @pytest.mark.parametrize(

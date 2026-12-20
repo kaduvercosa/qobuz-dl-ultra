@@ -271,8 +271,14 @@ def _ler_accent_config() -> tuple[tuple[int, int, int], str | None]:
 
         cfg = configparser.ConfigParser(interpolation=None)
         cfg.read(cfg_file, encoding="utf-8")
-        bruto = cfg.get("qobuz", "accent_color", fallback="").strip()
-    except (configparser.Error, OSError):
+        # Mesma seção que `config set`/`doctor` escolhem: [qobuz] quando
+        # existe, senão [DEFAULT] (senão a cor gravada num INI só com
+        # [DEFAULT] era ignorada no boot).
+        secao = "qobuz" if cfg.has_section("qobuz") else "DEFAULT"
+        bruto = cfg.get(secao, "accent_color", fallback="").strip()
+    except (UnicodeDecodeError, configparser.Error, OSError):
+        # INI fora de UTF-8/corrompido não derruba nem o `-h`: cor padrão,
+        # sem aviso de accent (o erro do arquivo é do comando que o lê).
         return _DEFAULT_ACCENT_RGB, None
 
     if not bruto:

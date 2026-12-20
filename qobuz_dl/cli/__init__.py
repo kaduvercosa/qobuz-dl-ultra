@@ -196,6 +196,38 @@ def _saida_so_json(argv: list) -> bool:
     return "--json" in argv and any(a in _COMANDOS_JSON for a in argv)
 
 
+def _saida_valor_unico(argv: list) -> bool:
+    """True quando o stdout tem contrato de valor único (script/Atalho).
+
+    Vale para qualquer `--json` (inclusive `inspect --json`, fora de
+    `_COMANDOS_JSON`), `config path`/`config get` (um caminho/valor só),
+    `--sincronizar-checklist` (um JSON só, capturado em `main`) e o modo
+    Atalho ligado por ambiente. Nessas saídas o aviso de accent inválido
+    não entra: quem diagnostica é o `doctor` (WARN).
+    """
+    if "--json" in argv:
+        return True
+    if any(
+        arg == "--sincronizar-checklist" or arg.startswith("--sincronizar-checklist=")
+        for arg in argv
+    ):
+        return True
+    if os.environ.get("QOBUZ_DL_ATALHO", "").strip().lower() in {
+        "1",
+        "true",
+        "yes",
+        "on",
+        "sim",
+        "s",
+    }:
+        return True
+    for indice, arg in enumerate(argv):
+        if arg in ("config", "cfg"):
+            resto = [a for a in argv[indice + 1 :] if not a.startswith("-")]
+            return bool(resto) and resto[0] in ("path", "get")
+    return False
+
+
 def _bootstrap_ui() -> None:
     """Configure UI system early based on command-line flags before argparse runs."""
     argv = sys.argv[1:]
@@ -211,9 +243,9 @@ def _bootstrap_ui() -> None:
     ui.install_logging()
     # Accent inválido no config.ini: a cor padrão já vale desde o import de
     # color.py e nada bloqueia (login incluso); aqui só o aviso, uma vez.
-    # Fora dos modos cuja saída tem de ser só JSON/script/Atalho -- nesses,
-    # o `doctor` mostra o mesmo problema como WARN.
-    if AVISO_ACCENT_INVALIDO and not (atalho or so_script or _saida_so_json(argv)):
+    # Fora das saídas de valor único (JSON/script/Atalho/config path|get) --
+    # nessas, o `doctor` mostra o mesmo problema como WARN.
+    if AVISO_ACCENT_INVALIDO and not (atalho or so_script or _saida_valor_unico(argv)):
         ui.warn(AVISO_ACCENT_INVALIDO)
 
 
