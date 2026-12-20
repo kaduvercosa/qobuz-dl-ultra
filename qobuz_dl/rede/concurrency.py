@@ -1,15 +1,28 @@
 """Helpers para executar trabalho assíncrono com concorrência limitada.
 
-Chamadas simultâneas a ``run_bounded`` que usam o mesmo ``limit`` compartilham
-um semáforo por event loop. Assim, dois fluxos paralelos independentes não
-multiplicam o teto configurado em ``max_workers``.
+O lote em si roda no pool do núcleo compartilhado
+(``ultra_core.pool.run_pool``, ultra-core 0.9.0): número fixo de workers
+consumindo uma ``asyncio.Queue(maxsize=workers * 2)``, com o produtor
+bloqueando quando a fila enche (backpressure) em vez de enfileirar o
+lote inteiro de uma vez. Nunca se cria uma task/coroutine por item.
+
+O que fica aqui é o que o pool genérico não sabe: chamadas simultâneas
+a ``run_bounded`` que usam o mesmo ``limit`` compartilham um semáforo
+por event loop. Assim, dois fluxos paralelos independentes (ex.: dois
+álbuns de uma playlist) não multiplicam o teto configurado em
+``max_workers`` -- cada fila controla só o backlog da própria chamada,
+e o semáforo compartilhado controla o total em execução.
 """
 
 import asyncio
 import contextvars
 import weakref
 from collections.abc import Awaitable, Callable, Sequence
-from typing import TypeVar, cast
+from typing import TypeVar
+
+from ultra_core.pool import run_pool
+
+__all__ = ["run_bounded"]
 
 T = TypeVar("T")
 R = TypeVar("R")
@@ -53,9 +66,13 @@ async def run_bounded(
     """Execute itens preservando a ordem e respeitando o teto compartilhado.
 
     ``limit`` limita simultaneamente os workers desta chamada e o conjunto de
-    chamadas ``run_bounded`` com o mesmo limite no mesmo event loop.
-    Exceções comuns são retornadas no lugar do resultado daquele item;
-    cancelamentos propagam depois que os workers forem cancelados e aguardados.
+    chamadas ``run_bounded`` com o mesmo limite no mesmo event loop. A fila
+    entre produtor e workers é limitada (``workers * 2``): o produtor só
+    avança quando há espaço, então um lote enorme não materializa o lote
+    inteiro na fila. Exceções comuns são retornadas no lugar do resultado
+    daquele item, sem cancelar os demais; cancelamentos propagam depois que
+    produtor e workers forem cancelados e aguardados (Ctrl+C continua
+    saindo com 130, sem task órfã).
 
     Chamada aninhada com o mesmo ``limit`` (feita de dentro de um worker de
     outro ``run_bounded``): o worker de fora já segura um slot, então a de
@@ -64,51 +81,28 @@ async def run_bounded(
     """
     if limit <= 0:
         raise ValueError("limit deve ser maior que zero")
-
-    aninhado = limit in _slots_seguros.get()
-    worker_count = 1 if aninhado else min(limit, len(items))
-    worker_count = min(worker_count, len(items))
-    if worker_count == 0:
+    if not items:
         return []
 
-    semaphore = None if aninhado else _global_semaphore(limit)
-    queue: asyncio.Queue[tuple[int, T] | None] = asyncio.Queue()
-    for index, item in enumerate(items):
-        queue.put_nowait((index, item))
-    for _ in range(worker_count):
-        queue.put_nowait(None)
+    aninhado = limit in _slots_seguros.get()
+    if aninhado:
+        # Um worker só, sem semáforo: o slot já é do worker de fora.
+        return await run_pool(items, worker, workers=1, queue_size=2)
 
-    results: list[R | Exception | None] = [None] * len(items)
+    semaphore = _global_semaphore(limit)
+    worker_count = min(limit, len(items))
 
-    async def run_worker() -> None:
-        while True:
-            entry = await queue.get()
-            if entry is None:
-                return
-            index, item = entry
+    async def _com_slot(index: int, item: T) -> R:
+        async with semaphore:
+            marcador = _slots_seguros.set(_slots_seguros.get() | {limit})
             try:
-                if semaphore is None:
-                    results[index] = await worker(index, item)
-                else:
-                    async with semaphore:
-                        marcador = _slots_seguros.set(_slots_seguros.get() | {limit})
-                        try:
-                            results[index] = await worker(index, item)
-                        finally:
-                            _slots_seguros.reset(marcador)
-            except Exception as exc:
-                results[index] = exc
+                return await worker(index, item)
+            finally:
+                _slots_seguros.reset(marcador)
 
-    tasks = [
-        asyncio.create_task(run_worker(), name=f"run_bounded_worker_{index}")
-        for index in range(worker_count)
-    ]
-    try:
-        await asyncio.gather(*tasks)
-    except BaseException:
-        for task in tasks:
-            task.cancel()
-        await asyncio.gather(*tasks, return_exceptions=True)
-        raise
-
-    return cast(list[R | Exception], results)
+    return await run_pool(
+        items,
+        _com_slot,
+        workers=worker_count,
+        queue_size=worker_count * 2,
+    )

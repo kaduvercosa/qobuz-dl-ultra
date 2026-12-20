@@ -15,6 +15,9 @@ publicar, renomeie a seção para a nova versão e a data.
 
 ## Não lançado
 
+### Alterado
+- **Pool de workers com backpressure (ultra-core 0.9.0), igual ao tidal-dl-ultra:** downloads paralelos (álbum, playlist, lote de faixas e playlist importada), retroativos de letras e de tags e os segmentos do download segmentado rodam num número fixo de workers consumindo uma fila limitada (`workers * 2`), com o produtor esperando quando a fila enche — lote enorme não enfileira tudo de uma vez nem cria uma tarefa por faixa. O `run_bounded` mantém o semáforo compartilhado entre lotes simultâneos com o mesmo limite (o teto de `--max-workers` continua valendo no total) e o tratamento de chamada aninhada; ordem dos resultados, exceção por item sem cancelar o lote, árvore de downloads paralelos e Ctrl+C (130) sem tarefa órfã continuam iguais. Dependência `ultra-core>=0.9.0,<0.10` (faixa estreita de sempre); no a-Shell, atualize o núcleo junto (`pip install -U ultra-core qobuz-dl-ultra`).
+
 ### Adicionado
 - API, Apple/iTunes, auxiliares, biblioteca, configuração, downloads, letras, playlists, rede, tags e UI foram agrupados em subpacotes; imports antigos continuam funcionando. Pendências internas foram movidas para `docs/maintenance/todo.md`.
 - `library review [PASTA]`: auditoria local somente leitura de tags, capas, letras, temporários antigos e pastas vazias. `--duplicates` e `--catalog` são análises opcionais; JSON inclui todos os achados e HTML os achados locais. O relatório nunca sobrescreve um arquivo existente.

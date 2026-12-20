@@ -34,6 +34,7 @@ from typing import Any, Optional, TypedDict
 import httpx
 import mutagen.id3 as id3
 from mutagen.flac import FLAC
+from ultra_core.pool import run_pool
 
 from qobuz_dl import lyrics_comment, metadata, ui
 from qobuz_dl.color import GRAY, GREEN, OFF
@@ -1590,7 +1591,6 @@ async def retag_directory(
     completed = False
 
     try:
-        file_iterator = iter(enumerate(files, 1))
 
         async def process_file(index, file_path):
             nonlocal last_album_key
@@ -2176,29 +2176,33 @@ async def retag_directory(
             if track_progress:
                 track_progress.mark(file_path, None if tags_only else cover_outcome)
 
-        async def process_worker():
-            while True:
-                next_file = next(file_iterator, None)
-                if next_file is None:
-                    return
-                index, file_path = next_file
-                label = f"[{index:0{width}d}/{len(files)}]"
-                name = os.path.basename(file_path)
-                try:
-                    await process_file(index, file_path)
-                except asyncio.CancelledError:
-                    raise
-                except Exception as exc:
-                    stats["errors"] += 1
-                    _bloco(
-                        index,
-                        name,
-                        "erro",
-                        [ui.Par("Erro", f"inesperado ao processar: {exc}")],
-                    )
-                    logger.exception("Falha inesperada ao processar %s", file_path)
+        async def process_worker(_worker_index: int, entry: tuple[int, str]) -> None:
+            index, file_path = entry
+            name = os.path.basename(file_path)
+            try:
+                await process_file(index, file_path)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                stats["errors"] += 1
+                _bloco(
+                    index,
+                    name,
+                    "erro",
+                    [ui.Par("Erro", f"inesperado ao processar: {exc}")],
+                )
+                logger.exception("Falha inesperada ao processar %s", file_path)
 
-        await asyncio.gather(*(process_worker() for _ in range(worker_count)))
+        # Pool do núcleo (ultra-core 0.9.0): workers fixos + fila limitada
+        # com backpressure, igual aos downloads e ao retroativo de letras.
+        # A falha de um arquivo já é tratada dentro do worker (conta em
+        # stats["errors"] e o lote segue); cancelamento propaga.
+        await run_pool(
+            enumerate(files, 1),
+            process_worker,
+            workers=worker_count,
+            queue_size=worker_count * 2,
+        )
         completed = True
         if track_progress:
             track_progress.finish()

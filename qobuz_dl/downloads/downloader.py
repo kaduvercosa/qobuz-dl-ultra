@@ -37,6 +37,7 @@ from ultra_core.biblioteca.nomes import (
     sufixo_qualidade,
     truncar_nome_faixa,
 )
+from ultra_core.pool import run_pool
 
 from qobuz_dl import rede, ui
 from qobuz_dl.api import musicbrainz
@@ -4794,13 +4795,22 @@ async def tqdm_download_segments(
             logger.debug(f"HEAD falhou para segmento (assumindo tamanho 0): {e}")
             return 0
 
-    # Consulta tamanhos em janelas limitadas. Criar uma task por segmento de
-    # uma faixa longa causava uma rajada de conexões antes mesmo do download.
-    sizes = []
+    # Consulta tamanhos pelo pool do núcleo (ultra-core 0.9.0): workers
+    # fixos + fila limitada com backpressure. Criar uma task por segmento
+    # de uma faixa longa causava uma rajada de conexões antes mesmo do
+    # download. get_seg_size nunca levanta (falha vira tamanho 0), então
+    # o resultado é só a lista de tamanhos na ordem dos segmentos.
     tamanho_lote = max(workers, HEAD_LOTE_H2) if http2_ativo(http) else workers
-    for inicio in range(0, n_segments + 1, tamanho_lote):
-        lote = range(inicio, min(inicio + tamanho_lote, n_segments + 1))
-        sizes.extend(await asyncio.gather(*(get_seg_size(i) for i in lote)))
+
+    async def _tamanho_do_segmento(_worker_index: int, seg_num: int) -> int:
+        return await get_seg_size(seg_num)
+
+    sizes = await run_pool(
+        range(n_segments + 1),
+        _tamanho_do_segmento,
+        workers=max(1, tamanho_lote),
+        queue_size=max(1, tamanho_lote) * 2,
+    )
     total_size = sum(sizes)
 
     position = position_pool.acquire() if (is_parallel and position_pool) else 0
@@ -4938,13 +4948,26 @@ async def tqdm_download_segments(
 
                 if n_segments >= 2:
                     # Mantém no máximo ``workers`` segmentos em memória e
-                    # grava cada janela em ordem. O gather anterior acumulava
-                    # a faixa inteira antes de escrever o primeiro byte.
+                    # grava cada janela em ordem (pool do núcleo dentro da
+                    # janela, sem uma task por segmento do lote inteiro).
+                    # Acumular a faixa inteira antes de escrever o primeiro
+                    # byte estouraria a memória numa faixa longa. Falha de
+                    # um segmento relança depois que a janela encerra --
+                    # sem task órfã escrevendo na barra.
+                    async def _busca_segmento(_worker_index: int, seg_num: int) -> Any:
+                        return await fetch_segment_fluid(seg_num)
+
                     for inicio in range(2, n_segments + 1, workers):
                         lote = range(inicio, min(inicio + workers, n_segments + 1))
-                        results = await asyncio.gather(
-                            *(fetch_segment_fluid(i) for i in lote)
+                        results = await run_pool(
+                            lote,
+                            _busca_segmento,
+                            workers=max(1, len(lote)),
+                            queue_size=max(1, len(lote)) * 2,
                         )
+                        for resultado in results:
+                            if isinstance(resultado, BaseException):
+                                raise resultado
 
                         for seg_data in results:
                             if not abort_event.is_set():
