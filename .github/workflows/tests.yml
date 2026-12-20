@@ -73,7 +73,7 @@ jobs:
         run: |
           pytest -m "not slow" -q \
             --cov=qobuz_dl \
-            --cov-fail-under=83 \
+            --cov-fail-under=84 \
             --cov-report=xml \
             --cov-report=term-missing \
             --junitxml=test-results.xml \
@@ -293,21 +293,16 @@ jobs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Sem baseline ainda -- gera um novo
-        id: gera_baseline
+      # Baseline é obrigatório: sem ele o mypy não bloqueia nada.
+      # Antes, baseline ausente gerava um novo e o job passava com
+      # aviso -- apagar o arquivo desligava o portão em silêncio.
+      # Para (re)gerar de propósito: workflow mypy-baseline.yml.
+      - name: Baseline do mypy é obrigatório
         if: hashFiles('mypy-baseline.txt') == ''
         shell: bash
         run: |
-          cat mypy_saida.log | mypy-baseline sync || true
-          echo "::warning::mypy-baseline.txt não existia -- gerei um novo com os apontamentos atuais do mypy."
-
-      - name: Sobe o baseline gerado como artefato
-        if: steps.gera_baseline.outcome == 'success'
-        uses: actions/upload-artifact@v7
-        with:
-          name: mypy-baseline
-          path: mypy-baseline.txt
-          if-no-files-found: warn
+          echo "::error::mypy-baseline.txt não existe; o mypy não bloquearia nada. Gere pelo workflow 'Gerar mypy-baseline' e commite o arquivo."
+          exit 1
 
       - name: Compara contra o baseline existente
         id: mypy_filter

@@ -1,3 +1,25 @@
+# Workflow reutilizável do changelog automático -- este repositório
+# (qobuz-dl-ultra) é o dono; tidal-dl-ultra e ultra-core consomem.
+#
+# COMO OS CONSUMIDORES DEVEM REFERENCIAR (referência estável, nunca
+# branch): pin no SHA completo do commit desejado deste repositório
+# (ou numa tag), por exemplo:
+#
+#   jobs:
+#     changelog:
+#       uses: kaduvercosa/qobuz-dl-ultra/.github/workflows/changelog.yml@<SHA-completo>
+#       with:
+#         tag: ${{ github.ref_name }}
+#         projeto: tidal-dl-ultra
+#       secrets: inherit
+#
+# Com `@master`, uma mudança aqui entra nos outros programas sem PR,
+# sem CI e sem revisão neles. Com o pin, atualizar é um PR no
+# consumidor trocando o SHA. O gerador (tools/gerar_changelog.py) é
+# baixado no MESMO commit do workflow referenciado
+# (github.workflow_sha), então workflow e script nunca divergem.
+# As notas da release são sempre as geradas aqui -- sem descrição
+# manual (decisão do dono, 2026-12-20).
 name: Changelog automático
 
 on:
@@ -54,7 +76,9 @@ jobs:
         uses: actions/checkout@v7
         with:
           repository: kaduvercosa/qobuz-dl-ultra
-          ref: master
+          # Mesmo commit do workflow que o consumidor referenciou
+          # (pin estável), nunca master: script e workflow juntos.
+          ref: ${{ github.workflow_sha }}
           path: .changelog-action
           fetch-depth: 1
 
