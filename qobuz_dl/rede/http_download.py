@@ -492,7 +492,11 @@ def make_client(
 # devolve a referência, sem fechar o cliente sob os outros itens em voo.
 # Sem event loop rodando (construção fora de corrotina), devolve um cliente
 # próprio, como antes — compartilhar entre loops não é seguro.
-_compartilhados: dict[Any, list[Any]] = {}
+# chave: headers; valor: entradas [cliente, referências, loop]. O loop fica
+# referenciado na entrada de propósito: usar id(loop) como chave reutilizava
+# cliente de um loop já fechado quando um loop novo nascia no mesmo endereço
+# (falha intermitente); entradas de loops fechados são podadas na aquisição.
+_compartilhados: dict[Any, list[list[Any]]] = {}
 _compartilhados_trava = threading.Lock()
 
 
@@ -511,18 +515,25 @@ def adquirir_cliente_compartilhado(
         loop: Any = asyncio.get_running_loop()
     except RuntimeError:
         return criar(follow_redirects=True, headers=headers), False
-    chave = (id(loop), tuple(sorted((headers or {}).items())))
+    chave = tuple(sorted((headers or {}).items()))
     with _compartilhados_trava:
-        entrada = _compartilhados.get(chave)
-        if entrada is not None and not getattr(entrada[0], "is_closed", False):
-            entrada[1] += 1
-            return entrada[0], True
+        entradas = [
+            e
+            for e in _compartilhados.get(chave, [])
+            if not e[2].is_closed() and not getattr(e[0], "is_closed", False)
+        ]
+        for entrada in entradas:
+            if entrada[2] is loop:
+                entrada[1] += 1
+                _compartilhados[chave] = entradas
+                return entrada[0], True
         cliente = criar(
             follow_redirects=True,
             headers=headers,
             keepalive_expiry=120.0,
         )
-        _compartilhados[chave] = [cliente, 1]
+        entradas.append([cliente, 1, loop])
+        _compartilhados[chave] = entradas
         return cliente, True
 
 
@@ -530,11 +541,17 @@ async def liberar_cliente_compartilhado(cliente: Any) -> None:
     """Devolve uma referência; fecha o cliente quando a última sai."""
     fechar = None
     with _compartilhados_trava:
-        for chave, entrada in list(_compartilhados.items()):
-            if entrada[0] is cliente:
-                entrada[1] -= 1
-                if entrada[1] <= 0:
-                    fechar = _compartilhados.pop(chave)[0]
+        for chave, entradas in list(_compartilhados.items()):
+            for entrada in list(entradas):
+                if entrada[0] is cliente:
+                    entrada[1] -= 1
+                    if entrada[1] <= 0:
+                        entradas.remove(entrada)
+                        fechar = entrada[0]
+                    break
+            if not entradas:
+                _compartilhados.pop(chave, None)
+            if fechar is not None:
                 break
     if fechar is not None:
         await fechar.aclose()
@@ -543,9 +560,10 @@ async def liberar_cliente_compartilhado(cliente: Any) -> None:
 def referencias_cliente_compartilhado(cliente: Any) -> int:
     """Quantas referências o cliente compartilhado tem (testes/diagnóstico)."""
     with _compartilhados_trava:
-        for entrada in _compartilhados.values():
-            if entrada[0] is cliente:
-                return int(entrada[1])
+        for entradas in _compartilhados.values():
+            for entrada in entradas:
+                if entrada[0] is cliente:
+                    return int(entrada[1])
     return 0
 
 

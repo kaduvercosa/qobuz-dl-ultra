@@ -350,3 +350,27 @@ def test_tag_mp3_save_unico_com_capa(tmp_path, monkeypatch):
     assert saves[0] == capa.read_bytes()
     audio = ID3(str(destino))
     assert any(chave.startswith("APIC") for chave in audio.keys())
+
+
+def test_cliente_compartilhado_nao_reusa_loop_fechado():
+    """Loop novo não recebe cliente de loop fechado (id reutilizado)."""
+    import asyncio as _asyncio
+
+    from qobuz_dl.rede.http_download import adquirir_cliente_compartilhado
+
+    criados = []
+
+    def fabrica(**kwargs):
+        cliente = object()
+        criados.append(cliente)
+        return cliente
+
+    async def adquirir():
+        return adquirir_cliente_compartilhado(
+            headers={"X-Teste": "loop"}, fabrica=fabrica
+        )[0]
+
+    primeiro = _asyncio.run(adquirir())  # referência nunca devolvida
+    segundo = _asyncio.run(adquirir())
+    assert segundo is not primeiro
+    assert len(criados) == 2
