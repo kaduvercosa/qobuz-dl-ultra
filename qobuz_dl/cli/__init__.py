@@ -244,6 +244,11 @@ def _bootstrap_ui() -> None:
         color=False if ("--no-color" in argv or atalho) else None,
     )
     ui.install_logging()
+    # UTF-8 + VT no Windows (CMD em cp1252 não derruba acento/emoji nem
+    # perde cor/OSC 8); fora do Windows só reforça UTF-8 nos fluxos.
+    from qobuz_dl.auxiliares.plataforma import preparar_terminal
+
+    preparar_terminal()
     # Accent inválido no config.ini: a cor padrão já vale desde o import de
     # color.py e nada bloqueia (login incluso); aqui só o aviso, uma vez.
     # Fora das saídas de valor único (JSON/script/Atalho/config path|get) --
@@ -1702,6 +1707,34 @@ def _eh_fila_baixar(arguments: Any) -> bool:
     )
 
 
+def _apos_download(arguments: Any, pasta: str) -> None:
+    """``--abrir-pasta``/``--notificar`` (opt-in) ao fim do ``dl``.
+
+    Notificação também liga com ``notificar = true`` no config.ini.
+    Falha de qualquer um dos dois nunca muda o resultado do download.
+    """
+    from qobuz_dl.auxiliares import plataforma as _plat
+
+    if getattr(arguments, "abrir_pasta", False):
+        if not _plat.abrir_pasta(pasta):
+            ui.warn("Não consegui abrir a pasta neste sistema; ela é: " + str(pasta))
+    quer_notificar = bool(getattr(arguments, "notificar", False))
+    if not quer_notificar:
+        try:
+            cfg = configparser.ConfigParser(interpolation=None)
+            cfg.read(CONFIG_FILE, encoding="utf-8")
+            secao = "qobuz" if cfg.has_section("qobuz") else "DEFAULT"
+            quer_notificar = cfg.getboolean(secao, "notificar", fallback=False)
+        except Exception:
+            quer_notificar = False
+    if quer_notificar:
+        _plat.notificar(
+            "qobuz-dl-ultra",
+            "Download concluído.",
+            habilitado=True,
+        )
+
+
 async def _handle_commands(qobuz: QobuzDL, arguments: Any) -> None:
     """Roteia argumentos para o comando apropriado."""
 
@@ -1715,6 +1748,19 @@ async def _handle_commands(qobuz: QobuzDL, arguments: Any) -> None:
         sys.exit(130)  # Ctrl+C = 130 nos dois programas
 
     signal.signal(signal.SIGINT, sigint_handler)
+
+    def sigterm_handler(_sig: Any, _frame: Any) -> None:
+        # SIGTERM (systemd/NAS/Termux fechando): mesma limpeza do Ctrl+C,
+        # código 143 (128+15), sem download órfão nem parcial esquecido.
+        ui.error("Download encerrado (SIGTERM).")
+        try:
+            _remove_leftovers(qobuz.directory)
+        except Exception as e:
+            logger.debug(f"Falha ao limpar arquivos parciais no SIGTERM: {e}")
+        sys.exit(143)
+
+    with contextlib.suppress(OSError, ValueError, AttributeError):
+        signal.signal(signal.SIGTERM, sigterm_handler)
 
     DOWNLOAD_COMMANDS = {
         "dl",
@@ -1743,6 +1789,7 @@ async def _handle_commands(qobuz: QobuzDL, arguments: Any) -> None:
     try:
         if arguments.command == "dl":
             await _baixar_fontes(qobuz, arguments.SOURCE)
+            _apos_download(arguments, qobuz.directory)
         elif _eh_fila_baixar(arguments):
             from qobuz_dl import fila as _fila
 
@@ -1942,7 +1989,8 @@ _COMMAND_DESCRIPTIONS_PT = {
     "cleanup": "Limpa temporários de download abandonados e pastas vazias. Simula por padrão; --apagar remove de verdade.",
     "fila": "Fila de links do Atalho do iOS: adicionar, listar, nome, repetir, limpar e baixar (direto no terminal, o mesmo que dl @fila).",
     "update": "Confere o PyPI e atualiza o programa pelo jeito certo (pip, pipx, Docker, a-Shell). --check só confere.",
-    "completion": "Gera o autocompletar do shell (bash, zsh, fish) a partir dos comandos reais.",
+    "completion": "Gera o autocompletar do shell (bash, zsh, fish, powershell) a partir dos comandos reais.",
+    "hooks": "Exemplos de hooks (--on-complete/--on-finish) para PowerShell, CMD, bash/zsh e Termux, com os dados em variáveis QOBUZ_DL_*.",
     "sync-db": "Restaura no banco de downloads os IDs das faixas que já estão numa pasta (o mesmo que --sync-db).",
     "watch": "Observa a pasta e injeta letras em arquivos novos (o mesmo que --watch).",
 }
@@ -2108,6 +2156,7 @@ def _print_welcome_screen() -> None:
         "config",
         "fila",
         "completion",
+        "hooks",
         "update",
         "artists",
         "sync-db",
@@ -2531,7 +2580,19 @@ def _load_cli_config(
             )
             cfg.default_folder = legacy_val
         else:
-            cfg.default_folder = "Qobuz Downloads"
+            # Sem chave de pasta: no Termux o padrão é o armazenamento
+            # compartilhado; nos demais, o histórico "Qobuz Downloads".
+            from qobuz_dl.auxiliares.plataforma import (
+                detectar_dispositivo,
+                pasta_downloads_padrao,
+            )
+
+            if detectar_dispositivo() == "termux":
+                cfg.default_folder = os.path.join(
+                    pasta_downloads_padrao(), "Qobuz Downloads"
+                )
+            else:
+                cfg.default_folder = "Qobuz Downloads"
 
     # directory vazio/raiz no config.ini é erro de configuração com
     # mensagem clara, não pasta padrão silenciosa nem download para a
@@ -2685,6 +2746,13 @@ async def async_main() -> None:
         from qobuz_dl.completion import cmd_completion
 
         sys.exit(cmd_completion(offline_args))
+
+    if offline_command == "hooks":
+        update_task.cancel()
+        from qobuz_dl.auxiliares.plataforma import exemplos_hooks
+
+        ui.emit_always(exemplos_hooks())
+        sys.exit(0)
 
     if offline_command in ("update", "upgrade"):
         update_task.cancel()  # o próprio comando já consulta o PyPI

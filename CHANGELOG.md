@@ -13,6 +13,11 @@ padrão do projeto (`qobuz_dl/__init__.py`).
 Ao mudar algo, acrescente uma linha em **Não lançado** na mesma hora; ao
 publicar, renomeie a seção para a nova versão e a data.
 
+## Não lançado
+
+### Adicionado
+- **Cross-platform (adoção do ultra-core PR #34, sem publicar o núcleo):** ponte de compatibilidade `qobuz_dl/auxiliares/plataforma.py` — delega a `ultra_core.plataforma` quando o núcleo o traz e usa reserva local equivalente com o núcleo publicado 0.9.2 (pin `>=0.9.1,<0.10` inalterado). Orçamento de caminho total no Windows (260) e componente em 255 bytes na pasta do álbum, colisão case-insensitive/NFC-NFD com sufixo ` (2)`; terminal UTF-8 + VT no Windows na partida; SIGTERM com a mesma limpeza do Ctrl+C e código 143; notificação de fim de download só opt-in (`dl --notificar` ou `notificar = true`, padrão desligada); `dl --abrir-pasta` (Explorer/Finder/xdg-open); `completion powershell`/`pwsh`; `hooks exemplos` (PowerShell/CMD/bash/Termux, dados em `QOBUZ_DL_*`); Termux detectado com destino padrão `~/storage/shared/Download/Qobuz Downloads` sem pasta configurada e orientação de `disable_keyring` no doctor; `doctor` expandido (dispositivo, destino padrão, terminal, Termux, versão do ultra-core; `--json` igual); `config backup` sem segredos e sem sobrescrever; `library exportar-favoritos` em JSON sem rede. OSC 8 delega ao `hiperlink` do núcleo quando presente, sem mudar o desenho aprovado do painel. Workflows coláveis Windows/macOS/arm64/canário conferidos em `docs/ci-colavel/` (o app não grava `.github/workflows/`; colar continua manual). Sem `--so-videos` (isso é do tidal), sem mudança visual, sem publicar/tag/release. Detalhes em `docs/CROSS-PLATFORM.md`.
+
 ## [2.7.9] - 2026-12-21
 
 ### Corrigido

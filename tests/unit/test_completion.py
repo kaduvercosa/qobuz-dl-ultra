@@ -88,7 +88,7 @@ def test_ajuda_nao_quebra_aspas_do_script(parser):
 
 def test_shell_desconhecido():
     with pytest.raises(ValueError, match="shell desconhecido"):
-        completion.gerar("powershell")
+        completion.gerar("csh")
 
 
 def test_cmd_completion_codigos_de_saida(capsys):

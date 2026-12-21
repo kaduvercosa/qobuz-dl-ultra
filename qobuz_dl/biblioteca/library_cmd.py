@@ -516,6 +516,64 @@ async def cmd_library(
             )
         return 0
 
+    if action == "exportar-favoritos":
+        # Exporta o catálogo local (favoritos sincronizados) em JSON,
+        # sem rede e sem sobrescrever arquivo existente.
+        import json as _json
+
+        # Só favorito confirmado: álbum adotado pelo scan (nunca
+        # favoritado) também mora no catálogo. Quem confirma é a
+        # sincronização: ela marca removido quem não está na conta e
+        # atualiza last_seen_at de quem está. Sem sincronização, nada
+        # é exportado como favorito.
+        historico = [
+            h
+            for h in lib.get_sync_history(SOURCE, limit=50)
+            if str(h.get("status") or "").lower()
+            in ("complete", "completed", "success", "ok")
+        ]
+        if not historico:
+            ui.warn(
+                "Sem sincronização de favoritos registrada: rode "
+                "qobuz-dl sync-favorites antes de exportar."
+            )
+            return 1
+        inicio_sync = str(historico[0].get("started_at") or "")
+        albums = [
+            a
+            for a in lib.get_albums(include_removed=False)
+            if str(a.get("last_seen_at") or "") >= inicio_sync
+        ]
+        dados = [
+            {
+                "id": a["source_album_id"],
+                "artista": a["artist"],
+                "titulo": a["title"],
+                "estado": a["download_status"],
+                "bit_depth": a.get("bit_depth"),
+                "sample_rate": a.get("sample_rate"),
+                "url": f"https://play.qobuz.com/album/{a['source_album_id']}",
+            }
+            for a in albums
+        ]
+        destino = getattr(args, "TARGET", None)
+        if como_json and not destino:
+            ui.emit_json(dados)
+            return 0
+        destino = destino or "favoritos-qobuz.json"
+        if os.path.exists(destino):
+            ui.error(f"Já existe: {destino} (não sobrescrevo; escolha outro nome)")
+            return 1
+        try:
+            with open(destino, "x", encoding="utf-8") as arquivo:
+                _json.dump(dados, arquivo, ensure_ascii=False, indent=2)
+                arquivo.write("\n")
+        except OSError as erro:
+            ui.error(f"Não consegui gravar {destino}: {erro}")
+            return 1
+        ui.ok(f"{len(dados)} favorito(s) exportados para {destino}")
+        return 0
+
     if action == "reset-stuck":
         n = lib.reset_stuck()
         ui.ok(f"{n} álbum(ns) devolvidos a not_downloaded.")

@@ -480,6 +480,70 @@ def apply_fixes(*, config_file: str, directory: Optional[str]) -> list[Fix]:
     return fixes
 
 
+def check_plataforma() -> list[Check]:
+    """Dispositivo, terminal (UTF-8/VT/NO_COLOR), destino padrão e núcleo."""
+    from qobuz_dl.auxiliares import plataforma as _plat
+
+    aparelho = _plat.detectar_dispositivo()
+    out = [
+        Check(
+            PASS,
+            "Dispositivo",
+            f"{_plat.rotulo_dispositivo(aparelho)} ({aparelho})",
+        ),
+        Check(PASS, "Destino padrão", _plat.pasta_downloads_padrao()),
+    ]
+    estado = _plat.estado_terminal()
+    detalhe = (
+        f"encoding={estado['encoding'] or '?'} tty={estado['tty']} "
+        f"vt={estado['vt']} no_color={estado['no_color']}"
+    )
+    if estado["tty"] and not estado["utf8"]:
+        out.append(
+            Check(
+                WARN,
+                "Terminal",
+                detalhe + " (sem UTF-8: acento/emoji podem quebrar; "
+                "o programa reforça UTF-8 na partida)",
+            )
+        )
+    else:
+        out.append(Check(PASS, "Terminal", detalhe))
+    if aparelho == "termux":
+        storage = os.path.isdir(os.path.expanduser("~/storage"))
+        out.append(
+            Check(
+                PASS if storage else WARN,
+                "Termux",
+                "~/storage existe (destino compartilhado)"
+                if storage
+                else "rode termux-setup-storage para baixar em "
+                "~/storage/shared/Download; sem ele vale ~/Downloads do app. "
+                "Keyring costuma não existir: use disable_keyring = true",
+            )
+        )
+    try:
+        import ultra_core
+
+        versao = getattr(ultra_core, "__version__", "?")
+    except Exception:
+        versao = "não importável"
+    out.append(
+        Check(
+            PASS,
+            "ultra-core",
+            f"{versao}"
+            + (
+                " (com plataforma cross-platform do núcleo)"
+                if _plat.TEM_PLATAFORMA_NUCLEO
+                else " (ponte local cross-platform; núcleo publicado ainda "
+                "sem ultra_core.plataforma)"
+            ),
+        )
+    )
+    return out
+
+
 def run_checks(
     *, config_file: str, downloads_db: str, library_db: str, directory: Optional[str]
 ) -> list[Check]:
@@ -489,6 +553,7 @@ def run_checks(
         check_python(),
         Check(PASS, "Plataforma", platform.system().lower() or "desconhecida"),
     ]
+    results += check_plataforma()
     results += check_modules()
     results += check_binaries()
     results += check_config(config_file)

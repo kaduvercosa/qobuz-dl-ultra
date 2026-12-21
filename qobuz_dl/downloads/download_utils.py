@@ -268,7 +268,42 @@ def process_folder_format_with_subdirs(
 
     final_path = os.path.join(*cleaned_parts) if cleaned_parts else ""
     if path is not None:
-        return os.path.join(path, final_path)
+        # Orçamento cross-platform: componente em 255 bytes e, no
+        # Windows, caminho total em 260 (trunca o relativo, nunca a
+        # base). Colisão case-insensitive/NFC-NFD com pasta existente
+        # de outro nome ganha sufixo em vez de misturar dois álbuns.
+        from qobuz_dl.auxiliares.plataforma import (
+            ajustar_caminho_total,
+            chave_colisao,
+            resolver_colisao,
+        )
+
+        if not final_path or final_path == ".":
+            # Formato sem subpasta: destino é a própria base, com o
+            # separador final histórico (o downloader reconhece a raiz
+            # e não a renomeia como pasta de trabalho do álbum).
+            return str(path).rstrip(os.sep) + os.sep
+        destino = ajustar_caminho_total(str(path), final_path)
+        if final_path and os.path.isdir(path):
+            try:
+                existentes = os.listdir(path)
+            except OSError:
+                existentes = []
+            primeiro = final_path.split(os.sep)[0] if final_path else ""
+            # Só o primeiro nível é conferido aqui (a pasta do artista/
+            # álbum); nome igual de verdade é o mesmo álbum (reuso).
+            if primeiro and any(
+                chave_colisao(nome) == chave_colisao(primeiro) and nome != primeiro
+                for nome in existentes
+            ):
+                resolvido = os.path.basename(
+                    resolver_colisao(os.path.join(path, primeiro))
+                )
+                resto = final_path.split(os.sep)[1:]
+                destino = ajustar_caminho_total(
+                    str(path), os.path.join(resolvido, *resto) if resto else resolvido
+                )
+        return destino
     return final_path
 
 

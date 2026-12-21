@@ -106,6 +106,23 @@ def link_clicavel(
     term = terminal if terminal is not None else _terminal_padrao()
     if not eh_url(destino) or not _pode_clicar(term):
         return visivel
+    # OSC 8 completo do núcleo (PR #34: esquema seguro, id, terminador)
+    # quando ele está presente; com o núcleo publicado, a emissão local
+    # abaixo é idêntica. O painel segmentado continua aqui porque o
+    # desenho aprovado (link quebrado dentro do retângulo) é deste
+    # módulo -- trocar pelo painel do núcleo mudaria o visual sem
+    # aprovação.
+    try:
+        from ultra_core.ui.apresentacao import hiperlink as _hiperlink_importado
+
+        _hiperlink_nucleo: Any = _hiperlink_importado
+    except ImportError:
+        _hiperlink_nucleo = None
+    if _hiperlink_nucleo is not None:
+        try:
+            return str(_hiperlink_nucleo(destino, visivel, term, identificador=id_link))
+        except TypeError:
+            pass  # núcleo antigo sem identificador=: emissão local abaixo
     params = f"id={id_link}" if id_link else ""
     return f"\x1b]8;{params};{destino}\x1b\\{visivel}\x1b]8;;\x1b\\"
 

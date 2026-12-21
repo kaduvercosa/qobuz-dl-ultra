@@ -441,6 +441,19 @@ def dl_args(subparsers: Any) -> Any:
         help="Reaplica as tags nos arquivos já baixados sem baixar novamente. Pula ausentes.",
     )
     download.add_argument(
+        "--abrir-pasta",
+        dest="abrir_pasta",
+        action="store_true",
+        default=False,
+        help="ao terminar, abre a pasta de downloads no gerenciador de arquivos (Explorer/Finder/xdg-open; no iOS/a-Shell não há rota e nada acontece)",
+    )
+    download.add_argument(
+        "--notificar",
+        action="store_true",
+        default=False,
+        help="avisa o fim do download com notificação do sistema (opt-in; também notificar = true no config.ini)",
+    )
+    download.add_argument(
         "--no-sentinel",
         action="store_true",
         default=False,
@@ -1994,6 +2007,7 @@ LIBRARY_ACTIONS = [
     "reconcile",
     "reset-stuck",
     "unmark",
+    "exportar-favoritos",
 ]
 
 
@@ -2190,7 +2204,7 @@ def config_args(subparsers: Any) -> Any:
     cfg = subparsers.add_parser(
         "config",
         aliases=["cfg"],
-        usage="qobuz-dl config [show|path|get|set|reset|completar|perfis|preferencias] [CHAVE] [VALOR]",
+        usage="qobuz-dl config [show|path|get|set|reset|completar|perfis|preferencias|backup] [CHAVE] [VALOR]",
         description=(
             "Mostra e altera o config.ini sem abrir um editor. 'show' (padrão) "
             "lista as opções com as credenciais ocultas; 'path' imprime só o "
@@ -2203,7 +2217,7 @@ def config_args(subparsers: Any) -> Any:
             "de conta (veja --perfil); 'preferencias' abre escolhas guiadas por "
             "categoria para os ajustes mais usados."
         ),
-        help="mostra e altera o config.ini (show, path, get, set, reset, completar, perfis, preferencias)",
+        help="mostra e altera o config.ini (show, path, get, set, reset, completar, perfis, preferencias, backup)",
     )
     cfg.add_argument(
         "action",
@@ -2218,6 +2232,7 @@ def config_args(subparsers: Any) -> Any:
             "completar",
             "perfis",
             "preferencias",
+            "backup",
         ],
         help="o que fazer (padrão: show)",
     )
@@ -2432,24 +2447,46 @@ def update_args(subparsers: Any) -> Any:
 # ----------------------------------------------------------------------------
 # Subcomando: "completion"  -- autocompletar do shell
 # ----------------------------------------------------------------------------
+def hooks_args(subparsers: Any) -> Any:
+    """Define o subcomando 'hooks' (exemplos por shell)."""
+    hooks = subparsers.add_parser(
+        "hooks",
+        usage="qobuz-dl hooks exemplos",
+        description=(
+            "Mostra exemplos de hook (--on-complete/--on-finish) para "
+            "PowerShell, CMD, bash/zsh e Termux. Os dados do download vão "
+            "por variáveis QOBUZ_DL_*, nunca interpolados no comando."
+        ),
+        help="exemplos de hooks por shell (PowerShell, CMD, bash, Termux)",
+    )
+    hooks.add_argument(
+        "action",
+        nargs="?",
+        default="exemplos",
+        choices=["exemplos"],
+        help="o que mostrar (padrão: exemplos)",
+    )
+    return hooks
+
+
 def completion_args(subparsers: Any) -> Any:
     """Define the 'completion' subcommand."""
     comp = subparsers.add_parser(
         "completion",
-        usage="qobuz-dl completion bash|zsh|fish",
+        usage="qobuz-dl completion bash|zsh|fish|powershell",
         description=(
             "Imprime o script de autocompletar do shell (Tab completa comandos, "
             "opções e valores fechados), gerado do próprio programa. Bash/zsh: "
             'eval "$(qobuz-dl completion bash)" no ~/.bashrc (ou zsh no ~/.zshrc). '
             "Fish: qobuz-dl completion fish | source."
         ),
-        help="gera o autocompletar do shell (bash, zsh, fish)",
+        help="gera o autocompletar do shell (bash, zsh, fish, powershell)",
     )
     comp.add_argument(
         "shell",
-        choices=["bash", "zsh", "fish"],
+        choices=["bash", "zsh", "fish", "powershell", "pwsh"],
         metavar="SHELL",
-        help="bash, zsh ou fish",
+        help="bash, zsh, fish ou powershell (pwsh)",
     )
     return comp
 
@@ -2608,6 +2645,7 @@ def qobuz_dl_args(
     watch_cmd = watch_args(subparsers)
     update_cmd = update_args(subparsers)
     completion_cmd = completion_args(subparsers)
+    hooks_cmd = hooks_args(subparsers)
 
     for subparser in (interactive, download, lucky, sync_pl_cmd, sync_fav_cmd):
         add_common_arg(subparser, default_folder, default_quality)
@@ -2642,6 +2680,7 @@ def qobuz_dl_args(
         watch_cmd,
         update_cmd,
         completion_cmd,
+        hooks_cmd,
     ):
         add_output_args(subparser, suppress=True)
         add_conexao_args(subparser, suppress=True)
