@@ -323,9 +323,21 @@ def ajustar_nome_faixa(
     prefixo = os.path.join(pasta, subpasta) if subpasta else pasta
     orcamento = LIMITE_CAMINHO_WINDOWS - len(prefixo) - 1 - len(ext) - len(sufixo_id)
     if orcamento < 1 and sufixo_id:
-        # Extensão de áudio manda mais que o [id]: sem ele ainda cabe.
-        sufixo_id = ""
-        orcamento = LIMITE_CAMINHO_WINDOWS - len(prefixo) - 1 - len(ext)
+        # Extensão manda mais que o [id] inteiro, mas identidade não
+        # pode sumir (duas faixas colidiriam): sufixo curto estável
+        # derivado do id + título.
+        import hashlib
+
+        curto = hashlib.sha256(f"{track_id}:{raiz}".encode()).hexdigest()[:6]
+        sufixo_id = f" [{curto}]"
+        orcamento = (
+            LIMITE_CAMINHO_WINDOWS - len(prefixo) - 1 - len(ext) - len(sufixo_id)
+        )
+        if orcamento < 1:
+            sufixo_id = f"[{curto}]"
+            orcamento = (
+                LIMITE_CAMINHO_WINDOWS - len(prefixo) - 1 - len(ext) - len(sufixo_id)
+            )
     if orcamento < 1:
         raise ValueError(
             f"pasta longa demais para o limite de {LIMITE_CAMINHO_WINDOWS} "
@@ -601,7 +613,8 @@ def abrir_pasta(
 
 _SENSIVEL = re.compile(
     r"(password|senha|token|secret|api[_-]?key|auth|cookie|credential|"
-    r"proxy|webhook|ntfy|app_id|secrets|email)",
+    r"^\s*(proxy|webhook_url|webhook_secret|ntfy|ntfy_token|app_id|"
+    r"secrets|email)\s*=)",
     re.IGNORECASE,
 )
 
@@ -628,7 +641,12 @@ def backup_config_sem_segredos(config_file: str, destino: str | None = None) -> 
     for linha in linhas:
         # Continuação indentada de valor sensível (INI multilinha)
         # também é segredo: redige a linha inteira.
-        if continuacao_sensivel and linha[:1] in (" ", "\t") and linha.strip():
+        if (
+            continuacao_sensivel
+            and linha[:1] in (" ", "\t")
+            and linha.strip()
+            and not re.match(r"^\s*[^#;=\[][^=]*=", linha)
+        ):
             fim = "\n" if linha.endswith("\n") else ""
             saida.append(f"    <redacted>{fim}")
             continue
