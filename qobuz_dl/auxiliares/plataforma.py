@@ -338,6 +338,9 @@ def ajustar_nome_faixa(
             orcamento = (
                 LIMITE_CAMINHO_WINDOWS - len(prefixo) - 1 - len(ext) - len(sufixo_id)
             )
+        if orcamento < 1:
+            # Só a identidade cabe: nome é o hash curto + extensão.
+            return os.path.join(prefixo, f"{curto}{ext}")
     if orcamento < 1:
         raise ValueError(
             f"pasta longa demais para o limite de {LIMITE_CAMINHO_WINDOWS} "
@@ -611,6 +614,33 @@ def abrir_pasta(
     return comando[0] == "explorer" or getattr(resultado, "returncode", 1) == 0
 
 
+# Opções reais do config.ini: linha indentada com uma destas é opção
+# nova, não continuação de segredo multilinha.
+_CHAVES_CONHECIDAS = frozenset(
+    {
+        "quality",
+        "directory",
+        "folder_format",
+        "track_format",
+        "max_workers",
+        "accent_color",
+        "disable_keyring",
+        "notificar",
+        "webhook_events",
+        "ntfy_events",
+        "on_complete",
+        "on_finish",
+        "on_error",
+        "rescan",
+        "delay",
+        "default_quality",
+        "lyrics",
+        "save_lrc",
+        "embed_art",
+        "cover_size",
+        "interactive_layout",
+    }
+)
 _SENSIVEL = re.compile(
     r"(password|senha|token|secret|api[_-]?key|auth|cookie|credential|"
     r"^\s*(proxy|webhook_url|webhook_secret|ntfy|ntfy_token|app_id|"
@@ -641,11 +671,15 @@ def backup_config_sem_segredos(config_file: str, destino: str | None = None) -> 
     for linha in linhas:
         # Continuação indentada de valor sensível (INI multilinha)
         # também é segredo: redige a linha inteira.
+        _chave_indentada = re.match(r"^\s*([A-Za-z0-9_.-]+)\s*=", linha)
+        _opcao_conhecida = bool(
+            _chave_indentada and _chave_indentada.group(1).lower() in _CHAVES_CONHECIDAS
+        )
         if (
             continuacao_sensivel
             and linha[:1] in (" ", "\t")
             and linha.strip()
-            and not re.match(r"^\s*[^#;=\[][^=]*=", linha)
+            and not _opcao_conhecida
         ):
             fim = "\n" if linha.endswith("\n") else ""
             saida.append(f"    <redacted>{fim}")

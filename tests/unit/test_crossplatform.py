@@ -226,3 +226,45 @@ def test_plataforma_variantes():
     assert plat.pasta_downloads_padrao(
         env={}, sistema="darwin", casa="/Users/u"
     ).endswith("Downloads")
+
+
+def test_plataforma_cobertura_extra(tmp_path):
+    import signal as _signal
+
+    recebidos = []
+    with plat.sinais_encerramento(recebidos.append, sinais=[_signal.SIGTERM]):
+        os.kill(os.getpid(), _signal.SIGTERM)
+    assert recebidos == [_signal.SIGTERM]
+    # abrir_pasta com runner falso
+    assert plat.abrir_pasta(
+        str(tmp_path),
+        dispositivo="linux",
+        runner=lambda *a, **k: SimpleNamespace(returncode=0),
+    )
+    assert plat.abrir_pasta(
+        str(tmp_path),
+        dispositivo="windows",
+        runner=lambda *a, **k: SimpleNamespace(returncode=1),
+    )
+    # colisão lendo a pasta do disco
+    (tmp_path / "álbum.flac").write_text("x")
+    assert plat.resolver_colisao(str(tmp_path / "Álbum.flac")).endswith(
+        "Álbum (2).flac"
+    )
+    # nome de faixa em pasta quase no limite: identidade + extensão
+    pasta = "C:\\" + "x" * 245
+    destino = plat.ajustar_nome_faixa(
+        pasta,
+        "Titulo Longo Demais Para Caber.flac",
+        track_id="12345678",
+        sistema="win32",
+    )
+    assert destino.endswith(".flac") and len(destino) <= 260
+    # subpasta de disco preservada
+    destino2 = plat.ajustar_nome_faixa(
+        "C:\\" + "y" * 220,
+        "CD 01/" + "Titulo " * 10 + ".flac",
+        track_id="42",
+        sistema="win32",
+    )
+    assert "CD 01" in destino2 and destino2.endswith("[42].flac")
