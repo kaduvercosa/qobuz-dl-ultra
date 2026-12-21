@@ -243,6 +243,7 @@ async def test_escritor_cancelamento_na_drenagem_propaga():
 def test_proxy_valido_preservado_com_no_proxy_malformado(monkeypatch):
     monkeypatch.setenv("NO_PROXY", "[::1]")
     monkeypatch.setenv("HTTPS_PROXY", "http://proxy.local:8080")
+    monkeypatch.setenv("https_proxy", "http://proxy.local:8080")
     recebido: dict = {}
 
     class Fabrica:
@@ -279,3 +280,9 @@ def test_proxy_herdado_invalido_nao_impede_cliente(monkeypatch):
 def test_sanitizar_no_proxy_colchetes_so_em_ipv6():
     # "[*]" não pode virar "*": desativaria o proxy para todos os destinos.
     assert hd._sanitizar_no_proxy("[::1],[*]") == "::1"
+
+
+def test_proxy_do_ambiente_precedencia_minuscula(monkeypatch):
+    monkeypatch.setenv("HTTPS_PROXY", "proxy-antigo.local:8080")
+    monkeypatch.setenv("https_proxy", "http://proxy-atual.local:8081")
+    assert hd._proxy_do_ambiente() == "http://proxy-atual.local:8081"

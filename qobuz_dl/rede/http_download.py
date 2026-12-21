@@ -358,16 +358,17 @@ def _sanitizar_no_proxy(valor: str) -> str:
 
 
 def _proxy_do_ambiente() -> str | None:
-    """Primeiro proxy VÁLIDO das variáveis que o httpx consultaria."""
-    for nome in (
-        "HTTPS_PROXY",
-        "https_proxy",
-        "ALL_PROXY",
-        "all_proxy",
-        "HTTP_PROXY",
-        "http_proxy",
-    ):
-        valor = (os.environ.get(nome) or "").strip()
+    """Proxy VÁLIDO do ambiente, na precedência do httpx.
+
+    ``urllib.request.getproxies()`` é a mesma resolução que o httpx usa
+    (minúsculas vencem maiúsculas); aqui só normaliza/valida o escolhido
+    para HTTPS (depois ``all``, depois ``http``).
+    """
+    from urllib.request import getproxies
+
+    resolvidos = getproxies()
+    for esquema in ("https", "all", "http"):
+        valor = (resolvidos.get(esquema) or "").strip()
         if not valor:
             continue
         if "://" not in valor:
