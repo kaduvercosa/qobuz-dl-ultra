@@ -4959,9 +4959,9 @@ def _capa_cache_despejar(cache: dict, preservar: Any) -> None:
             return
 
 
-async def _capa_cache_buscar(
+async def _capa_cache_buscar_info(
     cache: dict | None, chave_album: Any, chave_fina: str, buscar: Any
-) -> Any:
+) -> tuple[Any, bool]:
     """Bytes da capa (Apple ou Qobuz) com dedup em voo por álbum.
 
     ``buscar`` é uma fábrica de corrotina: só quem ganha a corrida a chama;
@@ -4970,14 +4970,14 @@ async def _capa_cache_buscar(
     próxima faixa tenta de novo) — falha transitória não condena o álbum.
     """
     if cache is None or not chave_album:
-        return await buscar()
+        return await buscar(), False
     entrada = cache.setdefault(chave_album, {"bytes": 0, "em_voo": 0, "itens": {}})
     itens = entrada["itens"]
     if chave_fina in itens:
         valor = itens[chave_fina]
         if isinstance(valor, asyncio.Task):
-            return await asyncio.shield(valor)
-        return valor
+            return await asyncio.shield(valor), True
+        return valor, True
     tarefa = asyncio.ensure_future(buscar())
     itens[chave_fina] = tarefa
     entrada["em_voo"] = int(entrada.get("em_voo") or 0) + 1
@@ -4996,6 +4996,15 @@ async def _capa_cache_buscar(
             _capa_cache_despejar(cache, chave_album)
     elif itens.get(chave_fina) is tarefa:
         itens.pop(chave_fina, None)
+    return dados, False
+
+
+async def _capa_cache_buscar(
+    cache: dict | None, chave_album: Any, chave_fina: str, buscar: Any
+) -> Any:
+    dados, _reutilizada = await _capa_cache_buscar_info(
+        cache, chave_album, chave_fina, buscar
+    )
     return dados
 
 
@@ -5078,15 +5087,52 @@ async def _get_cover_and_embed(
     if not precisa_salva and not precisa_embed:
         return _COVER_SOURCES.get(chave_origem)
 
+    _avisos_capa: set[str] = set()
+
+    def _reivindicar_aviso(chave_aviso: str) -> bool:
+        """True só na primeira vez por álbum/fonte: avisa o reuso uma vez,
+        sem repetir a nota em cada faixa do mesmo álbum."""
+        if cache is not None and chave_cache:
+            entrada = cache.setdefault(
+                chave_cache, {"bytes": 0, "em_voo": 0, "itens": {}}
+            )
+            avisos = entrada.setdefault("avisos", set())
+            if chave_aviso in avisos:
+                return False
+            avisos.add(chave_aviso)
+            return True
+        if chave_aviso in _avisos_capa:
+            return False
+        _avisos_capa.add(chave_aviso)
+        return True
+
     async def _gravar(
-        caminho: Any, dados: Any, rotulo: Any, rotulo_origem: Any
+        caminho: Any,
+        dados: Any,
+        rotulo: Any,
+        rotulo_origem: Any,
+        reutilizada: bool = False,
     ) -> bool:
         """Write cover image bytes to disk."""
         try:
             async with aiofiles.open(caminho, "wb") as f:
                 await f.write(dados)
-            if notas is not None:
-                notas.append(f"capa {rotulo_origem}")
+            if reutilizada:
+                # Avisa o reuso uma única vez por álbum; as demais faixas
+                # não repetem a nota (parecia um download de capa por faixa).
+                if _reivindicar_aviso(f"reuso:{rotulo_origem}"):
+                    if notas is not None:
+                        notas.append(f"capa reutilizada do álbum · {rotulo_origem}")
+                    else:
+                        ui.ok(
+                            ui.tail(
+                                "Capa reutilizada do álbum",
+                                ui.join_meta(os.path.basename(caminho), rotulo_origem),
+                            )
+                        )
+            elif notas is not None:
+                if _reivindicar_aviso(f"nova:{rotulo_origem}"):
+                    notas.append(f"capa {rotulo_origem}")
             else:
                 ui.ok(
                     ui.tail(
@@ -5105,8 +5151,9 @@ async def _get_cover_and_embed(
     # Com og_cover desligado (--og-cover/config), a Apple nem é
     # consultada e a capa é a do Qobuz, igual ao tidal.
     apple_bytes = None
+    apple_reutilizada = False
     if og_cover:
-        apple_bytes = await _capa_cache_buscar(
+        apple_bytes, apple_reutilizada = await _capa_cache_buscar_info(
             cache,
             chave_cache,
             "apple",
@@ -5124,9 +5171,17 @@ async def _get_cover_and_embed(
         )
     if apple_bytes:
         if precisa_salva:
-            await _gravar(saved_file, apple_bytes, "Capa salva", "Apple (HQ)")
+            await _gravar(
+                saved_file, apple_bytes, "Capa salva", "Apple (HQ)", apple_reutilizada
+            )
         if precisa_embed:
-            await _gravar(embed_file, apple_bytes, "Capa de embed", "Apple (HQ)")
+            await _gravar(
+                embed_file,
+                apple_bytes,
+                "Capa de embed",
+                "Apple (HQ)",
+                apple_reutilizada,
+            )
         _COVER_SOURCES[chave_origem] = COVER_SOURCE_APPLE_LABEL
         return COVER_SOURCE_APPLE_LABEL
 
@@ -5144,14 +5199,14 @@ async def _get_cover_and_embed(
         return COVER_SOURCE_QOBUZ_LABEL
 
     if precisa_salva:
-        dados = await _capa_cache_buscar(
+        dados, reutilizada = await _capa_cache_buscar_info(
             cache,
             chave_cache,
             f"qobuz:{saved_url}",
             lambda: _fetch_qobuz_cover_bytes(item, saved_art_size, session),
         )
         if dados:
-            await _gravar(saved_file, dados, "Capa salva", "Qobuz")
+            await _gravar(saved_file, dados, "Capa salva", "Qobuz", reutilizada)
             gravou_qobuz = True
         else:
             if notas is not None:
@@ -5177,14 +5232,14 @@ async def _get_cover_and_embed(
         except OSError as e:
             logger.debug(f"Falha ao copiar cover.jpg pra embed: {e}")
 
-    dados = await _capa_cache_buscar(
+    dados, reutilizada = await _capa_cache_buscar_info(
         cache,
         chave_cache,
         f"qobuz:{embed_url}",
         lambda: _fetch_qobuz_cover_bytes(item, embedded_art_size, session),
     )
     if dados:
-        await _gravar(embed_file, dados, "Capa de embed", "Qobuz")
+        await _gravar(embed_file, dados, "Capa de embed", "Qobuz", reutilizada)
         gravou_qobuz = True
     else:
         if notas is not None:

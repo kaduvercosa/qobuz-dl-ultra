@@ -129,3 +129,60 @@ def test_progress_tail_sem_nota_so_tem_o_tamanho():
     ui.configure(unicode=True)
     assert downloader._progress_tail("[99] Sem nota", 10.0) == "10.0 MB"
     assert downloader._progress_tail("[99] Sem nota") == ""
+
+
+async def test_playlist_mesmo_album_avisa_reuso_uma_vez(
+    tmp_path, saida, fontes, monkeypatch
+):
+    """Álbum na playlist: busca 1x, avisa o reuso 1x, sem nota por faixa."""
+    chamadas = {"apple": 0}
+    original = downloader._try_apple_cover_bytes
+
+    async def contando(*args, **kwargs):
+        chamadas["apple"] += 1
+        return await original(*args, **kwargs)
+
+    monkeypatch.setattr(downloader, "_try_apple_cover_bytes", contando)
+    cache = {}
+    notas_por_faixa = []
+    for i in range(3):
+        notas = []
+        pasta = tmp_path / f"faixa{i}"
+        pasta.mkdir()
+        await downloader._get_cover_and_embed(
+            {},
+            str(pasta),
+            save_cover=False,
+            embed_art=True,
+            saved_name="cover.jpg",
+            embed_name=f".embed_{i}.jpg",
+            saved_art_size="large",
+            embedded_art_size="large",
+            notas=notas,
+            cache=cache,
+            chave_cache="album-1",
+        )
+        notas_por_faixa.append(notas)
+    assert chamadas["apple"] == 1
+    assert notas_por_faixa == [
+        ["capa Apple (HQ)"],
+        ["capa reutilizada do álbum · Apple (HQ)"],
+        [],
+    ]
+
+
+async def test_album_cacheado_avisa_capa_reutilizada(tmp_path, saida, fontes):
+    cache = {"album-1": {"bytes": 5, "em_voo": 0, "itens": {"apple": b"APPLE"}}}
+    await downloader._get_cover_and_embed(
+        {},
+        str(tmp_path),
+        save_cover=True,
+        embed_art=True,
+        saved_name="cover.jpg",
+        embed_name=".embed_1.jpg",
+        saved_art_size="large",
+        embedded_art_size="large",
+        cache=cache,
+        chave_cache="album-1",
+    )
+    assert saida == ["[+] Capa reutilizada do álbum   cover.jpg · Apple (HQ)"]
