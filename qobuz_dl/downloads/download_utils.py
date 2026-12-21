@@ -140,18 +140,24 @@ def audio_bytes(path: str | os.PathLike[str]) -> int:
     Usado para medir quanto um download trouxe (tamanho depois menos antes).
     Ignora capa, booklet, parciais e qualquer erro de leitura.
     """
+    # scandir + DirEntry.stat: o tamanho vem da entrada do diretório, sem
+    # um stat extra por arquivo (os.walk + getsize fazia dois).
     total = 0
-    try:
-        for root, _dirs, files in os.walk(path):
-            for name in files:
-                if not name.lower().endswith(_AUDIO_EXTS):
-                    continue
-                try:
-                    total += os.path.getsize(os.path.join(root, name))
-                except OSError:
-                    continue
-    except OSError:
-        return total
+    pilha = [os.fspath(path)]
+    while pilha:
+        atual = pilha.pop()
+        try:
+            with os.scandir(atual) as entradas:
+                for entrada in entradas:
+                    try:
+                        if entrada.is_dir(follow_symlinks=False):
+                            pilha.append(entrada.path)
+                        elif entrada.name.lower().endswith(_AUDIO_EXTS):
+                            total += entrada.stat().st_size
+                    except OSError:
+                        continue
+        except OSError:
+            continue
     return total
 
 

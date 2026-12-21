@@ -16,8 +16,11 @@ def test_heavy_executor_cria_um_pool_com_o_limite_configurado(monkeypatch):
     pool = executors.heavy_executor(3)
     try:
         assert isinstance(pool, ThreadPoolExecutor)
-        assert pool._max_workers == 3
-        assert executors.heavy_executor_workers() == 3
+        # Piso do pós/CPU: nunca menos que max_workers nem que 4 threads.
+        esperado = executors.heavy_workers_para(3)
+        assert esperado >= 4
+        assert pool._max_workers == esperado
+        assert executors.heavy_executor_workers() == esperado
     finally:
         pool.shutdown(wait=True)
         monkeypatch.setattr(executors, "_heavy", None)
@@ -32,8 +35,8 @@ def test_heavy_executor_nao_cria_outro_pool_ao_mudar_o_limite(monkeypatch):
     segundo = executors.heavy_executor(8)
     try:
         assert segundo is primeiro
-        assert segundo._max_workers == 2
-        assert executors.heavy_executor_workers() == 2
+        assert segundo._max_workers == executors.heavy_workers_para(2)
+        assert executors.heavy_executor_workers() == executors.heavy_workers_para(2)
     finally:
         primeiro.shutdown(wait=True)
         monkeypatch.setattr(executors, "_heavy", None)
@@ -68,3 +71,11 @@ def test_lyrics_executor_respeita_max_workers_menor_que_o_teto(monkeypatch):
         pool.shutdown(wait=True)
         monkeypatch.setattr(executors, "_lyrics", None)
         monkeypatch.setattr(executors, "_lyrics_workers", None)
+
+
+def test_heavy_workers_para_piso_e_teto():
+    # Piso 4 (pós com até 4 faixas), teto 8 pela CPU, max_workers alto manda.
+    assert executors.heavy_workers_para(1, cpu_count=1) == 4
+    assert executors.heavy_workers_para(3, cpu_count=4) == 6
+    assert executors.heavy_workers_para(3, cpu_count=64) == 8
+    assert executors.heavy_workers_para(16, cpu_count=4) == 16

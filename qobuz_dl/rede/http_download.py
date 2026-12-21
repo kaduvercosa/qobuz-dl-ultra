@@ -38,6 +38,7 @@ import os
 import random
 import re
 import ssl
+import threading
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from functools import lru_cache
@@ -51,6 +52,11 @@ from qobuz_dl.downloads import fileio
 logger = logging.getLogger(__name__)
 
 DEFAULT_CHUNK_SIZE = 1024 * 1024
+# Escrita coalescida: pedaços pequenos da rede juntam até este tamanho antes
+# de ir ao disco, e no máximo FILA_ESCRITA blocos esperam na fila do escritor
+# (a rede segue lendo enquanto o disco grava, com memória limitada).
+BLOCO_ESCRITA = 1024 * 1024
+FILA_ESCRITA = 4
 # Download em partes (opcional): teto de conexões por arquivo, tamanho mínimo
 # para valer a pena e tentativas seguidas sem progresso por parte.
 MAX_PARTS = 4
@@ -259,7 +265,124 @@ def _create_compatible_client(client_class: Any, kwargs: dict[str, Any]) -> Any:
 
     Primeiro mantém o caminho padrão do HTTPX. Somente se o carregamento de
     certificados falhar com EMFILE, tenta novamente com as CAs PEM em memória.
+    Um ``NO_PROXY`` malformado no ambiente (ex.: ``[::1]``, que o httpx lê
+    como porta inválida) não pode derrubar a criação do cliente: nesse caso
+    repete sem ``trust_env`` (conexão direta, sem proxy do ambiente).
     """
+    try:
+        return _criar_cliente(client_class, kwargs)
+    except httpx.InvalidURL:
+        if kwargs.get("trust_env") is False:
+            raise
+        # Primeira tentativa: sanitizar só as entradas ruins do NO_PROXY
+        # ([::1] vira ::1; o que nem assim vale sai), preservando o proxy
+        # e as exceções válidas exatamente como o httpx os interpreta.
+        logger.debug("Ambiente de proxy inválido; sanitizando NO_PROXY")
+        with _TRAVA_AMBIENTE_PROXY:
+            originais = {
+                nome: os.environ.get(nome) for nome in ("NO_PROXY", "no_proxy")
+            }
+            try:
+                for nome, valor in originais.items():
+                    if valor is not None:
+                        os.environ[nome] = _sanitizar_no_proxy(valor)
+                return _criar_cliente(client_class, kwargs)
+            except httpx.InvalidURL:
+                pass
+            finally:
+                for nome, valor in originais.items():
+                    if valor is None:
+                        os.environ.pop(nome, None)
+                    else:
+                        os.environ[nome] = valor
+        # O próprio proxy do ambiente é inválido: cliente direto, ou com o
+        # primeiro proxy válido repassado explicitamente.
+        extras: dict[str, Any] = {"trust_env": False}
+        proxy = _proxy_do_ambiente()
+        if proxy and "proxy" not in kwargs and "mounts" not in kwargs:
+            extras["proxy"] = proxy
+        return _criar_cliente(client_class, {**kwargs, **extras})
+
+
+_TRAVA_AMBIENTE_PROXY = threading.Lock()
+
+
+def _sanitizar_no_proxy(valor: str) -> str:
+    """Entradas do NO_PROXY que o httpx aceita; ``[::1]`` vira ``::1``."""
+    boas: list[str] = []
+    for entrada in valor.split(","):
+        entrada = entrada.strip()
+        if not entrada:
+            continue
+        if entrada.startswith("[") and entrada.endswith("]"):
+            # Só tira os colchetes de um literal IPv6 válido: "[*]" virar
+            # "*" desativaria o proxy para TODOS os destinos.
+            import ipaddress
+
+            try:
+                ip = ipaddress.ip_address(entrada[1:-1])
+            except ValueError:
+                continue
+            if not isinstance(ip, ipaddress.IPv6Address):
+                continue
+            entrada = entrada[1:-1]
+        # Valida do mesmo jeito que o httpx transforma a entrada em padrão
+        # de mount (all://*host, all://[ipv6], ...): o que ele não aceita
+        # sai, o resto fica intacto.
+        try:
+            import ipaddress
+
+            from httpx._utils import URLPattern
+
+            if "://" in entrada:
+                padrao = entrada
+            else:
+                try:
+                    ip = ipaddress.ip_address(entrada.split("/")[0])
+                    padrao = (
+                        f"all://[{entrada}]"
+                        if isinstance(ip, ipaddress.IPv6Address)
+                        else f"all://{entrada}"
+                    )
+                except ValueError:
+                    padrao = (
+                        f"all://{entrada}"
+                        if entrada.lower() == "localhost"
+                        else f"all://*{entrada}"
+                    )
+            URLPattern(padrao)
+        except Exception:
+            continue
+        boas.append(entrada)
+    return ",".join(boas)
+
+
+def _proxy_do_ambiente() -> str | None:
+    """Proxy VÁLIDO do ambiente, na precedência do httpx.
+
+    ``urllib.request.getproxies()`` é a mesma resolução que o httpx usa
+    (minúsculas vencem maiúsculas); aqui só normaliza/valida o escolhido
+    para HTTPS (depois ``all``, depois ``http``).
+    """
+    from urllib.request import getproxies
+
+    resolvidos = getproxies()
+    for esquema in ("https", "all", "http"):
+        valor = (resolvidos.get(esquema) or "").strip()
+        if not valor:
+            continue
+        if "://" not in valor:
+            valor = f"http://{valor}"  # formato que o httpx também aceita
+        try:
+            url = httpx.URL(valor)
+        except Exception:
+            continue  # porta/host inválido: não repassa o que quebra
+        if url.host:
+            return valor
+    return None
+
+
+def _criar_cliente(client_class: Any, kwargs: dict[str, Any]) -> Any:
     try:
         signature = inspect.signature(client_class)
     except (TypeError, ValueError):
@@ -280,13 +403,14 @@ def _create_compatible_client(client_class: Any, kwargs: dict[str, Any]) -> Any:
     parameters = signature.parameters.values()
     accepts_kwargs = any(p.kind is inspect.Parameter.VAR_KEYWORD for p in parameters)
     accepted = signature.parameters
-    filtered = (
-        dict(kwargs)
-        if accepts_kwargs
-        else {key: value for key, value in kwargs.items() if key in accepted}
-    )
+
+    def _filtrar(valores: dict[str, Any]) -> dict[str, Any]:
+        if accepts_kwargs:
+            return dict(valores)
+        return {key: value for key, value in valores.items() if key in accepted}
+
     try:
-        return client_class(**filtered)
+        return client_class(**_filtrar(kwargs))
     except OSError as exc:
         if exc.errno != errno.EMFILE or "verify" in kwargs:
             raise
@@ -298,14 +422,7 @@ def _create_compatible_client(client_class: Any, kwargs: dict[str, Any]) -> Any:
         except Exception:
             raise exc from None
 
-        fallback_kwargs = {**kwargs, "verify": context}
-        fallback_filtered = (
-            fallback_kwargs
-            if accepts_kwargs
-            else {
-                key: value for key, value in fallback_kwargs.items() if key in accepted
-            }
-        )
+        fallback_filtered = _filtrar({**kwargs, "verify": context})
         if "verify" not in fallback_filtered:
             raise exc
         return client_class(**fallback_filtered)
@@ -318,7 +435,7 @@ def make_client(
     *,
     http2: bool | None = None,
     max_connections: int = 32,
-    max_keepalive_connections: int = 16,
+    max_keepalive_connections: int = 32,
     keepalive_expiry: float = 30.0,
     headers: Mapping[str, str] | None = None,
     timeout: httpx.Timeout | None = None,
@@ -375,7 +492,7 @@ def make_sync_client(
     *,
     http2: bool | None = None,
     max_connections: int = 32,
-    max_keepalive_connections: int = 16,
+    max_keepalive_connections: int = 32,
     keepalive_expiry: float = 30.0,
     headers: Mapping[str, str] | None = None,
     timeout: httpx.Timeout | float | None = None,
@@ -477,6 +594,142 @@ def _backoff(attempt: int, base: float, cap: float) -> float:
         return 0.0
     delay = min(cap, base * (2 ** (attempt - 1)))
     return delay + random.uniform(0, delay * 0.25)
+
+
+class _EscritorCoalescido:
+    """Escritor dedicado com fila limitada (produtor rede × consumidor disco).
+
+    Antes cada pedaço da rede virava um ``run_in_executor`` aguardado em
+    série: a rede esperava a escrita de cada pedaço e pagava o overhead de
+    Future/thread por pedaço (``aiter_raw`` entrega pedaços bem menores que
+    1 MiB). Agora o produtor junta pedaços até ``BLOCO_ESCRITA`` e enfileira
+    no máximo ``FILA_ESCRITA`` blocos; um consumidor grava em ordem, fora do
+    loop, enquanto a rede continua lendo. Nenhum byte gravado muda.
+
+    Erro de escrita não trava o produtor: o consumidor segue drenando a fila
+    (descartando) e o primeiro erro sobe em ``enviar``/``fechar``.
+    """
+
+    def __init__(self, fh: Any) -> None:
+        self._fh = fh
+        self._fila: asyncio.Queue = asyncio.Queue(maxsize=FILA_ESCRITA)
+        self._buffer = bytearray()
+        self.erro: BaseException | None = None
+        self._cancelado = False
+        self._tarefa = asyncio.ensure_future(self._rodar())
+
+    async def _rodar(self) -> None:
+        loop = asyncio.get_running_loop()
+        while True:
+            bloco = await self._fila.get()
+            if bloco is None:
+                return
+            if self.erro is not None:
+                continue  # drena sem gravar: o produtor não pode travar
+            try:
+                await loop.run_in_executor(
+                    None,
+                    _local_io_call,
+                    "gravar chunk recebido",
+                    _escrever_tudo,
+                    self._fh,
+                    bloco,
+                )
+            except BaseException as exc:  # erro de disco sobe no fechar/enviar
+                self.erro = exc
+
+    async def enviar(self, chunk: bytes) -> None:
+        """Junta ``chunk`` ao bloco atual; enfileira ao encher o bloco."""
+        if self.erro is not None:
+            raise self.erro
+        if not self._buffer and len(chunk) >= BLOCO_ESCRITA:
+            await self._fila.put(chunk)
+        else:
+            self._buffer.extend(chunk)
+            if len(self._buffer) >= BLOCO_ESCRITA:
+                await self._fila.put(bytes(self._buffer))
+                self._buffer.clear()
+        if self.erro is not None:
+            raise self.erro
+
+    async def _por_na_fila(self, bloco: bytes | None) -> None:
+        """Enfileira mesmo sob cancelamento (a drenagem não pode ficar órfã)."""
+        envio = asyncio.ensure_future(self._fila.put(bloco))
+        while not envio.done():
+            try:
+                await asyncio.shield(envio)
+            except asyncio.CancelledError:
+                self._cancelado = True
+                continue
+
+    async def fechar(self) -> None:
+        """Grava o resto do buffer e espera o consumidor terminar.
+
+        Sob cancelamento, espera a drenagem mesmo assim (no máximo
+        ``FILA_ESCRITA`` blocos): o parcial em disco precisa refletir os
+        bytes já recebidos para a retomada por Range montar o offset certo.
+        """
+        if self._buffer:
+            bloco = bytes(self._buffer)
+            self._buffer.clear()
+            await self._por_na_fila(bloco)
+        await self._por_na_fila(None)
+        while not self._tarefa.done():
+            try:
+                await asyncio.shield(self._tarefa)
+            except asyncio.CancelledError:
+                self._cancelado = True
+                continue
+        # Cancelamento durante a drenagem não é engolido: depois de gravar
+        # tudo e sincronizar, ele propaga (o parcial é limpo pelo chamador,
+        # nunca promovido como se o download tivesse terminado).
+        if self._cancelado:
+            raise asyncio.CancelledError()
+        if self.erro is not None:
+            raise self.erro
+
+
+def _escrever_tudo(fh: Any, dados: bytes) -> None:
+    """Grava o bloco inteiro: ``write`` sem buffer pode gravar só parte.
+
+    Sem conferir o retorno, um disco que enche no meio do último bloco
+    truncava a faixa e ela era promovida como completa (os bytes contados
+    são os recebidos da rede). Retorno sem progresso é erro local.
+    """
+    vista = memoryview(dados)
+    while vista:
+        gravados = fh.write(vista)
+        if not gravados:
+            raise OSError(errno.ENOSPC, "escrita sem progresso (disco cheio?)")
+        vista = vista[gravados:]
+
+
+def _pwrite_tudo(fd: int, dados: bytes, offset: int) -> None:
+    """Grava ``dados`` em ``offset`` sem tocar a posição compartilhada do fd.
+
+    ``os.pwrite`` pode gravar menos que o pedido: repete até acabar. Sem
+    ``pwrite`` (Windows), cai para seek+write serializado por trava — as
+    partes nunca disputam a posição do mesmo handle ao mesmo tempo.
+    """
+    if hasattr(os, "pwrite"):
+        gravados = 0
+        while gravados < len(dados):
+            escritos = os.pwrite(fd, dados[gravados:], offset + gravados)
+            if not escritos:
+                raise OSError(errno.ENOSPC, "escrita sem progresso (disco cheio?)")
+            gravados += escritos
+        return
+    with _TRAVA_SEEK_WRITE:
+        os.lseek(fd, offset, os.SEEK_SET)
+        gravados = 0
+        while gravados < len(dados):
+            escritos = os.write(fd, dados[gravados:])
+            if not escritos:
+                raise OSError(errno.ENOSPC, "escrita sem progresso (disco cheio?)")
+            gravados += escritos
+
+
+_TRAVA_SEEK_WRITE = threading.Lock()
 
 
 # ----------------------------------------------------------------------------
@@ -743,6 +996,11 @@ async def _attempt(
             # filesystem exatamente os bytes já recebidos para montar o Range
             # correto. O fsync abaixo continua garantindo persistência.
             with _open_local_file(part, mode, buffering=0) as fh:
+                # Escritor coalescido com fila limitada: a rede não espera a
+                # escrita de cada pedaço, mas o parcial continua refletindo
+                # exatamente os bytes recebidos ao fim de cada tentativa
+                # (fechar drena a fila antes do fsync, também em erro).
+                escritor = _EscritorCoalescido(fh)
                 try:
                     # Os helpers aiter_bytes/aiter_raw podem agrupar um chunk
                     # até confirmar o fim do stream; em uma queda isso perde
@@ -761,13 +1019,7 @@ async def _attempt(
                         _check_abort(should_abort)
                         if not chunk:
                             continue
-                        await loop.run_in_executor(
-                            None,
-                            _local_io_call,
-                            "gravar chunk recebido",
-                            fh.write,
-                            chunk,
-                        )
+                        await escritor.enviar(chunk)
                         await rede.consumir(len(chunk))  # --limit-rate
                         written += len(chunk)
                         state.received += len(chunk)
@@ -778,8 +1030,22 @@ async def _attempt(
                             on_progress(written, target)
                 except BaseException:
                     # A ReadError pode acontecer depois de vários chunks. Não
-                    # deixe o buffer do descritor decidir se a próxima Range
-                    # começa em zero ou no ponto real da interrupção.
+                    # deixe a fila do escritor decidir se a próxima Range
+                    # começa em zero ou no ponto real da interrupção: drena
+                    # tudo que já chegou e sincroniza antes de relançar. Um
+                    # erro de escrita durante a drenagem sobe no lugar (é o
+                    # erro local, não retentável como rede).
+                    try:
+                        await escritor.fechar()
+                    except BaseException:
+                        await loop.run_in_executor(
+                            None,
+                            _local_io_call,
+                            "sincronizar arquivo parcial",
+                            _flush_and_fsync,
+                            fh,
+                        )
+                        raise
                     await loop.run_in_executor(
                         None,
                         _local_io_call,
@@ -788,6 +1054,7 @@ async def _attempt(
                         fh,
                     )
                     raise
+                await escritor.fechar()
                 await loop.run_in_executor(
                     None,
                     _local_io_call,
@@ -915,11 +1182,26 @@ async def _download_em_partes(
     state.validator = validator or None
     faixas = _divide_em_faixas(total, n_parts)
 
-    def _prealoca() -> None:
-        with _open_local_file(part, "wb") as fh:
-            fh.truncate(total)
+    def _prealoca() -> int:
+        # Um fd só para todas as faixas: cada uma grava com os.pwrite no seu
+        # offset, sem seek compartilhado nem um handle por parte.
+        fd = _local_io_call(
+            "abrir arquivo segmentado",
+            os.open,
+            part,
+            # O_BINARY: sem ele, no Windows o fd abre em modo texto e
+            # expande LF para CRLF, corrompendo os offsets das partes.
+            os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_BINARY", 0),
+            0o666,
+        )
+        try:
+            _local_io_call("pré-alocar arquivo segmentado", os.ftruncate, fd, total)
+        except BaseException:
+            os.close(fd)
+            raise
+        return fd
 
-    await loop.run_in_executor(
+    fd_partes = await loop.run_in_executor(
         None, _local_io_call, "pré-alocar arquivo segmentado", _prealoca
     )
 
@@ -939,11 +1221,42 @@ async def _download_em_partes(
         pclient = cliente_proprio
 
     baixados = 0
+    escritas_em_voo: set = set()  # pwrites no executor (fechar o fd só depois)
 
     async def _baixa_faixa(inicio: int, fim: int) -> None:
         nonlocal baixados
         pos = inicio
         sem_progresso = 0
+        # Coalescência por faixa: pedaços pequenos juntam até BLOCO_ESCRITA
+        # antes do pwrite (menos idas ao executor, mesmos bytes).
+        buffer = bytearray()
+        buffer_inicio = inicio
+
+        async def _descarrega() -> None:
+            nonlocal buffer_inicio
+            if not buffer:
+                return
+            bloco = bytes(buffer)
+            buffer.clear()
+            escrita = asyncio.ensure_future(
+                loop.run_in_executor(
+                    None,
+                    _local_io_call,
+                    "gravar parte segmentada",
+                    _pwrite_tudo,
+                    fd_partes,
+                    bloco,
+                    buffer_inicio,
+                )
+            )
+            escritas_em_voo.add(escrita)
+            escrita.add_done_callback(escritas_em_voo.discard)
+            # Shield: cancelar a faixa não cancela o Future do executor
+            # (a thread seguiria gravando e o callback tiraria a escrita
+            # do conjunto de espera antes de ela terminar de verdade).
+            await asyncio.shield(escrita)
+            buffer_inicio = pos
+
         while pos <= fim:
             _check_abort(should_abort)
             req = {**base_headers, "Range": f"bytes={pos}-{fim}"}
@@ -964,29 +1277,29 @@ async def _download_em_partes(
                     cr = _parse_content_range(r.headers.get("content-range"))
                     if cr is None or cr[0] != pos or cr[1] != fim or cr[2] != total:
                         raise _PartsIndisponivel("Content-Range inesperado numa parte")
-                    with _open_local_file(part, "r+b", buffering=0) as fh:
-                        fh.seek(pos)
-                        async for chunk in _iter_chunks(r):
-                            _check_abort(should_abort)
-                            if not chunk:
-                                continue
-                            chunk = chunk[: fim - pos + 1]  # nunca passa da faixa
-                            await loop.run_in_executor(
-                                None,
-                                _local_io_call,
-                                "gravar chunk segmentado",
-                                fh.write,
-                                chunk,
-                            )
-                            await rede.consumir(len(chunk))  # --limit-rate
-                            pos += len(chunk)
-                            baixados += len(chunk)
-                            state.received += len(chunk)
-                            if on_progress is not None:
-                                on_progress(baixados, total)
-                            if pos > fim:
-                                break
+                    async for chunk in _iter_chunks(r):
+                        _check_abort(should_abort)
+                        if not chunk:
+                            continue
+                        chunk = chunk[: fim - pos + 1]  # nunca passa da faixa
+                        if not buffer:
+                            buffer_inicio = pos
+                        buffer.extend(chunk)
+                        pos += len(chunk)
+                        baixados += len(chunk)
+                        state.received += len(chunk)
+                        if len(buffer) >= BLOCO_ESCRITA:
+                            await _descarrega()
+                        await rede.consumir(len(chunk))  # --limit-rate
+                        if on_progress is not None:
+                            on_progress(baixados, total)
+                        if pos > fim:
+                            break
+                    await _descarrega()
             except (_Retry, httpx.TransportError) as exc:
+                # O que já chegou precisa estar no disco antes de retomar a
+                # faixa de `pos` (senão fica um buraco de zeros no meio).
+                await _descarrega()
                 sem_progresso = 0 if pos > antes else sem_progresso + 1
                 if sem_progresso >= PARTS_TENTATIVAS:
                     raise
@@ -1015,14 +1328,32 @@ async def _download_em_partes(
         if baixados != total:
             raise _Retry(f"download incompleto ({baixados}/{total} bytes)")
 
-        def _sincroniza() -> None:
-            with _open_local_file(part, "r+b") as fh:
-                _local_io_call("sincronizar arquivo segmentado", _flush_and_fsync, fh)
-
         await loop.run_in_executor(
-            None, _local_io_call, "sincronizar arquivo segmentado", _sincroniza
+            None,
+            _local_io_call,
+            "sincronizar arquivo segmentado",
+            os.fsync,
+            fd_partes,
         )
     finally:
+        # Nenhum pwrite pode estar em voo ao fechar o fd (a thread gravaria
+        # num descritor já reusado por outro arquivo) -- nem se o
+        # cancelamento chegar durante a própria limpeza; ele é relançado
+        # depois de fechar.
+        _cancelado_na_limpeza = False
+        while escritas_em_voo:
+            try:
+                await asyncio.shield(
+                    asyncio.gather(*escritas_em_voo, return_exceptions=True)
+                )
+            except asyncio.CancelledError:
+                _cancelado_na_limpeza = True
+        try:
+            os.close(fd_partes)
+        except OSError:
+            pass  # fechar é limpeza; o erro real já subiu (ou não houve)
+        if _cancelado_na_limpeza:
+            raise asyncio.CancelledError()
         if cliente_proprio is not None:
             try:
                 await cliente_proprio.aclose()

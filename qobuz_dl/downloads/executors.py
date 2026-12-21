@@ -1,6 +1,9 @@
 """Pool único de threads para trabalho bloqueante e demorado.
 
-O tamanho é definido pela primeira chamada usando ``max_workers``. O pool não
+O tamanho é definido pela primeira chamada: ``max_workers`` com piso pelo
+pós-processamento (até 4 faixas pedindo tags/verificação ao mesmo tempo) e
+pela CPU, teto de 8 threads — com o padrão ``max_workers=3`` o pool de 3
+threads era a fila real do pós. O pool não
 é substituído durante a execução: trocar o executor enquanto existem tarefas
 em andamento permitiria que o pool antigo e o novo trabalhassem juntos e
 ultrapassassem o limite configurado.
@@ -35,6 +38,23 @@ def _default_workers() -> int:
     return max(1, min(16, (os.cpu_count() or 2) * 2))
 
 
+# Piso/teto do pool pesado: o pós admite até 4 faixas (MAX_POST_WORKERS) e
+# cada uma pede tags+verificação; abaixo de 4 a fila do executor vira o
+# gargalo. Acima de 8, threads disputam CPU/disco no a-Shell sem ganho.
+MIN_HEAVY_WORKERS = 4
+MAX_HEAVY_WORKERS = 8
+
+
+def heavy_workers_para(max_workers: int, cpu_count: int | None = None) -> int:
+    """Tamanho do pool pesado para um ``max_workers`` configurado."""
+    pedido = max(1, int(max_workers))
+    pela_cpu = min(
+        MAX_HEAVY_WORKERS,
+        max(MIN_HEAVY_WORKERS, (cpu_count or os.cpu_count() or 2) + 2),
+    )
+    return max(pedido, pela_cpu)
+
+
 def heavy_executor(max_workers: int | None = None) -> ThreadPoolExecutor:
     """Devolve o pool global sem criar pools concorrentes de tamanhos distintos.
 
@@ -47,7 +67,9 @@ def heavy_executor(max_workers: int | None = None) -> ThreadPoolExecutor:
     """
     global _heavy, _heavy_workers
     requested = (
-        max(1, int(max_workers)) if max_workers is not None else _default_workers()
+        heavy_workers_para(max_workers)
+        if max_workers is not None
+        else _default_workers()
     )
     if _heavy is None:
         with _lock:

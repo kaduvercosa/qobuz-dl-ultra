@@ -193,16 +193,55 @@ def audio_rank(path: Any) -> Any:
         return None
 
 
+def _arquivos_de_audio(directory: Any) -> list[str]:
+    """Caminhos de áudio sob `directory` via scandir (sem stat por arquivo)."""
+    encontrados: list[str] = []
+    pilha = [str(directory)]
+    while pilha:
+        atual = pilha.pop()
+        try:
+            with os.scandir(atual) as entradas:
+                for entrada in entradas:
+                    try:
+                        if entrada.is_dir(follow_symlinks=False):
+                            pilha.append(entrada.path)
+                        elif entrada.name.lower().endswith(AUDIO_EXTS):
+                            encontrados.append(entrada.path)
+                    except OSError:
+                        continue
+        except OSError:
+            continue
+    return encontrados
+
+
+# Acima disto, ler a tag de cada arquivo em série domina a varredura
+# (disco/iCloud lento): as leituras rodam em paralelo, ordem preservada.
+_SCAN_PARALELO_MINIMO = 8
+_SCAN_PARALELO_MAXIMO = 8
+
+
 def scan_track_paths(directory: Any, reader: Any = read_track_id) -> Any:
-    """{id: [caminhos]} de todos os áudios sob `directory`."""
+    """{id: [caminhos]} de todos os áudios sob `directory`.
+
+    A coleta usa ``os.scandir`` e, com muitos arquivos, o leitor de tags
+    roda em threads (é leitura de disco; o resultado e a ordem são os
+    mesmos da leitura em série).
+    """
+    caminhos = _arquivos_de_audio(directory)
+    if len(caminhos) >= _SCAN_PARALELO_MINIMO:
+        from concurrent.futures import ThreadPoolExecutor
+
+        with ThreadPoolExecutor(
+            max_workers=min(_SCAN_PARALELO_MAXIMO, len(caminhos)),
+            thread_name_prefix="qobuz-scan",
+        ) as pool:
+            ids = list(pool.map(reader, caminhos))
+    else:
+        ids = [reader(caminho) for caminho in caminhos]
     out: dict[str, list[str]] = {}
-    for root, _dirs, files in os.walk(directory):
-        for fname in files:
-            if fname.lower().endswith(AUDIO_EXTS):
-                p = os.path.join(root, fname)
-                tid = reader(p)
-                if tid:
-                    out.setdefault(str(tid), []).append(os.path.abspath(p))
+    for caminho, tid in zip(caminhos, ids):
+        if tid:
+            out.setdefault(str(tid), []).append(os.path.abspath(caminho))
     return out
 
 
