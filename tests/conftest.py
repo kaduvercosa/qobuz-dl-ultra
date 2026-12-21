@@ -350,6 +350,25 @@ def _vigia_de_travamento(request):
         faulthandler.cancel_dump_traceback_later()
 
 
+def pytest_runtest_logreport(report):
+    """No GitHub Actions, cada falha vira anotação com o nome do teste.
+
+    O log do job nem sempre é legível fora da aba Actions (e o resumo do
+    workflow só traz o fim do log); a anotação deixa o nome exato do
+    teste que falhou visível na página da execução, em qualquer SO.
+    """
+    if not report.failed or os.environ.get("GITHUB_ACTIONS") != "true":
+        return
+    detalhe = ""
+    if report.longrepr is not None:
+        linhas = str(report.longrepr).strip().splitlines()
+        if linhas:
+            detalhe = " -- " + linhas[-1][:300]
+    mensagem = f"{report.nodeid}{detalhe}"
+    mensagem = mensagem.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+    print(f"::error title=Teste falhou::{mensagem}", flush=True)
+
+
 def pytest_unconfigure(config):
     global _ARQ_TRAVAMENTO
     if _ARQ_TRAVAMENTO is not None:
