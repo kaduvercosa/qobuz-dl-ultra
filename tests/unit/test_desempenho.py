@@ -193,3 +193,64 @@ async def test_segmentos_janela_deslizante_ordem_e_sem_barreira(tmp_path, monkey
     assert max(iniciados) == total
     # O segmento 6 (janela seguinte) começou bem antes de o 2 (0,30 s) acabar.
     assert iniciados[6] - iniciados[2] < 0.20
+
+
+class _ArquivoEscritaCurta:
+    """Grava no máximo metade por write; depois ENOSPC (disco enchendo)."""
+
+    def __init__(self, limite: int):
+        self.dados = bytearray()
+        self.limite = limite
+
+    def write(self, dados) -> int:
+        if len(self.dados) >= self.limite:
+            raise OSError(28, "No space left on device")
+        aceitos = min(len(dados) // 2 or 1, self.limite - len(self.dados))
+        self.dados.extend(bytes(dados)[:aceitos])
+        return aceitos
+
+
+async def test_escritor_escrita_curta_nao_trunca_silencioso():
+    # Sem conferir o retorno do write, o bloco truncado era promovido.
+    fh = _ArquivoEscritaCurta(limite=512 * 1024)
+    escritor = hd._EscritorCoalescido(fh)
+    with pytest.raises(hd.LocalDownloadIOError):
+        await escritor.enviar(b"z" * (1024 * 1024))
+        await escritor.fechar()
+    assert len(fh.dados) == 512 * 1024
+
+
+async def test_escritor_cancelamento_na_drenagem_propaga():
+    import threading
+
+    trava = threading.Event()
+
+    class ArquivoLento:
+        def write(self, dados) -> int:
+            trava.wait(5)
+            return len(dados)
+
+    escritor = hd._EscritorCoalescido(ArquivoLento())
+    await escritor.enviar(b"a" * (1024 * 1024))
+    tarefa = asyncio.ensure_future(escritor.fechar())
+    await asyncio.sleep(0.05)
+    tarefa.cancel()
+    trava.set()
+    with pytest.raises(asyncio.CancelledError):
+        await tarefa
+
+
+def test_proxy_valido_preservado_com_no_proxy_malformado(monkeypatch):
+    monkeypatch.setenv("NO_PROXY", "[::1]")
+    monkeypatch.setenv("HTTPS_PROXY", "http://proxy.local:8080")
+    recebido: dict = {}
+
+    class Fabrica:
+        def __init__(self, **kwargs):
+            if kwargs.get("trust_env") is not False:
+                raise hd.httpx.InvalidURL("Invalid port: ':1]'")
+            recebido.update(kwargs)
+
+    hd._create_compatible_client(Fabrica, {"headers": None})
+    assert recebido["trust_env"] is False
+    assert recebido["proxy"] == "http://proxy.local:8080"

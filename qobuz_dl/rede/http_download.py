@@ -274,8 +274,31 @@ def _create_compatible_client(client_class: Any, kwargs: dict[str, Any]) -> Any:
     except httpx.InvalidURL:
         if kwargs.get("trust_env") is False:
             raise
+        # Sem trust_env o httpx ignora o NO_PROXY malformado, mas também
+        # descartaria um proxy válido configurado (--proxy grava nas
+        # variáveis de ambiente): repassa o proxy explicitamente.
         logger.debug("Ambiente de proxy inválido; cliente sem trust_env")
-        return _criar_cliente(client_class, {**kwargs, "trust_env": False})
+        extras: dict[str, Any] = {"trust_env": False}
+        proxy = _proxy_do_ambiente()
+        if proxy and "proxy" not in kwargs and "mounts" not in kwargs:
+            extras["proxy"] = proxy
+        return _criar_cliente(client_class, {**kwargs, **extras})
+
+
+def _proxy_do_ambiente() -> str | None:
+    """Primeiro proxy válido das variáveis que o httpx consultaria."""
+    for nome in (
+        "HTTPS_PROXY",
+        "https_proxy",
+        "ALL_PROXY",
+        "all_proxy",
+        "HTTP_PROXY",
+        "http_proxy",
+    ):
+        valor = (os.environ.get(nome) or "").strip()
+        if valor and "://" in valor:
+            return valor
+    return None
 
 
 def _criar_cliente(client_class: Any, kwargs: dict[str, Any]) -> Any:
@@ -511,6 +534,7 @@ class _EscritorCoalescido:
         self._fila: asyncio.Queue = asyncio.Queue(maxsize=FILA_ESCRITA)
         self._buffer = bytearray()
         self.erro: BaseException | None = None
+        self._cancelado = False
         self._tarefa = asyncio.ensure_future(self._rodar())
 
     async def _rodar(self) -> None:
@@ -526,7 +550,8 @@ class _EscritorCoalescido:
                     None,
                     _local_io_call,
                     "gravar chunk recebido",
-                    self._fh.write,
+                    _escrever_tudo,
+                    self._fh,
                     bloco,
                 )
             except BaseException as exc:  # erro de disco sobe no fechar/enviar
@@ -553,6 +578,7 @@ class _EscritorCoalescido:
             try:
                 await asyncio.shield(envio)
             except asyncio.CancelledError:
+                self._cancelado = True
                 continue
 
     async def fechar(self) -> None:
@@ -571,9 +597,30 @@ class _EscritorCoalescido:
             try:
                 await asyncio.shield(self._tarefa)
             except asyncio.CancelledError:
+                self._cancelado = True
                 continue
+        # Cancelamento durante a drenagem não é engolido: depois de gravar
+        # tudo e sincronizar, ele propaga (o parcial é limpo pelo chamador,
+        # nunca promovido como se o download tivesse terminado).
+        if self._cancelado:
+            raise asyncio.CancelledError()
         if self.erro is not None:
             raise self.erro
+
+
+def _escrever_tudo(fh: Any, dados: bytes) -> None:
+    """Grava o bloco inteiro: ``write`` sem buffer pode gravar só parte.
+
+    Sem conferir o retorno, um disco que enche no meio do último bloco
+    truncava a faixa e ela era promovida como completa (os bytes contados
+    são os recebidos da rede). Retorno sem progresso é erro local.
+    """
+    vista = memoryview(dados)
+    while vista:
+        gravados = fh.write(vista)
+        if not gravados:
+            raise OSError(errno.ENOSPC, "escrita sem progresso (disco cheio?)")
+        vista = vista[gravados:]
 
 
 def _pwrite_tudo(fd: int, dados: bytes, offset: int) -> None:
@@ -586,13 +633,19 @@ def _pwrite_tudo(fd: int, dados: bytes, offset: int) -> None:
     if hasattr(os, "pwrite"):
         gravados = 0
         while gravados < len(dados):
-            gravados += os.pwrite(fd, dados[gravados:], offset + gravados)
+            escritos = os.pwrite(fd, dados[gravados:], offset + gravados)
+            if not escritos:
+                raise OSError(errno.ENOSPC, "escrita sem progresso (disco cheio?)")
+            gravados += escritos
         return
     with _TRAVA_SEEK_WRITE:
         os.lseek(fd, offset, os.SEEK_SET)
         gravados = 0
         while gravados < len(dados):
-            gravados += os.write(fd, dados[gravados:])
+            escritos = os.write(fd, dados[gravados:])
+            if not escritos:
+                raise OSError(errno.ENOSPC, "escrita sem progresso (disco cheio?)")
+            gravados += escritos
 
 
 _TRAVA_SEEK_WRITE = threading.Lock()
@@ -1055,7 +1108,9 @@ async def _download_em_partes(
             "abrir arquivo segmentado",
             os.open,
             part,
-            os.O_WRONLY | os.O_CREAT | os.O_TRUNC,
+            # O_BINARY: sem ele, no Windows o fd abre em modo texto e
+            # expande LF para CRLF, corrompendo os offsets das partes.
+            os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_BINARY", 0),
             0o666,
         )
         try:
@@ -1115,7 +1170,10 @@ async def _download_em_partes(
             )
             escritas_em_voo.add(escrita)
             escrita.add_done_callback(escritas_em_voo.discard)
-            await escrita
+            # Shield: cancelar a faixa não cancela o Future do executor
+            # (a thread seguiria gravando e o callback tiraria a escrita
+            # do conjunto de espera antes de ela terminar de verdade).
+            await asyncio.shield(escrita)
             buffer_inicio = pos
 
         while pos <= fim:
@@ -1198,13 +1256,23 @@ async def _download_em_partes(
         )
     finally:
         # Nenhum pwrite pode estar em voo ao fechar o fd (a thread gravaria
-        # num descritor já reusado por outro arquivo).
-        if escritas_em_voo:
-            await asyncio.gather(*escritas_em_voo, return_exceptions=True)
+        # num descritor já reusado por outro arquivo) -- nem se o
+        # cancelamento chegar durante a própria limpeza; ele é relançado
+        # depois de fechar.
+        _cancelado_na_limpeza = False
+        while escritas_em_voo:
+            try:
+                await asyncio.shield(
+                    asyncio.gather(*escritas_em_voo, return_exceptions=True)
+                )
+            except asyncio.CancelledError:
+                _cancelado_na_limpeza = True
         try:
             os.close(fd_partes)
         except OSError:
             pass  # fechar é limpeza; o erro real já subiu (ou não houve)
+        if _cancelado_na_limpeza:
+            raise asyncio.CancelledError()
         if cliente_proprio is not None:
             try:
                 await cliente_proprio.aclose()
