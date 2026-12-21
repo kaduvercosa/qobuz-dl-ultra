@@ -24,6 +24,7 @@ from collections.abc import Iterator, Mapping
 from typing import Any, Protocol, TypedDict, cast
 
 from qobuz_dl import inspect_data, link_tags, quality_audit, ui
+from qobuz_dl.ui.links import link_clicavel, painel_links
 from qobuz_dl.utils import encontrar_binario, format_duration
 
 logger = logging.getLogger(__name__)
@@ -1248,20 +1249,44 @@ def _eh_url(valor: Any) -> bool:
 
 
 def _mostrar_links(links: list) -> None:
-    """Links FORA de caixa, cada URL inteira numa linha só.
+    """Painel LINKS fechado, igual ao tidal: link dentro do retângulo.
 
-    Dentro de um painel a URL seria quebrada na largura da caixa (e cortada no
-    meio ao copiar). Aqui ela sai sem quebra forçada: quem quebra a linha é o
-    próprio terminal, e a URL continua um texto só para selecionar e copiar.
+    Cada link tem o rótulo legível em accent e a URL como uma linha
+    lógica única clicável via OSC 8; se a URL não couber na largura
+    interna, quebra só visualmente em segmentos do mesmo link, sem
+    espaço nem quebra dentro dela (ponte local ``ui/links.py``, até o
+    ultra-core publicar a primitiva). Sem cor/TTY, texto puro.
     """
     if not links:
         return
     ap = ui.apresentacao()
-    ui.emit("")
-    ap.emitir(ap.titulo_secao("Links"))
-    for rotulo, url in links:
-        ui.emit(ui.colorir_rotulo(f"{rotulo}:", ui.padrao))
-        ui.emit(str(url).strip())
+    ap.emitir(painel_links(ap, links))
+
+
+_ROTULOS_LINK_TAG = {
+    "qobuz_app_track_url": "Faixa no Qobuz",
+    "qobuz app (faixa)": "Faixa no Qobuz",
+    "qobuz_app_album_url": "Álbum no Qobuz",
+    "qobuz app (álbum)": "Álbum no Qobuz",
+    "qobuz_album_url": "Álbum no Qobuz",
+    "qobuz_app_artist_url": "Artista no Qobuz",
+    "qobuz app (artista)": "Artista no Qobuz",
+    "apple_music_track_url": "Faixa na Apple Music",
+    "apple music (faixa)": "Faixa na Apple Music",
+    "apple_music_album_url": "Álbum na Apple Music",
+    "apple music (álbum)": "Álbum na Apple Music",
+}
+
+
+def _rotulo_link_tag(chave: Any) -> str:
+    """Rótulo legível da tag de link (o mesmo do relatório agrupado)."""
+    nome = str(chave).strip()
+    baixa = nome.lower()
+    for prefixo in ("txxx:", "wxxx:"):
+        if baixa.startswith(prefixo):
+            baixa = baixa[len(prefixo) :]
+            break
+    return _ROTULOS_LINK_TAG.get(baixa, nome)
 
 
 def _mostrar_detalhes(detalhes: Any) -> None:
@@ -1271,8 +1296,8 @@ def _mostrar_detalhes(detalhes: Any) -> None:
         arquivo.kv(chave, valor)
     arquivo.kv("Campos de tag", len(detalhes["tags"]))
     arquivo.emit(lead=True)
-    # Links (o grupo "Links" e qualquer URL solta em outro grupo, como a URL do
-    # álbum) saem sem caixa para não serem quebrados no meio.
+    # Links (o grupo "LINKS" e qualquer URL solta em outro grupo, como a
+    # URL do álbum) saem no painel LINKS fechado, clicáveis via OSC 8.
     links: list = []
     for titulo, itens in detalhes["grupos"]:
         if "LINKS" in titulo:
@@ -1318,12 +1343,20 @@ def _mostrar_relatorio(
     arquivo.emit(lead=True)
 
     tags = ui.Painel(f"TAGS ({len(dados['tags'])} campos)")
+    links: list = []
     if dados["tags"]:
         for chave, valor in dados["tags"].items():
-            tags.kv(str(chave), valor)
+            if _eh_url(valor):
+                # URL não é par comum do painel de tags (quebraria no
+                # meio sem ser clicável): vai para o painel LINKS.
+                links.append((_rotulo_link_tag(chave), valor))
+            else:
+                tags.kv(str(chave), valor)
     else:
         tags.detail("(nenhuma tag encontrada no arquivo)")
-    tags.emit(lead=False)
+    if tags:
+        tags.emit(lead=False)
+    _mostrar_links(links)
 
     if dados["capas"]:
         capas = ui.Painel(f"CAPAS EMBUTIDAS ({len(dados['capas'])})")
@@ -1580,9 +1613,9 @@ def abrir_link_do_arquivo(caminho: str, destino: str, abridor: Any = None) -> in
         )
         return 1
     if (abridor or link_tags.abrir_url)(url):
-        ui.info(f"Aberto: {url}")
+        ui.info(f"Aberto: {link_clicavel(url)}")
         return 0
-    ui.error(f"Não consegui abrir: {url}")
+    ui.error(f"Não consegui abrir: {link_clicavel(url)}")
     return 1
 
 

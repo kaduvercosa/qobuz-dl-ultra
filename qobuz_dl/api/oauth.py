@@ -211,6 +211,15 @@ def _say(kind: str, text: str = "") -> None:
         fn(text)
 
 
+def _link(url: str) -> str:
+    """URL de autorização clicável (OSC 8) quando há terminal com cor."""
+    try:
+        from qobuz_dl.ui.links import link_clicavel
+    except ImportError:
+        return url
+    return link_clicavel(url)
+
+
 def _say_always(text: str = "") -> None:
     """Como ui.emit_always: aparece mesmo com --quiet (menus e links)."""
     ui = _ui()
@@ -284,7 +293,7 @@ async def obtain_authorization_code(
         _say_always("")
         _say_always("Abra este endereço em um navegador e autorize o Qobuz:")
         _say_always("")
-        _say_always(f"  {url}")
+        _say_always(f"  {_link(url)}")
         _say_always("")
         _say_always("Cole aqui a URL completa de retorno")
         redirect_url = input("- ").strip()
@@ -329,7 +338,7 @@ async def obtain_authorization_code(
             _say("warn", "Não foi possível abrir o navegador automaticamente.")
             _say_always("Abra este endereço manualmente:")
             _say_always("")
-            _say_always(f"  {url}")
+            _say_always(f"  {_link(url)}")
             _say_always("")
             _say_always("Cole aqui a URL completa de retorno")
             redirect_url = input("- ").strip()

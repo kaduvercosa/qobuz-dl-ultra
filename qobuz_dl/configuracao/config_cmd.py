@@ -266,10 +266,26 @@ def validar_valor(antigo: Optional[str], novo: str) -> None:
 
 
 def validar_opcao(chave: str, valor: str) -> None:
-    """Confere o valor de uma opção de lista fechada (ex.: ``interactive_layout``)."""
+    """Confere o valor de uma opção com formato próprio.
+
+    Lista fechada (ex.: ``interactive_layout``) e as opções de rede
+    (``limit_rate``/``proxy``), cujo formato quem define é
+    ``qobuz_dl.rede``: sem isto, ``config set limit_rate 2MBps``
+    gravava um valor que o próximo download recusava.
+    """
     validos = OPCOES_COM_LISTA.get(chave.lower())
     if validos and valor.strip().lower() not in validos:
         raise ConfigErro(f"valores aceitos para {chave}: {', '.join(validos)}.")
+    if chave.lower() in ("limit_rate", "proxy"):
+        from qobuz_dl.rede import RedeErro, interpretar_taxa, validar_proxy
+
+        try:
+            if chave.lower() == "limit_rate":
+                interpretar_taxa(valor)
+            else:
+                validar_proxy(valor)
+        except RedeErro as erro:
+            raise ConfigErro(str(erro)) from erro
 
 
 def definir_chave(
@@ -316,13 +332,53 @@ _AVISO_ESTADO = {
 }
 
 
-def _valor_exibido(valor: str) -> str:
-    """Valor como o tidal mostra: vazio em branco, booleano True/False."""
-    if valor.strip().lower() in ("true", "yes", "on"):
+def _valor_exibido(valor: str, chave: str = "", *, vazio: str = "") -> str:
+    """Valor como o tidal mostra: booleano True/False, o resto como está.
+
+    ``1``/``0`` só viram True/False em chave booleana da tabela (em
+    ``max_workers = 1`` o valor é o número 1, não um booleano). Vazio
+    sai em branco no ``config show`` e como ``(vazio)`` no Antes/Agora
+    do ``config set``, onde uma linha em branco esconderia o valor.
+    """
+    texto = valor.strip()
+    if not texto:
+        return vazio
+    baixo = texto.lower()
+    conhecida = TABELA.get(chave.lower()) if chave else None
+    eh_bool = conhecida is not None and conhecida.tipo == "bool"
+    if baixo in ("true", "yes", "on") or (eh_bool and baixo == "1"):
         return "True"
-    if valor.strip().lower() in ("false", "no", "off"):
+    if baixo in ("false", "no", "off") or (eh_bool and baixo == "0"):
         return "False"
     return valor
+
+
+def _antes_do_set(
+    cfg: configparser.ConfigParser, secao: str, chave: str
+) -> tuple[str, str | None]:
+    """``(Antes exibido, valor efetivo anterior)`` para o ``config set``.
+
+    O Antes é o valor que o programa realmente usava antes da troca,
+    lido como o ``config get`` lê (``valor_texto``): chave canônica,
+    chave antiga migrada (invertida quando a polaridade mudou, ex.:
+    ``allow_quality_fallback`` vindo de ``no_fallback``) e herança da
+    seção ``[DEFAULT]``. Nunca o valor de outra chave nem só o texto
+    da linha editada -- com só ``default_folder`` no arquivo, o Antes
+    de ``config set directory`` é essa pasta, não ``(nova)``.
+
+    Sem valor no arquivo, vale o padrão da tabela (``3 (padrão)`` para
+    ``max_workers``); chave sem padrão da tabela (``directory``,
+    ``quality`` -- o padrão é do programa/serviço) ou inventada com
+    ``--nova`` sai como ``(nova)``.
+    """
+    efetivo = valor_texto(cfg, secao, chave)
+    if efetivo is not None:
+        return _valor_exibido(efetivo, chave, vazio="(vazio)"), efetivo
+    conhecida = TABELA.get(chave.lower())
+    if conhecida is not None and conhecida.padrao is not None:
+        padrao = _valor_exibido(conhecida.padrao, chave, vazio="(vazio)")
+        return f"{padrao} (padrão)", None
+    return "(nova)", None
 
 
 def _mostrar(
@@ -659,7 +715,11 @@ def cmd_config(
     if acao == "get":
         # Chave canônica lê a antiga migrada (quality <- default_quality,
         # allow_quality_fallback <- no_fallback invertido etc.).
-        valor = valor_texto(cfg, secao, chave)
+        try:
+            valor = valor_texto(cfg, secao, chave)
+        except ErroConfig as erro:
+            ui.error(str(erro))
+            return 1
         if valor is None:
             ui.error(f"A opção '{chave}' não existe na seção [{secao}].")
             return 1
@@ -690,8 +750,17 @@ def cmd_config(
                         "ex.: 255;0;0)"
                     )
                 valor = canonico
-            antigo_ini = cfg.get(secao, chave) if cfg.has_option(secao, chave) else None
-            validar_valor(antigo_ini, valor)
+            # Antes/Agora da mesma fonte: o valor efetivo anterior
+            # (canônico, antigo migrado ou [DEFAULT]) e o valor que
+            # vai ser gravado, exibidos do mesmo jeito.
+            antes, antigo_ini = _antes_do_set(cfg, secao, chave)
+            if chave.lower() not in TABELA:
+                # Inferência pelo valor atual só para chave sem tipo
+                # declarado. Em chave conhecida manda a tabela: o
+                # efetivo pode vir de chave antiga de outro tipo
+                # (cover_size = 600 não pode barrar embedded_art_size
+                # = org, valor válido da tabela).
+                validar_valor(antigo_ini, valor)
             validar_opcao(chave, valor)
             conhecida = TABELA.get(chave.lower())
             if conhecida is not None:
@@ -701,7 +770,7 @@ def cmd_config(
                     raise ConfigErro(str(erro)) from erro
             with open(config_file, encoding="utf-8") as arquivo:
                 texto = arquivo.read()
-            novo_texto, antigo = definir_chave(
+            novo_texto, _antigo_linha = definir_chave(
                 texto,
                 secao,
                 chave,
@@ -712,7 +781,9 @@ def cmd_config(
                 or chave.lower() in TABELA
                 or chave.lower() in OPCOES_COM_LISTA,
             )
-        except ConfigErro as erro:
+        except ErroConfig as erro:
+            # ConfigErro (daqui) e ErroConfig (do núcleo, ex.: chave
+            # antiga migrada com booleano inválido ao ler o Antes).
             ui.error(f"Não alterei nada: {erro}")
             return 1
         except OSError as erro:
@@ -723,10 +794,14 @@ def cmd_config(
         except OSError as erro:
             ui.error(f"Não consegui gravar o config.ini: {erro}")
             return 1
-        antes = "(nova)" if antigo is None else _valor_exibido(antigo)
-        ui.Painel("OPÇÃO ALTERADA").kv("Opção", f"[{secao}] {chave}").kv(
+        rotulo_chave = (
+            chave.lower()
+            if chave.lower() in TABELA or chave.lower() in OPCOES_COM_LISTA
+            else chave
+        )
+        ui.Painel("OPÇÃO ALTERADA").kv("Opção", f"[{secao}] {rotulo_chave}").kv(
             "Antes", antes
-        ).kv("Agora", valor).emit()
+        ).kv("Agora", _valor_exibido(valor, chave, vazio="(vazio)")).emit()
         return 0
 
     ui.error(f"Ação desconhecida: {acao}")

@@ -3120,6 +3120,7 @@ async def async_main() -> None:
 
     if arguments.command == "tidal-login":
         from qobuz_dl.tidal_source import login_and_store
+        from qobuz_dl.ui.links import eh_url, link_clicavel
 
         try:
             country = await login_and_store(
@@ -3127,6 +3128,11 @@ async def async_main() -> None:
                 client_id=getattr(arguments, "client_id", ""),
                 redirect_uri=getattr(arguments, "redirect_uri", ""),
                 no_browser=getattr(arguments, "no_browser", False),
+                # O link de autorização sai clicável (OSC 8), igual ao
+                # OAuth do Qobuz; o resto das mensagens, como sempre.
+                show=lambda texto: ui.emit_always(
+                    link_clicavel(texto) if eh_url(texto) else texto
+                ),
             )
         except (ValueError, OSError) as exc:
             ui.error(str(exc))

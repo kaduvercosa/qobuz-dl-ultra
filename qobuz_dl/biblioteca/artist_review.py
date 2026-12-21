@@ -34,6 +34,7 @@ from qobuz_dl.artist_checklist import (
 )
 from qobuz_dl.color import GRAY, HIGHLIGHT, RESET, SUCCESS, WARNING
 from qobuz_dl.library_db import LibraryDB
+from qobuz_dl.ui.links import link_clicavel
 
 SOURCE = "qobuz"
 PAGE_SIZE = 500
@@ -697,7 +698,9 @@ async def _review_one(
             if opened:
                 ui.ok(f"Perfil aberto: {artist['name']}.")
             else:
-                ui.warn(f"Não foi possível abrir o perfil: {profile_url}")
+                ui.warn(
+                    f"Não foi possível abrir o perfil: {link_clicavel(profile_url)}"
+                )
             continue
         if answer in {"m", "marcar", "s", "sim", "r", "revisado"}:
             result = await confirm_artists([artist], lib, client, source=source)
@@ -1062,7 +1065,7 @@ async def cmd_artist_review(
             if opened:
                 ui.ok(f"Perfil aberto: {artist['name']}.")
             else:
-                ui.warn(f"Não foi possível abrir o perfil: {url}")
+                ui.warn(f"Não foi possível abrir o perfil: {link_clicavel(url)}")
             continue
         if answer.startswith("m ") or answer.startswith("marcar "):
             answer = answer.split(maxsplit=1)[1]

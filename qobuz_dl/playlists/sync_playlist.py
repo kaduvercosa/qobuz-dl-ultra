@@ -14,6 +14,7 @@ from send2trash import send2trash
 from qobuz_dl import ui
 from qobuz_dl.identidade import chave_texto as _chave_texto
 from qobuz_dl.playlist_links import remove_link, valid_links
+from qobuz_dl.ui.links import painel_com_links
 
 logger = logging.getLogger(__name__)
 
@@ -308,15 +309,19 @@ async def sync_playlist(qobuz_dl, url, folder, auto_confirm=False):
     else:
         target_folder = os.path.join(folder, safe_playlist_name)
 
+    # A URL entra como link clicável (OSC 8) do mesmo retângulo, não
+    # como par comum: par comum quebrava a URL no meio sem clicar.
     ap.emitir(
-        ap.painel(
+        painel_com_links(
+            ap,
             "SINCRONIZAÇÃO DE PLAYLIST",
             pares=[
-                ui.Par("URL", url),
                 ui.Par("Playlist", playlist_name),
                 ui.Par("Faixas", len(remote_ids)),
                 ui.Par("Pasta", target_folder),
             ],
+            links=[("URL", url)],
+            links_antes=True,
         )
     )
 
