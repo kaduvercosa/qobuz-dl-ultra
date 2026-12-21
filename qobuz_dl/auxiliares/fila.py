@@ -43,6 +43,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import configparser
+import functools
 import json
 import logging
 import os
@@ -558,11 +559,7 @@ class Fila:
         for item in self.pendentes():
             destino = item.caminho[: -len(SUFIXO_PENDENTE)] + SUFIXO_ANDAMENTO
             try:
-                _com_retry_windows(
-                    lambda caminho=item.caminho, destino=destino: os.rename(
-                        caminho, destino
-                    )
-                )
+                _com_retry_windows(functools.partial(os.rename, item.caminho, destino))
             except OSError:
                 continue  # outro consumidor foi mais rápido
             item.caminho, item.estado = destino, "andamento"
@@ -646,7 +643,7 @@ class Fila:
         for itens in grupos:
             for item in itens:
                 try:
-                    _com_retry_windows(lambda caminho=item.caminho: os.remove(caminho))
+                    _com_retry_windows(functools.partial(os.remove, item.caminho))
                     total += 1
                 except OSError:
                     pass  # já apagado por outro Atalho: segue para o próximo
