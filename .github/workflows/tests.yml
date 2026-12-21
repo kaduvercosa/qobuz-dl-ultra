@@ -22,6 +22,9 @@ jobs:
       # mutagen reais SÃO obrigatórios (senão os testes com áudio de verdade
       # seriam pulados em silêncio e o CI ficaria verde sem testar nada).
       QOBUZ_REQUIRE_REAL_TOOLS: "1"
+      # Console do Windows em UTF-8 (acentos/emoji nos painéis e logs).
+      PYTHONUTF8: "1"
+      PYTHONIOENCODING: "utf-8"
     strategy:
       fail-fast: false
       matrix:
@@ -30,6 +33,12 @@ jobs:
         include:
           - os: macos-latest
             python-version: "3.13"
+          - os: macos-latest
+            python-version: "3.10"
+          - os: windows-latest
+            python-version: "3.13"
+          - os: windows-latest
+            python-version: "3.10"
 
     steps:
       - name: Checkout do código
@@ -54,6 +63,8 @@ jobs:
             sudo apt-get install -y ffmpeg
           elif [ "$RUNNER_OS" = "macOS" ]; then
             brew install ffmpeg
+          elif [ "$RUNNER_OS" = "Windows" ]; then
+            choco install ffmpeg -y --no-progress
           fi
           ffmpeg -version | head -n 1
 
@@ -63,7 +74,7 @@ jobs:
         if: matrix.os != 'ubuntu-latest' || matrix.python-version != '3.12'
         shell: bash
         run: |
-          pytest -m "not slow" -q --junitxml=test-results.xml > pytest_saida.log 2>&1
+          pytest -m "not slow" -q -ra --tb=short --junitxml=test-results.xml > pytest_saida.log 2>&1
 
       - name: Roda a suíte de testes com cobertura
         id: pytest_cov
@@ -71,7 +82,7 @@ jobs:
         if: matrix.os == 'ubuntu-latest' && matrix.python-version == '3.12'
         shell: bash
         run: |
-          pytest -m "not slow" -q \
+          pytest -m "not slow" -q -ra --tb=short \
             --cov=qobuz_dl \
             --cov-fail-under=84 \
             --cov-report=xml \
