@@ -1323,8 +1323,19 @@ class Download:
         inprogress_dirn = os.path.join(base_path, f"[IN PROGRESS] {folder_name}")
 
         is_standard_album = not getattr(self, "is_playlist", False)
+        # Formato sem subpasta ("." ou vazio): o destino é a raiz da
+        # biblioteca -- nunca renomear a raiz como pasta de trabalho/
+        # incompleta do álbum.
+        _eh_raiz = not folder_name or os.path.normpath(target_dirn) == os.path.normpath(
+            str(self.path)
+        )
+        if _eh_raiz:
+            target_dirn = str(self.path)
+            working_dirn = target_dirn
+            incomplete_dirn = target_dirn
+            inprogress_dirn = target_dirn
 
-        if is_standard_album:
+        if is_standard_album and not _eh_raiz:
             working_dirn = inprogress_dirn
             try:
                 if os.path.exists(incomplete_dirn):
@@ -1729,10 +1740,16 @@ class Download:
                         "escrita", self._append_lyrics_to_booklet, dirn, album_title
                     )
 
-        except (KeyboardInterrupt, SystemExit):
+        except (KeyboardInterrupt, SystemExit) as _interrupcao:
             abort_event.set()
             aborted_by_user = True
-            ui.error("CTRL+C Interceptado: Protegendo arquivos e pastas...")
+            if isinstance(_interrupcao, SystemExit) and _interrupcao.code == 143:
+                # SIGTERM: preserva o código 143 até a saída (não vira
+                # o 130 do Ctrl+C na finalização do álbum).
+                self._codigo_interrupcao = 143
+                ui.error("SIGTERM: Protegendo arquivos e pastas...")
+            else:
+                ui.error("CTRL+C Interceptado: Protegendo arquivos e pastas...")
         finally:
             try:
                 if original_sigint:
@@ -1907,6 +1924,9 @@ class Download:
                 # Ctrl+C deve continuar sendo uma interrupção de usuário. Já um
                 # cancelamento programático (Task.cancel) deve propagar
                 # CancelledError, sem ser convertido em KeyboardInterrupt.
+                # SIGTERM preserva o 143.
+                if getattr(self, "_codigo_interrupcao", None) == 143:
+                    raise SystemExit(143)
                 raise KeyboardInterrupt
 
             db_artist = album_attr.get("album_artist", "Unknown")
@@ -3199,6 +3219,16 @@ class Download:
             formatted_path = _formatar_nome_faixa(filename_attr)
 
         final_file = os.path.join(root_dir, formatted_path) + extension
+        # Orçamento Windows também na faixa: pasta de trabalho leva
+        # "[IN PROGRESS] " e o transporte grava ".part" -- reservar os
+        # dois para o caminho final caber em 260 de verdade.
+        from qobuz_dl.auxiliares.plataforma import ajustar_caminho_total, eh_windows
+
+        if eh_windows():
+            _relativo = os.path.relpath(final_file, root_dir)
+            final_file = ajustar_caminho_total(
+                root_dir, _relativo + ".part", limite_total=260 - len("[IN PROGRESS] ")
+            )[: -len(".part")]
 
         if candidate_stems:
             # Escolha ATÔMICA do nome (vale também para o modo paralelo, em

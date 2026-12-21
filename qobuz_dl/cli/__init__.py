@@ -2580,7 +2580,19 @@ def _load_cli_config(
             )
             cfg.default_folder = legacy_val
         else:
-            cfg.default_folder = "Qobuz Downloads"
+            # Sem chave de pasta: no Termux o padrão é o armazenamento
+            # compartilhado; nos demais, o histórico "Qobuz Downloads".
+            from qobuz_dl.auxiliares.plataforma import (
+                detectar_dispositivo,
+                pasta_downloads_padrao,
+            )
+
+            if detectar_dispositivo() == "termux":
+                cfg.default_folder = os.path.join(
+                    pasta_downloads_padrao(), "Qobuz Downloads"
+                )
+            else:
+                cfg.default_folder = "Qobuz Downloads"
 
     # directory vazio/raiz no config.ini é erro de configuração com
     # mensagem clara, não pasta padrão silenciosa nem download para a

@@ -521,7 +521,24 @@ async def cmd_library(
         # sem rede e sem sobrescrever arquivo existente.
         import json as _json
 
-        albums = lib.get_albums(include_removed=False)
+        # Só favorito confirmado: álbum adotado pelo scan (nunca
+        # favoritado) também mora no catálogo. Quem confirma é a
+        # sincronização: ela marca removido quem não está na conta e
+        # atualiza last_seen_at de quem está. Sem sincronização, nada
+        # é exportado como favorito.
+        historico = lib.get_sync_history(SOURCE, limit=1)
+        if not historico:
+            ui.warn(
+                "Sem sincronização de favoritos registrada: rode "
+                "qobuz-dl sync-favorites antes de exportar."
+            )
+            return 1
+        inicio_sync = str(historico[0].get("started_at") or "")
+        albums = [
+            a
+            for a in lib.get_albums(include_removed=False)
+            if str(a.get("last_seen_at") or "") >= inicio_sync
+        ]
         dados = [
             {
                 "id": a["source_album_id"],

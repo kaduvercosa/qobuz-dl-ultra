@@ -278,9 +278,12 @@ def process_folder_format_with_subdirs(
             resolver_colisao,
         )
 
-        destino = (
-            ajustar_caminho_total(str(path), final_path) if final_path else str(path)
-        )
+        if not final_path or final_path == ".":
+            # Formato sem subpasta: destino é a própria base, com o
+            # separador final histórico (o downloader reconhece a raiz
+            # e não a renomeia como pasta de trabalho do álbum).
+            return str(path).rstrip(os.sep) + os.sep
+        destino = ajustar_caminho_total(str(path), final_path)
         if final_path and os.path.isdir(path):
             try:
                 existentes = os.listdir(path)

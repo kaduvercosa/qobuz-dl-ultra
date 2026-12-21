@@ -283,9 +283,16 @@ def ajustar_caminho_total(
         excesso = len(montar()) - teto
         novo = truncar_componente_bytes(atual, max(8, _bytes(atual) - excesso))
         if len(novo) >= len(atual):
-            raiz, ext = os.path.splitext(atual)
-            corte = max(4, len(raiz) - excesso - 3)
-            novo = f"{raiz[:corte]}...{ext}" if ext else f"{atual[:corte]}..."
+            # Corte em bytes pode não encolher em caracteres (multibyte):
+            # força redução estrita em caracteres, sem tratar sufixo de
+            # pasta como extensão. Sem progresso possível, erro claro --
+            # nunca laço infinito recalculando o mesmo caminho.
+            corte = max(1, len(atual) - excesso - 3)
+            novo = f"{atual[:corte]}..."
+            if len(novo) >= len(atual):
+                novo = atual[: max(1, len(atual) - excesso)]
+        if len(novo) >= len(atual):
+            raise ValueError(f"caminho não cabe em {teto} caracteres: {montar()!r}")
         partes[indice] = novo
     return montar()
 

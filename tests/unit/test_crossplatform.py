@@ -150,3 +150,20 @@ def test_config_backup_e_library_export(tmp_path, monkeypatch):
     assert cmd_config(args, config_file=str(config), db_path="") == 0
     backups = list(tmp_path.glob("config.ini.backup*.ini"))
     assert backups and "segredo" not in backups[0].read_text(encoding="utf-8")
+
+
+def test_ajustar_caminho_multibyte_nao_trava():
+    # Caso do devin-ai: base longa + componente multibyte com ponto.
+    base = "C:\\" + "x" * 246
+    caminho = plat.ajustar_caminho_total(
+        base, "夜に駆ける.完全生産限定盤", sistema="win32"
+    )
+    assert len(caminho) <= 260
+
+
+def test_formato_sem_subpasta_preserva_raiz(tmp_path):
+    from qobuz_dl.downloads.download_utils import process_folder_format_with_subdirs
+
+    destino = process_folder_format_with_subdirs(".", {}, str(tmp_path))
+    assert destino.rstrip(os.sep) == str(tmp_path)
+    assert destino.endswith(os.sep)
