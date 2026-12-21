@@ -1,12 +1,13 @@
 """Painéis ``LINKS``/``COMMENT`` clicáveis da ponte local ``ui/links.py``.
 
 Captura a saída em 40, 72 e 80 colunas: o retângulo mantém a largura
-única (não alarga para caber a URL), o rótulo legível fica em accent
-e a URL sai inteira numa linha lógica só dentro da caixa -- sem
-segmentos de linhas duras, que cortavam o clique no a-Shell (ele não
-entende OSC 8 e detecta a URL pelo texto visível). Sem cor/TTY, sai
-texto puro com a URL inteira. O COMMENT do ``inspect`` é
-destrinchado: cada parte na sua linha, links em linhas próprias.
+única (não alarga para caber a URL), as bordas ficam intactas, o
+rótulo legível fica em accent e a URL quebra visualmente para a
+linha de baixo dentro da caixa -- cada segmento visual é um OSC 8
+com a URI inteira e o mesmo ``id``, então clicar em qualquer pedaço
+abre o endereço inteiro (um link só). Sem cor/TTY, sai texto puro
+com a URL inteira. O COMMENT do ``inspect`` é destrinchado: cada
+parte na sua linha, links em linhas próprias.
 """
 
 import re
@@ -32,8 +33,8 @@ _LINKS = [
     ("Faixa no Qobuz", _URL_FAIXA),
     ("Álbum na Apple Music", _URL_ALBUM),
 ]
-_OSC8 = re.compile(r"\x1b\]8;;([^\x1b]*)\x1b\\([^\x1b]*)\x1b\]8;;\x1b\\")
-_ANSI = re.compile(r"\x1b(?:\[[0-9;]*m|\]8;;[^\x1b]*\x1b\\)")
+_OSC8 = re.compile(r"\x1b\]8;([^;\x1b]*);([^\x1b]*)\x1b\\([^\x1b]*)\x1b\]8;;\x1b\\")
+_ANSI = re.compile(r"\x1b(?:\[[0-9;]*m|\]8;[^;\x1b]*;[^\x1b]*\x1b\\)")
 
 
 def _sem_ansi(texto):
@@ -41,8 +42,24 @@ def _sem_ansi(texto):
 
 
 def _osc8(texto, url):
-    """Textos visíveis envolvidos em OSC 8 para ``url`` (um por link)."""
-    return [visivel for destino, visivel in _OSC8.findall(texto) if destino == url]
+    """Segmentos OSC 8 de ``url``: [(id, texto visível)] na ordem."""
+    return [
+        (params, visivel)
+        for params, destino, visivel in _OSC8.findall(texto)
+        if destino == url
+    ]
+
+
+def _assert_link_um_so(texto, url):
+    """Um link só: segmentos com URI inteira, mesmo id, concatenação exata."""
+    segmentos = _osc8(texto, url)
+    assert segmentos, url
+    ids = {params for params, _visivel in segmentos}
+    assert len(ids) == 1, segmentos
+    assert next(iter(ids)).startswith("id=qdl-")
+    assert "".join(visivel for _params, visivel in segmentos) == url
+    assert all(" " not in visivel for _params, visivel in segmentos)
+    return segmentos
 
 
 @pytest.fixture
@@ -70,33 +87,25 @@ def test_painel_links_retangulo_e_url_inteira(terminal, monkeypatch, largura):
     assert all(
         linha.startswith("│") and linha.endswith("│") for linha in visiveis[1:-1]
     )
-    # O painel não alarga para caber a URL: topo, fundo e linhas sem
-    # URL têm exatamente a largura única da apresentação.
+    # O painel não alarga para caber a URL e nada vaza da borda:
+    # TODAS as linhas têm exatamente a largura única da apresentação.
     assert ap.largura == min(72, largura - 1)
-    assert ui._cell_width(visiveis[0]) == ap.largura
-    assert ui._cell_width(visiveis[-1]) == ap.largura
-    for linha in visiveis[1:-1]:
-        if "https://" not in linha:
-            assert ui._cell_width(linha) == ap.largura
+    assert all(ui._cell_width(linha) == ap.largura for linha in visiveis)
 
     # Rótulos legíveis, iguais aos do tidal, dentro da caixa.
     assert any("Faixa no Qobuz:" in linha for linha in visiveis)
     assert any("Álbum na Apple Music:" in linha for linha in visiveis)
 
-    # Cada URL é UMA linha lógica só, inteira entre as bordas, num
-    # único OSC 8: nada de segmentos em linhas duras (no a-Shell, sem
-    # OSC 8, tocar num segmento abria só aquele pedaço). Quem quebra
-    # visualmente é o terminal, sobre a mesma linha lógica.
+    # Cada URL quebra visualmente dentro do retângulo: segmentos
+    # OSC 8 com a URI inteira e o mesmo id (um link só, clicar em
+    # qualquer pedaço abre o endereço inteiro), sem vazar da borda.
+    ids = []
     for _rotulo, url in _LINKS:
-        assert _osc8(texto, url) == [url]
-        linhas_url = [linha for linha in visiveis if url in linha]
-        assert len(linhas_url) == 1
-        assert linhas_url[0].startswith(f"│ {url}")
-        assert linhas_url[0].endswith("│")
+        segmentos = _assert_link_um_so(texto, url)
+        ids.append(segmentos[0][0])
         if len(url) > ap.largura - 4:
-            # Mais larga que o painel: sem preenchimento nem quebra,
-            # a borda fecha a linha lógica depois da URL inteira.
-            assert linhas_url == [f"│ {url} │"]
+            assert len(segmentos) > 1
+    assert len(set(ids)) == len(ids)  # id diferente por link
 
 
 @pytest.mark.parametrize("largura", [40, 72, 80])
@@ -127,12 +136,12 @@ def test_inspect_mostra_links_dentro_do_painel(terminal, monkeypatch, largura):
     # A URL solta do grupo de IDs entra no mesmo painel, com o rótulo dela.
     assert "URL do álbum:" in visivel
     for url in (_URL_FAIXA, _URL_ALBUM, "https://open.qobuz.com/album/42"):
-        assert _osc8(texto, url) == [url]
-    # Nada de link fora da caixa nem partido: toda linha visível com
-    # URL é a linha lógica inteira do painel, entre as bordas.
+        _assert_link_um_so(texto, url)
+    # Nada de link fora da caixa: toda linha visível de painel fecha
+    # na borda direita, na largura do painel (sem vazar).
     for linha in visivel.splitlines():
-        if "https://" in linha:
-            assert linha.startswith("│ https://") and linha.endswith(" │")
+        if linha.startswith("│"):
+            assert linha.endswith("│")
 
 
 def test_sem_cor_sai_texto_puro_sem_osc8(terminal, monkeypatch):
@@ -185,13 +194,9 @@ def test_painel_com_links_mantem_pares_e_url_clicavel(terminal, monkeypatch, lar
     texto = "\n".join(linhas)
     visiveis = [_sem_ansi(linha) for linha in linhas]
     assert visiveis[0].startswith("╭─ SINCRONIZAÇÃO DE PLAYLIST ")
-    assert ui._cell_width(visiveis[0]) == ap.largura
-    assert ui._cell_width(visiveis[-1]) == ap.largura
+    assert all(ui._cell_width(linha) == ap.largura for linha in visiveis)
     url = "https://play.qobuz.com/playlist/123456789"
-    assert _osc8(texto, url) == [url]
-    linhas_url = [linha for linha in visiveis if url in linha]
-    assert len(linhas_url) == 1
-    assert linhas_url[0].startswith(f"│ {url}") and linhas_url[0].endswith("│")
+    _assert_link_um_so(texto, url)
     assert any("Playlist:" in linha for linha in visiveis)
 
 
@@ -323,12 +328,10 @@ def test_inspect_destrincha_comment_no_painel(terminal, monkeypatch, largura):
     ini = next(i for i, linha in enumerate(linhas) if "╭─ COMMENT " in linha)
     fim = next(i for i, linha in enumerate(linhas) if i > ini and linha.startswith("╰"))
     painel = linhas[ini : fim + 1]
-    # Mesma largura dos demais painéis: não alarga para caber a URL.
-    assert ui._cell_width(painel[0]) == ap.largura
-    assert ui._cell_width(painel[-1]) == ap.largura
-    for linha in painel[1:-1]:
-        if "https://" not in linha:
-            assert ui._cell_width(linha) == ap.largura
+    # Mesma largura dos demais painéis: não alarga para caber a URL
+    # e nenhuma linha vaza da borda (bordas intactas).
+    assert all(ui._cell_width(linha) == ap.largura for linha in painel)
+    assert all(linha.startswith("│") and linha.endswith("│") for linha in painel[1:-1])
     # Cada parte na sua linha, com o rótulo próprio.
     for rotulo in (
         "Fonte",
@@ -346,21 +349,17 @@ def test_inspect_destrincha_comment_no_painel(terminal, monkeypatch, largura):
     ):
         assert any(linha.startswith(f"│ {rotulo}") for linha in painel), rotulo
     assert any("Qobuz (sincronizada)" in linha for linha in painel)
-    # Links em linhas próprias: rótulo legível, URL inteira na
-    # seguinte, uma linha lógica só dentro do retângulo.
+    # Links em linhas próprias: rótulo legível e URL quebrada
+    # visualmente dentro do retângulo, um link só (mesmo id).
     for rotulo, url in (
         ("Faixa no Qobuz", _URL_FAIXA),
         ("Álbum no Qobuz", "https://open.qobuz.com/album/abcdef123456"),
         ("Faixa na Apple Music", _URL_ALBUM),
     ):
         assert any(linha.startswith(f"│ {rotulo}:") for linha in painel)
-        linhas_url = [linha for linha in painel if url in linha]
-        assert len(linhas_url) == 1
-        assert linhas_url[0].startswith(f"│ {url}")
-        assert linhas_url[0].endswith("│")
+        segmentos = _assert_link_um_so(texto, url)
         if len(url) > ap.largura - 4:
-            assert linhas_url == [f"│ {url} │"]
-        assert _osc8(texto, url) == [url]
+            assert len(segmentos) > 1
     # Rótulos em accent_color (o escape do accent abre a linha do
     # rótulo, tanto no par quanto no link).
     accent = ui.apresentacao().terminal.accent.escape

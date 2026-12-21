@@ -15,19 +15,15 @@ O desenho, igual nos dois programas:
   como os demais painéis do modo -- nada de link solto fora de caixa;
 - cada link tem um rótulo legível (``Faixa no Qobuz:``, ``Álbum na
   Apple Music:``) em ``accent_color``, numa linha própria;
-- a URL é UMA linha lógica só, sem quebra forçada nenhuma: ela sai
-  inteira entre as bordas, envolvida num único OSC 8
-  (``ESC ] 8 ;; URL ESC \\ URL ESC ] 8 ;; ESC \\``) para os terminais
-  que o entendem. Se ela não couber na largura interna, quem quebra é
-  o TERMINAL (quebra visual/suave da mesma linha lógica), nunca o
-  programa: segmentar a URL em linhas duras -- mesmo com OSC 8 em cada
-  segmento -- cortava o clique no iPhone/a-Shell, que não entende
-  OSC 8 e detecta a URL pelo texto visível de cada linha (tocar num
-  segmento abria só aquele pedaço). Na linha lógica única, a detecção
-  automática do a-Shell e o OSC 8 dos demais terminais enxergam a URL
-  inteira; o painel NÃO alarga para caber a URL (mesma largura única
-  dos demais painéis) e as bordas ficam fora do link, separadas por
-  espaço;
+- a URL quebra VISUALMENTE dentro do retângulo, para a linha de
+  baixo, sem vazar da borda e sem alargar o painel (mesma largura
+  única dos demais painéis): cada segmento visual é um OSC 8 com a
+  URI INTEIRA e o MESMO ``id`` do link
+  (``ESC ] 8 ; id=<id> ; URL ESC \\ segmento ESC ] 8 ;; ESC \\``),
+  a concatenação dos segmentos é a URL exata, sem espaço nem quebra
+  dentro dela, e clicar/tocar em qualquer pedaço abre o endereço
+  inteiro -- é um link só, partido só na tela. As bordas e o
+  preenchimento da caixa ficam fora do link;
 - sem cor/TTY (``--no-color``, ``NO_COLOR``, pipe, script) ou com o
   espelho do modo Atalho ligado, não há clique para compensar a
   quebra: cada URL sai INTEIRA numa linha só, fora do retângulo, pronta
@@ -45,6 +41,7 @@ O desenho, igual nos dois programas:
 
 from __future__ import annotations
 
+import itertools
 import re
 from collections.abc import Iterable
 from typing import Any
@@ -82,23 +79,71 @@ def _pode_clicar(terminal: TerminalUI) -> bool:
     return bool(terminal.cor_ligada) and getattr(terminal, "espelho", None) is None
 
 
+# Contador de ids OSC 8: cada link partido em segmentos visuais
+# recebe um id próprio, igual em todos os segmentos dele (é o que diz
+# ao terminal que os pedaços são UM link só) e diferente dos demais
+# links da mesma tela.
+_IDS_LINK = itertools.count(1)
+
+
 def link_clicavel(
     url: Any,
     texto: Any = None,
     *,
     terminal: TerminalUI | None = None,
+    id_link: str | None = None,
 ) -> str:
-    """``texto`` (ou a própria URL) clicável via OSC 8, numa linha lógica.
+    """``texto`` (ou a própria URL) clicável via OSC 8 para ``url``.
 
-    Fora de terminal com cor, ou se ``url`` não for URL segura
-    (:func:`eh_url`), devolve só o texto visível, sem escape nenhum.
+    ``id_link`` vira o parâmetro ``id=`` do OSC 8: segmentos visuais
+    do mesmo link usam o mesmo id e a mesma URI inteira, então clicar
+    em qualquer pedaço abre o endereço inteiro. Fora de terminal com
+    cor, ou se ``url`` não for URL segura (:func:`eh_url`), devolve só
+    o texto visível, sem escape nenhum.
     """
     destino = str(url).strip()
     visivel = destino if texto is None else str(texto)
     term = terminal if terminal is not None else _terminal_padrao()
     if not eh_url(destino) or not _pode_clicar(term):
         return visivel
-    return f"\x1b]8;;{destino}\x1b\\{visivel}\x1b]8;;\x1b\\"
+    params = f"id={id_link}" if id_link else ""
+    return f"\x1b]8;{params};{destino}\x1b\\{visivel}\x1b]8;;\x1b\\"
+
+
+def _segmentos(texto: str, largura: int) -> list[str]:
+    """Parte ``texto`` em segmentos de até ``largura`` células, sem espaços.
+
+    A concatenação dos segmentos é o texto exato: é o que mantém a URL
+    inteira (sem quebra nem espaço dentro dela) quando ela quebra
+    visualmente para a linha de baixo, dentro do retângulo.
+    """
+    limite = max(1, int(largura))
+    segmentos: list[str] = []
+    atual = ""
+    for char in texto:
+        if atual and largura_celulas(atual + char) > limite:
+            segmentos.append(atual)
+            atual = char
+        else:
+            atual += char
+    if atual:
+        segmentos.append(atual)
+    return segmentos or [""]
+
+
+def _linhas_url(ap: Apresentacao, url: str) -> list[str]:
+    """URL quebrada visualmente dentro do painel, um link só.
+
+    Cada segmento visual fecha e reabre o OSC 8 com a URI inteira e o
+    mesmo ``id``: as bordas ficam intactas, o painel não alarga e
+    clicar em qualquer pedaço abre o endereço inteiro.
+    """
+    interno = ap.largura - 4
+    id_link = f"qdl-{next(_IDS_LINK)}"
+    return [
+        link_clicavel(url, segmento, terminal=ap.terminal, id_link=id_link)
+        for segmento in _segmentos(url, interno)
+    ]
 
 
 def _linhas_rotulo(ap: Apresentacao, rotulo: str, interno: int) -> list[str]:
@@ -113,12 +158,8 @@ def _linhas_rotulo(ap: Apresentacao, rotulo: str, interno: int) -> list[str]:
 
 
 def _linhas_internas_links(ap: Apresentacao, links: Iterable[Any]) -> list[str]:
-    """Linhas internas do painel: rótulo, URL numa linha lógica, respiro.
+    """Linhas internas do painel: rótulo, URL quebrada dentro, respiro.
 
-    A URL NUNCA é partida em segmentos de linhas duras (ver o
-    cabeçalho do módulo): sai inteira, num único OSC 8, e o terminal
-    quebra visualmente se não couber -- é assim que o toque no
-    a-Shell (sem OSC 8, detecção pelo texto) abre o endereço inteiro.
     Valor que não é URL segura sai como texto comum quebrado.
     """
     interno = ap.largura - 4
@@ -131,13 +172,13 @@ def _linhas_internas_links(ap: Apresentacao, links: Iterable[Any]) -> list[str]:
             linhas.append("")
         linhas.extend(_linhas_rotulo(ap, rotulo, interno))
         if eh_url(url):
-            linhas.append(link_clicavel(url, terminal=ap.terminal))
+            linhas.extend(_linhas_url(ap, url))
         else:
             linhas.extend(quebrar_linhas(url, interno))
     return linhas
 
 
-_ESCAPES = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\]8;;[^\x1b]*\x1b\\)")
+_ESCAPES = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\]8;[^;\x1b]*;[^\x1b]*\x1b\\)")
 
 
 def _largura_visivel(texto: str) -> int:
@@ -151,10 +192,8 @@ def _caixa(ap: Apresentacao, titulo: str, internas: list[str]) -> list[str]:
     Mesmo desenho do ``caixa`` do terminal (título na borda, bordas em
     accent, largura exata da apresentação); só a medição muda, pelo
     motivo do cabeçalho do módulo. As linhas internas já vêm quebradas
-    para a largura interna por quem chama -- EXCETO a URL, que é uma
-    linha lógica única mais larga que o painel de propósito: ela não
-    recebe preenchimento e a borda direita fecha a linha lógica (o
-    terminal quebra visualmente; o painel não alarga).
+    para a largura interna por quem chama (a URL inclusive, partida
+    em segmentos visuais): nenhuma linha vaza da borda.
     """
     terminal = ap.terminal
     tl, tr, bl, br, h, v, _ml, _mr = ESTILOS_CAIXA[terminal.nome_estilo_caixa()]
@@ -272,8 +311,9 @@ def painel_comentario(
     ``Rótulo: valor`` com o rótulo em ``accent_color`` (valor longo
     quebra com continuação alinhada, como nos demais painéis) e parte
     cujo valor é URL vira link do desenho único -- rótulo em accent
-    numa linha própria e a URL inteira na linha seguinte, uma linha
-    lógica só dentro do retângulo, sem alargar o painel. Sem cor/TTY
+    numa linha própria e a URL quebrada visualmente dentro do
+    retângulo (segmentos OSC 8 com a URI inteira e o mesmo ``id``),
+    sem alargar o painel nem vazar da borda. Sem cor/TTY
     ou com o espelho do Atalho, sai texto puro destrinchado, com cada
     URL inteira numa linha só, pronta para copiar.
     """
@@ -302,7 +342,7 @@ def painel_comentario(
     for rotulo, valor in entradas:
         if eh_url(valor):
             internas.extend(_linhas_rotulo(ap, rotulo, interno))
-            internas.append(link_clicavel(valor, terminal=ap.terminal))
+            internas.extend(_linhas_url(ap, valor))
         else:
             internas.extend(
                 ap._linhas_par(ap._par((rotulo, valor)), interno, "", largura_rotulo)

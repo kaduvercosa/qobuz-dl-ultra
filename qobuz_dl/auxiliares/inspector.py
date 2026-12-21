@@ -1251,13 +1251,13 @@ def _eh_url(valor: Any) -> bool:
 def _mostrar_links(links: list) -> None:
     """Painel LINKS fechado, igual ao tidal: link dentro do retângulo.
 
-    Cada link tem o rótulo legível em accent e a URL inteira na linha
-    seguinte, uma linha lógica só dentro do retângulo (sem alargar o
-    painel): se não couber, quem quebra é o terminal, nunca o
-    programa -- segmentar em linhas duras cortava o clique no
-    a-Shell, que não entende OSC 8 e detecta a URL pelo texto
-    (ponte local ``ui/links.py``, até o ultra-core publicar a
-    primitiva). Sem cor/TTY, texto puro com a URL inteira.
+    Cada link tem o rótulo legível em accent e a URL quebrada
+    visualmente para a linha de baixo dentro do retângulo, sem vazar
+    da borda e sem alargar o painel: cada segmento visual é um OSC 8
+    com a URI inteira e o mesmo ``id``, então clicar em qualquer
+    pedaço abre o endereço inteiro -- um link só (ponte local
+    ``ui/links.py``, até o ultra-core publicar a primitiva). Sem
+    cor/TTY, texto puro com a URL inteira.
     """
     if not links:
         return
