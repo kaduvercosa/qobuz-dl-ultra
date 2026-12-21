@@ -139,7 +139,8 @@ async def test_download_and_tag_direct_fallback_to_segments(monkeypatch, tmp_pat
         str(tmp_path), 1, {"url": "initial"}, metadata(), metadata(), True, False
     )
     assert result is True
-    assert calls == ["direct", "segments"]
+    # Direto com a URL reaproveitada, renovação única, depois segmentado.
+    assert calls == ["direct", "direct", "segments"]
 
 
 async def test_erro_local_apos_chunk_para_sem_segmentos_ou_downgrade(
@@ -184,7 +185,7 @@ async def test_erro_local_apos_chunk_para_sem_segmentos_ou_downgrade(
     )
 
     assert result is False
-    assert tier_requests == [(27, False)]
+    assert tier_requests == []  # reuso da URL inicial; erro local não renova
     assert segments == []
     assert "outcome" not in outcome
     assert not (tmp_path / "01 - Song.flac").exists()

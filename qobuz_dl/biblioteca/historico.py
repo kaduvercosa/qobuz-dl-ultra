@@ -171,6 +171,52 @@ def registrar(
         return False
 
 
+def registrar_lote(db_path: Any, registros: Any) -> int:
+    """Grava vários downloads numa conexão/transação só (álbum inteiro).
+
+    ``registros``: iterável de tuplas
+    ``(track_id, isrc, titulo, artista, formato, bit_depth, sampling_rate,
+    pasta)``. Antes o álbum abria conexão, garantia tabela/índices e
+    commitava POR FAIXA. Devolve quantas linhas entraram; erro vira 0 sem
+    levantar (melhor esforço, igual ao ``registrar``).
+    """
+    linhas = []
+    momento = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    for registro in registros or []:
+        track_id, isrc, titulo, artista, formato, bit_depth, sampling_rate, pasta = (
+            list(registro) + [None] * 8
+        )[:8]
+        if track_id is None or str(track_id) == "":
+            continue
+        linhas.append(
+            (
+                str(track_id),
+                normalizar_isrc(isrc),
+                _texto(titulo),
+                _texto(artista),
+                _texto(formato),
+                _texto(bit_depth),
+                _texto(sampling_rate),
+                _texto(pasta),
+                momento,
+            )
+        )
+    if not db_path or not linhas:
+        return 0
+    try:
+        with closing(_abrir(db_path)) as conn, conn:
+            conn.executemany(
+                f"INSERT INTO {TABELA} (track_id, isrc, titulo, artista, formato, "
+                "bit_depth, sampling_rate, pasta, baixado_em) "
+                "VALUES (?,?,?,?,?,?,?,?,?)",
+                linhas,
+            )
+        return len(linhas)
+    except (sqlite3.Error, OSError) as exc:
+        logger.debug("Não foi possível gravar o histórico em lote: %s", exc)
+        return 0
+
+
 def _como_registro(linha: tuple[Any, ...]) -> Registro:
     return Registro(*(_texto(v) for v in linha))
 

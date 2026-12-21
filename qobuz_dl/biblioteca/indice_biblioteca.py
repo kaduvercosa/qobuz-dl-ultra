@@ -104,39 +104,57 @@ def atualizar(
             if nome.lower().endswith(EXTENSOES_DE_AUDIO)
         ]
         previsto = len(arquivos)
+        # Classifica primeiro (stat é barato); só novo/alterado lê tag.
+        pendentes: list[tuple[str, int, int]] = []
+        for feitos, caminho in enumerate(arquivos, 1):
+            if progresso is not None and (
+                feitos % PASSO_PROGRESSO == 0 or feitos == previsto
+            ):
+                try:
+                    progresso(feitos, previsto)
+                except Exception:  # só cosmético: nunca derruba a indexação
+                    logger.debug("falha ao informar o progresso", exc_info=True)
+            st = _estatisticas(caminho)
+            if st is None:
+                continue  # sumiu no meio da varredura: o próximo ciclo acerta
+            vistos.add(caminho)
+            stats["total"] += 1
+            if conhecidos.get(caminho) == (st.st_mtime_ns, st.st_size):
+                continue
+            pendentes.append((caminho, st.st_mtime_ns, st.st_size))
+
+        def _ler_um(item: tuple[str, int, int]) -> tuple:
+            caminho, mtime_ns, tamanho = item
+            track_id = ler_id(caminho)
+            info = ler_info(caminho) if track_id else None
+            formato, bits, taxa = info if info else ("", 0, 0.0)
+            return (
+                caminho,
+                mtime_ns,
+                tamanho,
+                str(track_id) if track_id else None,
+                formato,
+                bits,
+                taxa,
+            )
+
+        # Leitura das tags em paralelo no pool dedicado de scan (antes era
+        # arquivo a arquivo em série: primeira indexação de biblioteca
+        # grande custava minutos). A ordem das linhas é a da varredura.
+        if len(pendentes) > 1:
+            from qobuz_dl.downloads.executors import scan_executor
+
+            linhas = list(scan_executor().map(_ler_um, pendentes))
+        else:
+            linhas = [_ler_um(item) for item in pendentes]
+        stats["lidos"] = len(linhas)
         with conn:
-            for feitos, caminho in enumerate(arquivos, 1):
-                if progresso is not None and (
-                    feitos % PASSO_PROGRESSO == 0 or feitos == previsto
-                ):
-                    try:
-                        progresso(feitos, previsto)
-                    except Exception:  # só cosmético: nunca derruba a indexação
-                        logger.debug("falha ao informar o progresso", exc_info=True)
-                st = _estatisticas(caminho)
-                if st is None:
-                    continue  # sumiu no meio da varredura: o próximo ciclo acerta
-                vistos.add(caminho)
-                stats["total"] += 1
-                if conhecidos.get(caminho) == (st.st_mtime_ns, st.st_size):
-                    continue
-                track_id = ler_id(caminho)
-                info = ler_info(caminho) if track_id else None
-                formato, bits, taxa = info if info else ("", 0, 0.0)
-                conn.execute(
+            for i in range(0, len(linhas), 500):
+                conn.executemany(
                     "INSERT OR REPLACE INTO arquivos (caminho, mtime_ns, tamanho, "
                     "track_id, formato, bits, taxa_khz) VALUES (?,?,?,?,?,?,?)",
-                    (
-                        caminho,
-                        st.st_mtime_ns,
-                        st.st_size,
-                        str(track_id) if track_id else None,
-                        formato,
-                        bits,
-                        taxa,
-                    ),
+                    linhas[i : i + 500],
                 )
-                stats["lidos"] += 1
             sumidos = [c for c in conhecidos if c not in vistos]
             for i in range(0, len(sumidos), 400):
                 parte = sumidos[i : i + 400]

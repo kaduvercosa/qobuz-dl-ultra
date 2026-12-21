@@ -17,6 +17,10 @@ import aiosqlite
 
 _DEFAULT_TTL = 12 * 60 * 60
 _DEFAULT_MAX_ENTRIES = 512
+# accessed_at só é regravado quando está velho o bastante: atualizar (e
+# commitar) a cada leitura transformava hit de cache em escrita em disco.
+# Para o despejo LRU, granularidade de 1 h basta (TTL padrão é 12 h).
+_ACESSO_MIN_INTERVALO_S = 3600
 
 
 class MetadataCache:
@@ -79,7 +83,8 @@ class MetadataCache:
             async with aiosqlite.connect(self.path, timeout=10) as conn:
                 await conn.execute("PRAGMA busy_timeout=5000")
                 cursor = await conn.execute(
-                    "SELECT payload, created_at FROM metadata_cache WHERE cache_key=?",
+                    "SELECT payload, created_at, accessed_at FROM metadata_cache "
+                    "WHERE cache_key=?",
                     (key,),
                 )
                 row = await cursor.fetchone()
@@ -90,11 +95,12 @@ class MetadataCache:
                         )
                         await conn.commit()
                     return None
-                await conn.execute(
-                    "UPDATE metadata_cache SET accessed_at=? WHERE cache_key=?",
-                    (now, key),
-                )
-                await conn.commit()
+                if now - float(row[2] or 0) >= _ACESSO_MIN_INTERVALO_S:
+                    await conn.execute(
+                        "UPDATE metadata_cache SET accessed_at=? WHERE cache_key=?",
+                        (now, key),
+                    )
+                    await conn.commit()
                 value = json.loads(row[0])
                 return value if isinstance(value, dict) else None
         except (OSError, aiosqlite.Error, json.JSONDecodeError, TypeError, ValueError):

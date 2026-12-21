@@ -48,6 +48,7 @@ import httpx
 
 from qobuz_dl import rede
 from qobuz_dl.downloads import fileio
+from qobuz_dl.downloads.executors import escrita_executor
 
 logger = logging.getLogger(__name__)
 
@@ -443,9 +444,9 @@ def make_client(
 ) -> httpx.AsyncClient:
     """Cria UM ``AsyncClient`` para ser reutilizado por todo o programa.
 
-    Hoje cada ``Download`` cria (e fecha) o próprio cliente, então cada
-    álbum refaz DNS/TLS. Um cliente único mantém as conexões vivas entre
-    faixas e álbuns. ``http2=None`` ativa HTTP/2 só se o pacote ``h2`` estiver
+    Quem baixa usa ``adquirir_cliente_compartilhado`` (um cliente por
+    lote, com keepalive entre faixas e álbuns); esta fábrica cria o cliente
+    cru, para usos avulsos. ``http2=None`` ativa HTTP/2 só se o pacote ``h2`` estiver
     instalado (``pip install "httpx[http2]"``); sem ele cai em HTTP/1.1.
     """
     h2_disponivel = importlib.util.find_spec("h2") is not None
@@ -478,6 +479,74 @@ def make_client(
     except Exception:  # pragma: no cover - cliente que não aceita atributos
         pass
     return client
+
+
+# Cliente compartilhado por lote (keepalive entre faixas/álbuns).
+#
+# Cada ``Download`` criava e fechava o próprio ``AsyncClient``: numa playlist
+# de 100 faixas eram 100 pools, e cada faixa/álbum refazia DNS+TLS para o CDN
+# e para a capa, mesmo com ``max_keepalive_connections=32`` — o keepalive só
+# valia DENTRO de um item. Agora quem baixa adquire o cliente compartilhado
+# do event loop (mesmos headers) e devolve ao terminar; ele só fecha quando
+# o último item do lote devolve (contagem de referências). Cancelar um item
+# devolve a referência, sem fechar o cliente sob os outros itens em voo.
+# Sem event loop rodando (construção fora de corrotina), devolve um cliente
+# próprio, como antes — compartilhar entre loops não é seguro.
+_compartilhados: dict[Any, list[Any]] = {}
+_compartilhados_trava = threading.Lock()
+
+
+def adquirir_cliente_compartilhado(
+    *,
+    headers: Mapping[str, str] | None = None,
+    fabrica: Callable[..., Any] | None = None,
+) -> tuple[Any, bool]:
+    """``(cliente, compartilhado)``: reutiliza o do lote ou cria um novo.
+
+    ``fabrica`` permite ao chamador injetar a sua referência de
+    ``make_client`` (testes que a substituem continuam valendo).
+    """
+    criar = fabrica or make_client
+    try:
+        loop: Any = asyncio.get_running_loop()
+    except RuntimeError:
+        return criar(follow_redirects=True, headers=headers), False
+    chave = (id(loop), tuple(sorted((headers or {}).items())))
+    with _compartilhados_trava:
+        entrada = _compartilhados.get(chave)
+        if entrada is not None and not getattr(entrada[0], "is_closed", False):
+            entrada[1] += 1
+            return entrada[0], True
+        cliente = criar(
+            follow_redirects=True,
+            headers=headers,
+            keepalive_expiry=120.0,
+        )
+        _compartilhados[chave] = [cliente, 1]
+        return cliente, True
+
+
+async def liberar_cliente_compartilhado(cliente: Any) -> None:
+    """Devolve uma referência; fecha o cliente quando a última sai."""
+    fechar = None
+    with _compartilhados_trava:
+        for chave, entrada in list(_compartilhados.items()):
+            if entrada[0] is cliente:
+                entrada[1] -= 1
+                if entrada[1] <= 0:
+                    fechar = _compartilhados.pop(chave)[0]
+                break
+    if fechar is not None:
+        await fechar.aclose()
+
+
+def referencias_cliente_compartilhado(cliente: Any) -> int:
+    """Quantas referências o cliente compartilhado tem (testes/diagnóstico)."""
+    with _compartilhados_trava:
+        for entrada in _compartilhados.values():
+            if entrada[0] is cliente:
+                return int(entrada[1])
+    return 0
 
 
 def http2_ativo(client: Any) -> bool:
@@ -628,7 +697,7 @@ class _EscritorCoalescido:
                 continue  # drena sem gravar: o produtor não pode travar
             try:
                 await loop.run_in_executor(
-                    None,
+                    escrita_executor(),
                     _local_io_call,
                     "gravar chunk recebido",
                     _escrever_tudo,
@@ -1039,7 +1108,7 @@ async def _attempt(
                         await escritor.fechar()
                     except BaseException:
                         await loop.run_in_executor(
-                            None,
+                            escrita_executor(),
                             _local_io_call,
                             "sincronizar arquivo parcial",
                             _flush_and_fsync,
@@ -1047,7 +1116,7 @@ async def _attempt(
                         )
                         raise
                     await loop.run_in_executor(
-                        None,
+                        escrita_executor(),
                         _local_io_call,
                         "sincronizar arquivo parcial",
                         _flush_and_fsync,
@@ -1056,7 +1125,7 @@ async def _attempt(
                     raise
                 await escritor.fechar()
                 await loop.run_in_executor(
-                    None,
+                    escrita_executor(),
                     _local_io_call,
                     "sincronizar arquivo parcial",
                     _flush_and_fsync,
@@ -1074,7 +1143,7 @@ async def _attempt(
                 raise _Retry(f"download incompleto ({written}/{target} bytes)")
 
     digest = await loop.run_in_executor(
-        None,
+        escrita_executor(),
         _local_io_call,
         "finalizar arquivo baixado",
         _finalize,
@@ -1202,7 +1271,7 @@ async def _download_em_partes(
         return fd
 
     fd_partes = await loop.run_in_executor(
-        None, _local_io_call, "pré-alocar arquivo segmentado", _prealoca
+        escrita_executor(), _local_io_call, "pré-alocar arquivo segmentado", _prealoca
     )
 
     # HTTP/2 junta tudo numa só conexão TCP: para ter conexões de verdade,
@@ -1240,7 +1309,7 @@ async def _download_em_partes(
             buffer.clear()
             escrita = asyncio.ensure_future(
                 loop.run_in_executor(
-                    None,
+                    escrita_executor(),
                     _local_io_call,
                     "gravar parte segmentada",
                     _pwrite_tudo,
@@ -1329,7 +1398,7 @@ async def _download_em_partes(
             raise _Retry(f"download incompleto ({baixados}/{total} bytes)")
 
         await loop.run_in_executor(
-            None,
+            escrita_executor(),
             _local_io_call,
             "sincronizar arquivo segmentado",
             os.fsync,
@@ -1361,7 +1430,7 @@ async def _download_em_partes(
                 logger.debug("Falha ao fechar o cliente das partes: %s", exc)
 
     digest = await loop.run_in_executor(
-        None,
+        escrita_executor(),
         _local_io_call,
         "finalizar arquivo segmentado",
         _finalize,

@@ -6,6 +6,7 @@ import asyncio
 import logging
 import os
 import unicodedata
+from typing import Any
 
 from mutagen import File
 from mutagen.flac import FLAC
@@ -13,6 +14,7 @@ from mutagen.id3 import ID3
 
 from qobuz_dl import ui
 from qobuz_dl.db import handle_download_id
+from qobuz_dl.downloads.executors import rodar
 
 logger = logging.getLogger(__name__)
 
@@ -108,6 +110,21 @@ def _read_local_tags(file_path):
     )
 
 
+_JANELA_LEITURA = 32
+
+
+async def _ler_janela(funcao, arquivos):
+    """Lê tags/fingerprints de uma janela em paralelo no pool de scan.
+
+    Resultado na ordem dos arquivos; exceção vira valor (quem chama decide
+    a mensagem, arquivo a arquivo, como na leitura em série).
+    """
+    return await asyncio.gather(
+        *(rodar("scan", funcao, caminho) for caminho in arquivos),
+        return_exceptions=True,
+    )
+
+
 # # Reconstrói o banco a partir dos arquivos já baixados, sem repetir chamadas de download.
 async def sync_database(directory, db_path, client):
     """
@@ -126,7 +143,7 @@ async def sync_database(directory, db_path, client):
     ui.step(f"Escaneando diretório: {directory}")
 
     # # Caminho absoluto evita problemas com nomes contendo colchetes ou variação de maiúsculas.
-    all_files = await asyncio.to_thread(_list_audio_files, directory)
+    all_files = await rodar("scan", _list_audio_files, directory)
 
     if not all_files:
         ui.warn(f"Nenhum arquivo de áudio encontrado em {directory}.")
@@ -141,95 +158,117 @@ async def sync_database(directory, db_path, client):
     added_albums = set()
 
     try:
-        for file_path in all_files:
-            track_id = None
-            album_id = None
-            isrc = None
-            quality = 27
-            file_format = "FLAC" if file_path.lower().endswith(".flac") else "MP3"
+        # Leitura das tags em janelas paralelas (pool de scan), com a
+        # próxima janela pré-buscada enquanto esta grava no banco/consulta
+        # a API. Ordem das mensagens e do registro: a mesma da série.
+        _janelas = [
+            all_files[i : i + _JANELA_LEITURA]
+            for i in range(0, len(all_files), _JANELA_LEITURA)
+        ]
+        _proxima_leitura: Any = (
+            asyncio.ensure_future(_ler_janela(_read_local_tags, _janelas[0]))
+            if _janelas
+            else None
+        )
+        for _indice_janela, _janela in enumerate(_janelas):
+            _leituras = await _proxima_leitura
+            if _indice_janela + 1 < len(_janelas):
+                _proxima_leitura = asyncio.ensure_future(
+                    _ler_janela(_read_local_tags, _janelas[_indice_janela + 1])
+                )
+            for file_path, _leitura in zip(_janela, _leituras):
+                track_id = None
+                album_id = None
+                isrc = None
+                quality = 27
+                file_format = "FLAC" if file_path.lower().endswith(".flac") else "MP3"
 
-            artist_name = ""
-            album_name = ""
-            release_date = ""
-            bit_depth = None
-            sampling_rate = None
+                artist_name = ""
+                album_name = ""
+                release_date = ""
+                bit_depth = None
+                sampling_rate = None
 
-            try:
-                (
-                    track_id,
-                    album_id,
-                    isrc,
-                    artist_name,
-                    album_name,
-                    release_date,
-                    bit_depth,
-                    sampling_rate,
-                ) = await asyncio.to_thread(_read_local_tags, file_path)
+                try:
+                    if isinstance(_leitura, BaseException):
+                        raise _leitura
+                    (
+                        track_id,
+                        album_id,
+                        isrc,
+                        artist_name,
+                        album_name,
+                        release_date,
+                        bit_depth,
+                        sampling_rate,
+                    ) = _leitura
 
-                # # Arquivos antigos sem ID embutido são recuperados via busca por ISRC na API.
-                if not track_id and isrc:
-                    ui.step(f"ID local ausente. Buscando via API (ISRC: {isrc})...")
-                    res = await client.search_tracks(isrc, limit=1)
-                    if res and "tracks" in res and res["tracks"]["items"]:
-                        q_track = res["tracks"]["items"][0]
-                        track_id = str(q_track["id"])
-                        album_id = str(q_track.get("album", {}).get("id", ""))
+                    # # Arquivos antigos sem ID embutido são recuperados via busca por ISRC na API.
+                    if not track_id and isrc:
+                        ui.step(f"ID local ausente. Buscando via API (ISRC: {isrc})...")
+                        res = await client.search_tracks(isrc, limit=1)
+                        if res and "tracks" in res and res["tracks"]["items"]:
+                            q_track = res["tracks"]["items"][0]
+                            track_id = str(q_track["id"])
+                            album_id = str(q_track.get("album", {}).get("id", ""))
 
-                        if not artist_name:
-                            artist_name = q_track.get("performer", {}).get("name", "")
-                        if not album_name:
-                            album_name = q_track.get("album", {}).get("title", "")
-                        if not release_date:
-                            release_date = q_track.get("album", {}).get(
-                                "release_date_original", ""
-                            )
-                        # bit_depth/sampling_rate ficam os do ARQUIVO
-                        # local: o máximo do catálogo não é a
-                        # qualidade gravada.
+                            if not artist_name:
+                                artist_name = q_track.get("performer", {}).get(
+                                    "name", ""
+                                )
+                            if not album_name:
+                                album_name = q_track.get("album", {}).get("title", "")
+                            if not release_date:
+                                release_date = q_track.get("album", {}).get(
+                                    "release_date_original", ""
+                                )
+                            # bit_depth/sampling_rate ficam os do ARQUIVO
+                            # local: o máximo do catálogo não é a
+                            # qualidade gravada.
 
-                    # # Pequeno intervalo entre chamadas para não sobrecarregar a API durante a varredura.
-                    await asyncio.sleep(0.2)
+                        # # Pequeno intervalo entre chamadas para não sobrecarregar a API durante a varredura.
+                        await asyncio.sleep(0.2)
 
-                # # Registra a faixa como já obtida, evitando que o downloader tente buscá-la de novo.
-                if track_id:
-                    await handle_download_id(
-                        db_path=db_path,
-                        item_id=track_id,
-                        add_id=True,
-                        media_type="track",
-                        quality=quality,
-                        file_format=file_format,
-                        quality_met=1,
-                        bit_depth=str(bit_depth) if bit_depth else None,
-                        sampling_rate=str(sampling_rate) if sampling_rate else None,
-                        release_date=str(release_date),
-                        artist=str(artist_name),
-                        album=str(album_name),
-                        saved_path=file_path,
-                    )
-                    added_tracks += 1
+                    # # Registra a faixa como já obtida, evitando que o downloader tente buscá-la de novo.
+                    if track_id:
+                        await handle_download_id(
+                            db_path=db_path,
+                            item_id=track_id,
+                            add_id=True,
+                            media_type="track",
+                            quality=quality,
+                            file_format=file_format,
+                            quality_met=1,
+                            bit_depth=str(bit_depth) if bit_depth else None,
+                            sampling_rate=str(sampling_rate) if sampling_rate else None,
+                            release_date=str(release_date),
+                            artist=str(artist_name),
+                            album=str(album_name),
+                            saved_path=file_path,
+                        )
+                        added_tracks += 1
 
-                # # Evita gravar o mesmo álbum mais de uma vez ao processar várias faixas dele.
-                if album_id and album_id not in added_albums:
-                    await handle_download_id(
-                        db_path=db_path,
-                        item_id=album_id,
-                        add_id=True,
-                        media_type="album",
-                        quality=quality,
-                        file_format=file_format,
-                        quality_met=1,
-                        bit_depth=str(bit_depth) if bit_depth else None,
-                        sampling_rate=str(sampling_rate) if sampling_rate else None,
-                        release_date=str(release_date),
-                        artist=str(artist_name),
-                        album=str(album_name),
-                        saved_path=os.path.dirname(file_path),
-                    )
-                    added_albums.add(album_id)
+                    # # Evita gravar o mesmo álbum mais de uma vez ao processar várias faixas dele.
+                    if album_id and album_id not in added_albums:
+                        await handle_download_id(
+                            db_path=db_path,
+                            item_id=album_id,
+                            add_id=True,
+                            media_type="album",
+                            quality=quality,
+                            file_format=file_format,
+                            quality_met=1,
+                            bit_depth=str(bit_depth) if bit_depth else None,
+                            sampling_rate=str(sampling_rate) if sampling_rate else None,
+                            release_date=str(release_date),
+                            artist=str(artist_name),
+                            album=str(album_name),
+                            saved_path=os.path.dirname(file_path),
+                        )
+                        added_albums.add(album_id)
 
-            except Exception as e:
-                ui.error(f"Erro ao processar {file_path}: {e}")
+                except Exception as e:
+                    ui.error(f"Erro ao processar {file_path}: {e}")
 
     except KeyboardInterrupt:
         ui.warn("Sincronização interrompida pelo usuário!")
@@ -321,7 +360,7 @@ async def find_duplicate_tracks(directory):
         "(híbrido: AcoustID / Metadados)..."
     )
 
-    all_files = await asyncio.to_thread(_list_audio_files, directory)
+    all_files = await rodar("scan", _list_audio_files, directory)
 
     if not all_files:
         ui.warn(f"Nenhum arquivo de áudio encontrado em {directory}.")
@@ -329,19 +368,27 @@ async def find_duplicate_tracks(directory):
 
     ui.step(f"Processando as assinaturas de {len(all_files)} arquivo(s)...")
 
-    loop = asyncio.get_running_loop()
     fingerprints: dict[str, list[str]] = {}
     skipped = 0
 
-    for idx, filepath in enumerate(all_files, start=1):
-        duration, fp = await loop.run_in_executor(None, _compute_fingerprint, filepath)
-        if fp is None:
-            skipped += 1
-            continue
-        fingerprints.setdefault(fp, []).append(filepath)
-
-        if idx % 25 == 0 or idx == len(all_files):
-            ui.step(f"[{idx}/{len(all_files)}] processados...")
+    # Fingerprints em janelas paralelas no pool de scan (antes um a um no
+    # executor padrão); agrupamento e progresso na mesma ordem.
+    idx = 0
+    for inicio in range(0, len(all_files), _JANELA_LEITURA):
+        janela = all_files[inicio : inicio + _JANELA_LEITURA]
+        resultados = await _ler_janela(_compute_fingerprint, janela)
+        for filepath, resultado in zip(janela, resultados):
+            idx += 1
+            if isinstance(resultado, BaseException):
+                skipped += 1
+            else:
+                _duration, fp = resultado
+                if fp is None:
+                    skipped += 1
+                else:
+                    fingerprints.setdefault(fp, []).append(filepath)
+            if idx % 25 == 0 or idx == len(all_files):
+                ui.step(f"[{idx}/{len(all_files)}] processados...")
 
     # # Só sobra no resultado quem tiver mais de um arquivo com a mesma fingerprint.
     duplicates = {fp: paths for fp, paths in fingerprints.items() if len(paths) > 1}

@@ -31,6 +31,7 @@ import json
 import logging
 import os
 import sqlite3
+import threading
 from typing import Any, Callable, TypedDict
 
 from qobuz_dl.constants import PLAYLIST_FOLDER
@@ -228,14 +229,18 @@ def scan_track_paths(directory: Any, reader: Any = read_track_id) -> Any:
     mesmos da leitura em série).
     """
     caminhos = _arquivos_de_audio(directory)
-    if len(caminhos) >= _SCAN_PARALELO_MINIMO:
-        from concurrent.futures import ThreadPoolExecutor
+    # Pool dedicado de scan, compartilhado pelo processo (antes um pool
+    # novo era criado e destruído a cada varredura). Se já estamos numa
+    # thread do próprio pool, lê em série: aninhar map no mesmo pool
+    # travaria todas as threads esperando umas pelas outras.
+    if len(
+        caminhos
+    ) >= _SCAN_PARALELO_MINIMO and not threading.current_thread().name.startswith(
+        "qobuz-scan"
+    ):
+        from qobuz_dl.downloads.executors import scan_executor
 
-        with ThreadPoolExecutor(
-            max_workers=min(_SCAN_PARALELO_MAXIMO, len(caminhos)),
-            thread_name_prefix="qobuz-scan",
-        ) as pool:
-            ids = list(pool.map(reader, caminhos))
+        ids = list(scan_executor().map(reader, caminhos))
     else:
         ids = [reader(caminho) for caminho in caminhos]
     out: dict[str, list[str]] = {}
@@ -280,14 +285,22 @@ def _db_rows(db_path: Any, ids: Any) -> Any:
 
 
 def _db_set_path(db_path: Any, track_id: Any, new_path: Any) -> None:
+    _db_set_paths(db_path, [(track_id, new_path)])
+
+
+def _db_set_paths(db_path: Any, pares: Any) -> None:
+    """Atualiza saved_path de várias faixas numa conexão/transação só."""
+    linhas = [(novo, str(tid)) for tid, novo in (pares or [])]
+    if not linhas:
+        return
     try:
         with _conn(db_path) as c:
-            c.execute(
+            c.executemany(
                 "UPDATE downloads SET saved_path=? WHERE id=? AND media_type='track'",
-                (new_path, str(track_id)),
+                linhas,
             )
     except sqlite3.Error as e:
-        logger.debug("Falha ao atualizar caminho no banco: %s", e)
+        logger.debug("Falha ao atualizar caminhos no banco: %s", e)
 
 
 def _db_register_tracks(
@@ -301,66 +314,101 @@ def _db_register_tracks(
     Se o caminho antigo ainda contém esta faixa, preservamos a referência para
     que a etapa seguinte compare as cópias e mantenha a de melhor qualidade.
     Se sumiu ou aponta para outro ID, atualizamos para o arquivo recém-validado.
+
+    Em lote: uma consulta por bloco de IDs (antes um SELECT por faixa),
+    leitura da tag do caminho antigo em paralelo no pool de scan e
+    INSERT/UPDATE com executemany numa transação só.
     """
+    itens = [(str(tid), os.path.abspath(path)) for tid, path in files.items()]
+    if not itens:
+        return 0
+    _por_id = reg.get("qualidades_por_id") or {}
+
+    def _qualidade(tid: str) -> Any:
+        return (_por_id.get(tid) or {}).get("quality", reg.get("quality", 27))
+
+    def _valores(tid: str, novo: str) -> tuple:
+        _q = _por_id.get(tid) or {}
+        return (
+            _q.get("format") or _q.get("formato") or reg.get("file_format", "FLAC"),
+            reg.get("quality_met", 0),
+            _q.get("bit_depth", reg.get("bit_depth")),
+            _q.get("sampling_rate", reg.get("sampling_rate")),
+            novo,
+            f"{_WEB_URL}track/{tid}",
+            reg.get("release_date", "") or "",
+            reg.get("artist", "") or "",
+            reg.get("album", "") or "",
+        )
+
     n = 0
     try:
         with _conn(db_path) as c:
-            for tid, path in files.items():
-                tid = str(tid)
-                novo = os.path.abspath(path)
-                # Qualidade REAL por faixa quando quem chama a sabe
-                # (álbum misto/fallback): o registro de cada faixa é
-                # o dela, não o agregado nem o tier pedido.
-                _por_id = reg.get("qualidades_por_id") or {}
-                _q = _por_id.get(tid) or {}
-                _quality = _q.get("quality", reg.get("quality", 27))
-                row = c.execute(
-                    "SELECT saved_path FROM downloads "
-                    "WHERE id=? AND media_type='track' AND quality=?",
-                    (tid, _quality),
-                ).fetchone()
-                valores = (
-                    _q.get("format")
-                    or _q.get("formato")
-                    or reg.get("file_format", "FLAC"),
-                    reg.get("quality_met", 0),
-                    _q.get("bit_depth", reg.get("bit_depth")),
-                    _q.get("sampling_rate", reg.get("sampling_rate")),
-                    novo,
-                    f"{_WEB_URL}track/{tid}",
-                    reg.get("release_date", "") or "",
-                    reg.get("artist", "") or "",
-                    reg.get("album", "") or "",
-                )
-                if row is None:
-                    cur = c.execute(
-                        "INSERT OR IGNORE INTO downloads (id, media_type, quality, "
-                        "file_format, quality_met, bit_depth, sampling_rate, "
-                        "saved_path, url, release_date, status, artist, album) "
-                        "VALUES (?, 'track', ?, ?, ?, ?, ?, ?, ?, ?, 'downloaded', ?, ?)",
-                        (tid, _quality, *valores),
-                    )
-                    n += max(0, cur.rowcount)
-                    continue
+            existentes: dict[tuple[str, Any], str] = {}
+            ids = [tid for tid, _path in itens]
+            for i in range(0, len(ids), 400):
+                parte = ids[i : i + 400]
+                q = ",".join("?" * len(parte))
+                for tid, quality, saved_path in c.execute(
+                    "SELECT id, quality, saved_path FROM downloads "
+                    f"WHERE media_type='track' AND id IN ({q})",
+                    parte,
+                ):
+                    existentes[(str(tid), quality)] = str(saved_path or "")
 
-                antigo = str(row[0] or "")
+            insercoes: list[tuple] = []
+            conferir: list[tuple[str, str, str]] = []  # tid, novo, antigo
+            for tid, novo in itens:
+                chave = (tid, _qualidade(tid))
+                if chave not in existentes:
+                    insercoes.append((tid, _qualidade(tid), *_valores(tid, novo)))
+                else:
+                    conferir.append((tid, novo, existentes[chave]))
+
+            def _antigo_valido(item: tuple[str, str, str]) -> bool:
+                tid, _novo, antigo = item
                 try:
-                    antigo_valido = bool(
+                    return bool(
                         antigo
                         and os.path.isfile(antigo)
                         and os.path.getsize(antigo) > 0
                         and str(reader(antigo) or "") == tid
                     )
                 except (OSError, ValueError):
-                    antigo_valido = False
-                if not antigo_valido:
-                    c.execute(
-                        "UPDATE downloads SET file_format=?, quality_met=?, "
-                        "bit_depth=?, sampling_rate=?, saved_path=?, url=?, "
-                        "release_date=?, status='downloaded', artist=?, album=? "
-                        "WHERE id=? AND media_type='track' AND quality=?",
-                        (*valores, tid, _quality),
-                    )
+                    return False
+
+            if len(conferir) > 1 and not threading.current_thread().name.startswith(
+                "qobuz-scan"
+            ):
+                from qobuz_dl.downloads.executors import scan_executor
+
+                validos = list(scan_executor().map(_antigo_valido, conferir))
+            else:
+                validos = [_antigo_valido(item) for item in conferir]
+            atualizacoes = [
+                (*_valores(tid, novo), tid, _qualidade(tid))
+                for (tid, novo, _antigo), valido in zip(conferir, validos)
+                if not valido
+            ]
+
+            antes = c.total_changes
+            if insercoes:
+                c.executemany(
+                    "INSERT OR IGNORE INTO downloads (id, media_type, quality, "
+                    "file_format, quality_met, bit_depth, sampling_rate, "
+                    "saved_path, url, release_date, status, artist, album) "
+                    "VALUES (?, 'track', ?, ?, ?, ?, ?, ?, ?, ?, 'downloaded', ?, ?)",
+                    insercoes,
+                )
+            n = max(0, c.total_changes - antes)
+            if atualizacoes:
+                c.executemany(
+                    "UPDATE downloads SET file_format=?, quality_met=?, "
+                    "bit_depth=?, sampling_rate=?, saved_path=?, url=?, "
+                    "release_date=?, status='downloaded', artist=?, album=? "
+                    "WHERE id=? AND media_type='track' AND quality=?",
+                    atualizacoes,
+                )
     except sqlite3.Error as e:
         logger.debug("Falha ao registrar faixas no banco: %s", e)
     return n
@@ -501,8 +549,8 @@ def absorb_playlist_copies_sync(
                 continue
             _prune_empty_dirs(os.path.dirname(old), playlist_dir_for(old, root) or base)
             absorbed.append((tid, old, album_file))
-            if db_path:
-                _db_set_path(db_path, tid, album_file)
+    if absorbed and db_path:
+        _db_set_paths(db_path, [(tid, novo) for tid, _old, novo in absorbed])
 
     if not absorbed:
         return stats

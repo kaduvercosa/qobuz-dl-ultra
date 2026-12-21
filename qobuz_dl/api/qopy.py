@@ -4,6 +4,7 @@
 # ============================================================================
 import asyncio
 import base64
+import copy
 import hashlib
 import logging
 import math
@@ -220,6 +221,10 @@ class Client:
         # QOBUZ_API_RATE_LIMIT/PERIOD continuam mandando quando presentes.
         self.requests_per_minute: int = 480
         self._api_limiter_loop: Any = None
+        # Dedup em voo de get_track_url: (id, fmt, segmentos) -> tarefa.
+        self._track_url_em_voo: dict = {}
+        # Dedup em voo de leituras de metadados (album/get, track/get...).
+        self._meta_em_voo: dict = {}
         self._metadata_cache: MetadataCache | None = None
         if not os.environ.get("PYTEST_CURRENT_TEST") and os.environ.get(
             "QOBUZ_DL_DISABLE_METADATA_CACHE", ""
@@ -706,6 +711,50 @@ class Client:
             yield
 
     async def api_call(self, epoint: Any, **kwargs: Any) -> Any:
+        """Chamada à API com deduplicação em voo das leituras de metadados.
+
+        ``album/get``/``track/get``/``artist/get``/``label/get``/
+        ``catalog/search`` idênticos e simultâneos (prefetch do próximo
+        álbum + uso real, classificação + download, faixa repetida)
+        compartilham uma requisição só. Só o voo é compartilhado — o cache
+        de metadados em disco continua sendo quem guarda resultado — e
+        cada chamador recebe cópia profunda, porque os metadados são
+        anotados/mutados por quem baixa. Escritas nunca são deduplicadas.
+        """
+        # Método solto em objeto de teste (SimpleNamespace) não tem os
+        # atributos da classe: resolve pela classe quando faltar no objeto.
+        sem_dedup = getattr(self, "_api_call_sem_dedup", None)
+        if sem_dedup is None:
+
+            def sem_dedup(*a: Any, **k: Any) -> Any:
+                return Client._api_call_sem_dedup(self, *a, **k)
+
+        if (
+            epoint
+            not in getattr(self, "_CACHEABLE_ENDPOINTS", Client._CACHEABLE_ENDPOINTS)
+            or "sec" in kwargs
+        ):
+            return await sem_dedup(epoint, **kwargs)
+        chave = (
+            epoint,
+            tuple(sorted((k, repr(v)) for k, v in kwargs.items())),
+        )
+        em_voo = getattr(self, "_meta_em_voo", None)
+        if em_voo is None:
+            em_voo = self._meta_em_voo = {}
+        tarefa = em_voo.get(chave)
+        if tarefa is None:
+            tarefa = asyncio.ensure_future(sem_dedup(epoint, **kwargs))
+            em_voo[chave] = tarefa
+
+            def _limpar(_t: Any, _chave: Any = chave) -> None:
+                if em_voo.get(_chave) is _t:
+                    em_voo.pop(_chave, None)
+
+            tarefa.add_done_callback(_limpar)
+        return copy.deepcopy(await asyncio.shield(tarefa))
+
+    async def _api_call_sem_dedup(self, epoint: Any, **kwargs: Any) -> Any:
         """Build, sign, execute, and normalize one Qobuz API request.
 
         ``_request_timeout`` and ``_max_attempts`` are internal controls used by
@@ -1485,6 +1534,38 @@ class Client:
             raise ValueError(f"Tipo de favorito desconhecido: {item_type}")
 
     async def get_track_url(
+        self, id: Any, fmt_id: Any, force_segments: bool = False
+    ) -> Any:
+        """URL de download da faixa, com deduplicação em voo.
+
+        Pedidos idênticos simultâneos (faixa repetida na playlist, sonda do
+        álbum sobreposta à faixa) compartilham UMA chamada à API em vez de
+        N iguais. Só o voo é compartilhado: nada fica cacheado depois de
+        concluir, então URL assinada nunca é servida velha e uma nova
+        tentativa sempre busca URL fresca.
+        """
+        chave = (str(id), int(fmt_id), bool(force_segments))
+        em_voo = getattr(self, "_track_url_em_voo", None)
+        if em_voo is None:
+            em_voo = self._track_url_em_voo = {}
+        tarefa = em_voo.get(chave)
+        if tarefa is None:
+            tarefa = asyncio.ensure_future(
+                self._get_track_url_sem_dedup(id, fmt_id, force_segments)
+            )
+            em_voo[chave] = tarefa
+
+            def _limpar(_t: Any, _chave: Any = chave) -> None:
+                if em_voo.get(_chave) is _t:
+                    em_voo.pop(_chave, None)
+
+            tarefa.add_done_callback(_limpar)
+        resultado = await asyncio.shield(tarefa)
+        # Cópia rasa: quem recebe pode anotar no dict sem contaminar os
+        # outros que compartilharam o voo.
+        return dict(resultado) if isinstance(resultado, dict) else resultado
+
+    async def _get_track_url_sem_dedup(
         self, id: Any, fmt_id: Any, force_segments: bool = False
     ) -> Any:
         sub_info = self.check_subscription()

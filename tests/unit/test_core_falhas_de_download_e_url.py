@@ -86,7 +86,7 @@ async def test_download_from_id_excecao_generica(monkeypatch):
     assert app.settings.pl_failed == 1
 
 
-async def test_download_from_id_delay_em_erro(monkeypatch):
+async def test_download_from_id_sem_delay_duplicado_em_erro(monkeypatch):
     app = SimpleNamespace(
         downloads_db=None,
         quality=6,
@@ -115,7 +115,7 @@ async def test_download_from_id_delay_em_erro(monkeypatch):
 
     result = await core.QobuzDL.download_from_id(app, "x")
     assert result is False
-    assert slept == [2]
+    assert slept == []  # delay é por faixa, no downloader
 
 
 async def test_download_from_playlist_file_matching_vazio(monkeypatch, tmp_path):

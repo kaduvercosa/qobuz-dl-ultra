@@ -39,6 +39,7 @@ from ultra_core.pool import run_pool
 from qobuz_dl import lyrics_comment, metadata, ui
 from qobuz_dl.color import GRAY, GREEN, OFF
 from qobuz_dl.color import WARNING as YELLOW
+from qobuz_dl.downloads.executors import escrita_executor, rodar, scan_executor
 from qobuz_dl.http_download import make_client
 from qobuz_dl.rede.concurrency import falha_de_item_nao_eh_fatal
 
@@ -51,7 +52,9 @@ async def _aguardar_executor(loop, func, *args):
     o disco antes da gravação e descartava o backup de desfazer.
     Aqui o cancelamento só propaga depois que a thread encerra.
     """
-    futuro = loop.run_in_executor(None, func, *args)
+    # Pool dedicado de escrita: cópia/journal/gravação de tags não disputam
+    # o executor padrão com scan, probe e SQLite.
+    futuro = loop.run_in_executor(escrita_executor(), func, *args)
     try:
         return await asyncio.shield(futuro)
     except asyncio.CancelledError:
@@ -449,17 +452,32 @@ def multi_tags_label(settings) -> str:
 
 
 async def _fetch_album(client, album_id, cache: dict):
-    """Busca o album uma unica vez, usando cache pelo ID."""
+    """Busca o album uma unica vez, usando cache pelo ID.
+
+    Com dedup em voo: faixas paralelas do mesmo álbum aguardam a mesma
+    busca em vez de serializar atrás de um lock por álbum (o lock fazia
+    cada faixa esperar a resolução inteira da anterior, mesmo com o
+    álbum já em cache depois da primeira).
+    """
     if album_id in cache:
-        return cache[album_id]
+        valor = cache[album_id]
+        if isinstance(valor, asyncio.Task):
+            return await asyncio.shield(valor)
+        return valor
 
-    try:
-        cache[album_id] = await client.get_album_meta(album_id)
-    except Exception as exc:
-        logger.debug("Falha ao buscar o album %s: %s", album_id, exc)
-        cache[album_id] = None
+    async def _buscar():
+        try:
+            return await client.get_album_meta(album_id)
+        except Exception as exc:
+            logger.debug("Falha ao buscar o album %s: %s", album_id, exc)
+            return None
 
-    return cache[album_id]
+    tarefa = asyncio.ensure_future(_buscar())
+    cache[album_id] = tarefa
+    resultado = await asyncio.shield(tarefa)
+    if cache.get(album_id) is tarefa:
+        cache[album_id] = resultado
+    return resultado
 
 
 async def _resolve_metadata(client, track_id, album_id, album_cache):
@@ -1239,7 +1257,7 @@ async def _completar_replaygain_offline(
     if not pendentes:
         return "valores válidos já existem; nenhuma medição necessária"
 
-    analise, motivo = await asyncio.to_thread(_medir_replaygain, file_path)
+    analise, motivo = await rodar("pos", _medir_replaygain, file_path)
     if analise is None:
         return f"não calculado: {motivo}; tags preservadas"
 
@@ -1291,7 +1309,7 @@ async def _preparar_replaygain_api(
     if not pendentes:
         return item_copiado, "valores válidos da API/arquivo preservados"
 
-    analise, motivo = await asyncio.to_thread(_medir_replaygain, file_path)
+    analise, motivo = await rodar("pos", _medir_replaygain, file_path)
     if analise is None:
         return item_copiado, f"não calculado: {motivo}; tags preservadas"
 
@@ -1337,7 +1355,7 @@ async def _normalizar_offline(
         settings,
         habilitado=calcular_replaygain,
     )
-    before = await loop.run_in_executor(None, snapshot_tags, file_path)
+    before = await loop.run_in_executor(scan_executor(), snapshot_tags, file_path)
     work_path = file_path
     work_dir = None
     journal_iniciado = False
@@ -1448,7 +1466,7 @@ async def retag_directory(
         )
         return None
 
-    all_files = await asyncio.to_thread(find_audio_files, directory_path)
+    all_files = await rodar("scan", find_audio_files, directory_path)
     files = [f for f in all_files if not (progress and progress.is_done(f))]
     if limit and int(limit) > 0:
         files = files[: int(limit)]
@@ -1552,7 +1570,6 @@ async def retag_directory(
 
     loop = asyncio.get_running_loop()
     album_cache: dict[str, Any] = {}
-    metadata_locks: dict[str, asyncio.Lock] = {}
     # Capa decidida UMA vez por álbum Qobuz (chave = ID do álbum): single,
     # álbum, edição Deluxe e coletânea têm IDs diferentes e nunca se misturam.
     album_decisions: dict[str, CoverDecision] = {}
@@ -1711,9 +1728,14 @@ async def retag_directory(
                     track_progress.mark(file_path, "not_searched")
                 return
 
-            track_id = await loop.run_in_executor(
-                None,
-                extract_track_id,
+            # IDs da faixa e do álbum num job só do pool de scan (antes
+            # eram dois hops ao executor padrão, um atrás do outro).
+            track_id, album_id = await rodar(
+                "scan",
+                lambda caminho: (
+                    extract_track_id(caminho),
+                    extract_album_id(caminho),
+                ),
                 file_path,
             )
 
@@ -1727,22 +1749,18 @@ async def retag_directory(
                 )
                 return
 
-            album_id = await loop.run_in_executor(
-                None,
-                extract_album_id,
-                file_path,
-            )
             resolved: tuple | None = None
 
             try:
-                cache_key = album_id or track_id
-                async with _lock_for(metadata_locks, cache_key):
-                    resolved = await _resolve_metadata(
-                        client,
-                        track_id,
-                        album_id,
-                        album_cache,
-                    )
+                # Sem lock por álbum: _fetch_album deduplica em voo e o
+                # cliente deduplica track/get; faixas do mesmo álbum
+                # resolvem em paralelo reaproveitando a mesma busca.
+                resolved = await _resolve_metadata(
+                    client,
+                    track_id,
+                    album_id,
+                    album_cache,
+                )
             except Exception as exc:
                 stats["errors"] += 1
                 _bloco(
@@ -1949,7 +1967,9 @@ async def retag_directory(
                         "Capa existente preservada (candidata não é superior)"
                     )
 
-            before = await loop.run_in_executor(None, snapshot_tags, file_path)
+            before = await loop.run_in_executor(
+                scan_executor(), snapshot_tags, file_path
+            )
             item_para_tags = item
             replaygain_detalhe = ""
             if calcular_replaygain and not covers_only:

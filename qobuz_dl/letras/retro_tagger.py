@@ -17,7 +17,7 @@ from mutagen.mp3 import MP3
 
 from qobuz_dl import lyrics_comment, ui
 from qobuz_dl.concurrency import run_bounded
-from qobuz_dl.executors import MAX_LYRICS_WORKERS
+from qobuz_dl.executors import MAX_LYRICS_WORKERS, rodar
 from qobuz_dl.lyrics_engine import (
     LYRICS_NETWORK_BUDGET,
     RANK_BINILYRICS,
@@ -803,11 +803,11 @@ async def process_retroactive_lyrics_async(
         # o total.
         # Varredura e leitura de tags rodam em thread: com o loop parado, o
         # cliente HTTP do Qobuz não conseguia nem manter a conexão viva.
-        files_to_check = await asyncio.to_thread(_collect_audio_files, directory_path)
+        files_to_check = await rodar("scan", _collect_audio_files, directory_path)
         pulados = 0
         if progress is not None and progress.skipping:
-            files_to_check, pulados = await asyncio.to_thread(
-                progress.filter_pending, files_to_check
+            files_to_check, pulados = await rodar(
+                "scan", progress.filter_pending, files_to_check
             )
         if limit and int(limit) > 0:
             files_to_check = files_to_check[: int(limit)]
@@ -846,7 +846,7 @@ async def process_retroactive_lyrics_async(
                     )
                 )
                 if progress is not None and not dry_run:
-                    await asyncio.to_thread(progress.finish)
+                    await rodar("escrita", progress.finish)
             else:
                 ap.emitir(
                     ap.conclusao(
@@ -867,7 +867,7 @@ async def process_retroactive_lyrics_async(
         async def _registrar_progresso(file_path: Any, status: Any) -> None:
             """Anota o resultado da faixa (base do --resume/--incremental)."""
             if progress is not None and not dry_run:
-                await asyncio.to_thread(progress.record, file_path, status)
+                await rodar("escrita", progress.record, file_path, status)
 
         async def _refazer_pausas_da_faixa(
             *,
@@ -970,19 +970,32 @@ async def process_retroactive_lyrics_async(
             file_name = os.path.basename(file_path)
             ext = os.path.splitext(file_path)[1].lower()
 
-            title, artist, album = await asyncio.to_thread(
-                _read_basic_tags, file_path, ext
+            # Leitura inicial combinada num job só do pool de scan: tags
+            # básicas, hints, letra existente e ID (antes eram quatro hops
+            # ao executor padrão, um atrás do outro, por arquivo).
+            (
+                (title, artist, album),
+                lookup_hints,
+                lyrics_state,
+                track_id,
+            ) = await rodar(
+                "scan",
+                lambda caminho, extensao: (
+                    _read_basic_tags(caminho, extensao),
+                    _lyrics_lookup_hints(caminho),
+                    inspect_existing_lyrics(caminho),
+                    extract_track_id(caminho),
+                ),
+                file_path,
+                ext,
             )
 
             if not title:
                 title = os.path.splitext(file_name)[0]
 
-            lookup_hints = await asyncio.to_thread(_lyrics_lookup_hints, file_path)
-
             # Primeiro inspeciona o arquivo localmente. Faixas que ja possuem
             # letra sincronizada do Qobuz no idioma-alvo nao precisam de busca
             # textual, consulta de letra nem consulta de traducao.
-            lyrics_state = await asyncio.to_thread(inspect_existing_lyrics, file_path)
             has_lyrics = lyrics_state["has_lyrics"]
             is_bilingual = lyrics_state["is_bilingual"]
             existing_lang = str(lyrics_state.get("language") or "").lower()
@@ -1056,7 +1069,6 @@ async def process_retroactive_lyrics_async(
             # IDs gravados pelo downloader sao confiaveis; busca textual e usada
             # apenas como fallback. So faz a busca depois de descartar os casos
             # que ja estao corretos localmente.
-            track_id = await asyncio.to_thread(extract_track_id, file_path)
             track_id_is_trusted = bool(track_id)
 
             # Match textual de seguranca: evita abortar quando arquivos antigos nao possuem Qobuz ID.
@@ -1203,7 +1215,7 @@ async def process_retroactive_lyrics_async(
                         if diario and snap is not None:
                             diario.record(file_path, snap)
 
-                resultado = await asyncio.to_thread(_gravar)
+                resultado = await rodar("escrita", _gravar)
                 return resultado
 
             if refazer_pausas:
@@ -1347,8 +1359,8 @@ async def process_retroactive_lyrics_async(
                 rank_atual = _rank_letra_atual(lyrics_state)
                 if not has_lyrics:
                     res = await _injetar(None, None)
-                    check_again = await asyncio.to_thread(
-                        inspect_existing_lyrics, file_path
+                    check_again = await rodar(
+                        "scan", inspect_existing_lyrics, file_path
                     )
                     if res.get("success") and (dry_run or check_again["has_lyrics"]):
                         stats["updated_fallback"] += 1
@@ -1434,8 +1446,8 @@ async def process_retroactive_lyrics_async(
                     pasta = os.path.dirname(caminho)
                     if pasta != pasta_atual:
                         pasta_atual = pasta
-                        album, artista_album = await asyncio.to_thread(
-                            _ler_album_e_artista, caminho
+                        album, artista_album = await rodar(
+                            "scan", _ler_album_e_artista, caminho
                         )
                         titulo = album.strip() or os.path.basename(pasta) or "Sem álbum"
                         linhas_album = [("Título", titulo)]
@@ -1519,7 +1531,7 @@ async def process_retroactive_lyrics_async(
             if isinstance(resultado, BaseException):
                 raise resultado
         if progress is not None and not dry_run:
-            await asyncio.to_thread(progress.finish)
+            await rodar("escrita", progress.finish)
 
         # Soma somente operacoes que alteraram ou inseriram letras.
         total_updates = (
@@ -1630,7 +1642,7 @@ async def process_retroactive_lyrics_async(
         # [FIX] Fecha a engine no finally para liberar a sessao HTTP.
         engine.close()
         if progress is not None and not dry_run:
-            await asyncio.to_thread(progress.save)
+            await rodar("escrita", progress.save)
 
 
 async def inject_lyrics_retroactively(

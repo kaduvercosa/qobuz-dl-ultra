@@ -103,7 +103,8 @@ async def test_failed_direct_download_without_segment_template(monkeypatch, tmp_
         str(tmp_path), 1, {"url": "initial"}, metadata(), metadata(), True, False
     )
     assert result is False
-    assert calls == ["direct", "direct"]
+    # Reaproveitada + renovação única no tier pedido + direto do fallback.
+    assert calls == ["direct", "direct", "direct"]
 
 
 async def test_tag_failure_returns_false(monkeypatch, tmp_path):
