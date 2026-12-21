@@ -54,6 +54,7 @@ from qobuz_dl.configuracao.settings import (
     _provedores_de_letra_da_config,
 )
 from qobuz_dl.downloads.downloader import DEFAULT_FOLDER, DEFAULT_TRACK
+from qobuz_dl.downloads.fileio import replace_atomic
 from qobuz_dl.nucleo.core import QobuzDL
 from qobuz_dl.ui.color import (
     ANSI_BOLD,
@@ -132,7 +133,7 @@ def _write_config_secure(config: Any, config_file: Any) -> None:
             config.write(config_handle)
             config_handle.flush()
             os.fsync(config_handle.fileno())
-        os.replace(temporary_path, config_file)
+        replace_atomic(temporary_path, config_file)
         if os.name == "posix":
             os.chmod(config_file, 0o600)
     except BaseException:

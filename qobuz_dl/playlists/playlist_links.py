@@ -35,6 +35,7 @@ import threading
 from typing import Any, Callable, TypedDict
 
 from qobuz_dl.constants import PLAYLIST_FOLDER
+from qobuz_dl.downloads.fileio import replace_atomic
 
 logger = logging.getLogger(__name__)
 
@@ -102,7 +103,7 @@ def save_links(pl_dir: Any, links: Any) -> None:
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump({"links": links}, f, ensure_ascii=False, indent=2)
         f.write("\n")
-    os.replace(tmp, path)
+    replace_atomic(tmp, path)
 
 
 def add_link(pl_dir: Any, track_id: Any, target_path: Any) -> None:
@@ -456,7 +457,7 @@ def _move_or_drop_lrc(src: Any, dst: Any) -> None:
         if os.path.exists(d):
             os.remove(s)
         else:
-            os.replace(s, d)
+            replace_atomic(s, d)
 
 
 def _prune_empty_dirs(start: Any, stop: Any) -> None:

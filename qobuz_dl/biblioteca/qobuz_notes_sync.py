@@ -27,6 +27,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from qobuz_dl.downloads.fileio import replace_atomic
+
 ID_RE = re.compile(r"\[QOBUZ_ID:\s*([^\]\s]+)\s*\]")
 MAX_NOMES_NO_RESUMO = 15
 
@@ -63,13 +65,13 @@ def atomic_json(path: Path, data: Any) -> None:
     with tmp.open("w", encoding="utf-8") as f:
         json.dump(data, f, ensure_ascii=False, indent=2)
         f.write("\n")
-    os.replace(tmp, path)
+    replace_atomic(tmp, path)
 
 
 def atomic_text(path: Path, text: str) -> None:
     tmp = path.with_suffix(path.suffix + ".tmp")
     tmp.write_text(text, encoding="utf-8")
-    os.replace(tmp, path)
+    replace_atomic(tmp, path)
 
 
 def checklist_line(a: dict[str, str]) -> str:

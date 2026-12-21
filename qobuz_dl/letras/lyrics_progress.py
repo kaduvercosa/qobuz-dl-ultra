@@ -18,6 +18,8 @@ import threading
 import time
 from typing import Any, Optional
 
+from qobuz_dl.downloads.fileio import replace_atomic
+
 logger = logging.getLogger(__name__)
 
 PROGRESS_DIRNAME = "lyrics_progress"
@@ -47,7 +49,7 @@ def _atomic_write_json(path: str, payload: dict[str, Any]) -> None:
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
             json.dump(payload, handle, ensure_ascii=False)
-        os.replace(tmp, path)
+        replace_atomic(tmp, path)
     except BaseException:
         try:
             os.remove(tmp)

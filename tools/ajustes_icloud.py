@@ -35,6 +35,7 @@ import os
 import shutil
 import sys
 import tempfile
+import time
 
 ICLOUD_PADRAO = (
     "/private/var/mobile/Library/Mobile Documents/"
@@ -202,9 +203,21 @@ def _gravar_atomico(destino: str, escrever, modo: int = 0o600) -> None:
             escrever(f)
             f.flush()
             os.fsync(f.fileno())
-        os.replace(tmp, destino)
+        for tentativa in range(50):
+            try:
+                os.replace(tmp, destino)
+                break
+            except OSError as exc:
+                if (
+                    os.name != "nt"
+                    or getattr(exc, "winerror", None) not in {5, 32, 33}
+                    or tentativa == 49
+                ):
+                    raise
+                time.sleep(min(0.01 * (tentativa + 1), 0.1))
         try:
-            os.chmod(destino, modo)
+            if os.name != "nt":
+                os.chmod(destino, modo)
         except OSError:
             # Sistema de arquivos sem chmod (alguns provedores de arquivos).
             pass

@@ -35,6 +35,7 @@ import shutil
 from dataclasses import dataclass
 from typing import Any, Awaitable, Callable, NamedTuple, Optional
 
+from qobuz_dl.downloads.fileio import replace_atomic
 from qobuz_dl.faixa_existente import (
     arquivos_da_faixa,
     linhas_da_faixa,
@@ -274,7 +275,7 @@ def _copiar(origem: str, destino: str, mp3: bool) -> None:
     try:
         shutil.copyfile(origem, parcial)
         _limpar_tags(parcial, mp3)
-        os.replace(parcial, destino)
+        replace_atomic(parcial, destino)
     except BaseException:
         for sobra in (parcial, destino):
             try:

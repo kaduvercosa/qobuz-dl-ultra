@@ -75,3 +75,9 @@ def test_consertar_retorna_sem_token_sem_credenciais_validas(tmp_path):
     (tmp_path / "credentials.json").write_text("{}", encoding="utf-8")
 
     assert iniciar.consertar(str(config_file)) == "sem_token"
+
+
+def test_dockerfile_inclui_e_usa_o_entrypoint():
+    dockerfile = (SCRIPT.parents[1] / "Dockerfile").read_text(encoding="utf-8")
+    assert "COPY docker/iniciar.py /setup/iniciar.py" in dockerfile
+    assert 'ENTRYPOINT ["python", "/setup/iniciar.py"]' in dockerfile

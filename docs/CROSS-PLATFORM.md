@@ -93,3 +93,11 @@ se ausente no runner (o `brew install` no macOS demorou ~15 min).
 `arm64-semanal.yml` e o `canary.yaml` melhorado (issue automática +
 e-mail `continue-on-error`) continuam **aguardando colagem**; enquanto
 não colar, não há CI arm64 nem alerta por issue para afirmar.
+
+
+## Windows: caminhos, iCloud e arquivo em uso
+
+- A pasta resolvida nunca é devolvida com o prefixo estendido `\\?\`: ele é detalhe de chamada ao Win32, não identidade da pasta. Prefixo já gravado é normalizado na leitura e UNC continua `\\servidor\share\...`.
+- Fora de iOS/macOS, candidatos iCloud do a-Shell não são fingidos: no Windows/Linux, `icloud:` só resolve com `QOBUZ_DL_ICLOUD` apontando para uma pasta existente.
+- Substituição/renomeação/remoção atômicas repetem sob WinError 5/32/33 (leitor, antivírus ou outro comando segurando o arquivo), incluindo fila, journals, config e credenciais.
+- A imagem Docker inclui `/setup/iniciar.py` e o usa como entrypoint; o compose monta o mesmo caminho.

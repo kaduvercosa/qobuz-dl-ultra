@@ -25,6 +25,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from typing import NoReturn
 
 # Pasta de downloads DENTRO do container; o docker-compose.yml monta a pasta
@@ -67,18 +68,38 @@ def checar_pasta_gravavel(caminho: str, descricao: str) -> None:
         )
 
 
+def _replace_com_retry(origem: str, destino: str) -> None:
+    for tentativa in range(50):
+        try:
+            os.replace(origem, destino)
+            return
+        except OSError as exc:
+            if (
+                os.name != "nt"
+                or getattr(exc, "winerror", None) not in {5, 32, 33}
+                or tentativa == 49
+            ):
+                raise
+            time.sleep(min(0.01 * (tentativa + 1), 0.1))
+
+
+def _chmod_privado(caminho: str) -> None:
+    if os.name != "nt":
+        os.chmod(caminho, 0o600)
+
+
 def gravar_config(config: configparser.ConfigParser, destino: str) -> None:
     """Grava atomicamente com permissão 0600 (mesma regra do programa)."""
     pasta = os.path.dirname(os.path.abspath(destino))
     fd, temporario = tempfile.mkstemp(prefix=".config.", dir=pasta, text=True)
     try:
-        os.fchmod(fd, 0o600)
+        os.fchmod(fd, 0o600) if hasattr(os, "fchmod") else None
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             config.write(f)
             f.flush()
             os.fsync(f.fileno())
-        os.replace(temporario, destino)
-        os.chmod(destino, 0o600)
+        _replace_com_retry(temporario, destino)
+        _chmod_privado(destino)
     except BaseException:
         try:
             os.remove(temporario)
@@ -90,7 +111,7 @@ def gravar_config(config: configparser.ConfigParser, destino: str) -> None:
 def fazer_backup(config_file: str) -> None:
     backup = config_file + ".bak"
     shutil.copy2(config_file, backup)
-    os.chmod(backup, 0o600)
+    _chmod_privado(backup)
     log(f"[i] Cópia de segurança do config anterior: {backup}")
 
 

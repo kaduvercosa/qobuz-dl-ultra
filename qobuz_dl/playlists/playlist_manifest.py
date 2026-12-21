@@ -7,6 +7,8 @@ import os
 import tempfile
 from typing import Any
 
+from qobuz_dl.downloads.fileio import replace_atomic
+
 FORMAT = "ultra-playlist"
 VERSION = 1
 
@@ -66,7 +68,7 @@ def _write_json(path: str, payload: dict[str, Any], *, force: bool) -> None:
             output.write(encoded)
             output.flush()
             os.fsync(output.fileno())
-        os.replace(temporary, path)
+        replace_atomic(temporary, path)
     except BaseException:  # remove o temporário antes de propagar a falha
         try:
             os.unlink(temporary)

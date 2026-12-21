@@ -57,6 +57,8 @@ __all__ = [
     "file_digest",
     "fsync_dir",
     "part_path",
+    "remove_com_retry",
+    "rename_com_retry",
     "replace_atomic",
     "safe_remove",
     "sha256_file",
@@ -74,16 +76,30 @@ def part_path(dest: PathLike) -> str:
     return os.fspath(dest) + PART_SUFFIX
 
 
+def _erro_compartilhamento_windows(exc: OSError) -> bool:
+    """WinError 5/32/33: outro processo/thread segura o arquivo agora."""
+    return os.name == "nt" and getattr(exc, "winerror", None) in {5, 32, 33}
+
+
 def safe_remove(path: PathLike) -> bool:
-    """Remove ``path`` sem levantar erro. Devolve True se removeu algo."""
-    try:
-        os.remove(path)
-        return True
-    except FileNotFoundError:
-        return False
-    except OSError as exc:
-        logger.debug("Não foi possível remover %s: %s", path, exc)
-        return False
+    """Remove ``path`` sem levantar erro. Devolve True se removeu algo.
+
+    No Windows, leitor/antivírus pode segurar o arquivo por instantes
+    (WinError 32); tenta de novo com espera curta antes de desistir.
+    """
+    for attempt in range(50):
+        try:
+            os.remove(path)
+            return True
+        except FileNotFoundError:
+            return False
+        except OSError as exc:
+            if _erro_compartilhamento_windows(exc) and attempt < 49:
+                time.sleep(min(0.01 * (attempt + 1), 0.1))
+                continue
+            logger.debug("Não foi possível remover %s: %s", path, exc)
+            return False
+    return False
 
 
 def fsync_dir(directory: PathLike) -> None:
@@ -107,21 +123,47 @@ def fsync_dir(directory: PathLike) -> None:
 
 
 def replace_atomic(
-    src: PathLike, dest: PathLike, *, retries: int = 5, delay: float = 0.05
+    src: PathLike, dest: PathLike, *, retries: int = 50, delay: float = 0.01
 ) -> None:
-    """``os.replace`` com algumas tentativas no Windows.
+    """``os.replace`` com tentativas no Windows.
 
-    No Windows o destino pode estar momentaneamente travado por antivírus ou
-    indexador (PermissionError). Em POSIX o erro é propagado de imediato.
+    No Windows o destino pode estar momentaneamente travado por leitor,
+    antivírus ou indexador (WinError 5/32/33, nem sempre PermissionError).
+    Escritores concorrentes do mesmo JSON precisam de janela maior que
+    alguns milissegundos. Em POSIX o erro é propagado de imediato.
     """
     for attempt in range(retries):
         try:
             os.replace(src, dest)
             return
-        except PermissionError:
-            if os.name != "nt" or attempt == retries - 1:
+        except OSError as exc:
+            if not _erro_compartilhamento_windows(exc) or attempt == retries - 1:
                 raise
-            time.sleep(delay * (attempt + 1))
+            time.sleep(min(delay * (attempt + 1), 0.1))
+
+
+def rename_com_retry(src: PathLike, dest: PathLike) -> None:
+    """``os.rename`` com a mesma tolerância a WinError 5/32/33."""
+    for attempt in range(50):
+        try:
+            os.rename(src, dest)
+            return
+        except OSError as exc:
+            if not _erro_compartilhamento_windows(exc) or attempt == 49:
+                raise
+            time.sleep(min(0.01 * (attempt + 1), 0.1))
+
+
+def remove_com_retry(path: PathLike) -> None:
+    """``os.remove`` propagando erro, com retry de compartilhamento."""
+    for attempt in range(50):
+        try:
+            os.remove(path)
+            return
+        except OSError as exc:
+            if not _erro_compartilhamento_windows(exc) or attempt == 49:
+                raise
+            time.sleep(min(0.01 * (attempt + 1), 0.1))
 
 
 def _unique_tmp(directory: str) -> str:
@@ -234,12 +276,26 @@ def append_line(
     directory = os.path.dirname(os.path.abspath(path))
     os.makedirs(directory, exist_ok=True)
     data = (line.rstrip("\r\n") + "\n").encode(encoding)
+    fd = -1
     flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, "O_BINARY", 0)
-    fd = os.open(path, flags, 0o666)
+    for attempt in range(50):
+        try:
+            fd = os.open(path, flags, 0o666)
+            break
+        except OSError as exc:
+            if not _erro_compartilhamento_windows(exc) or attempt == 49:
+                raise
+            time.sleep(min(0.01 * (attempt + 1), 0.1))
     try:
         view = memoryview(data)
         while view:
-            written = os.write(fd, view)
+            try:
+                written = os.write(fd, view)
+            except OSError as exc:
+                if not _erro_compartilhamento_windows(exc):
+                    raise
+                time.sleep(0.01)
+                continue
             view = view[written:]
         if fsync:
             os.fsync(fd)

@@ -215,8 +215,19 @@ def test_ios_home_aplica_base_antes_da_regra_documents(tmp_path):
     assert result == os.path.join(home, "Documents", "FLAC")
 
 
-def test_windows_prefixo_extended_e_aplicado(tmp_path):
+def test_windows_nao_devolve_prefixo_extended(tmp_path):
     result = resolve_library_directory(
         str(tmp_path), home="", ios_home="", windows=True
     )
-    assert result.startswith("\\\\?\\")
+    assert result == str(tmp_path)
+    assert not result.startswith("\\\\?\\")
+
+
+def test_windows_remove_prefixo_extended_e_preserva_unc():
+    from qobuz_dl.paths import _sem_prefixo_windows
+
+    assert _sem_prefixo_windows(r"\\?\C:\Musica") == r"C:\Musica"
+    assert (
+        _sem_prefixo_windows(r"\\?\UNC\servidor\share\Musica")
+        == r"\\servidor\share\Musica"
+    )
