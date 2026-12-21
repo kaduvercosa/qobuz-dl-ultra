@@ -543,6 +543,7 @@ def test_set_directory_antes_vem_do_default_folder_antigo(tmp_path, capsys):
         ),
         ("[qobuz]\nno_lrc_files = false\n", "save_lrc", "false", "True", "False"),
         ("[qobuz]\ncover_size = 600\n", "embedded_art_size", "org", "600", "org"),
+        ("[qobuz]\ncover_size = 600\n", "saved_art_size", "org", "600", "org"),
         (
             "[qobuz]\nfetch_lyrics = true\nembed_lyrics = false\n",
             "lyrics",

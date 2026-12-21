@@ -22,8 +22,10 @@ O desenho, igual nos dois programas:
   a URL exata e nenhum espaço nem quebra entra dentro dela -- a borda e
   o preenchimento da caixa ficam fora do link;
 - sem cor/TTY (``--no-color``, ``NO_COLOR``, pipe, script) ou com o
-  espelho do modo Atalho ligado, sai texto puro segmentado, sem OSC 8:
-  saída de script/JSON continua limpa;
+  espelho do modo Atalho ligado, não há clique para compensar a
+  quebra: cada URL sai INTEIRA numa linha só, fora do retângulo, pronta
+  para copiar (regressão histórica do relatório: URL quebrada na caixa
+  copiava só um pedaço);
 - valor que não é URL ``http(s)`` sem espaços/controles nunca vira
   OSC 8 (nada de escape injetado por tag ou texto colado): sai como
   texto comum quebrado por palavras, sem perder o conteúdo.
@@ -138,13 +140,35 @@ def _linhas_internas_links(ap: Apresentacao, links: Iterable[Any]) -> list[str]:
     return linhas
 
 
+def _linhas_simples(links: Iterable[Any]) -> list[str]:
+    """Sem OSC 8: rótulo e URL inteira numa linha só, copiável."""
+    entradas = [
+        (str(rotulo), str(url).strip()) for rotulo, url in links if str(url).strip()
+    ]
+    linhas: list[str] = []
+    for indice, (rotulo, url) in enumerate(entradas):
+        if indice:
+            linhas.append("")
+        linhas.append(f"{rotulo.strip().rstrip(':')}:")
+        linhas.append(url)
+    return linhas
+
+
 def painel_links(
     ap: Apresentacao,
     links: Iterable[Any],
     titulo: str = "LINKS",
 ) -> list[str]:
-    """Retângulo ``LINKS`` com os links clicáveis; ``[]`` sem link nenhum."""
-    internas = _linhas_internas_links(ap, links)
+    """Retângulo ``LINKS`` com os links clicáveis; ``[]`` sem link nenhum.
+
+    Sem OSC 8 (sem cor/TTY ou espelho do Atalho), devolve as URLs
+    inteiras em texto puro, fora do retângulo: sem o clique, segmentar
+    dentro da caixa só dificultaria copiar o endereço.
+    """
+    lista = list(links)
+    if not _pode_clicar(ap.terminal):
+        return _linhas_simples(lista)
+    internas = _linhas_internas_links(ap, lista)
     if not internas:
         return []
     return ap.terminal.caixa(titulo, internas, largura_exata=ap.largura)
@@ -166,6 +190,15 @@ def painel_com_links(
     sem criar um segundo painel. ``links_antes`` mantém a ordem
     histórica de quem mostrava a URL primeiro.
     """
+    lista_links = list(links)
+    if lista_links and not _pode_clicar(ap.terminal):
+        # Sem clique, a URL sai inteira e copiável; os pares seguem
+        # no retângulo, na ordem pedida.
+        simples = _linhas_simples(lista_links)
+        painel = painel_com_links(ap, titulo, pares, ())
+        if not painel:
+            return simples
+        return [*simples, "", *painel] if links_antes else [*painel, "", *simples]
     interno = ap.largura - 4
     lista_pares = [ap._par(par) for par in pares]
     linhas_pares: list[str] = []
@@ -173,7 +206,7 @@ def painel_com_links(
         largura_rotulo = ap._largura_rotulo(lista_pares, interno, "")
         for par in lista_pares:
             linhas_pares.extend(ap._linhas_par(par, interno, "", largura_rotulo))
-    linhas_links = _linhas_internas_links(ap, links)
+    linhas_links = _linhas_internas_links(ap, lista_links)
     blocos = (
         [linhas_links, linhas_pares]
         if links_antes

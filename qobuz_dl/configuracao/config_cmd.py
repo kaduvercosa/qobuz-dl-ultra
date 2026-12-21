@@ -736,11 +736,15 @@ def cmd_config(
                 valor = canonico
             # Antes/Agora da mesma fonte: o valor efetivo anterior
             # (canônico, antigo migrado ou [DEFAULT]) e o valor que
-            # vai ser gravado, exibidos do mesmo jeito. A validação
-            # de tipo também compara com o efetivo, não só com a
-            # linha da chave canônica.
+            # vai ser gravado, exibidos do mesmo jeito.
             antes, antigo_ini = _antes_do_set(cfg, secao, chave)
-            validar_valor(antigo_ini, valor)
+            if chave.lower() not in TABELA:
+                # Inferência pelo valor atual só para chave sem tipo
+                # declarado. Em chave conhecida manda a tabela: o
+                # efetivo pode vir de chave antiga de outro tipo
+                # (cover_size = 600 não pode barrar embedded_art_size
+                # = org, valor válido da tabela).
+                validar_valor(antigo_ini, valor)
             validar_opcao(chave, valor)
             conhecida = TABELA.get(chave.lower())
             if conhecida is not None:

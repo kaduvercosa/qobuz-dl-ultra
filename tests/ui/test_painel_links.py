@@ -120,10 +120,11 @@ def test_sem_cor_sai_texto_puro_sem_osc8(terminal, monkeypatch):
     linhas = painel_links(ui.apresentacao(), _LINKS)
     texto = "\n".join(linhas)
     assert "\x1b]8" not in texto
-    # Segmentos puros, sem espaço dentro da URL, dentro do retângulo.
-    corpo = [linha[2:-2].strip() for linha in linhas if linha.startswith("│")]
-    assert _URL_FAIXA in "".join(corpo)
-    assert _URL_ALBUM in "".join(corpo)
+    # Sem clique, cada URL sai inteira numa linha só, fora do
+    # retângulo, pronta para copiar (nada de remontar segmentos).
+    assert _URL_FAIXA in linhas
+    assert _URL_ALBUM in linhas
+    assert not any("│" in linha for linha in linhas if "https://" in linha)
 
 
 def test_espelho_do_atalho_nao_recebe_osc8(terminal, monkeypatch):
