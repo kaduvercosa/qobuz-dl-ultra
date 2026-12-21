@@ -253,9 +253,7 @@ def painel_com_links(
             linhas_pares.extend(ap._linhas_par(par, interno, "", largura_rotulo))
     linhas_links = _linhas_internas_links(ap, lista_links)
     blocos = (
-        [linhas_links, linhas_pares]
-        if links_antes
-        else [linhas_pares, linhas_links]
+        [linhas_links, linhas_pares] if links_antes else [linhas_pares, linhas_links]
     )
     internas: list[str] = []
     for bloco in blocos:

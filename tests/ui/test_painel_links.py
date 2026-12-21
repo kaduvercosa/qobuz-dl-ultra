@@ -150,9 +150,7 @@ def test_painel_sem_links_e_vazio(terminal):
 
 
 @pytest.mark.parametrize("largura", [40, 80])
-def test_painel_com_links_mantem_pares_e_url_clicavel(
-    terminal, monkeypatch, largura
-):
+def test_painel_com_links_mantem_pares_e_url_clicavel(terminal, monkeypatch, largura):
     # O desenho do sync-playlist: um retângulo só, URL primeiro.
     monkeypatch.setattr(ui, "raw_width", lambda *a, **k: largura)
     ap = ui.apresentacao()
