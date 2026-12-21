@@ -331,6 +331,19 @@ def _url_sem_pontuacao_final(url: str) -> str:
     return url
 
 
+def _trecho_entre_links(trecho: str) -> str:
+    """Texto entre URLs sem os delimitadores da frase, sem comer sinal.
+
+    Tira espaços, pontuação de ligação (``:;,)]``) e travessão
+    separador (``- texto``/``texto -``), mas preserva o hífen colado
+    em número: ``-3 dBTP`` continua ``-3 dBTP``.
+    """
+    trecho = trecho.strip(" :;,)]")
+    trecho = re.sub(r"^[-–—]\s+", "", trecho)
+    trecho = re.sub(r"\s+[-–—]$", "", trecho)
+    return trecho.strip(" :;,)]")
+
+
 def _parte_comentario(parte: str) -> list:
     """Uma parte do COMMENT -> [(rótulo, valor)] (link sai separado)."""
     texto = parte.strip()
@@ -361,13 +374,13 @@ def _parte_comentario(parte: str) -> list:
         rotulo_texto = rotulo
         for achado in _URL_NO_TEXTO.finditer(valor):
             url = _url_sem_pontuacao_final(achado.group(0))
-            trecho = valor[posicao : achado.start()].strip(" -–—:;,)]")
+            trecho = _trecho_entre_links(valor[posicao : achado.start()])
             if trecho:
                 partes.append((rotulo_texto, trecho))
                 rotulo_texto = "Nota"
             partes.append((_ROTULOS_LINK_COMMENT.get(rotulo.lower(), "Link"), url))
             posicao = achado.start() + len(url)
-        trecho = valor[posicao:].strip(" -–—:;,)]")
+        trecho = _trecho_entre_links(valor[posicao:])
         if trecho:
             partes.append((rotulo_texto, trecho))
         return partes

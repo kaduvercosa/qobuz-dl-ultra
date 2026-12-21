@@ -268,6 +268,16 @@ def test_destrinchar_comentario_parte_por_parte():
         ("Link", "https://example.org/credits"),
         ("Nota", "no fim"),
     ]
+    # Sinal negativo entre links não é delimitador: "-3 dBTP" fica.
+    assert inspect_data.destrinchar_comentario(
+        "Nota: Medição em https://example.org/medicao -3 dBTP de pico; "
+        "referência em https://example.org/ref"
+    ) == [
+        ("Nota", "Medição em"),
+        ("Link", "https://example.org/medicao"),
+        ("Nota", "-3 dBTP de pico; referência em"),
+        ("Link", "https://example.org/ref"),
+    ]
     # Parêntese balanceado é da URL; o da frase, não.
     assert inspect_data.destrinchar_comentario(
         "Nota: (veja https://example.org/a_(b))"
