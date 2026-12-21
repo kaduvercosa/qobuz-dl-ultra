@@ -274,10 +274,29 @@ def _create_compatible_client(client_class: Any, kwargs: dict[str, Any]) -> Any:
     except httpx.InvalidURL:
         if kwargs.get("trust_env") is False:
             raise
-        # Sem trust_env o httpx ignora o NO_PROXY malformado, mas também
-        # descartaria um proxy válido configurado (--proxy grava nas
-        # variáveis de ambiente): repassa o proxy explicitamente.
-        logger.debug("Ambiente de proxy inválido; cliente sem trust_env")
+        # Primeira tentativa: sanitizar só as entradas ruins do NO_PROXY
+        # ([::1] vira ::1; o que nem assim vale sai), preservando o proxy
+        # e as exceções válidas exatamente como o httpx os interpreta.
+        logger.debug("Ambiente de proxy inválido; sanitizando NO_PROXY")
+        with _TRAVA_AMBIENTE_PROXY:
+            originais = {
+                nome: os.environ.get(nome) for nome in ("NO_PROXY", "no_proxy")
+            }
+            try:
+                for nome, valor in originais.items():
+                    if valor is not None:
+                        os.environ[nome] = _sanitizar_no_proxy(valor)
+                return _criar_cliente(client_class, kwargs)
+            except httpx.InvalidURL:
+                pass
+            finally:
+                for nome, valor in originais.items():
+                    if valor is None:
+                        os.environ.pop(nome, None)
+                    else:
+                        os.environ[nome] = valor
+        # O próprio proxy do ambiente é inválido: cliente direto, ou com o
+        # primeiro proxy válido repassado explicitamente.
         extras: dict[str, Any] = {"trust_env": False}
         proxy = _proxy_do_ambiente()
         if proxy and "proxy" not in kwargs and "mounts" not in kwargs:
@@ -285,8 +304,51 @@ def _create_compatible_client(client_class: Any, kwargs: dict[str, Any]) -> Any:
         return _criar_cliente(client_class, {**kwargs, **extras})
 
 
+_TRAVA_AMBIENTE_PROXY = threading.Lock()
+
+
+def _sanitizar_no_proxy(valor: str) -> str:
+    """Entradas do NO_PROXY que o httpx aceita; ``[::1]`` vira ``::1``."""
+    boas: list[str] = []
+    for entrada in valor.split(","):
+        entrada = entrada.strip()
+        if not entrada:
+            continue
+        if entrada.startswith("[") and "]" in entrada:
+            entrada = entrada[1 : entrada.index("]")]
+        # Valida do mesmo jeito que o httpx transforma a entrada em padrão
+        # de mount (all://*host, all://[ipv6], ...): o que ele não aceita
+        # sai, o resto fica intacto.
+        try:
+            import ipaddress
+
+            from httpx._utils import URLPattern
+
+            if "://" in entrada:
+                padrao = entrada
+            else:
+                try:
+                    ip = ipaddress.ip_address(entrada.split("/")[0])
+                    padrao = (
+                        f"all://[{entrada}]"
+                        if isinstance(ip, ipaddress.IPv6Address)
+                        else f"all://{entrada}"
+                    )
+                except ValueError:
+                    padrao = (
+                        f"all://{entrada}"
+                        if entrada.lower() == "localhost"
+                        else f"all://*{entrada}"
+                    )
+            URLPattern(padrao)
+        except Exception:
+            continue
+        boas.append(entrada)
+    return ",".join(boas)
+
+
 def _proxy_do_ambiente() -> str | None:
-    """Primeiro proxy válido das variáveis que o httpx consultaria."""
+    """Primeiro proxy VÁLIDO das variáveis que o httpx consultaria."""
     for nome in (
         "HTTPS_PROXY",
         "https_proxy",
@@ -296,7 +358,13 @@ def _proxy_do_ambiente() -> str | None:
         "http_proxy",
     ):
         valor = (os.environ.get(nome) or "").strip()
-        if valor and "://" in valor:
+        if not valor or "://" not in valor:
+            continue
+        try:
+            url = httpx.URL(valor)
+        except Exception:
+            continue  # porta/host inválido: não repassa o que quebra
+        if url.host:
             return valor
     return None
 

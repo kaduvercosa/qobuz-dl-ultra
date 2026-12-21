@@ -254,3 +254,23 @@ def test_proxy_valido_preservado_com_no_proxy_malformado(monkeypatch):
     hd._create_compatible_client(Fabrica, {"headers": None})
     assert recebido["trust_env"] is False
     assert recebido["proxy"] == "http://proxy.local:8080"
+
+
+def test_sanitizar_no_proxy_preserva_validas():
+    assert (
+        hd._sanitizar_no_proxy("localhost,[::1],example.com")
+        == "localhost,::1,example.com"
+    )
+
+
+def test_proxy_herdado_invalido_nao_impede_cliente(monkeypatch):
+    monkeypatch.setenv("NO_PROXY", "[::1]")
+    monkeypatch.setenv("no_proxy", "[::1]")
+    monkeypatch.setenv("HTTPS_PROXY", "http://proxy.local:abc")
+    monkeypatch.setenv("https_proxy", "http://proxy.local:abc")
+    monkeypatch.delenv("ALL_PROXY", raising=False)
+    monkeypatch.delenv("all_proxy", raising=False)
+    monkeypatch.delenv("HTTP_PROXY", raising=False)
+    monkeypatch.delenv("http_proxy", raising=False)
+    cliente = hd.make_client()
+    assert cliente is not None
