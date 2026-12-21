@@ -315,18 +315,22 @@ def ajustar_nome_faixa(
     destino = os.path.join(pasta, relativo)
     if not eh_windows(sistema) or len(destino) <= LIMITE_CAMINHO_WINDOWS:
         return destino
-    raiz, ext = os.path.splitext(relativo)
+    # Subpasta relativa (disco) fica intacta: só o nome do arquivo
+    # encurta, com a subpasta contada no orçamento.
+    subpasta, nome = os.path.split(relativo)
+    raiz, ext = os.path.splitext(nome)
     sufixo_id = f" [{track_id}]" if track_id else ""
-    orcamento = LIMITE_CAMINHO_WINDOWS - len(pasta) - 1 - len(ext) - len(sufixo_id)
-    if orcamento < 8:
+    prefixo = os.path.join(pasta, subpasta) if subpasta else pasta
+    orcamento = LIMITE_CAMINHO_WINDOWS - len(prefixo) - 1 - len(ext) - len(sufixo_id)
+    if orcamento < 1:
         raise ValueError(
             f"pasta longa demais para o limite de {LIMITE_CAMINHO_WINDOWS} "
             f"caracteres: {pasta!r}; escolha uma pasta mais curta"
         )
     base = truncar_componente_bytes(raiz, orcamento)
     while len(base) > orcamento:
-        base = base[:orcamento].rstrip(" .")
-    return os.path.join(pasta, f"{base}{sufixo_id}{ext}")
+        base = base[:orcamento].rstrip(" .") or base[:orcamento]
+    return os.path.join(prefixo, f"{base}{sufixo_id}{ext}")
 
 
 def _habilitar_vt_windows() -> bool:

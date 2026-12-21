@@ -4002,11 +4002,16 @@ class Download:
                 _novo_nome = ""
             from qobuz_dl.auxiliares.plataforma import ajustar_nome_faixa
 
-            _novo_arquivo = ajustar_nome_faixa(
-                os.path.dirname(final_file),
-                _novo_nome + extension,
-                track_id=str(track_metadata.get("id") or ""),
-            )
+            try:
+                _novo_arquivo = ajustar_nome_faixa(
+                    os.path.dirname(final_file),
+                    _novo_nome + extension,
+                    track_id=str(track_metadata.get("id") or ""),
+                )
+            except ValueError:
+                # Áudio já gravado: nome corrigido que não cabe não
+                # transforma sucesso em falha; mantém o nome atual.
+                _novo_arquivo = final_file
             if _novo_nome and os.path.abspath(_novo_arquivo) != os.path.abspath(
                 final_file
             ):

@@ -321,10 +321,24 @@ async def run_sync(
 ) -> dict:
     """Roda uma sincronização completa e registra no histórico."""
     run_id: Optional[int] = None
+    lista_gravada = False
     if not dry_run:
         run_id = await asyncio.to_thread(lib.create_sync_run, source)
     try:
         refresh = await refresh_library(lib, client, source=source, dry_run=dry_run)
+        if run_id is not None:
+            # Marco da lista: favoritos já gravados e removidos marcados.
+            # Interromper os downloads depois não invalida a lista (a
+            # exportação usa a última sincronização completa).
+            await asyncio.to_thread(
+                lib.complete_sync_run,
+                run_id,
+                albums_found=refresh["total"],
+                albums_new=refresh["new"],
+                albums_removed=refresh["removed"],
+                albums_downloaded=0,
+            )
+            lista_gravada = True
 
         targets: list[dict] = []
         if not dry_run and download_fn is not None:
@@ -353,14 +367,22 @@ async def run_sync(
                 )
 
         if run_id is not None:
-            await asyncio.to_thread(
-                lib.complete_sync_run,
-                run_id,
-                albums_found=refresh["total"],
-                albums_new=refresh["new"],
-                albums_removed=refresh["removed"],
-                albums_downloaded=int(dl["downloaded"]),  # type: ignore[call-overload]
-            )
+            atualizar = getattr(lib, "update_sync_run_downloaded", None)
+            if atualizar is not None:
+                await asyncio.to_thread(
+                    atualizar,
+                    run_id,
+                    int(dl["downloaded"]),  # type: ignore[call-overload]
+                )
+            else:
+                await asyncio.to_thread(
+                    lib.complete_sync_run,
+                    run_id,
+                    albums_found=refresh["total"],
+                    albums_new=refresh["new"],
+                    albums_removed=refresh["removed"],
+                    albums_downloaded=int(dl["downloaded"]),  # type: ignore[call-overload]
+                )
         return {
             "status": "complete",
             "run_id": run_id,
@@ -370,10 +392,10 @@ async def run_sync(
             "download": dl,
         }
     except asyncio.CancelledError:
-        if run_id is not None:
+        if run_id is not None and not lista_gravada:
             await asyncio.to_thread(lib.interrupt_sync_run, run_id)
         raise
     except Exception:
-        if run_id is not None:
+        if run_id is not None and not lista_gravada:
             await asyncio.to_thread(lib.fail_sync_run, run_id)
         raise
