@@ -474,3 +474,22 @@ def pytest_collection_modifyitems(config, items):
         for marca in sorted(marcas):
             if item.get_closest_marker(marca) is None:
                 item.add_marker(getattr(pytest.mark, marca))
+
+
+def pytest_terminal_summary(terminalreporter, exitstatus, config):
+    """No GitHub Actions, cada falha vira annotation pública do job.
+
+    O log completo exige login; sem isto, quem lê o CI de fora só vê
+    "3 errors" e não sabe quais testes falharam no Windows/macOS.
+    """
+    if os.environ.get("GITHUB_ACTIONS") != "true":
+        return
+    for relatorio in terminalreporter.stats.get(
+        "failed", []
+    ) + terminalreporter.stats.get("error", []):
+        detalhe = str(getattr(relatorio, "longrepr", ""))[-1500:]
+        mensagem = f"{relatorio.nodeid}\n{detalhe}"
+        mensagem = (
+            mensagem.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+        )
+        terminalreporter.write_line(f"::error title=pytest::{mensagem}")
