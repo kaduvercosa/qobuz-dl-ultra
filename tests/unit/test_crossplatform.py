@@ -167,3 +167,22 @@ def test_formato_sem_subpasta_preserva_raiz(tmp_path):
     destino = process_folder_format_with_subdirs(".", {}, str(tmp_path))
     assert destino.rstrip(os.sep) == str(tmp_path)
     assert destino.endswith(os.sep)
+
+
+def test_ajustar_nome_faixa_windows_preserva_extensao_e_id():
+    pasta = "C:\\" + "x" * 213
+    a = plat.ajustar_nome_faixa(
+        pasta,
+        "Concerto for Piano and Orchestra - First Movement (Live).flac",
+        track_id="111",
+        sistema="win32",
+    )
+    b = plat.ajustar_nome_faixa(
+        pasta,
+        "Concerto for Piano and Orchestra - Third Movement (Live).flac",
+        track_id="222",
+        sistema="win32",
+    )
+    assert len(a) <= 260 and a.endswith("[111].flac")
+    assert len(b) <= 260 and b.endswith("[222].flac")
+    assert a != b

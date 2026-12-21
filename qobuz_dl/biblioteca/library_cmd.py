@@ -526,7 +526,12 @@ async def cmd_library(
         # sincronização: ela marca removido quem não está na conta e
         # atualiza last_seen_at de quem está. Sem sincronização, nada
         # é exportado como favorito.
-        historico = lib.get_sync_history(SOURCE, limit=1)
+        historico = [
+            h
+            for h in lib.get_sync_history(SOURCE, limit=50)
+            if str(h.get("status") or "").lower()
+            in ("complete", "completed", "success", "ok")
+        ]
         if not historico:
             ui.warn(
                 "Sem sincronização de favoritos registrada: rode "

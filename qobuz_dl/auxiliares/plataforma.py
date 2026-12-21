@@ -54,6 +54,7 @@ __all__ = [
     "TEM_PLATAFORMA_NUCLEO",
     "abrir_pasta",
     "ajustar_caminho_total",
+    "ajustar_nome_faixa",
     "backup_config_sem_segredos",
     "chave_colisao",
     "comando_abrir_pasta",
@@ -295,6 +296,37 @@ def ajustar_caminho_total(
             raise ValueError(f"caminho não cabe em {teto} caracteres: {montar()!r}")
         partes[indice] = novo
     return montar()
+
+
+def ajustar_nome_faixa(
+    pasta: str,
+    relativo: str,
+    *,
+    track_id: str = "",
+    sistema: str | None = None,
+) -> str:
+    """Caminho da faixa no orçamento Windows, sem perder extensão nem identidade.
+
+    Fora do Windows devolve ``pasta/relativo`` como veio. No Windows,
+    se o total passa de 260, encurta só o nome base preservando a
+    extensão de áudio e acrescenta ``[id]`` estável da faixa: dois
+    títulos que só diferem no meio não colidem no mesmo arquivo.
+    """
+    destino = os.path.join(pasta, relativo)
+    if not eh_windows(sistema) or len(destino) <= LIMITE_CAMINHO_WINDOWS:
+        return destino
+    raiz, ext = os.path.splitext(relativo)
+    sufixo_id = f" [{track_id}]" if track_id else ""
+    orcamento = LIMITE_CAMINHO_WINDOWS - len(pasta) - 1 - len(ext) - len(sufixo_id)
+    if orcamento < 8:
+        raise ValueError(
+            f"pasta longa demais para o limite de {LIMITE_CAMINHO_WINDOWS} "
+            f"caracteres: {pasta!r}; escolha uma pasta mais curta"
+        )
+    base = truncar_componente_bytes(raiz, orcamento)
+    while len(base) > orcamento:
+        base = base[:orcamento].rstrip(" .")
+    return os.path.join(pasta, f"{base}{sufixo_id}{ext}")
 
 
 def _habilitar_vt_windows() -> bool:

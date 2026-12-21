@@ -3219,16 +3219,16 @@ class Download:
             formatted_path = _formatar_nome_faixa(filename_attr)
 
         final_file = os.path.join(root_dir, formatted_path) + extension
-        # Orçamento Windows também na faixa: pasta de trabalho leva
-        # "[IN PROGRESS] " e o transporte grava ".part" -- reservar os
-        # dois para o caminho final caber em 260 de verdade.
-        from qobuz_dl.auxiliares.plataforma import ajustar_caminho_total, eh_windows
+        # Orçamento Windows também na faixa (a pasta de trabalho já
+        # leva "[IN PROGRESS] " e o temporário é curto ~tmp_NN.tmp):
+        # encurta o nome base preservando extensão e identidade [id].
+        from qobuz_dl.auxiliares.plataforma import ajustar_nome_faixa
 
-        if eh_windows():
-            _relativo = os.path.relpath(final_file, root_dir)
-            final_file = ajustar_caminho_total(
-                root_dir, _relativo + ".part", limite_total=260 - len("[IN PROGRESS] ")
-            )[: -len(".part")]
+        final_file = ajustar_nome_faixa(
+            root_dir,
+            os.path.relpath(final_file, root_dir),
+            track_id=track_id_str,
+        )
 
         if candidate_stems:
             # Escolha ATÔMICA do nome (vale também para o modo paralelo, em
@@ -4000,8 +4000,12 @@ class Download:
                 _novo_nome = os.path.basename(_formatar_nome_faixa(_attr_real))
             except Exception:
                 _novo_nome = ""
-            _novo_arquivo = os.path.join(
-                os.path.dirname(final_file), _novo_nome + extension
+            from qobuz_dl.auxiliares.plataforma import ajustar_nome_faixa
+
+            _novo_arquivo = ajustar_nome_faixa(
+                os.path.dirname(final_file),
+                _novo_nome + extension,
+                track_id=str(track_metadata.get("id") or ""),
             )
             if _novo_nome and os.path.abspath(_novo_arquivo) != os.path.abspath(
                 final_file
