@@ -614,7 +614,7 @@ def abrir_pasta(
 _SENSIVEL = re.compile(
     r"(password|senha|token|secret|api[_-]?key|auth|cookie|credential|"
     r"^\s*(proxy|webhook_url|webhook_secret|ntfy|ntfy_token|app_id|"
-    r"secrets|email)\s*=)",
+    r"secrets|email)\s*$)",
     re.IGNORECASE,
 )
 
