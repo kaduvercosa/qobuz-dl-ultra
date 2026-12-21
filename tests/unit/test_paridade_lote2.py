@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import configparser
 import json
+import os
 
 from qobuz_dl.commands import CODIGOS_DE_SAIDA, qobuz_dl_args
 from qobuz_dl.downloader import dados_resumo, emit_progress_json
@@ -96,9 +97,14 @@ def test_pasta_playlist_template():
     from qobuz_dl.core import pasta_playlist
 
     st = QobuzDLSettings()
-    assert pasta_playlist("/m", "Meu Mix", st) == "/m/Playlist/Meu Mix"
+    # Separador é o do SO (\\ no Windows): compara normalizado.
+    assert pasta_playlist("/m", "Meu Mix", st).replace(os.sep, "/") == (
+        "/m/Playlist/Meu Mix"
+    )
     st.playlist_folder = "Listas/{playlist_title}"
-    assert pasta_playlist("/m", "Meu Mix", st) == "/m/Listas/Meu Mix"
+    assert pasta_playlist("/m", "Meu Mix", st).replace(os.sep, "/") == (
+        "/m/Listas/Meu Mix"
+    )
 
 
 def test_config_completar_cria_minimo(tmp_path, capsys):

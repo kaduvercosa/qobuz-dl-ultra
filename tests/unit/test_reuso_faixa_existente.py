@@ -424,7 +424,10 @@ async def test_falha_ao_copiar_nao_deixa_arquivo_pela_metade(
 def test_pasta_de_origem_relativa_a_biblioteca(tmp_path):
     base = tmp_path / "lib"
     arq = base / "Playlist" / "Minha playlist" / "Artista - Faixa.flac"
-    assert reuso.pasta_de_origem(str(arq), str(base)) == "Playlist/Minha playlist"
+    # Separador é o do SO (\\ no Windows): compara normalizado.
+    assert reuso.pasta_de_origem(str(arq), str(base)).replace(os.sep, "/") == (
+        "Playlist/Minha playlist"
+    )
     assert (
         reuso.pasta_de_origem(str(base / "x.flac"), str(base)) == "(pasta de downloads)"
     )
