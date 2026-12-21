@@ -15,12 +15,15 @@ O desenho, igual nos dois programas:
   como os demais painéis do modo -- nada de link solto fora de caixa;
 - cada link tem um rótulo legível (``Faixa no Qobuz:``, ``Álbum na
   Apple Music:``) em ``accent_color``, numa linha própria;
-- a URL é UMA linha lógica clicável via OSC 8
-  (``ESC ] 8 ;; URL ESC \\ texto ESC ] 8 ;; ESC \\``). Se ela não couber
-  na largura interna, quebra só VISUALMENTE: cada segmento visual fecha
-  e reabre o OSC 8 com o mesmo destino, a concatenação dos segmentos é
-  a URL exata e nenhum espaço nem quebra entra dentro dela -- a borda e
-  o preenchimento da caixa ficam fora do link;
+- a URL quebra VISUALMENTE dentro do retângulo, para a linha de
+  baixo, sem vazar da borda e sem alargar o painel (mesma largura
+  única dos demais painéis): cada segmento visual é um OSC 8 com a
+  URI INTEIRA e o MESMO ``id`` do link
+  (``ESC ] 8 ; id=<id> ; URL ESC \\ segmento ESC ] 8 ;; ESC \\``),
+  a concatenação dos segmentos é a URL exata, sem espaço nem quebra
+  dentro dela, e clicar/tocar em qualquer pedaço abre o endereço
+  inteiro -- é um link só, partido só na tela. As bordas e o
+  preenchimento da caixa ficam fora do link;
 - sem cor/TTY (``--no-color``, ``NO_COLOR``, pipe, script) ou com o
   espelho do modo Atalho ligado, não há clique para compensar a
   quebra: cada URL sai INTEIRA numa linha só, fora do retângulo, pronta
@@ -38,6 +41,7 @@ O desenho, igual nos dois programas:
 
 from __future__ import annotations
 
+import itertools
 import re
 from collections.abc import Iterable
 from typing import Any
@@ -51,6 +55,7 @@ __all__ = [
     "eh_url",
     "link_clicavel",
     "painel_com_links",
+    "painel_comentario",
     "painel_links",
 ]
 
@@ -74,23 +79,35 @@ def _pode_clicar(terminal: TerminalUI) -> bool:
     return bool(terminal.cor_ligada) and getattr(terminal, "espelho", None) is None
 
 
+# Contador de ids OSC 8: cada link partido em segmentos visuais
+# recebe um id próprio, igual em todos os segmentos dele (é o que diz
+# ao terminal que os pedaços são UM link só) e diferente dos demais
+# links da mesma tela.
+_IDS_LINK = itertools.count(1)
+
+
 def link_clicavel(
     url: Any,
     texto: Any = None,
     *,
     terminal: TerminalUI | None = None,
+    id_link: str | None = None,
 ) -> str:
-    """``texto`` (ou a própria URL) clicável via OSC 8, numa linha lógica.
+    """``texto`` (ou a própria URL) clicável via OSC 8 para ``url``.
 
-    Fora de terminal com cor, ou se ``url`` não for URL segura
-    (:func:`eh_url`), devolve só o texto visível, sem escape nenhum.
+    ``id_link`` vira o parâmetro ``id=`` do OSC 8: segmentos visuais
+    do mesmo link usam o mesmo id e a mesma URI inteira, então clicar
+    em qualquer pedaço abre o endereço inteiro. Fora de terminal com
+    cor, ou se ``url`` não for URL segura (:func:`eh_url`), devolve só
+    o texto visível, sem escape nenhum.
     """
     destino = str(url).strip()
     visivel = destino if texto is None else str(texto)
     term = terminal if terminal is not None else _terminal_padrao()
     if not eh_url(destino) or not _pode_clicar(term):
         return visivel
-    return f"\x1b]8;;{destino}\x1b\\{visivel}\x1b]8;;\x1b\\"
+    params = f"id={id_link}" if id_link else ""
+    return f"\x1b]8;{params};{destino}\x1b\\{visivel}\x1b]8;;\x1b\\"
 
 
 def _segmentos(texto: str, largura: int) -> list[str]:
@@ -98,7 +115,7 @@ def _segmentos(texto: str, largura: int) -> list[str]:
 
     A concatenação dos segmentos é o texto exato: é o que mantém a URL
     inteira (sem quebra nem espaço dentro dela) quando ela quebra
-    visualmente dentro do retângulo.
+    visualmente para a linha de baixo, dentro do retângulo.
     """
     limite = max(1, int(largura))
     segmentos: list[str] = []
@@ -114,6 +131,21 @@ def _segmentos(texto: str, largura: int) -> list[str]:
     return segmentos or [""]
 
 
+def _linhas_url(ap: Apresentacao, url: str) -> list[str]:
+    """URL quebrada visualmente dentro do painel, um link só.
+
+    Cada segmento visual fecha e reabre o OSC 8 com a URI inteira e o
+    mesmo ``id``: as bordas ficam intactas, o painel não alarga e
+    clicar em qualquer pedaço abre o endereço inteiro.
+    """
+    interno = ap.largura - 4
+    id_link = f"qdl-{next(_IDS_LINK)}"
+    return [
+        link_clicavel(url, segmento, terminal=ap.terminal, id_link=id_link)
+        for segmento in _segmentos(url, interno)
+    ]
+
+
 def _linhas_rotulo(ap: Apresentacao, rotulo: str, interno: int) -> list[str]:
     """Rótulo legível em accent, com ``:``, quebrando se for longo."""
     texto = f"{str(rotulo).strip().rstrip(':')}:"
@@ -126,7 +158,10 @@ def _linhas_rotulo(ap: Apresentacao, rotulo: str, interno: int) -> list[str]:
 
 
 def _linhas_internas_links(ap: Apresentacao, links: Iterable[Any]) -> list[str]:
-    """Linhas internas do painel: rótulo, URL segmentada, respiro."""
+    """Linhas internas do painel: rótulo, URL quebrada dentro, respiro.
+
+    Valor que não é URL segura sai como texto comum quebrado.
+    """
     interno = ap.largura - 4
     entradas = [
         (str(rotulo), str(url).strip()) for rotulo, url in links if str(url).strip()
@@ -137,16 +172,13 @@ def _linhas_internas_links(ap: Apresentacao, links: Iterable[Any]) -> list[str]:
             linhas.append("")
         linhas.extend(_linhas_rotulo(ap, rotulo, interno))
         if eh_url(url):
-            linhas.extend(
-                link_clicavel(url, segmento, terminal=ap.terminal)
-                for segmento in _segmentos(url, interno)
-            )
+            linhas.extend(_linhas_url(ap, url))
         else:
             linhas.extend(quebrar_linhas(url, interno))
     return linhas
 
 
-_ESCAPES = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\]8;;[^\x1b]*\x1b\\)")
+_ESCAPES = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\]8;[^;\x1b]*;[^\x1b]*\x1b\\)")
 
 
 def _largura_visivel(texto: str) -> int:
@@ -160,7 +192,8 @@ def _caixa(ap: Apresentacao, titulo: str, internas: list[str]) -> list[str]:
     Mesmo desenho do ``caixa`` do terminal (título na borda, bordas em
     accent, largura exata da apresentação); só a medição muda, pelo
     motivo do cabeçalho do módulo. As linhas internas já vêm quebradas
-    para a largura interna por quem chama.
+    para a largura interna por quem chama (a URL inclusive, partida
+    em segmentos visuais): nenhuma linha vaza da borda.
     """
     terminal = ap.terminal
     tl, tr, bl, br, h, v, _ml, _mr = ESTILOS_CAIXA[terminal.nome_estilo_caixa()]
@@ -207,8 +240,7 @@ def painel_links(
     """Retângulo ``LINKS`` com os links clicáveis; ``[]`` sem link nenhum.
 
     Sem OSC 8 (sem cor/TTY ou espelho do Atalho), devolve as URLs
-    inteiras em texto puro, fora do retângulo: sem o clique, segmentar
-    dentro da caixa só dificultaria copiar o endereço.
+    inteiras em texto puro, fora do retângulo, prontas para copiar.
     """
     lista = list(links)
     if not _pode_clicar(ap.terminal):
@@ -264,4 +296,55 @@ def painel_com_links(
         internas.extend(bloco)
     if not internas:
         return []
+    return _caixa(ap, titulo, internas)
+
+
+def painel_comentario(
+    ap: Apresentacao,
+    partes: Iterable[Any],
+    titulo: str = "COMMENT",
+) -> list[str]:
+    """Retângulo ``COMMENT`` destrinchado: cada parte na sua linha.
+
+    ``partes`` é ``[(rótulo, valor)]`` na ordem do COMMENT (ver
+    ``inspect_data.destrinchar_comentario``): parte comum vira par
+    ``Rótulo: valor`` com o rótulo em ``accent_color`` (valor longo
+    quebra com continuação alinhada, como nos demais painéis) e parte
+    cujo valor é URL vira link do desenho único -- rótulo em accent
+    numa linha própria e a URL quebrada visualmente dentro do
+    retângulo (segmentos OSC 8 com a URI inteira e o mesmo ``id``),
+    sem alargar o painel nem vazar da borda. Sem cor/TTY
+    ou com o espelho do Atalho, sai texto puro destrinchado, com cada
+    URL inteira numa linha só, pronta para copiar.
+    """
+    entradas = [
+        (str(rotulo).strip().rstrip(":"), str(valor).strip())
+        for rotulo, valor in partes
+        if str(rotulo).strip() and str(valor).strip()
+    ]
+    if not entradas:
+        return []
+    if not _pode_clicar(ap.terminal):
+        linhas = [titulo]
+        for rotulo, valor in entradas:
+            if eh_url(valor):
+                linhas.append(f"{rotulo}:")
+                linhas.append(valor)
+            else:
+                linhas.append(f"{rotulo}: {valor}")
+        return linhas
+    interno = ap.largura - 4
+    pares = [
+        ap._par((rotulo, valor)) for rotulo, valor in entradas if not eh_url(valor)
+    ]
+    largura_rotulo = ap._largura_rotulo(pares, interno, "") if pares else 0
+    internas: list[str] = []
+    for rotulo, valor in entradas:
+        if eh_url(valor):
+            internas.extend(_linhas_rotulo(ap, rotulo, interno))
+            internas.extend(_linhas_url(ap, valor))
+        else:
+            internas.extend(
+                ap._linhas_par(ap._par((rotulo, valor)), interno, "", largura_rotulo)
+            )
     return _caixa(ap, titulo, internas)

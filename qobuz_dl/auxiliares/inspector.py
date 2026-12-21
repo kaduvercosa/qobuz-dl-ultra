@@ -24,7 +24,7 @@ from collections.abc import Iterator, Mapping
 from typing import Any, Protocol, TypedDict, cast
 
 from qobuz_dl import inspect_data, link_tags, quality_audit, ui
-from qobuz_dl.ui.links import link_clicavel, painel_links
+from qobuz_dl.ui.links import link_clicavel, painel_comentario, painel_links
 from qobuz_dl.utils import encontrar_binario, format_duration
 
 logger = logging.getLogger(__name__)
@@ -1251,16 +1251,26 @@ def _eh_url(valor: Any) -> bool:
 def _mostrar_links(links: list) -> None:
     """Painel LINKS fechado, igual ao tidal: link dentro do retângulo.
 
-    Cada link tem o rótulo legível em accent e a URL como uma linha
-    lógica única clicável via OSC 8; se a URL não couber na largura
-    interna, quebra só visualmente em segmentos do mesmo link, sem
-    espaço nem quebra dentro dela (ponte local ``ui/links.py``, até o
-    ultra-core publicar a primitiva). Sem cor/TTY, texto puro.
+    Cada link tem o rótulo legível em accent e a URL quebrada
+    visualmente para a linha de baixo dentro do retângulo, sem vazar
+    da borda e sem alargar o painel: cada segmento visual é um OSC 8
+    com a URI inteira e o mesmo ``id``, então clicar em qualquer
+    pedaço abre o endereço inteiro -- um link só (ponte local
+    ``ui/links.py``, até o ultra-core publicar a primitiva). Sem
+    cor/TTY, texto puro com a URL inteira.
     """
     if not links:
         return
     ap = ui.apresentacao()
-    ap.emitir(painel_links(ap, links))
+    _emitir_bloco(painel_links(ap, links))
+
+
+def _emitir_bloco(linhas: list) -> None:
+    """Emite o bloco com o respiro final dos demais painéis do relatório."""
+    if not linhas:
+        return
+    ui.apresentacao().emitir(linhas)
+    ui.emit("")
 
 
 _ROTULOS_LINK_TAG = {
@@ -1305,6 +1315,12 @@ def _mostrar_detalhes(detalhes: Any) -> None:
             _mostrar_links(links)
             links = []
             continue
+        if titulo == "COMMENT":
+            # COMMENT destrinchado: cada parte na sua linha, rótulo em
+            # accent, links em linhas próprias clicáveis inteiros.
+            ap = ui.apresentacao()
+            _emitir_bloco(painel_comentario(ap, itens))
+            continue
         grupo = ui.Painel(titulo)
         for rotulo, valor in itens:
             if _eh_url(valor):
@@ -1344,9 +1360,19 @@ def _mostrar_relatorio(
 
     tags = ui.Painel(f"TAGS ({len(dados['tags'])} campos)")
     links: list = []
+    comentario: list = []
     if dados["tags"]:
         for chave, valor in dados["tags"].items():
-            if _eh_url(valor):
+            if str(chave).strip().lower().split(":")[0] in (
+                "comment",
+                "description",
+                "comm",
+                "©cmt",
+            ):
+                # COMMENT nunca é bloco único: destrinchado, cada parte
+                # na sua linha e link inteiro clicável (painel próprio).
+                comentario.extend(inspect_data.destrinchar_comentario(valor))
+            elif _eh_url(valor):
                 # URL não é par comum do painel de tags (quebraria no
                 # meio sem ser clicável): vai para o painel LINKS.
                 links.append((_rotulo_link_tag(chave), valor))
@@ -1357,6 +1383,9 @@ def _mostrar_relatorio(
     if tags:
         tags.emit(lead=False)
     _mostrar_links(links)
+    if comentario:
+        ap = ui.apresentacao()
+        _emitir_bloco(painel_comentario(ap, comentario))
 
     if dados["capas"]:
         capas = ui.Painel(f"CAPAS EMBUTIDAS ({len(dados['capas'])})")
