@@ -2481,11 +2481,6 @@ def _load_cli_config(
     obrigatórias; quem chama decide o que fazer (ver ``async_main``).
     """
     section = "qobuz" if config.has_section("qobuz") else "DEFAULT"
-    # Container iOS antigo (UUID trocado na reinstalação do a-Shell):
-    # pasta gravada com sufixo Documents/... é regravada uma vez como
-    # ~/Documents/... e o aviso de destino indisponível some; externo
-    # indisponível é preservado. --dry-run/leitura: só em memória.
-    autocorrigir_container_antigo(config, section, CONFIG_FILE, persistir=persistir)
     cfg = CliConfig(section=section)
     cfg.email = config.get(section, "email")
     cfg.disable_keyring = _auth.resolver_disable_keyring(config, section)
@@ -2500,6 +2495,13 @@ def _load_cli_config(
     )
     if migracao.erro:
         logger.warning("Migração do login: %s", migracao.erro)
+    # Container iOS antigo (UUID trocado na reinstalação do a-Shell):
+    # pasta gravada com sufixo Documents/... é regravada uma vez como
+    # ~/Documents/... e o aviso de destino indisponível some; externo
+    # indisponível é preservado. Depois da migração do login, para a
+    # simulação (persistir=False) não vazar a correção em memória para
+    # o arquivo que a migração regrava.
+    autocorrigir_container_antigo(config, section, CONFIG_FILE, persistir=persistir)
     cfg.token = migracao.credenciais.user_auth_token
     cfg.genius_token = migracao.credenciais.genius_token
     # `password` é só a senha (agora no store). O token nunca é copiado p/ ela.
@@ -2928,7 +2930,12 @@ async def async_main() -> None:
         cfg = _load_cli_config(
             config,
             config_read_started,
-            persistir=not getattr(offline_args, "dry_run", False),
+            persistir=not (
+                getattr(offline_args, "dry_run", False)
+                or getattr(offline_args, "show_config", False)
+                or offline_command
+                in ("user", "account", "profile", "me", "info", "auth")
+            ),
         )
 
         arguments = qobuz_dl_args(

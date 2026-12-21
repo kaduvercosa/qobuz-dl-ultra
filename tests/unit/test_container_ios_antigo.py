@@ -136,3 +136,19 @@ def test_default_herdado_sem_copia_local(ios, tmp_path):
     texto = config.read_text(encoding="utf-8")
     assert texto.count("directory =") == 1
     assert "[DEFAULT]\ndirectory = ~/Documents/Q" in texto
+
+
+def test_comentario_com_u2028_nao_invalida_config(ios, tmp_path):
+    antigo = _antigo(tmp_path, "Documents", "Q")
+    config = tmp_path / "config.ini"
+    config.write_text(
+        f"# restaurado\u2028anotações antigas\n[qobuz]\ndirectory = {antigo}\n",
+        encoding="utf-8",
+    )
+    cfg = configparser.ConfigParser(interpolation=None)
+    cfg.read(config, encoding="utf-8")
+    autocorrigir_container_antigo(cfg, "qobuz", str(config))
+    cfg2 = configparser.ConfigParser(interpolation=None)
+    cfg2.read(config, encoding="utf-8")  # não pode levantar ParsingError
+    assert cfg2.get("qobuz", "directory") == "~/Documents/Q"
+    assert "\u2028anotações antigas" in config.read_text(encoding="utf-8")

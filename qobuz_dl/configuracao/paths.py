@@ -277,7 +277,11 @@ def _regravar_chave_ini(
     padrao_chave = re.compile(
         r"^(?P<recuo>\s*)(?P<chave>[^\s=:#;][^=:]*?)(?P<sep>\s*[=:])(?P<valor>.*)$"
     )
-    linhas = texto.splitlines()
+    # Só LF é quebra física do INI; splitlines() também quebraria em
+    # U+2028 dentro de comentário e invalidaria o arquivo regravado.
+    linhas = texto.split("\n")
+    if linhas and linhas[-1] == "":
+        linhas.pop()
     ocorrencias: dict[str, int] = {}
     atual = ""
     recuo_opcao: int | None = None
