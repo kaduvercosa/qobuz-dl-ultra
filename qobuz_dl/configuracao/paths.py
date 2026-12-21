@@ -538,7 +538,7 @@ def resolve_library_directory(
     if was_relative and ios_home:
         target = os.path.join(ios_home, target)
 
-    if was_relative and "Containers/Data/Application" in home:
+    if was_relative and "Containers/Data/Application" in home.replace("\\", "/"):
         # Compatibility with the historical lyrics behavior: relative paths
         # outside the app's Documents directory are mapped by basename.
         docs_dir = os.path.join(home, "Documents")

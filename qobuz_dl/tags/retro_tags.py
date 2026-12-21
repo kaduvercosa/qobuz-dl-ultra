@@ -101,7 +101,7 @@ def resolve_library_dir(target_dir: str) -> str:
     )
 
     home = os.path.expanduser(os.environ.get("HOME", ""))
-    if "Containers/Data/Application" in home:
+    if "Containers/Data/Application" in home.replace("\\", "/"):
         documents = os.path.join(home, "Documents")
         target = corrigir_caminho_ios(target_dir) or "Qobuz Downloads"
 
