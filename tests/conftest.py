@@ -45,6 +45,8 @@ _expanduser_real = os.path.expanduser
 
 def _expanduser_com_home(caminho):
     texto = os.fspath(caminho)
+    if isinstance(texto, bytes):
+        return _expanduser_real(caminho)
     home = os.environ.get("HOME", "")
     if home and (texto == "~" or texto.startswith(("~/", "~\\"))):
         resto = texto[1:].lstrip("/\\")
