@@ -58,6 +58,7 @@ from qobuz_dl.nucleo.core import QobuzDL
 from qobuz_dl.ui.color import (
     ANSI_BOLD,
     AVISO_ACCENT_INVALIDO,
+    GRAY,
     MUTED,
     OFF,
     RESET,
@@ -2054,9 +2055,12 @@ def _print_welcome_screen() -> None:
             negrito=negrito_aviso,
             comando=update_check.COMANDO_ATUALIZAR,
         )
-    ui.emit_always(
-        f"{ui.colorir_rotulo(version_line.split(' v')[0])} v{__version__}{aviso}"
-    )
+    # Versão em cinza, centrada logo abaixo do logo (mesmo desenho do
+    # tidal-dl-ultra: logo em bloco no accent, versão cinza em seguida,
+    # respiro e então Uso/início rápido/comandos). Sem cor/TTY
+    # (NO_COLOR, pipe), GRAY/RESET nascem vazios e sai texto puro.
+    pad_versao = " " * max((cols - len(version_line)) // 2, 0)
+    ui.emit_always(f"{pad_versao}{GRAY}{version_line}{RESET}{aviso}")
     # A linha "Uso:" vem do render_home do núcleo (não duplicar aqui).
     ui.emit_always("")
     parser = qobuz_dl_args()
