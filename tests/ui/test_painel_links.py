@@ -296,8 +296,11 @@ def test_destrinchar_comentario_parte_por_parte():
 @pytest.mark.parametrize("largura", [40, 72, 80])
 def test_inspect_destrincha_comment_no_painel(terminal, monkeypatch, largura):
     monkeypatch.setattr(ui, "raw_width", lambda *a, **k: largura)
-    # Accent visível no teste (sem COLOR_ON ele nasce vazio).
+    # Accent visível no teste (sem COLOR_ON ele nasce vazio; e se um
+    # teste anterior trocou o accent_color, o escape vem do RGB, que
+    # também exige COLOR_ON -- sem isto a ordem aleatória quebrava).
     monkeypatch.setattr(ui, "HIGHLIGHT", "\x1b[38;2;1;2;3m")
+    monkeypatch.setattr(ui._color, "COLOR_ON", True)
     grupos = inspect_data.agrupar_tags(
         {"titulo": "Exemplo", "comentario": _COMMENT},
         {"TITLE": "Exemplo", "COMMENT": _COMMENT},
