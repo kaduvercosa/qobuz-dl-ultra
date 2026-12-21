@@ -149,7 +149,8 @@ GRUPOS = [
         ],
     ),
 ]
-# Campos tratados em seções próprias (letras/comentário não entram nos grupos).
+# Campos tratados em seções próprias (letras têm seção própria; o
+# COMMENT entra destrinchado no grupo "COMMENT", ver `agrupar_tags`).
 _CAMPOS_AGRUPADOS = {c for _, itens in GRUPOS for c, _ in itens} | {
     "faixa_total",
     "disco_total",
@@ -277,11 +278,160 @@ def _campos(tags: dict) -> dict:
     return campos
 
 
+# Rótulos de link do COMMENT -> rótulo legível do painel (o mesmo do
+# grupo LINKS): no arquivo é "Faixa Qobuz:", na tela é "Faixa no Qobuz:".
+_ROTULOS_LINK_COMMENT = {
+    "faixa qobuz": "Faixa no Qobuz",
+    "álbum qobuz": "Álbum no Qobuz",
+    "album qobuz": "Álbum no Qobuz",
+    "artista qobuz": "Artista no Qobuz",
+    "faixa apple music": "Faixa na Apple Music",
+    "álbum apple music": "Álbum na Apple Music",
+    "album apple music": "Álbum na Apple Music",
+}
+# Prefixos que identificam o COMMENT antigo do MP3 (linha única
+# separada por " | "): só nesse formato o " | " separa partes; no
+# formato atual (uma linha por parte) ele é texto da parte, como em
+# "Capa embutida: 1.2 MiB | Original | Solicitada: org".
+_PREFIXOS_COMMENT = (
+    "Fonte:",
+    "Qualidade:",
+    "Máx. no Qobuz:",
+    "Hi-res:",
+    "Duração:",
+    "Tipo:",
+    "Lançamento:",
+    "Trk ID:",
+    "Capa embutida:",
+    "Capa:",
+    "Cover:",
+    "Letra:",
+    "Faixa Qobuz:",
+    "Álbum Qobuz:",
+    "Artista Qobuz:",
+    "Faixa Apple Music:",
+    "Álbum Apple Music:",
+)
+_URL_NO_TEXTO = re.compile(r"https?://[^\s<>\"']+")
+_QUALIDADE_ANTIGA = re.compile(r"^\d+b/[\d.,]+kHz$")
+
+
+def _url_sem_pontuacao_final(url: str) -> str:
+    """Tira pontuação da frase colada na URL, sem cortar a URL de verdade.
+
+    ``(veja https://exemplo.com/a)`` perde o ``)`` da frase, mas
+    ``https://exemplo.com/a_(b)`` mantém o parêntese balanceado que
+    faz parte do endereço (idem ``[``/``]``).
+    """
+    while url and url[-1] in ".,;":
+        url = url[:-1]
+    for abre, fecha in (("(", ")"), ("[", "]")):
+        while url.endswith(fecha) and url.count(fecha) > url.count(abre):
+            url = url[:-1].rstrip(".,;")
+    return url
+
+
+def _trecho_entre_links(trecho: str) -> str:
+    """Texto entre URLs sem os delimitadores da frase, sem comer sinal.
+
+    Tira espaços, pontuação de ligação (``:;,)]``) e travessão
+    separador (``- texto``/``texto -``), mas preserva o hífen colado
+    em número: ``-3 dBTP`` continua ``-3 dBTP``.
+    """
+    trecho = trecho.strip(" :;,)]")
+    if trecho in ("-", "–", "—"):
+        return ""
+    trecho = re.sub(r"^[-–—]\s+", "", trecho)
+    trecho = re.sub(r"\s+[-–—]$", "", trecho)
+    return trecho.strip(" :;,)]")
+
+
+def _parte_comentario(parte: str) -> list:
+    """Uma parte do COMMENT -> [(rótulo, valor)] (link sai separado)."""
+    texto = parte.strip()
+    if not texto:
+        return []
+    if _URL_NO_TEXTO.fullmatch(texto):
+        return [("Link", texto)]
+    # Formato antigo do MP3, sem rótulo: "Qobuz | 24b/96kHz | Estéreo".
+    if texto == "Qobuz":
+        return [("Fonte", "Qobuz")]
+    if _QUALIDADE_ANTIGA.match(texto):
+        return [("Qualidade", texto)]
+    if texto in ("Mono", "Estéreo", "4.0", "5.1", "7.1"):
+        return [("Canais", texto)]
+    rotulo, separador, valor = texto.partition(": ")
+    if not separador or len(rotulo) > 40 or "http" in rotulo:
+        rotulo, valor = "Nota", texto
+    rotulo = rotulo.strip().rstrip(":")
+    valor = valor.strip()
+    if _URL_NO_TEXTO.fullmatch(valor):
+        return [(_ROTULOS_LINK_COMMENT.get(rotulo.lower(), rotulo), valor)]
+    if _URL_NO_TEXTO.search(valor):
+        # URLs no meio do texto: cada uma sai como link próprio
+        # (inteira, clicável), na ordem, sem perder os trechos de
+        # texto entre elas.
+        partes = []
+        posicao = 0
+        rotulo_texto = rotulo
+        for achado in _URL_NO_TEXTO.finditer(valor):
+            url = _url_sem_pontuacao_final(achado.group(0))
+            trecho = _trecho_entre_links(valor[posicao : achado.start()])
+            if trecho:
+                partes.append((rotulo_texto, trecho))
+                rotulo_texto = "Nota"
+            partes.append((_ROTULOS_LINK_COMMENT.get(rotulo.lower(), "Link"), url))
+            posicao = achado.start() + len(url)
+        trecho = _trecho_entre_links(valor[posicao:])
+        if trecho:
+            partes.append((rotulo_texto, trecho))
+        return partes
+    return [(rotulo, valor)]
+
+
+def destrinchar_comentario(comentario) -> list:
+    """COMMENT -> [(rótulo, valor)] na ordem, uma parte por item.
+
+    O COMMENT que o programa grava já é uma parte por linha
+    (``Fonte:``, ``Qualidade:``, ``Faixa Qobuz: <URL>``...); o antigo
+    do MP3 é uma linha só separada por ``" | "``. Parte sem rótulo
+    (nota do usuário) vira ``Nota`` e URL solta ou no meio do texto
+    vira parte própria, para a tela mostrar cada parte na sua linha
+    com o rótulo em accent e cada link inteiro e clicável -- em vez
+    do bloco único que quebrava as URLs no meio da caixa.
+    """
+    if comentario is None:
+        return []
+    valores = (
+        list(comentario) if isinstance(comentario, (list, tuple)) else [comentario]
+    )
+    linhas = [
+        linha for valor in valores for linha in str(valor).splitlines() if linha.strip()
+    ]
+    # COMMENT repetido chega fundido com " / " (ver `_texto`/`_fundir`):
+    # separa de novo só antes de prefixo conhecido, sem partir valor
+    # legítimo como "FLAC 24-bit / 96 kHz".
+    separador = re.compile(
+        r" / (?=(?:" + "|".join(re.escape(p) for p in _PREFIXOS_COMMENT) + r"))"
+    )
+    linhas = [parte for linha in linhas for parte in separador.split(linha)]
+    if len(linhas) == 1 and " | " in linhas[0]:
+        segmentos = [seg.strip() for seg in linhas[0].split(" | ") if seg.strip()]
+        if any(seg.startswith(_PREFIXOS_COMMENT) for seg in segmentos):
+            linhas = segmentos
+    partes: list = []
+    for linha in linhas:
+        partes.extend(_parte_comentario(linha))
+    return partes
+
+
 def agrupar_tags(campos: dict, tags: dict) -> list:
     """[(título do grupo, [(rótulo, valor)])] com TODAS as tags do arquivo.
 
     O que o programa entende vai para os grupos (Identificação, Faixa e disco,
-    Códigos, IDs do Qobuz, ReplayGain); o resto, sem exceção, vai para "Outras".
+    Códigos, IDs do Qobuz, Links, ReplayGain); o COMMENT entra destrinchado
+    no grupo "COMMENT" (cada parte na sua linha, links próprios); o resto,
+    sem exceção, vai para "Outras".
     """
     grupos = []
     for titulo, itens in GRUPOS:
@@ -295,11 +445,31 @@ def agrupar_tags(campos: dict, tags: dict) -> list:
             linhas.append((rotulo, valor))
         if linhas:
             grupos.append((titulo, linhas))
-    # "Outras": tudo que não virou campo de grupo (nem letras, que têm seção própria)
+    # Todos os COMMENT/COMM do arquivo (vários idiomas/entradas), sem
+    # repetir o mesmo comentário inteiro duas vezes: nada some.
+    comentario: list = []
+    vistos: set = set()
+    valores_comment = [
+        valor for chave, valor in tags.items() if _chave_canonica(chave) == "comentario"
+    ] or [campos.get("comentario")]
+    for valor in valores_comment:
+        partes = destrinchar_comentario(valor)
+        chave_partes = tuple(partes)
+        if partes and chave_partes not in vistos:
+            vistos.add(chave_partes)
+            comentario.extend(partes)
+    if comentario:
+        grupos.append(("COMMENT", comentario))
+    # "Outras": tudo que não virou campo de grupo (nem letras/comentário,
+    # que têm seção própria)
     usados = set()
     for chave in tags:
         canon = _chave_canonica(chave)
-        if canon in _CAMPOS_AGRUPADOS or canon in ("letra", "letra_sinc"):
+        if canon in _CAMPOS_AGRUPADOS or canon in (
+            "letra",
+            "letra_sinc",
+            "comentario",
+        ):
             usados.add(chave)
     outras = [(chave, valor) for chave, valor in tags.items() if chave not in usados]
     if outras:
@@ -696,6 +866,7 @@ __all__ = [
     "MIN_COVER_SIDE",
     "agrupar_tags",
     "completar",
+    "destrinchar_comentario",
     "formatar_duracao",
     "formatar_tamanho",
     "ler_arquivo",

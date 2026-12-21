@@ -610,7 +610,7 @@ Mostra estatísticas detalhadas sobre sua biblioteca e downloads efetuados.
 
 ## inspect
 
-Mostra tudo de uma faixa local: dados técnicos, tags por assunto, capas, letras, diagnóstico e autenticidade (ou resume uma pasta).
+Mostra tudo de uma faixa local: dados técnicos, tags por assunto, painel `COMMENT` destrinchado (cada parte na sua linha, rótulo em `accent_color`, links em linhas próprias), capas, letras, diagnóstico e autenticidade (ou resume uma pasta). Nos painéis `LINKS` e `COMMENT`, cada URL quebra visualmente para a linha de baixo dentro do retângulo, sem vazar da borda e sem alargar o painel: cada segmento é um link OSC 8 com o endereço inteiro e o mesmo id, então tocar/clicar em qualquer pedaço abre o endereço inteiro; sem cor/TTY (`NO_COLOR`, pipe), a URL sai inteira em texto puro.
 
 **Uso:** `qobuz-dl inspect [opções] [ARQUIVO_OU_PASTA]`
 
