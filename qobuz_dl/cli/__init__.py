@@ -43,6 +43,7 @@ from qobuz_dl.configuracao.config_padroes import valor_bool, valor_texto
 from qobuz_dl.configuracao.constants import DEFAULT_MULTIPLE_DISC_TRACK
 from qobuz_dl.configuracao.paths import (
     DirectoryNotUsable,
+    autocorrigir_container_antigo,
     corrigir_caminho_ios,
     ensure_download_directory_ready,
     expandir_se_possivel,
@@ -2471,7 +2472,9 @@ class CliConfig:
     track_format: str = DEFAULT_TRACK
 
 
-def _load_cli_config(config: configparser.ConfigParser, started: float) -> CliConfig:
+def _load_cli_config(
+    config: configparser.ConfigParser, started: float, *, persistir: bool = True
+) -> CliConfig:
     """Lê o config.ini já carregado em ``config`` (e migra o login p/ o store).
 
     Pode levantar ``configparser.Error``/``KeyError`` quando faltam chaves
@@ -2492,6 +2495,13 @@ def _load_cli_config(config: configparser.ConfigParser, started: float) -> CliCo
     )
     if migracao.erro:
         logger.warning("Migração do login: %s", migracao.erro)
+    # Container iOS antigo (UUID trocado na reinstalação do a-Shell):
+    # pasta gravada com sufixo Documents/... é regravada uma vez como
+    # ~/Documents/... e o aviso de destino indisponível some; externo
+    # indisponível é preservado. Depois da migração do login, para a
+    # simulação (persistir=False) não vazar a correção em memória para
+    # o arquivo que a migração regrava.
+    autocorrigir_container_antigo(config, section, CONFIG_FILE, persistir=persistir)
     cfg.token = migracao.credenciais.user_auth_token
     cfg.genius_token = migracao.credenciais.genius_token
     # `password` é só a senha (agora no store). O token nunca é copiado p/ ela.
@@ -2917,7 +2927,16 @@ async def async_main() -> None:
     cfg = CliConfig(section="qobuz" if config.has_section("qobuz") else "DEFAULT")
 
     try:
-        cfg = _load_cli_config(config, config_read_started)
+        cfg = _load_cli_config(
+            config,
+            config_read_started,
+            persistir=not (
+                getattr(offline_args, "dry_run", False)
+                or getattr(offline_args, "show_config", False)
+                or offline_command
+                in ("user", "account", "profile", "me", "info", "auth")
+            ),
+        )
 
         arguments = qobuz_dl_args(
             cfg.default_quality, cfg.default_limit, cfg.default_folder

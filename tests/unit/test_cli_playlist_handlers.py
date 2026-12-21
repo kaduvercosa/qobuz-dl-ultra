@@ -110,7 +110,7 @@ async def test_tidal_login_handler_sucesso_com_config_corrompido(
     monkeypatch.setattr(
         cli,
         "_load_cli_config",
-        lambda *_args: (_ for _ in ()).throw(KeyError("config")),
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(KeyError("config")),
     )
     monkeypatch.setattr(
         "sys.argv",
@@ -145,7 +145,7 @@ async def test_tidal_login_handler_exibe_erro_de_autorizacao(
     monkeypatch.setattr(
         cli,
         "_load_cli_config",
-        lambda *_args: (_ for _ in ()).throw(KeyError("config")),
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(KeyError("config")),
     )
     monkeypatch.setattr("sys.argv", ["qobuz-dl", "tidal-login"])
 
@@ -171,7 +171,7 @@ async def test_tidal_logout_handler_reporta_se_havia_credenciais(
     monkeypatch.setattr(
         cli,
         "_load_cli_config",
-        lambda *_args: (_ for _ in ()).throw(KeyError("config")),
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(KeyError("config")),
     )
     monkeypatch.setattr("sys.argv", ["qobuz-dl", "tidal-logout"])
 
