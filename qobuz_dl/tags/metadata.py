@@ -1876,10 +1876,30 @@ def tag_mp3(
     # # mudar a compatibilidade padrão com players antigos. TENC/TSSE saem
     # # via remover_chaves (ENCODER é o TENC; TSSE é o próprio frame).
     versao_id3 = 4 if getattr(settings, "multi_value_tags", False) else 3
+    # Save único quando seguro: capa legível JPEG/PNG vai junto no
+    # gravar_tags do núcleo (ele detecta o mime dos bytes e substitui o
+    # APIC), em vez de salvar tags, reabrir, embutir e salvar de novo —
+    # cada save reescreve o arquivo inteiro. Se a leitura falhar ou o
+    # formato não for JPEG/PNG, vale o passe local antigo (que limpa o
+    # APIC antigo ao tentar embutir). No FLAC o segundo save continua:
+    # vendor="" e padding de 8192 são comportamento dele e o núcleo não
+    # os reproduz sem parâmetro novo.
+    capa_bytes: bytes | None = None
+    if em_image:
+        _capa_path = _get_cover_path(root_dir, override=embed_cover_path)
+        if _capa_path and os.path.isfile(_capa_path):
+            try:
+                with open(_capa_path, "rb") as _f:
+                    _dados = _f.read()
+                if _dados.startswith(b"\xff\xd8") or _dados.startswith(b"\x89PNG"):
+                    capa_bytes = _dados
+            except OSError:
+                capa_bytes = None
     with _caminho_para_nucleo(filename, ".mp3") as trabalho:
         gravar_tags(
             trabalho,
             tags_nucleo,
+            capa=capa_bytes,
             opcoes=_opcoes_tags(
                 settings,
                 remover_chaves=(
@@ -1892,10 +1912,7 @@ def tag_mp3(
             vocabulario=link_tags.VOCABULARIO,
         )
 
-        if em_image:
-            # # Capa fica local: mime detectado dos bytes e, se a leitura falhar, o
-            # # APIC antigo já saiu (o núcleo detectaria o mime e manteria a capa
-            # # ao receber None). Mesmo passe final do FLAC.
+        if em_image and capa_bytes is None:
             audio_final = id3.ID3(trabalho)
             _embed_id3_img(root_dir, audio_final, cover_override=embed_cover_path)
             audio_final.save(trabalho, v2_version=versao_id3)

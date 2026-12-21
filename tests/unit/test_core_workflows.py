@@ -243,9 +243,9 @@ async def test_download_from_id_non_streamable_marca_falha(monkeypatch):
     assert app.settings.pl_failed == 1
 
 
-async def test_download_from_id_aplica_delay_apos_download(monkeypatch):
-    """--delay entre downloads: precisa dormir DEPOIS do download,
-    mesmo em erro -- é isso que evita rate limiting em lote."""
+async def test_download_from_id_nao_repete_delay_do_downloader(monkeypatch):
+    """--delay é entre FAIXAS e já dorme uma vez por faixa no downloader;
+    o core não dorme de novo por item (era dupla contagem em playlist)."""
     app = _build_app(delay=5)
     dormiu = {}
 
@@ -268,7 +268,7 @@ async def test_download_from_id_aplica_delay_apos_download(monkeypatch):
 
     await core.QobuzDL.download_from_id(app, "111")
 
-    assert dormiu["segundos"] == 5
+    assert dormiu == {}
 
 
 async def test_get_tokens_filtra_secrets_vazios(monkeypatch):

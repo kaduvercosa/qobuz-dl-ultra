@@ -61,6 +61,7 @@ from qobuz_dl.biblioteca.faixa_existente import (
 )
 from qobuz_dl.configuracao.settings import QobuzDLSettings
 from qobuz_dl.downloads import downloader
+from qobuz_dl.downloads.executors import rodar
 from qobuz_dl.downloads.pipeline import build_slots, resolve_pending, run_in_pipeline
 from qobuz_dl.nucleo.exceptions import NonStreamable
 from qobuz_dl.playlists.playlist_links import link_existing_track, playlist_root
@@ -1748,6 +1749,9 @@ class QobuzDL:
         # tirar das playlists as faixas que acabaram de entrar num álbum.
         self.settings.library_root = self.directory
         self.delay = getattr(self.settings, "delay", 0)
+        # Cache de capa do lote (álbum -> bytes): playlist agrupa por álbum
+        # e álbuns repetidos no lote não buscam a capa de novo.
+        self._cover_cache: dict = {}
         self.booklet_only = booklet_only
         self.playlist_as_albums = playlist_as_albums
 
@@ -1844,6 +1848,7 @@ class QobuzDL:
                 self.downloads_db,
                 booklet_only=self.booklet_only,
                 playlist_as_albums=self.playlist_as_albums,
+                cover_cache=getattr(self, "_cover_cache", None),
             )
             dloader.force_album_dir = album_dir
             dloader.only_track_ids = {str(t) for t in track_ids}
@@ -1906,7 +1911,8 @@ class QobuzDL:
         if getattr(self.settings, "musicbrainz", False):
             mb_ids = await downloader._musicbrainz_ids(item, album)
         funcao = metadata.tag_flac if ext == ".flac" else metadata.tag_mp3
-        await asyncio.to_thread(
+        await rodar(
+            "pos",
             funcao,
             caminho,
             os.path.dirname(caminho),
@@ -2084,6 +2090,45 @@ class QobuzDL:
                 self.settings.pl_failed = getattr(self.settings, "pl_failed", 0) + 1
             return False
 
+    def _prefetch_meta(self, item_id: Any, *, album: bool) -> None:
+        """Pré-busca os metadados do próximo item, sem bloquear nem errar.
+
+        Roda durante o download/stagger do item atual; quando o item de
+        fato começar, o ``album/get``/``track/get`` dele reaproveita esta
+        busca (dedup em voo no cliente + cache de metadados em disco).
+        Falha aqui é silenciosa de propósito: o erro de verdade aparece no
+        uso real, na hora certa, e a nova tentativa não é impedida.
+        """
+        cliente = getattr(self, "client", None)
+        buscar = getattr(cliente, "get_album_meta" if album else "get_track_meta", None)
+        if not callable(buscar) or not item_id:
+            return
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            return
+        tarefas: dict = getattr(self, "_prefetch_tarefas", None) or {}
+        self._prefetch_tarefas = tarefas
+        chave = ("album" if album else "track", str(item_id))
+        atual = tarefas.get(chave)
+        if atual is not None and not atual.done():
+            return
+
+        async def _buscar() -> None:
+            try:
+                await buscar(item_id)
+            except Exception:
+                logger.debug("Prefetch de metadados falhou", exc_info=True)
+
+        tarefa = asyncio.ensure_future(_buscar())
+        tarefas[chave] = tarefa
+
+        def _limpar(_t: Any, _chave: Any = chave) -> None:
+            if tarefas.get(_chave) is _t:
+                tarefas.pop(_chave, None)
+
+        tarefa.add_done_callback(_limpar)
+
     async def download_from_id(
         self,
         item_id: Any,
@@ -2104,7 +2149,8 @@ class QobuzDL:
         convergem pra cá no final. Cuida de: checar se já foi baixado
         (banco local), instanciar o downloader.Download de fato, tratar
         erros sem derrubar o programa inteiro (loga e segue pro próximo
-        item), e aplicar o --delay entre downloads se configurado."""
+        item). O --delay entre faixas é aplicado no downloader, uma vez
+        por faixa."""
         if getattr(self.settings, "dry_run", False):
             return await self._dry_run(
                 item_id,
@@ -2208,6 +2254,7 @@ class QobuzDL:
                 playlist_total=playlist_total,
                 booklet_only=self.booklet_only,
                 playlist_as_albums=self.playlist_as_albums,
+                cover_cache=getattr(self, "_cover_cache", None),
             )
             success = bool(
                 await dloader.download_id_by_type(
@@ -2242,12 +2289,9 @@ class QobuzDL:
             if is_playlist:
                 self.settings.pl_failed = getattr(self.settings, "pl_failed", 0) + 1
 
-        delay = getattr(self, "delay", 0)
-        if delay > 0:
-            ui.step(
-                f"Aguardando {delay} segundo(s) para evitar limite de requisições..."
-            )
-            await asyncio.sleep(delay)
+        # --delay é espera ENTRE FAIXAS e já é aplicado uma vez por faixa
+        # no downloader; dormir de novo aqui por item cobrava o dobro em
+        # playlist/lote (faixa + item) e um extra no fim de cada álbum.
         return success
 
     async def handle_url(self, url: str) -> Any:
@@ -2574,6 +2618,19 @@ class QobuzDL:
                     if can_parallelize:
                         pending_items.append((idx, item))
                     else:
+                        # Prefetch do próximo álbum/faixa durante este
+                        # download: quando ele terminar, os metadados do
+                        # próximo já chegaram.
+                        if idx < len(items):
+                            _proximo = items[idx]
+                            if isinstance(_proximo, dict) and _proximo.get("id"):
+                                (
+                                    getattr(self, "_prefetch_meta", None)
+                                    or (lambda *a, **k: None)
+                                )(
+                                    _proximo["id"],
+                                    album=type_dict["iterable_key"] == "albums",
+                                )
                         outcomes.append(
                             await self.download_from_id(
                                 item["id"],
@@ -2596,12 +2653,18 @@ class QobuzDL:
                     ) -> Any:
                         idx, item = entry
                         stagger_index = idx - 1
-                        # Preserva o stagger inicial sem alocar uma task por faixa.
+                        # Stagger ANTES da vaga: dormir segurando o semáforo
+                        # bloqueava o lote inteiro atrás de quem só estava
+                        # esperando. Os metadados da faixa são pré-buscados
+                        # durante a espera (dedup em voo no cliente), então
+                        # a vaga, quando chega, já começa baixando.
+                        (
+                            getattr(self, "_prefetch_meta", None)
+                            or (lambda *a, **k: None)
+                        )(item["id"], album=False)
+                        if stagger_index < batch_workers:
+                            await asyncio.sleep(stagger_index * HEADER_STAGGER_DELAY)
                         async with semaphore:
-                            if stagger_index < batch_workers:
-                                await asyncio.sleep(
-                                    stagger_index * HEADER_STAGGER_DELAY
-                                )
                             return await run_in_pipeline(
                                 pipeline_ctx,
                                 lambda: self.download_from_id(
@@ -2811,10 +2874,14 @@ class QobuzDL:
 
             async def _bounded_track_url(_worker_index: int, entry: Any) -> Any:
                 stagger_index, original_url, item_id = entry
-                # Semáforo antes do stagger (ver nota no lote de playlist).
+                # Stagger antes da vaga + prefetch de metadados na espera
+                # (ver nota no lote de playlist).
+                (getattr(self, "_prefetch_meta", None) or (lambda *a, **k: None))(
+                    item_id, album=False
+                )
+                if stagger_index < batch_workers:
+                    await asyncio.sleep(stagger_index * HEADER_STAGGER_DELAY)
                 async with semaphore:
-                    if stagger_index < batch_workers:
-                        await asyncio.sleep(stagger_index * HEADER_STAGGER_DELAY)
 
                     async def _baixar() -> Any:
                         success = await self.download_from_id(
@@ -4262,6 +4329,11 @@ class QobuzDL:
                 if can_parallelize:
                     pending_items.append((idx, track_id))
                 else:
+                    if idx < len(track_ids):
+                        (
+                            getattr(self, "_prefetch_meta", None)
+                            or (lambda *a, **k: None)
+                        )(track_ids[idx], album=False)
                     outcomes.append(
                         await self.download_from_id(
                             track_id,
@@ -4283,9 +4355,12 @@ class QobuzDL:
                 ) -> Any:
                     idx, track_id = entry
                     stagger_index = idx - 1
+                    (getattr(self, "_prefetch_meta", None) or (lambda *a, **k: None))(
+                        track_id, album=False
+                    )
+                    if stagger_index < batch_workers:
+                        await asyncio.sleep(stagger_index * HEADER_STAGGER_DELAY)
                     async with semaphore:
-                        if stagger_index < batch_workers:
-                            await asyncio.sleep(stagger_index * HEADER_STAGGER_DELAY)
                         return await run_in_pipeline(
                             pipeline_ctx,
                             lambda: self.download_from_id(

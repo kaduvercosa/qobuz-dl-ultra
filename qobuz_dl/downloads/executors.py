@@ -1,4 +1,4 @@
-"""Pool único de threads para trabalho bloqueante e demorado.
+"""Pools dedicados de threads para trabalho bloqueante e demorado.
 
 O tamanho é definido pela primeira chamada: ``max_workers`` com piso pelo
 pós-processamento (até 4 faixas pedindo tags/verificação ao mesmo tempo) e
@@ -21,6 +21,7 @@ from __future__ import annotations
 import os
 import threading
 from concurrent.futures import ThreadPoolExecutor
+from typing import Any
 
 _lock = threading.Lock()
 _heavy: ThreadPoolExecutor | None = None
@@ -115,3 +116,101 @@ def lyrics_executor(max_workers: int | None = None) -> ThreadPoolExecutor:
 def lyrics_executor_workers() -> int | None:
     """Retorna o tamanho efetivo do pool de letras (principalmente para testes)."""
     return _lyrics_workers
+
+
+# ---------------------------------------------------------------------------
+# Pools dedicados por classe de trabalho (paridade com o tidal-dl-ultra).
+#
+# Antes, tudo que não era tags/verificação (``heavy``) nem letras caía no
+# executor PADRÃO do event loop (``asyncio.to_thread`` / ``run_in_executor
+# (None, ...)``): escrita do download, decrypt de segmento, scan de pasta,
+# probe e SQLite disputavam as mesmas threads, e um scan grande podia deixar
+# a escrita da rede esperando atrás de leitura de tags — no a-Shell, com
+# poucas threads úteis, isso vira soluço no download. Agora cada classe tem
+# teto próprio:
+#
+# * ``escrita``: gravar bytes do download (fluxo único e partes) — nunca
+#   espera atrás de tags/scan;
+# * ``pos``: o pool pesado de sempre (tags, verificação, decrypt, SQLite do
+#   pós) — ``heavy_executor`` é o mesmo pool, nome histórico;
+# * ``scan``: leitura de biblioteca/duplicatas/retroativos e sondagem de
+#   arquivos existentes.
+#
+# Tetos pequenos de propósito (a-Shell): escrita 8, scan 4, pós 4–8, letras 3.
+# Os pools são preguiçosos e compartilhados pelo processo inteiro.
+MAX_ESCRITA_WORKERS = 8
+MAX_SCAN_WORKERS = 4
+
+_escrita: ThreadPoolExecutor | None = None
+_scan: ThreadPoolExecutor | None = None
+
+
+def escrita_executor() -> ThreadPoolExecutor:
+    """Pool de escrita do download (bytes da rede -> disco)."""
+    global _escrita
+    if _escrita is None:
+        with _lock:
+            if _escrita is None:
+                _escrita = ThreadPoolExecutor(
+                    max_workers=MAX_ESCRITA_WORKERS,
+                    thread_name_prefix="qobuz-escrita",
+                )
+    return _escrita
+
+
+def scan_executor() -> ThreadPoolExecutor:
+    """Pool de leitura/varredura (tags de arquivos existentes, índice)."""
+    global _scan
+    if _scan is None:
+        with _lock:
+            if _scan is None:
+                _scan = ThreadPoolExecutor(
+                    max_workers=MAX_SCAN_WORKERS,
+                    thread_name_prefix="qobuz-scan",
+                )
+    return _scan
+
+
+def executor_dedicado(nome: str, max_workers: int | None = None) -> ThreadPoolExecutor:
+    """Pool dedicado ``nome``: ``escrita``, ``pos``, ``scan`` ou ``letras``."""
+    if nome == "escrita":
+        return escrita_executor()
+    if nome == "scan":
+        return scan_executor()
+    if nome == "pos":
+        return heavy_executor(max_workers)
+    if nome == "letras":
+        return lyrics_executor(max_workers)
+    raise ValueError(
+        f"executor desconhecido: {nome!r} (vale escrita, pos, scan ou letras)"
+    )
+
+
+def tetos_executores() -> dict[str, int]:
+    """Tetos de threads por pool (documentação/testes)."""
+    return {
+        "escrita": MAX_ESCRITA_WORKERS,
+        "pos": MAX_HEAVY_WORKERS,
+        "scan": MAX_SCAN_WORKERS,
+        "letras": MAX_LYRICS_WORKERS,
+    }
+
+
+async def rodar(
+    nome: str, funcao: Any, /, *args: Any, max_workers: int | None = None, **kwargs: Any
+) -> Any:
+    """``funcao(*args, **kwargs)`` no pool dedicado, com o contexto atual.
+
+    Preserva o ``contextvars`` de quem chama, como o ``asyncio.to_thread``
+    fazia (vista da árvore, settings da operação). Cancelar quem espera não
+    mata a thread (igual ao ``to_thread``): o trabalho já entregue ao pool
+    termina; quem chama trata o estado.
+    """
+    import asyncio
+    import contextvars
+    from functools import partial
+
+    contexto = contextvars.copy_context()
+    chamada = partial(contexto.run, partial(funcao, *args, **kwargs))
+    loop = asyncio.get_running_loop()
+    return await loop.run_in_executor(executor_dedicado(nome, max_workers), chamada)

@@ -564,6 +564,8 @@ qobuz-dl dl --limit-rate 2M "<URL_DO_QOBUZ>"
 
 **Paralelismo com fila limitada.** Downloads paralelos, retroativos (`tags`/`lyrics`) e segmentos rodam num número fixo de workers (o seu `--max-workers`) consumindo uma fila limitada, igual ao tidal-dl-ultra: numa playlist ou biblioteca enorme, o programa não enfileira tudo de uma vez nem cria uma tarefa por faixa, então a memória não cresce com o tamanho do lote. Lotes simultâneos dividem o mesmo teto de workers, a ordem e o resumo continuam os mesmos e Ctrl+C continua saindo limpo (130).
 
+**Menos requisições repetidas.** A capa é buscada uma vez por álbum e reutilizada nas faixas dele — numa playlist, as faixas do mesmo álbum compartilham a mesma busca; faixa avulsa busca só a dela. URLs de download e metadados idênticos pedidos ao mesmo tempo compartilham uma chamada só à API, o stream já obtido não é pedido de novo, e o lote inteiro usa um cliente HTTP só (keepalive entre faixas e álbuns). O `--delay` é uma espera por faixa, sem dupla contagem.
+
 **Atualizar: `qobuz-dl update`.** Confere o PyPI e, havendo versão nova, pergunta antes de rodar o comando certo para o seu tipo de instalação (pip ou pipx). Em Docker, código-fonte e a-Shell ele só mostra o que fazer. `--check` só confere (código de saída 10 se há versão nova), `-y` não pergunta e `--json` imprime o resultado.
 
 **Autocompletar: `qobuz-dl completion bash|zsh|fish`.** Gera o script a partir dos comandos reais, então comando ou opção nova aparece sozinho. Vale também para o `qdl`.

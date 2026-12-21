@@ -15,7 +15,7 @@ import signal
 import sys
 import threading
 import time
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, nullcontext
 from typing import Any, AsyncIterator, Optional
 
 import aiofiles
@@ -61,7 +61,7 @@ from qobuz_dl.configuracao.constants import (
     DEFAULT_TRACK,
 )
 from qobuz_dl.configuracao.settings import QobuzDLSettings, download_parts_efetivo
-from qobuz_dl.downloads.executors import heavy_executor, lyrics_executor
+from qobuz_dl.downloads.executors import heavy_executor, lyrics_executor, rodar
 from qobuz_dl.downloads.fileio import replace_atomic
 from qobuz_dl.downloads.pipeline import (
     build_slots,
@@ -97,8 +97,10 @@ from qobuz_dl.rede.http_download import (
     DownloadAborted,
     DownloadError,
     LocalDownloadIOError,
+    adquirir_cliente_compartilhado,
     download_file,
     http2_ativo,
+    liberar_cliente_compartilhado,
     local_io_call,
     make_client,
 )
@@ -837,6 +839,7 @@ class Download:
         playlist_as_albums: bool = False,
         playlist_title: Optional[str] = None,
         playlist_id: Optional[str] = None,
+        cover_cache: Any = None,
     ) -> None:
         """Initialize downloader with client, item ID, quality settings, and formatting options."""
         self.client = client
@@ -858,14 +861,27 @@ class Download:
         self.track_format = track_format or DEFAULT_TRACK
         self.no_credits = no_credits
         self.booklet_only = booklet_only
-        self.http_session = make_client(
-            follow_redirects=True,
+        # Cliente HTTP compartilhado pelo lote (keepalive entre faixas e
+        # álbuns): quem cria um Download por item não refaz DNS/TLS a cada
+        # item. ``close_session`` devolve a referência; o cliente só fecha
+        # quando o último item do lote termina.
+        self.http_session, self._http_compartilhado = adquirir_cliente_compartilhado(
             headers={
                 "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
                 "Accept": "audio/webm,audio/ogg,audio/wav,audio/*;q=0.9,*/*;q=0.5",
                 "Connection": "keep-alive",
             },
+            fabrica=make_client,
         )
+        self._sessao_fechada = False
+        self._sessao_adquirida = self.http_session
+        self._stream_sondado: Any = None
+        # Cache de capa do LOTE (álbum -> bytes/origem), compartilhado entre
+        # os Download do mesmo lote quando quem chama passa o mesmo dict:
+        # playlist agrupa por álbum, álbum busca uma vez, faixa avulsa só a
+        # dela. Sem dict do chamador, cada item tem o seu (álbum já busca
+        # uma vez para todas as faixas).
+        self.cover_cache: dict = cover_cache if cover_cache is not None else {}
 
         self.settings = settings or QobuzDLSettings()
         self.download_db = download_db
@@ -930,10 +946,20 @@ class Download:
             except Exception as e:
                 logger.debug(f"Falha ao fechar lyrics_engine (ignorado): {e}")
 
-        session = getattr(self, "http_session", None)
-        if session is not None:
+        session: Any = getattr(self, "http_session", None)
+        if session is not None and not getattr(self, "_sessao_fechada", False):
+            self._sessao_fechada = True
+            adquirida: Any = getattr(self, "_sessao_adquirida", None)
             try:
-                await session.aclose()
+                if (
+                    getattr(self, "_http_compartilhado", False)
+                    and adquirida is not None
+                ):
+                    await liberar_cliente_compartilhado(adquirida)
+                if session is not adquirida:
+                    await session.aclose()
+                elif not getattr(self, "_http_compartilhado", False):
+                    await session.aclose()
             except Exception as e:
                 logger.debug(f"Falha ao fechar http_session (ignorado): {e}")
 
@@ -1016,7 +1042,14 @@ class Download:
                 return "skipped"
 
             try:
-                parse = await self.client.get_track_url(i["id"], fmt_id=self.quality)
+                _sondado = getattr(self, "_stream_sondado", None)
+                if _sondado and _sondado[0] == str(i.get("id")):
+                    self._stream_sondado = None
+                    parse = _sondado[1]
+                else:
+                    parse = await self.client.get_track_url(
+                        i["id"], fmt_id=self.quality
+                    )
             except Exception as e:
                 ui.error(f"Erro de API na faixa [{t_label}] (ID: {i['id']}): {e}")
                 create_missing_placeholder(i, dirn, f"Erro de API: {e}", _media_count)
@@ -1135,7 +1168,7 @@ class Download:
         dedupe = bool(getattr(cfg, "playlist_dedupe", True))
         try:
             if dest_files is None and dest_dir:
-                dest_files = await asyncio.to_thread(scan_dest_folder, dest_dir)
+                dest_files = await rodar("scan", scan_dest_folder, dest_dir)
             if not dest_files:
                 return
             stats = await absorb_playlist_copies(
@@ -1479,6 +1512,10 @@ class Download:
                     or None,
                     identidade=qobuz_provas_de_identidade(album_meta),
                     og_cover=self.cover_og_quality,
+                    cache=getattr(self, "cover_cache", None),
+                    chave_cache=str(
+                        album_meta.get("id") or album_meta.get("upc") or ""
+                    ),
                 )
                 apple_links.finalizar_captura(_apple_cap, album_meta.get("id"))
 
@@ -1606,7 +1643,7 @@ class Download:
             )
 
             album_tracks = album_meta["tracks"]["items"]
-            _bytes_antes = await asyncio.to_thread(audio_bytes, dirn)
+            _bytes_antes = await rodar("scan", audio_bytes, dirn)
             completed_ids = set()
             if not getattr(self.settings, "verify_after_download", False):
                 completed_ids = await postprocess.resumable_track_ids(dirn)
@@ -1650,7 +1687,10 @@ class Download:
                 if pipeline_ctx is not None:
                     await pipeline_ctx.cancel_all()
                 try:
-                    await self.http_session.aclose()
+                    # Devolve a referência do cliente compartilhado (fecha
+                    # só se for a última): cancelar ESTE álbum não pode
+                    # derrubar os downloads vizinhos do lote.
+                    await self.close_session()
                 except Exception as e:
                     # Encerrando por CTRL+C/cancelamento -- fechar a sessao
                     # e' limpeza best-effort, nao pode impedir o `raise`
@@ -1661,7 +1701,7 @@ class Download:
                 raise
 
             _bytes_baixados = max(
-                0, await asyncio.to_thread(audio_bytes, dirn) - _bytes_antes
+                0, await rodar("scan", audio_bytes, dirn) - _bytes_antes
             )
             for track_meta, result in zip(album_meta["tracks"]["items"], results):
                 if isinstance(result, BaseException):
@@ -1683,10 +1723,10 @@ class Download:
             )
 
             if not abort_event.is_set():
-                await asyncio.to_thread(_clean_embed_art, dirn, self.settings)
+                await rodar("escrita", _clean_embed_art, dirn, self.settings)
                 if getattr(self, "fetch_lyrics", False) and not self.no_credits:
-                    await asyncio.to_thread(
-                        self._append_lyrics_to_booklet, dirn, album_title
+                    await rodar(
+                        "escrita", self._append_lyrics_to_booklet, dirn, album_title
                     )
 
         except (KeyboardInterrupt, SystemExit):
@@ -1730,7 +1770,7 @@ class Download:
             _scan_ok = False
             if _precisa_scan and os.path.isdir(working_dirn):
                 try:
-                    _no_disco = await asyncio.to_thread(scan_dest_folder, working_dirn)
+                    _no_disco = await rodar("scan", scan_dest_folder, working_dirn)
                     _scan_ok = True
                 except Exception:
                     _no_disco = {}
@@ -1746,7 +1786,7 @@ class Download:
                     elif _no_disco.get(str(_t.get("id"))):
                         _caminho_q = _no_disco[str(_t.get("id"))]
                     _sondada = (
-                        await asyncio.to_thread(qualidade_do_arquivo, _caminho_q)
+                        await rodar("scan", qualidade_do_arquivo, _caminho_q)
                         if _caminho_q
                         else None
                     )
@@ -1826,27 +1866,42 @@ class Download:
 
             # Histórico: só faixa baixada DE VERDADE (`True`), com a
             # qualidade real dela e a pasta já corrigida.
+            _historico_lote = []
             for faixa_meta, resultado in zip(_items_album, results):
                 if resultado is True:
                     _q_hist = _qualidade_por_id.get(
                         str(faixa_meta.get("id")), QualidadeReal()
                     )
-                    await self._registrar_historico(
-                        faixa_meta,
-                        _artist_label(
-                            faixa_meta,
-                            fallback=_safe_get(
+                    _historico_lote.append(
+                        (
+                            faixa_meta.get("id", self.item_id),
+                            faixa_meta.get("isrc"),
+                            _get_title(faixa_meta),
+                            _artist_label(
                                 faixa_meta,
-                                "performer",
-                                "name",
-                                default=report_artist_name,
+                                fallback=_safe_get(
+                                    faixa_meta,
+                                    "performer",
+                                    "name",
+                                    default=report_artist_name,
+                                ),
                             ),
-                        ),
-                        _q_hist.formato or file_format,
-                        _q_hist.bits,
-                        _q_hist.taxa_hz / 1000 if _q_hist.taxa_hz else None,
-                        final_dirn,
+                            _q_hist.formato or file_format,
+                            _q_hist.bits,
+                            _q_hist.taxa_hz / 1000 if _q_hist.taxa_hz else None,
+                            final_dirn,
+                        )
                     )
+            if _historico_lote and self.download_db:
+                try:
+                    await rodar(
+                        "scan",
+                        historico.registrar_lote,
+                        self.download_db,
+                        _historico_lote,
+                    )
+                except Exception as e:
+                    logger.debug(f"Falha ao gravar o histórico do álbum: {e}")
 
             if aborted_by_user and not cancelled_by_task:
                 # Ctrl+C deve continuar sendo uma interrupção de usuário. Já um
@@ -1914,7 +1969,8 @@ class Download:
                     from qobuz_dl.library_scan import mark_album_downloaded
 
                     lib_db = LibraryDB(library_db_path())
-                    lib_id = await asyncio.to_thread(
+                    lib_id = await rodar(
+                        "escrita",
                         lib_db.upsert_album,
                         "qobuz",
                         self.item_id,
@@ -1925,7 +1981,8 @@ class Download:
                         sample_rate=_agregado_real.sampling_rate_khz,
                         release_date=release_date,
                     )
-                    await asyncio.to_thread(
+                    await rodar(
+                        "escrita",
                         mark_album_downloaded,
                         lib_db,
                         lib_id,
@@ -1962,7 +2019,8 @@ class Download:
                         if _q_faixa is not None and _q_faixa.conhecida:
                             _faixa["qualidade"] = qualidade_para_dict(_q_faixa)
                         _faixas_sentinela.append(_faixa)
-                    await asyncio.to_thread(
+                    await rodar(
+                        "escrita",
                         _sentinel.write_sentinel,
                         final_dirn,
                         _sentinel.build_payload(
@@ -2139,7 +2197,8 @@ class Download:
         if not self.download_db:
             return
         try:
-            anterior = await asyncio.to_thread(
+            anterior = await rodar(
+                "scan",
                 historico.ultima_com_isrc,
                 self.download_db,
                 track_meta.get("isrc"),
@@ -2163,7 +2222,8 @@ class Download:
         if not self.download_db:
             return
         try:
-            await asyncio.to_thread(
+            await rodar(
+                "scan",
                 historico.registrar,
                 self.download_db,
                 track_meta.get("id", self.item_id),
@@ -2433,7 +2493,27 @@ class Download:
                 save_cover_now = not skip_saved_cover and not self.settings.no_cover
                 cover_source = None
                 if save_cover_now or self.settings.embed_art:
-                    async with _get_dir_lock(dirn):
+                    # O lock da pasta só protege a gravação do cover.jpg
+                    # compartilhado. Em playlist (só embed, arquivo único por
+                    # faixa) ele serializava a busca de capa de TODAS as
+                    # faixas — inclusive álbuns diferentes — atrás uma da
+                    # outra; sem ele, o cache por álbum deduplica o mesmo
+                    # álbum e álbuns distintos buscam em paralelo.
+                    _trava_capa = (
+                        _get_dir_lock(dirn) if save_cover_now else nullcontext()
+                    )
+                    # A capa deste álbum já estava no cache do lote? Então
+                    # a busca Apple desta faixa não rodou (ver link abaixo).
+                    _chave_capa = str(
+                        (track_meta.get("album") or {}).get("id")
+                        or (track_meta.get("album") or {}).get("upc")
+                        or ""
+                    )
+                    _entrada_capa = (getattr(self, "cover_cache", None) or {}).get(
+                        _chave_capa
+                    ) or {}
+                    _capa_veio_do_cache = "apple" in (_entrada_capa.get("itens") or {})
+                    async with _trava_capa:
                         # Guarda os links do Apple Music achados junto com a capa.
                         _apple_cap = apple_links.iniciar_captura()
                         cover_source = await _get_cover_and_embed(
@@ -2469,12 +2549,67 @@ class Download:
                                 track_meta.get("album", {}), track_meta
                             ),
                             og_cover=self.cover_og_quality,
+                            cache=getattr(self, "cover_cache", None),
+                            chave_cache=str(
+                                (track_meta.get("album") or {}).get("id")
+                                or (track_meta.get("album") or {}).get("upc")
+                                or ""
+                            ),
                         )
                         apple_links.finalizar_captura(
                             _apple_cap,
                             (track_meta.get("album") or {}).get("id"),
                             track_meta.get("id"),
                         )
+                        if (
+                            _capa_veio_do_cache
+                            and cover_source == COVER_SOURCE_APPLE_LABEL
+                        ):
+                            # Cache de capa por álbum: os bytes vieram da
+                            # busca de outra faixa e o link DIRETO desta
+                            # pode não estar no registro (lista do álbum
+                            # sem ela). Sem link resolvível, consulta só
+                            # o link desta faixa — nunca reaproveita o
+                            # link direto da outra.
+                            _album_id_links = (track_meta.get("album") or {}).get("id")
+                            _link_faixa, _link_album = apple_links.obter(
+                                _album_id_links, track_meta
+                            )
+                            if not _link_faixa:
+                                _cap_link = apple_links.iniciar_captura()
+                                try:
+                                    await _try_apple_cover_bytes(
+                                        self.http_session,
+                                        artist=_artist_label(
+                                            track_meta,
+                                            fallback=track_meta.get("album", {})
+                                            .get("artist", {})
+                                            .get("name", ""),
+                                        ),
+                                        album=album_titulo_completo(
+                                            track_meta.get("album", {})
+                                        ),
+                                        upc=track_meta.get("album", {}).get("upc", ""),
+                                        isrc=track_meta.get("isrc", ""),
+                                        release_kind=_apple_release_kind(
+                                            track_meta.get("album", {})
+                                        ),
+                                        track_title=track_meta.get("title", ""),
+                                        identidade=qobuz_provas_de_identidade(
+                                            track_meta.get("album", {}), track_meta
+                                        ),
+                                    )
+                                except Exception:
+                                    logger.debug(
+                                        "Busca do link Apple da faixa falhou",
+                                        exc_info=True,
+                                    )
+                                finally:
+                                    apple_links.finalizar_captura(
+                                        _cap_link,
+                                        _album_id_links,
+                                        track_meta.get("id"),
+                                    )
                 if notas_capa:
                     _PROGRESS_NOTES[rotulo_faixa] = ui.join_meta(
                         *dict.fromkeys(notas_capa)
@@ -2529,9 +2664,7 @@ class Download:
                             self, "last_downloaded_file", None
                         )
                         _sondada = (
-                            await asyncio.to_thread(
-                                qualidade_do_arquivo, _arquivo_final
-                            )
+                            await rodar("scan", qualidade_do_arquivo, _arquivo_final)
                             if _arquivo_final
                             else None
                         )
@@ -3097,7 +3230,7 @@ class Download:
 
         async def _existente_com_qualidade_real() -> QualidadeReal:
             """Probe do arquivo que já existe: rótulo é o gravado, sem teto."""
-            sondada = await asyncio.to_thread(qualidade_do_arquivo, final_file)
+            sondada = await rodar("scan", qualidade_do_arquivo, final_file)
             return sondada if sondada is not None else QualidadeReal()
 
         if os.path.exists(final_file):
@@ -3158,11 +3291,11 @@ class Download:
         if abort_event.is_set():
             return False
 
-        # Em pipeline a pausa fixa de 1 s por faixa sai: o início escalonado do
-        # lote (HEADER_STAGGER_DELAY) já espaça as primeiras requisições.
+        # Sem pausa fixa por faixa: quem espaça é o stagger do lote, o
+        # limitador da API e o --delay que o usuário configurou (aplicado
+        # uma vez, no fim da faixa). A pausa escondida de 1 s somava
+        # 1 s x N faixas mesmo com --delay 0.
         handoff = current_handoff.get()
-        if handoff is None:
-            await asyncio.sleep(1)
         try:
             track_url_dict["url"]
         except KeyError:
@@ -3344,8 +3477,79 @@ class Download:
                     track_metadata["id"], fmt_id=fmt, force_segments=force_segments
                 )
 
+            # No tier pedido, reaproveita o stream que já veio (sonda do
+            # álbum/faixa avulsa/playlist): pedir outra URL igual à API
+            # antes de baixar era uma chamada inteira jogada fora por
+            # faixa. URL fresca só em fallback de tier, no segmentado ou
+            # se o download com a reaproveitada falhar (renova uma vez).
+            _reaproveitou_inicial = (
+                attempt_fmt == int(self.quality)
+                and isinstance(track_url_dict, dict)
+                and bool(track_url_dict.get("url") or track_url_dict.get("sample"))
+            )
+
+            async def _renovar_e_baixar(_fmt: Any = attempt_fmt) -> Any:
+                """Renova a URL reaproveitada UMA vez e tenta o direto de novo.
+
+                Devolve o stream renovado em caso de sucesso, ``False`` se a
+                renovação falhou de forma genérica (quem chama segue para o
+                segmentado) e relança erro permanente/local da URL NOVA —
+                aí a rejeição é definitiva, não expiração da sondada.
+                """
+                try:
+                    renovado = await get_fresh_url(force_segments=False)
+                    if renovado.get("sample"):
+                        return False
+                    if not renovado.get("url"):
+                        # A renovação pode devolver stream segmentado
+                        # (sem url, com url_template) mesmo sem
+                        # force_segments: baixa por ele em vez de
+                        # descartar a faixa como indisponível.
+                        if "url_template" not in renovado:
+                            return False
+                        await tqdm_download_segments(
+                            renovado,
+                            filename,
+                            desc,
+                            is_parallel=is_parallel,
+                            session=self.http_session,
+                            segment_workers=getattr(
+                                self.settings, "segment_workers", None
+                            ),
+                            position_pool=position_pool,
+                            progress_bar=getattr(self.settings, "progress_bar", True),
+                        )
+                        return renovado
+                    await tqdm_download(
+                        renovado["url"],
+                        filename,
+                        desc,
+                        is_parallel=is_parallel,
+                        session=self.http_session,
+                        position_pool=position_pool,
+                        parts=download_parts_efetivo(
+                            getattr(self.settings, "download_parts", 1),
+                            getattr(self.settings, "max_workers", 1),
+                        ),
+                        progress_bar=getattr(self.settings, "progress_bar", True),
+                        retries=getattr(self.settings, "retries", 5),
+                    )
+                    return renovado
+                except (_PermanentDownloadError, LocalDownloadIOError):
+                    raise
+                except Exception as renova_e:
+                    logger.debug(
+                        "Download direto com URL renovada também "
+                        f"falhou (tier {_fmt}): {renova_e}"
+                    )
+                    return False
+
             try:
-                fresh_track_dict = await get_fresh_url(force_segments=False)
+                fresh_track_dict = (
+                    track_url_dict
+                    if _reaproveitou_inicial
+                    else await get_fresh_url(force_segments=False)
+                )
 
                 if fresh_track_dict.get("sample") is True:
                     ui.skip(
@@ -3383,6 +3587,30 @@ class Download:
                     except _PermanentDownloadError as e:
                         if abort_event.is_set():
                             return False
+                        if _reaproveitou_inicial:
+                            # 403 da CDN também é URL sondada expirada:
+                            # renova uma vez antes de classificar a faixa
+                            # como indisponível (senão o álbum fechava
+                            # "completo" sem ela). Permanente na URL nova
+                            # continua pulando, como antes.
+                            try:
+                                _renovado = await _renovar_e_baixar()
+                            except _PermanentDownloadError as _perm:
+                                ui.warn(f"Faixa indisponivel, pulando: {_perm}")
+                                _registrar_resultado("skipped")
+                                return False
+                            except LocalDownloadIOError as _local:
+                                ui.error(
+                                    "Falha local de disco ao baixar a faixa "
+                                    f"[{track_no}]: {_local} "
+                                    f"(errno={_local.errno})"
+                                )
+                                return False
+                            if _renovado:
+                                success = True
+                                final_fmt = attempt_fmt
+                                _stream_entregue = _renovado
+                                break
                         ui.warn(f"Faixa indisponivel, pulando: {e}")
                         _registrar_resultado("skipped")
                         return False
@@ -3401,6 +3629,30 @@ class Download:
                         logger.debug(
                             f"Falha no download direto (tier {attempt_fmt}): {e}"
                         )
+                        if _reaproveitou_inicial:
+                            # A URL reaproveitada pode ter expirado entre a
+                            # sonda e o download: renova UMA vez e tenta o
+                            # direto de novo antes do segmentado.
+                            try:
+                                _renovado = await _renovar_e_baixar()
+                            except _PermanentDownloadError as _perm:
+                                if abort_event.is_set():
+                                    return False
+                                ui.warn(f"Faixa indisponivel, pulando: {_perm}")
+                                _registrar_resultado("skipped")
+                                return False
+                            except LocalDownloadIOError as _local:
+                                ui.error(
+                                    "Falha local de disco ao baixar a faixa "
+                                    f"[{track_no}]: {_local} "
+                                    f"(errno={_local.errno})"
+                                )
+                                return False
+                            if _renovado:
+                                success = True
+                                final_fmt = attempt_fmt
+                                _stream_entregue = _renovado
+                                break
                         if handoff is not None:
                             handoff.report_throttle(
                                 "falha de rede ou bloqueio do servidor"
@@ -3633,7 +3885,7 @@ class Download:
         # independentes do mesmo arquivo; uma escrita só, nas tags/letras,
         # já terminou). Se a verificação reprovar, o probe é descartado.
         _probe_task = asyncio.ensure_future(
-            asyncio.to_thread(qualidade_do_arquivo, final_file)
+            rodar("scan", qualidade_do_arquivo, final_file)
         )
         if (
             getattr(self.settings, "verify_after_download", False)
@@ -3992,6 +4244,13 @@ class Download:
 
             if not new_track_dict:
                 raise KeyError("Nenhuma URL retornada pela API")
+
+            if not is_track_id and not track_url_dict:
+                # Guarda o stream sondado: quando essa faixa for baixar,
+                # ela reaproveita esta resposta em vez de pedir outra URL
+                # igual à API (antes: sonda + faixa + URL fresca = 3
+                # chamadas para a mesma faixa no mesmo tier).
+                self._stream_sondado = (str(track_dict.get("id")), new_track_dict)
 
             restrictions = new_track_dict.get("restrictions")
             if isinstance(restrictions, list):
@@ -4663,6 +4922,83 @@ async def _fetch_qobuz_cover_bytes(qobuz_item: Any, art_size: Any, session: Any)
     )
 
 
+# Cache de capa por álbum, dentro do lote: álbum busca uma vez e reutiliza
+# em todas as faixas (já era assim), playlist agrupa as faixas pelo álbum
+# (antes cada faixa repetia a busca na Apple + o download da imagem, mesmo
+# sendo a mesma capa) e faixa avulsa busca só a dela. O cache guarda os
+# BYTES (Apple e Qobuz por URL) com deduplicação em voo: faixas paralelas do
+# mesmo álbum esperam a mesma busca em vez de disparar N buscas iguais.
+# Falha não fica cacheada (a próxima faixa tenta de novo; só o voo é
+# compartilhado) e o total em memória tem teto, com despejo do álbum mais
+# antigo já concluído.
+CAPA_CACHE_MAX_ALBUNS = 8
+CAPA_CACHE_MAX_BYTES = 32 * 1024 * 1024
+
+
+def _capa_cache_total(cache: dict) -> int:
+    return sum(
+        int(entrada.get("bytes") or 0)
+        for entrada in cache.values()
+        if isinstance(entrada, dict)
+    )
+
+
+def _capa_cache_despejar(cache: dict, preservar: Any) -> None:
+    """Despeja álbuns antigos concluídos até caber nos tetos do cache."""
+    while len(cache) > CAPA_CACHE_MAX_ALBUNS or (
+        _capa_cache_total(cache) > CAPA_CACHE_MAX_BYTES and len(cache) > 1
+    ):
+        for chave in list(cache):
+            if chave == preservar:
+                continue
+            if (cache.get(chave) or {}).get("em_voo"):
+                continue
+            cache.pop(chave, None)
+            break
+        else:
+            return
+
+
+async def _capa_cache_buscar(
+    cache: dict | None, chave_album: Any, chave_fina: str, buscar: Any
+) -> Any:
+    """Bytes da capa (Apple ou Qobuz) com dedup em voo por álbum.
+
+    ``buscar`` é uma fábrica de corrotina: só quem ganha a corrida a chama;
+    as outras faixas do mesmo álbum aguardam a mesma tarefa. Resultado
+    vazio sai do cache ao concluir (quem esperava recebe o mesmo vazio, a
+    próxima faixa tenta de novo) — falha transitória não condena o álbum.
+    """
+    if cache is None or not chave_album:
+        return await buscar()
+    entrada = cache.setdefault(chave_album, {"bytes": 0, "em_voo": 0, "itens": {}})
+    itens = entrada["itens"]
+    if chave_fina in itens:
+        valor = itens[chave_fina]
+        if isinstance(valor, asyncio.Task):
+            return await asyncio.shield(valor)
+        return valor
+    tarefa = asyncio.ensure_future(buscar())
+    itens[chave_fina] = tarefa
+    entrada["em_voo"] = int(entrada.get("em_voo") or 0) + 1
+    try:
+        dados = await asyncio.shield(tarefa)
+    except BaseException:
+        if itens.get(chave_fina) is tarefa:
+            itens.pop(chave_fina, None)
+        raise
+    finally:
+        entrada["em_voo"] = max(0, int(entrada.get("em_voo") or 1) - 1)
+    if dados:
+        if itens.get(chave_fina) is tarefa:
+            itens[chave_fina] = dados
+            entrada["bytes"] = int(entrada.get("bytes") or 0) + len(dados)
+            _capa_cache_despejar(cache, chave_album)
+    elif itens.get(chave_fina) is tarefa:
+        itens.pop(chave_fina, None)
+    return dados
+
+
 async def _get_cover_and_embed(
     item: Any,
     dirn: Any,
@@ -4685,6 +5021,8 @@ async def _get_cover_and_embed(
     album_tracks: Any = None,
     identidade: Any = None,
     og_cover: bool = True,
+    cache: dict | None = None,
+    chave_cache: Any = None,
 ) -> Any:
     """
     Baixa a capa salva (cover.jpg) e a capa de embed.
@@ -4768,16 +5106,21 @@ async def _get_cover_and_embed(
     # consultada e a capa é a do Qobuz, igual ao tidal.
     apple_bytes = None
     if og_cover:
-        apple_bytes = await _try_apple_cover_bytes(
-            session,
-            artist=artist,
-            album=album,
-            upc=upc,
-            isrc=isrc,
-            track_title=track_title,
-            release_kind=release_kind,
-            album_tracks=album_tracks,
-            identidade=identidade,
+        apple_bytes = await _capa_cache_buscar(
+            cache,
+            chave_cache,
+            "apple",
+            lambda: _try_apple_cover_bytes(
+                session,
+                artist=artist,
+                album=album,
+                upc=upc,
+                isrc=isrc,
+                track_title=track_title,
+                release_kind=release_kind,
+                album_tracks=album_tracks,
+                identidade=identidade,
+            ),
         )
     if apple_bytes:
         if precisa_salva:
@@ -4801,7 +5144,12 @@ async def _get_cover_and_embed(
         return COVER_SOURCE_QOBUZ_LABEL
 
     if precisa_salva:
-        dados = await _fetch_qobuz_cover_bytes(item, saved_art_size, session)
+        dados = await _capa_cache_buscar(
+            cache,
+            chave_cache,
+            f"qobuz:{saved_url}",
+            lambda: _fetch_qobuz_cover_bytes(item, saved_art_size, session),
+        )
         if dados:
             await _gravar(saved_file, dados, "Capa salva", "Qobuz")
             gravou_qobuz = True
@@ -4821,7 +5169,7 @@ async def _get_cover_and_embed(
         and embed_file is not None
     ):
         try:
-            await asyncio.to_thread(lambda: shutil.copyfile(saved_file, embed_file))
+            await rodar("escrita", shutil.copyfile, saved_file, embed_file)
             if notas is None:  # em playlist/lote a nota da capa salva já cobre
                 ui.ok(ui.tail("Capa de embed", f"reaproveitada de {saved_name}"))
             gravou_qobuz = True
@@ -4829,7 +5177,12 @@ async def _get_cover_and_embed(
         except OSError as e:
             logger.debug(f"Falha ao copiar cover.jpg pra embed: {e}")
 
-    dados = await _fetch_qobuz_cover_bytes(item, embedded_art_size, session)
+    dados = await _capa_cache_buscar(
+        cache,
+        chave_cache,
+        f"qobuz:{embed_url}",
+        lambda: _fetch_qobuz_cover_bytes(item, embedded_art_size, session),
+    )
     if dados:
         await _gravar(embed_file, dados, "Capa de embed", "Qobuz")
         gravou_qobuz = True
@@ -4839,6 +5192,50 @@ async def _get_cover_and_embed(
         else:
             ui.skip("Pulando arte incorporada: nenhuma fonte disponível")
     return _origem_qobuz()
+
+
+# HEAD de TODOS os segmentos antes de baixar o primeiro byte custava uma
+# requisição por segmento (faixa longa = centenas) só para somar o total da
+# barra. Agora amostra poucos segmentos e estima o total: segmentos de
+# mídia têm duração uniforme, então a média da amostra estima bem; o total
+# exibido ao concluir usa os bytes REAIS transferidos, nunca a estimativa.
+HEAD_AMOSTRA_MAX = 6
+
+
+def _segmentos_para_amostrar(n_segments: int) -> list[int]:
+    """Segmentos cujos tamanhos serão consultados via HEAD (amostra)."""
+    total = max(0, int(n_segments)) + 1  # segmentos 0..n_segments
+    if total <= HEAD_AMOSTRA_MAX + 2:
+        return list(range(total))
+    # 0/1 (init/UUID), três de mídia espalhados e o último (costuma ser
+    # menor): no máximo HEAD_AMOSTRA_MAX requisições, qualquer que seja o
+    # tamanho da faixa.
+    candidatos = {0, 1, 2, total // 2, total - 2, total - 1}
+    return sorted(c for c in candidatos if 0 <= c < total)
+
+
+def _estimar_total_segmentos(n_segments: int, tamanhos: dict) -> int:
+    """Total estimado a partir dos tamanhos amostrados (0 = sem estimativa)."""
+    total = max(0, int(n_segments)) + 1
+    conhecidos = {
+        int(seg): int(tam)
+        for seg, tam in (tamanhos or {}).items()
+        if isinstance(tam, int) and tam > 0
+    }
+    if not conhecidos:
+        return 0
+    if len(conhecidos) >= total:
+        return sum(conhecidos.values())
+    # Média dos segmentos de mídia amostrados (2..n-1); o último entra pelo
+    # tamanho real quando amostrado, 0/1 também.
+    midia = [tam for seg, tam in conhecidos.items() if 2 <= seg < total - 1]
+    if not midia:
+        midia = list(conhecidos.values())
+    media = sum(midia) / len(midia)
+    estimativa = 0.0
+    for seg in range(total):
+        estimativa += conhecidos.get(seg, media)
+    return int(round(estimativa))
 
 
 async def tqdm_download_segments(
@@ -4895,21 +5292,32 @@ async def tqdm_download_segments(
     # de uma faixa longa causava uma rajada de conexões antes mesmo do
     # download. get_seg_size nunca levanta (falha vira tamanho 0), então
     # o resultado é só a lista de tamanhos na ordem dos segmentos.
+    # Amostra de HEADs (ver _segmentos_para_amostrar): o total da barra é
+    # estimado a partir de poucos segmentos em vez de consultar todos
+    # antes do primeiro byte. Faixa curta continua com total exato.
+    amostra = _segmentos_para_amostrar(n_segments)
     tamanho_lote = max(workers, HEAD_LOTE_H2) if http2_ativo(http) else workers
 
     async def _tamanho_do_segmento(_worker_index: int, seg_num: int) -> int:
         return await get_seg_size(seg_num)
 
     sizes = await run_pool(
-        range(n_segments + 1),
+        amostra,
         _tamanho_do_segmento,
-        workers=max(1, tamanho_lote),
-        queue_size=max(1, tamanho_lote) * 2,
+        workers=max(1, min(tamanho_lote, len(amostra) or 1)),
+        queue_size=max(1, len(amostra)) * 2,
         is_fatal=falha_de_item_nao_eh_fatal,
     )
     # get_seg_size não levanta Exception (falha vira 0); o isinstance
     # só separa o tipo do pool (resultado ou exceção por item).
-    total_size = sum(tamanho for tamanho in sizes if isinstance(tamanho, int))
+    total_size = _estimar_total_segmentos(
+        n_segments,
+        {
+            seg: tamanho
+            for seg, tamanho in zip(amostra, sizes)
+            if isinstance(tamanho, int)
+        },
+    )
 
     position = position_pool.acquire() if (is_parallel and position_pool) else 0
 
@@ -5043,7 +5451,8 @@ async def tqdm_download_segments(
                                 f"Não foi possivel encontrar o UUID do segmento para {fname}"
                             )
 
-                    decrypted_data = await asyncio.to_thread(
+                    decrypted_data = await rodar(
+                        "pos",
                         _decrypt_qobuz_segment,
                         seg_data,
                         raw_key,
@@ -5074,7 +5483,8 @@ async def tqdm_download_segments(
                         try:
                             seg_data = await fetch_segment_fluid(seg_num)
                             async with semaforo_decrypt:
-                                return await asyncio.to_thread(
+                                return await rodar(
+                                    "pos",
                                     _decrypt_qobuz_segment,
                                     seg_data,
                                     raw_key,
@@ -5198,7 +5608,9 @@ async def tqdm_download_segments(
             ui.tail(
                 f"Concluído: {track_name}",
                 ui.stats_text(
-                    total_size,
+                    # Tamanho REAL transferido; total_size pode ser só a
+                    # estimativa da amostra de HEADs.
+                    _baixados[0] or total_size,
                     time.monotonic() - _t0,
                     transferred=_baixados[0],
                 ),
