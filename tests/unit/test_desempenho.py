@@ -159,7 +159,7 @@ async def test_segmentos_janela_deslizante_ordem_e_sem_barreira(tmp_path, monkey
             indice = int(url.rsplit("/", 1)[1])
             iniciados[indice] = _time.monotonic()
             # Segmento 2 lento: na barreira antiga, 6+ só buscava depois dele.
-            latencia = 0.30 if indice == 2 else 0.01
+            latencia = 0.60 if indice == 2 else 0.01
             yield _RespostaSegmento(_segmento(indice), latencia)
 
     async def remux_falso(*args, **kwargs):
@@ -191,8 +191,9 @@ async def test_segmentos_janela_deslizante_ordem_e_sem_barreira(tmp_path, monkey
     # Buscas além da primeira janela começaram antes do segmento lento
     # terminar: a ordem de início passa de 5 mesmo com o 2 demorando.
     assert max(iniciados) == total
-    # O segmento 6 (janela seguinte) começou bem antes de o 2 (0,30 s) acabar.
-    assert iniciados[6] - iniciados[2] < 0.20
+    # O segmento 6 (janela seguinte) começou bem antes de o 2 (0,60 s)
+    # acabar; folga larga para CI lento não virar flaky.
+    assert iniciados[6] - iniciados[2] < 0.40
 
 
 class _ArquivoEscritaCurta:
