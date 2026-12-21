@@ -26,6 +26,11 @@ O desenho, igual nos dois programas:
   quebra: cada URL sai INTEIRA numa linha só, fora do retângulo, pronta
   para copiar (regressão histórica do relatório: URL quebrada na caixa
   copiava só um pedaço);
+- o retângulo é montado aqui, não pelo ``caixa`` do terminal: a
+  medição ANSI atual (núcleo e ``ui._cell_width`` local) trata
+  ``ESC ] ... ESC \\`` como uma sequência só e engole o texto
+  visível entre a abertura e o fecho do OSC 8, então o preenchimento
+  da borda direita sairia errado (linha mais larga que o painel);
 - valor que não é URL ``http(s)`` sem espaços/controles nunca vira
   OSC 8 (nada de escape injetado por tag ou texto colado): sai como
   texto comum quebrado por palavras, sem perder o conteúdo.
@@ -33,13 +38,14 @@ O desenho, igual nos dois programas:
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable
 from typing import Any
 
 from ultra_core.ui.apresentacao import Apresentacao
-from ultra_core.ui.cor import RESET
-from ultra_core.ui.terminal import TerminalUI
-from ultra_core.ui.texto import largura_celulas, quebrar_linhas
+from ultra_core.ui.cor import NEGRITO, RESET
+from ultra_core.ui.terminal import BOX_MIN, ESTILOS_CAIXA, TerminalUI
+from ultra_core.ui.texto import largura_celulas, quebrar_linhas, truncar
 
 __all__ = [
     "eh_url",
@@ -140,6 +146,45 @@ def _linhas_internas_links(ap: Apresentacao, links: Iterable[Any]) -> list[str]:
     return linhas
 
 
+_ESCAPES = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\]8;;[^\x1b]*\x1b\\)")
+
+
+def _largura_visivel(texto: str) -> int:
+    """Células visíveis, removendo só os escapes (não o texto do OSC 8)."""
+    return largura_celulas(_ESCAPES.sub("", texto))
+
+
+def _caixa(ap: Apresentacao, titulo: str, internas: list[str]) -> list[str]:
+    """Retângulo do desenho único, medindo o visível de cada linha.
+
+    Mesmo desenho do ``caixa`` do terminal (título na borda, bordas em
+    accent, largura exata da apresentação); só a medição muda, pelo
+    motivo do cabeçalho do módulo. As linhas internas já vêm quebradas
+    para a largura interna por quem chama.
+    """
+    terminal = ap.terminal
+    tl, tr, bl, br, h, v, _ml, _mr = ESTILOS_CAIXA[terminal.nome_estilo_caixa()]
+    total = max(BOX_MIN, ap.largura)
+    interno = total - 4
+    borda = terminal.accent.escape
+    reset = terminal.c(RESET)
+    reset_borda = reset if borda else ""
+    titulo_txt = f" {truncar(titulo, max(1, total - 6))} "
+    falta = max(0, total - 3 - largura_celulas(titulo_txt))
+    estilo_titulo = f"{borda}{terminal.c(NEGRITO)}"
+    saida = [
+        f"{borda}{tl}{h}{reset_borda}{estilo_titulo}"
+        f"{titulo_txt}{reset_borda}{borda}{h * falta}{tr}{reset_borda}"
+    ]
+    for linha in internas:
+        pad = " " * max(0, interno - _largura_visivel(linha))
+        saida.append(
+            f"{borda}{v}{reset_borda} {linha}{reset}{pad} {borda}{v}{reset_borda}"
+        )
+    saida.append(f"{borda}{bl}{h * (total - 2)}{br}{reset_borda}")
+    return saida
+
+
 def _linhas_simples(links: Iterable[Any]) -> list[str]:
     """Sem OSC 8: rótulo e URL inteira numa linha só, copiável."""
     entradas = [
@@ -171,7 +216,7 @@ def painel_links(
     internas = _linhas_internas_links(ap, lista)
     if not internas:
         return []
-    return ap.terminal.caixa(titulo, internas, largura_exata=ap.largura)
+    return _caixa(ap, titulo, internas)
 
 
 def painel_com_links(
@@ -221,4 +266,4 @@ def painel_com_links(
         internas.extend(bloco)
     if not internas:
         return []
-    return ap.terminal.caixa(titulo, internas, largura_exata=ap.largura)
+    return _caixa(ap, titulo, internas)
