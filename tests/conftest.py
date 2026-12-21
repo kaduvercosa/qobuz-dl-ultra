@@ -36,7 +36,23 @@ os.environ["NO_COLOR"] = "1"
 # `tmp_path` dentro do container do app, e isso faria caminhos de teste serem
 # tratados como caminhos de biblioteca do usuário. Os testes iOS definem um
 # HOME de sandbox próprio.
-os.environ["HOME"] = "/tmp/qobuz-dl-ultra-test-home"
+_HOME_TESTE = str(_TMP / "home")
+os.environ["HOME"] = _HOME_TESTE
+# No Windows, expanduser("~") lê USERPROFILE/HOMEDRIVE+HOMEPATH, não HOME.
+os.environ["USERPROFILE"] = _HOME_TESTE
+_expanduser_real = os.path.expanduser
+
+
+def _expanduser_com_home(caminho):
+    texto = os.fspath(caminho)
+    home = os.environ.get("HOME", "")
+    if home and (texto == "~" or texto.startswith(("~/", "~\\"))):
+        resto = texto[1:].lstrip("/\\")
+        return os.path.join(home, resto) if resto else home
+    return _expanduser_real(caminho)
+
+
+os.path.expanduser = _expanduser_com_home
 os.environ.pop("QOBUZ_DL_IOS_HOME", None)
 # A checagem de versao no PyPI e' ao vivo (sem cache): nos testes fica desligada
 # para nao tocar a rede nem mudar a tela inicial. Os testes dela religam.
