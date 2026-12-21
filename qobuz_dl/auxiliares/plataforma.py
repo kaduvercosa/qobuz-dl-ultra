@@ -685,7 +685,7 @@ def backup_config_sem_segredos(config_file: str, destino: str | None = None) -> 
         )
         # ConfigParser: continuação é indentada MAIS que a opção;
         # mesma indentação é opção nova (mesmo fora da lista conhecida).
-        _indent = len(linha) - len(linha.lstrip(" \t"))
+        _indent = len(linha) - len(linha.lstrip())  # recuo Unicode conta
         if (
             continuacao_sensivel
             and linha.strip()
