@@ -13,9 +13,10 @@ padrão do projeto (`qobuz_dl/__init__.py`).
 Ao mudar algo, acrescente uma linha em **Não lançado** na mesma hora; ao
 publicar, renomeie a seção para a nova versão e a data.
 
-## Não lançado
+## [2.7.9] - 2026-12-21
 
 ### Corrigido
+- **Compatibilidade com o ultra-core 0.9.2:** o núcleo publicado removeu o nome `urllib` de `ultra_core.apple.capa` e o shim da capa Apple o reexportava de lá, o que quebrava a importação do programa inteiro com o núcleo novo. O shim agora importa `urllib` da biblioteca padrão (mesmo nome exposto, comportamento idêntico), reexporta o novo `limpar_cache_capa` do núcleo (com reserva sem efeito no núcleo antigo, que não tem cache de capa) também pelo `utils`, e continua funcionando com o ultra-core 0.9.1; a faixa `ultra-core>=0.9.1,<0.10` não muda. Os testes que dublavam o núcleo foram adaptados às APIs novas sem perder a antiga (lookup Apple por `params=`, relatório com `ja_organizado`, executor SQLite dedicado e cache de capa limpo entre sessões no teste do diário).
 - **Aviso de capa reutilizada, sem repetir por faixa:** em álbum/playlist a capa continua buscada uma vez por álbum e reutilizada nas faixas dele, mas a nota da capa não se repete mais em cada faixa (parecia um download de capa por faixa). Quando o reuso acontece, o terminal avisa uma única vez por álbum (`capa reutilizada do álbum · Apple (HQ)`); faixa avulsa mantém a nota dela.
 - **`NO_PROXY` malformado não derruba o programa:** ambiente com `NO_PROXY=[::1]` fazia o httpx levantar `InvalidURL` ao criar qualquer cliente; agora a criação repete sem `trust_env` (conexão direta) só nesse caso.
 - **Pasta de container iOS antigo se autocorrige (igual ao tidal-dl-ultra):** reinstalar/atualizar o a-Shell troca o UUID do container e o `directory` gravado com o UUID velho fazia todo download avisar destino indisponível. Na leitura do config, caminho de outro container com sufixo `Documents/...` é regravado uma vez como `~/Documents/...`, preservando comentários e ordem, e o aviso some; destino externo realmente indisponível (iCloud/Arquivos) continua preservado sem regravar, e `--dry-run`/leitura não gravam nada (correção só em memória). O `doctor --fix` também aplica a correção.

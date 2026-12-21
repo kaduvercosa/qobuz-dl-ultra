@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import sys as _sys
 import types as _types
+import urllib  # noqa: F401  (reexport histórico; o núcleo 0.9.2 não o expõe mais)
 from typing import Any
 
 from ultra_core.apple import capa as _nucleo
@@ -123,11 +124,18 @@ from ultra_core.apple.capa import (
     unicodedata as unicodedata,
 )
 from ultra_core.apple.capa import (
-    urllib as urllib,
-)
-from ultra_core.apple.capa import (
     vocabulario_de as vocabulario_de,
 )
+
+try:
+    from ultra_core.apple.capa import (
+        limpar_cache_capa as limpar_cache_capa,
+    )
+except ImportError:  # ultra-core < 0.9.2: sem cache de capa p/ limpar
+
+    def limpar_cache_capa() -> None:
+        """Sem efeito no núcleo antigo (não há cache de capa)."""
+
 
 from qobuz_dl.apple_vocabulario import VOCABULARIO_QOBUZ
 from qobuz_dl.http_download import make_client

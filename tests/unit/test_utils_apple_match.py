@@ -18,6 +18,8 @@ Live/Deluxe, coletânea) precisam continuar rejeitando: capa errada é pior que
 nenhuma capa. Tudo aqui roda com uma sessão falsa -- nunca toca a rede.
 """
 
+from urllib.parse import parse_qs, urlparse
+
 import pytest
 
 from qobuz_dl import utils
@@ -56,6 +58,16 @@ class _Sessao:
     async def head(self, url, **_kw):
         self.heads.append(url)
         return _Resp({}, status=self.head_status)
+
+
+def _param_lookup(chamada, nome):
+    # ultra-core >= 0.9.2 manda UPC/ISRC em `params=`; o antigo punha na
+    # query da URL. O pedido é o mesmo (o httpx codifica os params).
+    url, params = chamada
+    if params and nome in params:
+        return params[nome]
+    valores = parse_qs(urlparse(url).query).get(nome)
+    return valores[0] if valores else None
 
 
 _CAPA = "https://img.test/100x100bb.jpg"
@@ -245,7 +257,8 @@ class TestLookupExato:
             s, isrc="USX", artist="Cardi B", album="Please Me", track_title="Please Me"
         )
         assert url is not None
-        assert "lookup?isrc=USX" in s.chamadas[0][0]
+        assert "/lookup" in s.chamadas[0][0]
+        assert _param_lookup(s.chamadas[0], "isrc") == "USX"
 
     async def test_isrc_em_colet_nea_e_rejeitado(self):
         s = _Sessao(lookup=corpo(faixa("Cardi B", "Hits 2019", "Please Me")))
@@ -286,9 +299,11 @@ class TestLookupExato:
         assert all("/lookup" not in u for u, _ in s.chamadas)
 
     async def test_codigo_e_escapado_na_url(self):
+        # O código vai como valor de parâmetro (params= no núcleo novo,
+        # query codificada no antigo): nunca quebra a URL em dois params.
         s = _Sessao(lookup=corpo())
         await buscar(s, upc="a b&c", artist="x", album="y")
-        assert "a%20b%26c" in s.chamadas[0][0]
+        assert _param_lookup(s.chamadas[0], "upc") == "a b&c"
 
 
 # ---------------------------------------------------------------------------
@@ -1409,7 +1424,7 @@ class _LojaApple:
         self.chamadas.append((url, params))
         pais = params.get("country", "br")
         if "/lookup" in url:
-            if "isrc=" in url:
+            if "isrc=" in url or "isrc" in params:
                 linhas = [
                     self._linha_faixa(cid, t)
                     for cid, a in self.albuns.items()

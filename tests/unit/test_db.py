@@ -19,6 +19,7 @@ As três frentes cobertas:
 
 import contextlib
 import sqlite3
+import threading
 
 import pytest
 
@@ -602,21 +603,26 @@ class TestHandleDownloadId:
             saved_path=arquivo_ausente,
         )
 
-        chamadas = []
-        to_thread_real = db_module.asyncio.to_thread
+        # Espia a abertura do banco: ela tem de acontecer fora da thread
+        # do event loop (asyncio.to_thread no núcleo antigo, executor
+        # sqlite dedicado no >= 0.9.2 -- o mecanismo é do núcleo).
+        principal = threading.get_ident()
+        threads = []
+        connect_real = sqlite3.connect
 
-        async def _to_thread_espiado(func, *args, **kwargs):
-            chamadas.append(func)
-            return await to_thread_real(func, *args, **kwargs)
+        def _connect_espiado(*args, **kwargs):
+            threads.append(threading.get_ident())
+            return connect_real(*args, **kwargs)
 
-        monkeypatch.setattr(db_module.asyncio, "to_thread", _to_thread_espiado)
+        monkeypatch.setattr(db_module.sqlite3, "connect", _connect_espiado)
 
         resultado = await handle_download_id(
             caminho, "stale-thread", add_id=False, quality=27
         )
 
         assert resultado is None  # caminho sumiu: registro removido
-        assert len(chamadas) == 1  # uma ida à thread p/ a consulta toda
+        assert threads and all(t != principal for t in threads), threads
+        assert len(set(threads)) == 1  # uma ida à thread p/ a consulta toda
 
 
 # ---------------------------------------------------------------------------

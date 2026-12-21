@@ -76,7 +76,7 @@ class _Apple:
             return _Resp({}, self.status)
         params = kw.get("params") or {}
         if "/lookup" in url:
-            if "isrc=" in url:
+            if "isrc=" in url or "isrc" in params:
                 return _Resp({"results": self.isrc_linhas})
             if params.get("entity") == "song" and params.get("id") in self.albuns:
                 cid = params["id"]

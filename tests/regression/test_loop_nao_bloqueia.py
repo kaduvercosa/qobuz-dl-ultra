@@ -39,9 +39,10 @@ async def test_relatorio_le_e_grava_fora_do_loop(tmp_path, monkeypatch):
         threads.append(("load", threading.get_ident()))
         return carregar(path)
 
-    def gravar_espiao(path, report):
+    def gravar_espiao(path, report, **kwargs):
+        # **kwargs: o núcleo >= 0.9.2 passa ja_organizado= ao gravar.
         threads.append(("save", threading.get_ident()))
-        return gravar(path, report)
+        return gravar(path, report, **kwargs)
 
     monkeypatch.setattr(pp, "_load_report", carregar_espiao)
     monkeypatch.setattr(pp, "_save_report", gravar_espiao)
@@ -61,9 +62,9 @@ async def test_relatorio_le_e_grava_fora_do_loop(tmp_path, monkeypatch):
 async def test_loop_continua_respondendo_durante_a_gravacao(tmp_path, monkeypatch):
     gravar = pp._save_report
 
-    def gravar_lento(path, report):
+    def gravar_lento(path, report, **kwargs):
         time.sleep(0.3)  # disco lento / report.html grande
-        return gravar(path, report)
+        return gravar(path, report, **kwargs)
 
     monkeypatch.setattr(pp, "_save_report", gravar_lento)
 
