@@ -120,6 +120,184 @@ async def test_qopy_get_track_url_retries_and_parses():
             assert res["bit_depth"] == 24
 
 
+def _cliente_track_url(monkeypatch, respostas):
+    """Client com assinatura ativa e ``api_call`` servindo ``respostas``.
+
+    ``respostas`` mapeia endpoint -> payload (ou exceção a levantar).
+    A sessão segmentada já nasce pronta (``session_id`` presente), então
+    o caminho ``file/url`` não pede ``session/start``.
+    """
+    client = Client()
+    client.session_id = "sessao-pronta"
+    client.session = object()  # type: ignore[assignment]
+    chamadas = []
+
+    async def api_call(endpoint, **kwargs):
+        chamadas.append(endpoint)
+        resposta = respostas[endpoint]
+        if isinstance(resposta, Exception):
+            raise resposta
+        # Cópia: a normalização muta o dict e um caso não pode vazar
+        # para o próximo reaproveitando o mesmo payload.
+        return dict(resposta) if isinstance(resposta, dict) else resposta
+
+    monkeypatch.setattr(client, "api_call", api_call)
+    monkeypatch.setattr(
+        client, "check_subscription", lambda: {"is_active": True, "status": "ok"}
+    )
+    return client, chamadas
+
+
+@pytest.mark.asyncio
+async def test_get_track_url_file_url_normaliza_bits_depth_e_taxa_hz(monkeypatch):
+    """``file/url`` manda ``bits_depth``/96000; o contrato é ``bit_depth``/96.0."""
+    client, chamadas = _cliente_track_url(
+        monkeypatch,
+        {
+            "file/url": {
+                "url": "https://stream.qobuz.com/track.flac",
+                "bits_depth": 24,
+                "sampling_rate": 96000,
+            }
+        },
+    )
+
+    res = await client.get_track_url("102030", fmt_id=27, force_segments=True)
+
+    assert chamadas == ["file/url"]
+    assert res["bit_depth"] == 24
+    assert res["sampling_rate"] == 96.0
+    assert isinstance(res["sampling_rate"], float)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("fmt_id", [5, 7, 27])
+async def test_get_track_url_getfileurl_tambem_normaliza(monkeypatch, fmt_id):
+    """O caminho ``track/getFileUrl`` entrega o mesmo contrato do segmentado.
+
+    Sem normalizar aqui, quem indexa ``res["bit_depth"]`` (o
+    ``_get_format`` do downloader) caía em formato desconhecido quando
+    a resposta só trazia ``bits_depth`` e a taxa em Hz.
+    """
+    client, chamadas = _cliente_track_url(
+        monkeypatch,
+        {
+            "track/getFileUrl": {
+                "url": "https://stream.qobuz.com/track.flac",
+                "bits_depth": 24,
+                "sampling_rate": 96000,
+            }
+        },
+    )
+
+    res = await client.get_track_url("102030", fmt_id=fmt_id)
+
+    assert chamadas == ["track/getFileUrl"]
+    assert res["bit_depth"] == 24
+    assert res["sampling_rate"] == 96.0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "taxa,esperada",
+    [
+        (44100, 44.1),
+        (96, 96),  # já em kHz: não mexe
+        (44.1, 44.1),
+        ("96000", 96.0),  # texto numérico não derruba com TypeError
+        ("44,1", 44.1),
+        (None, None),  # desconhecida continua desconhecida
+        ("", None),
+        ("sem taxa", None),
+        (True, None),  # bool não é 1 kHz
+        (float("inf"), None),
+        (0, None),
+        (-96000, None),
+    ],
+)
+async def test_get_track_url_taxa_estranha_nao_derruba_nem_inventa(
+    monkeypatch, taxa, esperada
+):
+    client, _ = _cliente_track_url(
+        monkeypatch,
+        {"file/url": {"url": "u", "bits_depth": 16, "sampling_rate": taxa}},
+    )
+
+    res = await client.get_track_url("1", fmt_id=27, force_segments=True)
+
+    assert res["bit_depth"] == 16
+    assert res["sampling_rate"] == esperada
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("vazio", [None, "", 0])
+async def test_get_track_url_bit_depth_vazio_usa_bits_depth(monkeypatch, vazio):
+    """Valor vazio não bloqueia o fallback: ``bit_depth`` nulo + ``bits_depth``."""
+    client, _ = _cliente_track_url(
+        monkeypatch,
+        {
+            "file/url": {
+                "url": "u",
+                "bit_depth": vazio,
+                "bits_depth": 24,
+                "sampling_rate": 96000,
+            }
+        },
+    )
+
+    res = await client.get_track_url("1", fmt_id=27, force_segments=True)
+
+    assert res["bit_depth"] == 24
+
+
+@pytest.mark.asyncio
+async def test_get_track_url_bit_depth_presente_vence_bits_depth(monkeypatch):
+    client, _ = _cliente_track_url(
+        monkeypatch,
+        {
+            "file/url": {
+                "url": "u",
+                "bit_depth": 16,
+                "bits_depth": 24,
+                "sampling_rate": 44100,
+            }
+        },
+    )
+
+    res = await client.get_track_url("1", fmt_id=27, force_segments=True)
+
+    assert res["bit_depth"] == 16
+    assert res["sampling_rate"] == 44.1
+
+
+@pytest.mark.asyncio
+async def test_get_track_url_resposta_nao_dict_nao_quebra(monkeypatch):
+    """Payload não-dict volta como veio (quem consome trata como amostra)."""
+    client, _ = _cliente_track_url(monkeypatch, {"file/url": ["url"]})
+
+    res = await client.get_track_url("1", fmt_id=27, force_segments=True)
+
+    assert res == ["url"]
+
+
+@pytest.mark.asyncio
+async def test_get_track_url_getfileurl_nao_dict_cai_pro_segmentado(monkeypatch):
+    """``["url"]`` não é resposta com URL: ``"url" in lista`` não basta."""
+    client, chamadas = _cliente_track_url(
+        monkeypatch,
+        {
+            "track/getFileUrl": ["url"],
+            "file/url": {"url": "u", "bits_depth": 24, "sampling_rate": 96000},
+        },
+    )
+
+    res = await client.get_track_url("1", fmt_id=27)
+
+    assert chamadas == ["track/getFileUrl", "file/url"]
+    assert res["bit_depth"] == 24
+    assert res["sampling_rate"] == 96.0
+
+
 @pytest.mark.asyncio
 async def test_get_artist_tracks_usa_extra_tracks_e_nao_albums(monkeypatch):
     client = Client()

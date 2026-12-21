@@ -59,6 +59,28 @@ mypy qobuz_dl        # mypy 1.15.0, a mesma versão do a-Shell e do CI
 
 ## 4. No a-Shell (iPhone/iPad)
 
+O Eduardo testa os programas ultra pelo a-Shell (Python 3.13 no aparelho
+dele), então **toda mudança confere antes a documentação oficial do
+a-Shell no GitHub** ([holzschu/a-shell](https://github.com/holzschu/a-shell))
+e respeita os limites que ela declara:
+
+- **pip só instala pacote Python puro** — o compilador C do a-Shell não
+  gera biblioteca dinâmica que o Python consiga carregar, então nada de
+  dependência nova com extensão C nem extra de recurso: use o que já vem
+  instalado no a-Shell. Correção nova entra em Python puro, sem
+  dependência nova, e roda no Python do a-Shell e no piso do projeto
+  (3.10) sem erro.
+- **Escrita só em `~/Documents`, `~/Library` e `~/tmp`** — a raiz `~` não
+  é gravável no iOS; caminho de config/download precisa resolver para
+  dentro de `~/Documents` (é o que o resolvedor de pastas já faz).
+- **Sem forks/sockets no WebAssembly** e sem criar processos: hook de
+  shell (`--on-*`) não roda no a-Shell; rede e download são do Python.
+- Atalhos do iOS usam as ações do a-Shell (**Execute Command** para
+  comando curto, **Execute Long Command** para download) — veja
+  [`IOS_ATALHO.md`](IOS_ATALHO.md).
+
+Na prática, para desenvolver/testar no aparelho:
+
 - Instale só `pip install -r requirements-dev.txt`; não instale os extras de recursos (use o que já vem no a-Shell).
 - Se um teste passar de 30 s, a pilha de todas as threads é gravada em `travamento.txt` (na raiz). Ajuste o limite com `QDL_TESTE_LIMITE_S=60 pytest` (`0` desliga).
 - Se o pytest terminar **sem a linha final** de resumo (`N passed in X s`), o processo foi encerrado antes do fim e o resultado não vale: rode `pytest -x -q -p no:randomly` e envie o `travamento.txt`.

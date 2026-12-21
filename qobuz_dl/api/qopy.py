@@ -1565,6 +1565,40 @@ class Client:
         # outros que compartilharam o voo.
         return dict(resultado) if isinstance(resultado, dict) else resultado
 
+    @staticmethod
+    def _normalizar_resposta_track_url(track: Any) -> Any:
+        """Contrato único da resposta de ``get_track_url``, venha de onde vier.
+
+        O ``file/url`` (segmentado) manda ``bits_depth`` e a taxa em Hz
+        (96000); o ``track/getFileUrl`` pode mandar o mesmo vocabulário.
+        Quem consome lê ``bit_depth`` e a taxa em kHz (96.0) -- o
+        ``_get_format`` do downloader indexa ``bit_depth`` direto, então
+        resposta sem normalizar virava formato desconhecido. Valor vazio
+        não bloqueia o fallback (``bit_depth: None`` com ``bits_depth``
+        presente usa o ``bits_depth``) e taxa lixo (``None``, texto não
+        numérico, bool, infinito) vira desconhecida em vez de derrubar o
+        download com ``TypeError`` nem virar qualidade falsa.
+        """
+        if not isinstance(track, dict):
+            return track
+        if not track.get("bit_depth") and track.get("bits_depth"):
+            track["bit_depth"] = track["bits_depth"]
+        taxa = track.get("sampling_rate")
+        if taxa is not None:
+            numero: float | None = None
+            if not isinstance(taxa, bool):
+                try:
+                    numero = float(str(taxa).strip().replace(",", "."))
+                except (TypeError, ValueError):
+                    numero = None
+            if numero is None or not math.isfinite(numero) or numero <= 0:
+                track["sampling_rate"] = None
+            elif numero > 1000:
+                track["sampling_rate"] = numero / 1000
+            elif isinstance(taxa, str):
+                track["sampling_rate"] = numero
+        return track
+
     async def _get_track_url_sem_dedup(
         self, id: Any, fmt_id: Any, force_segments: bool = False
     ) -> Any:
@@ -1574,12 +1608,14 @@ class Client:
                 f"Assinatura inativa ou expirada ({sub_info['status']}). Download bloqueado."
             )
         if int(fmt_id) == 5:
-            return await self.api_call("track/getFileUrl", id=id, fmt_id=fmt_id)
+            return self._normalizar_resposta_track_url(
+                await self.api_call("track/getFileUrl", id=id, fmt_id=fmt_id)
+            )
         if not force_segments:
             try:
                 track = await self.api_call("track/getFileUrl", id=id, fmt_id=fmt_id)
-                if "url" in track:
-                    return track
+                if isinstance(track, dict) and "url" in track:
+                    return self._normalizar_resposta_track_url(track)
             except Exception as e:
                 logger.debug(f"track/getFileUrl falhou, caindo pro segmentado: {e}")
         http_client = self.session
@@ -1593,12 +1629,10 @@ class Client:
                     self.session_infos = session["infos"]
                     self.session_key = self._derive_session_key()
                     http_client.headers.update({"X-Session-Id": self.session_id})
-        track = await self.api_call("file/url", id=id, fmt_id=fmt_id)
-        if "bits_depth" in track and "bit_depth" not in track:
-            track["bit_depth"] = track["bits_depth"]
-        if track.get("sampling_rate", 0) > 1000:
-            track["sampling_rate"] = track["sampling_rate"] / 1000
-        if "key" in track:
+        track = self._normalizar_resposta_track_url(
+            await self.api_call("file/url", id=id, fmt_id=fmt_id)
+        )
+        if isinstance(track, dict) and "key" in track:
             track["raw_key"] = self._unwrap_track_key(track["key"])
         return track
 
