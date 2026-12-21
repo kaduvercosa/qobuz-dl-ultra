@@ -10,6 +10,7 @@ apagando um arquivo de prova, não só lido dos bits de permissão do SO
 
 from __future__ import annotations
 
+import configparser
 import importlib
 import os
 import re
@@ -207,6 +208,185 @@ def corrigir_caminho_ios(
             resto = os.path.join(*resto_partes) if resto_partes else ""
             return os.path.join(documentos, resto) if resto else documentos
     return expandido
+
+
+def _uuid_container(caminho: str) -> str:
+    """UUID em ``.../Containers/Data/Application/<UUID>/...`` (ou ``""``)."""
+    marcador = f"/{_MARCA_CONTAINER_IOS}/"
+    normalizado = caminho.replace("\\", "/")
+    if marcador not in normalizado:
+        return ""
+    return normalizado.rsplit(marcador, 1)[1].split("/")[0]
+
+
+def caminho_portatil_container_antigo(
+    caminho: str | os.PathLike[str] | None, *, home: str | None = None
+) -> str | None:
+    """``~/Documents/...`` se ``caminho`` é de um container iOS antigo.
+
+    Reinstalar/atualizar o a-Shell troca o UUID do container e o
+    ``config.ini`` restaurado fica com o UUID velho: o caminho gravado
+    não existe mais, embora a pasta seja a mesma em ``~/Documents``.
+    Quando o sufixo é ``Documents/...`` de outro container, devolve a
+    forma portátil com o mesmo sufixo, para o config ser regravado uma
+    vez e o aviso de destino indisponível sumir (igual ao tidal #106).
+
+    Devolve ``None`` (valor preservado) para container atual,
+    ``~/...``/relativo, container sem sufixo ``Documents``, destino
+    externo (iCloud/Arquivos) mesmo indisponível e destino de outro
+    container que comprovadamente existe.
+    """
+    container = _home_ios(home)
+    if not container:
+        return None
+    bruto = os.fspath(caminho).strip() if caminho is not None else ""
+    if not os.path.isabs(bruto):
+        return None
+    normalizado = os.path.normpath(bruto)
+    documentos = os.path.normpath(os.path.join(container, "Documents"))
+    if normalizado == documentos or normalizado.startswith(documentos + os.sep):
+        return None
+    marcador = f"/{_MARCA_CONTAINER_IOS}/"
+    texto = normalizado.replace("\\", "/")
+    if marcador not in texto:
+        return None
+    resto = texto.rsplit(marcador, 1)[1]
+    partes = resto.split("/")
+    if len(partes) < 2 or not partes[0] or partes[1] != "Documents":
+        return None
+    if partes[0] == _uuid_container(container):
+        return None
+    if os.path.isdir(normalizado):
+        return None
+    sufixo = partes[2:]
+    return "~/Documents" + ("/" + "/".join(sufixo) if sufixo else "")
+
+
+def _regravar_chave_ini(
+    texto: str, secao: str, chave: str, valor: str
+) -> tuple[str, str] | None:
+    """Troca ``chave`` na seção que a declara, preservando o resto.
+
+    A ocorrência válida é a da seção do programa; sem ela, a de
+    ``[DEFAULT]`` herdada -- nunca cria cópia local por cima da
+    herança. Comentários, ordem e linhas em branco ficam; só
+    continuação de verdade do valor antigo sai junto. Mesmo desenho
+    do tidal-dl-ultra/deezer-dl-ultra.
+    """
+    padrao_secao = re.compile(r"^\s*\[(?P<nome>.+)\]")
+    padrao_chave = re.compile(
+        r"^(?P<recuo>\s*)(?P<chave>[^\s=:#;][^=:]*?)(?P<sep>\s*[=:])(?P<valor>.*)$"
+    )
+    linhas = texto.splitlines()
+    ocorrencias: dict[str, int] = {}
+    atual = ""
+    recuo_opcao: int | None = None
+    for i, linha in enumerate(linhas):
+        if not linha.strip() or linha.lstrip()[:1] in ("#", ";"):
+            continue
+        recuo_linha = len(linha) - len(linha.lstrip())
+        if recuo_opcao is not None and recuo_linha > recuo_opcao:
+            continue
+        casamento = padrao_secao.match(linha)
+        if casamento:
+            atual = casamento.group("nome")
+            recuo_opcao = None
+            continue
+        casamento = padrao_chave.match(linha)
+        if casamento:
+            recuo_opcao = recuo_linha
+            if casamento.group("chave").strip().lower() == chave and atual in (
+                secao,
+                "DEFAULT",
+            ):
+                ocorrencias.setdefault(atual, i)
+    declarante = (
+        secao
+        if secao in ocorrencias
+        else ("DEFAULT" if "DEFAULT" in ocorrencias else None)
+    )
+    if declarante is None:
+        return None
+    i = ocorrencias[declarante]
+    casamento = padrao_chave.match(linhas[i])
+    assert casamento is not None
+    recuo = len(casamento.group("recuo"))
+    remover: set[int] = set()
+    for j in range(i + 1, len(linhas)):
+        seguinte = linhas[j]
+        if not seguinte.strip() or seguinte.lstrip()[:1] in ("#", ";"):
+            continue
+        if len(seguinte) - len(seguinte.lstrip()) <= recuo:
+            break
+        remover.add(j)
+    linhas = [linha for j, linha in enumerate(linhas) if j not in remover]
+    partes_valor = valor.split("\n")
+    linhas[i] = (
+        f"{casamento.group('recuo')}{casamento.group('chave')}"
+        f"{casamento.group('sep')} {partes_valor[0]}"
+    )
+    continuacoes = [
+        f"{casamento.group('recuo')}    {parte}" for parte in partes_valor[1:]
+    ]
+    linhas[i + 1 : i + 1] = continuacoes
+    novo = "\n".join(linhas) + ("\n" if texto.endswith("\n") else "")
+    return novo, declarante
+
+
+#: Pastas gravadas no config que a autocorreção alcança (canônica e legada).
+CHAVES_PASTA = ("directory", "default_folder")
+
+
+def autocorrigir_container_antigo(
+    cfg: configparser.ConfigParser,
+    secao: str,
+    caminho: str,
+    *,
+    persistir: bool = True,
+    home: str | None = None,
+) -> list[tuple[str, str]]:
+    """Regrava uma vez pasta de container iOS antigo como ``~/Documents/...``.
+
+    Só o sufixo ``Documents/...`` de outro container é corrigido;
+    destino externo indisponível fica preservado, sem regravar. A
+    gravação preserva comentários/ordem e acontece uma vez: na
+    leitura seguinte o valor já é ``~/Documents/...``. Com
+    ``persistir=False`` (``--dry-run``/leitura) a correção vale só em
+    memória. Falha ao gravar nunca bloqueia o comando. Devolve as
+    correções ``(chave, valor_novo)`` aplicadas.
+    """
+    correcoes: list[tuple[str, str]] = []
+    for chave in CHAVES_PASTA:
+        if not cfg.has_option(secao, chave):
+            continue
+        bruto = cfg.get(secao, chave)
+        corrigido = caminho_portatil_container_antigo(bruto, home=home)
+        if corrigido and corrigido != bruto.strip():
+            correcoes.append((chave, corrigido))
+    if not correcoes:
+        return []
+    texto = None
+    if persistir:
+        try:
+            with open(caminho, encoding="utf-8") as arquivo:
+                texto = arquivo.read()
+        except OSError:
+            texto = None
+    for chave, corrigido in correcoes:
+        declarante = secao
+        if texto is not None:
+            regravado = _regravar_chave_ini(texto, secao, chave, corrigido)
+            if regravado is not None:
+                texto, declarante = regravado
+        cfg.set(declarante, chave, corrigido)
+    if texto is not None:
+        try:
+            from ultra_core.configuracao import gravar_texto
+
+            gravar_texto(caminho, texto)
+        except Exception:
+            pass  # só em memória desta vez; próxima leitura tenta de novo
+    return correcoes
 
 
 def validar_directory(raw: str | os.PathLike[str] | None) -> str:

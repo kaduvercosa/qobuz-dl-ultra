@@ -438,13 +438,29 @@ def apply_fixes(*, config_file: str, directory: Optional[str]) -> list[Fix]:
 
     1. config.ini legível por outros usuários -> chmod 600 (o arquivo guarda
        e-mail e, às vezes, token);
-    2. pasta de downloads configurada que ainda não existe -> cria.
+    2. pasta de downloads configurada que ainda não existe -> cria;
+    3. pasta de container iOS antigo -> regrava como ~/Documents/...
 
     Nunca apaga, move nem reescreve conteúdo; o resto (instalar pacote, refazer
     o login, mexer no config) continua sendo ação do usuário. Devolve uma
     entrada por coisa corrigida ou que falhou ao corrigir; nada a fazer = [].
     """
     fixes: list[Fix] = []
+    if os.path.isfile(config_file):
+        cfg = configparser.ConfigParser(interpolation=None)
+        try:
+            cfg.read(config_file, encoding="utf-8")
+            from qobuz_dl.configuracao.paths import autocorrigir_container_antigo
+
+            secao = "qobuz" if cfg.has_section("qobuz") else "DEFAULT"
+            for chave, novo in autocorrigir_container_antigo(
+                cfg, secao, config_file, persistir=True
+            ):
+                fixes.append(
+                    Fix("Pasta de container antigo", True, f"{chave} = {novo}")
+                )
+        except configparser.Error:
+            pass
     if os.name == "posix" and os.path.isfile(config_file):
         mode = stat.S_IMODE(os.stat(config_file).st_mode)
         if mode & 0o077:
