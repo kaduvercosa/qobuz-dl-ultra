@@ -610,7 +610,7 @@ Mostra estatísticas detalhadas sobre sua biblioteca e downloads efetuados.
 
 ## inspect
 
-Mostra tudo de uma faixa local: dados técnicos, tags por assunto, capas, letras, diagnóstico e autenticidade (ou resume uma pasta).
+Mostra tudo de uma faixa local: dados técnicos, tags por assunto, painel `COMMENT` destrinchado (cada parte na sua linha, rótulo em `accent_color`, links em linhas próprias), capas, letras, diagnóstico e autenticidade (ou resume uma pasta). Nos painéis `LINKS` e `COMMENT`, cada URL sai inteira numa linha lógica só dentro do retângulo, sem alargar o painel (quem quebra visualmente é o terminal), para o toque/clique abrir o endereço inteiro também no iPhone/a-Shell; sem cor/TTY (`NO_COLOR`, pipe), a URL sai inteira em texto puro.
 
 **Uso:** `qobuz-dl inspect [opções] [ARQUIVO_OU_PASTA]`
 
