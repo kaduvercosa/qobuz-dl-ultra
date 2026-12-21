@@ -284,7 +284,7 @@ class TestMakeClient:
             "limits",
             {
                 "max_connections": 32,
-                "max_keepalive_connections": 16,
+                "max_keepalive_connections": 32,
                 "keepalive_expiry": 30.0,
             },
         )

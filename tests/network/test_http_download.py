@@ -209,7 +209,8 @@ async def test_conexao_que_cai_no_meio_e_retomada_por_range(tmp_path):
 
 async def test_erro_de_disco_apos_chunk_nao_vira_retry_de_rede(tmp_path, monkeypatch):
     destino = tmp_path / "faixa.bin"
-    cliente = servidor(data=b"conteudo-em-varios-chunks" * 100)
+    # > 2 blocos de escrita coalescida (1 MiB): a falha é no 2º bloco.
+    cliente = servidor(data=b"conteudo-em-varios-chunks" * 100_000)
     original_call = hd._local_io_call
     gravacoes = 0
 
@@ -233,7 +234,7 @@ async def test_erro_de_disco_apos_chunk_nao_vira_retry_de_rede(tmp_path, monkeyp
             backoff_base=0,
         )
 
-    assert gravacoes == 2  # o primeiro chunk já foi gravado
+    assert gravacoes == 2  # o primeiro bloco já foi gravado
     assert erro.value.errno == errno.ENOSPC
     assert isinstance(erro.value.__cause__, OSError)
     assert erro.value.__cause__.errno == errno.ENOSPC

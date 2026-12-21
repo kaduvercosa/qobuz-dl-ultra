@@ -147,6 +147,39 @@ SEGMENTO_ESPERA_MAX_S = 60  # espera máxima entre uma tentativa e a seguinte
 # multiplexadas na mesma conexão, então lotes maiores não abrem conexões novas.
 HEAD_LOTE_H2 = 16
 
+# Redraw da barra no máximo 10x/s: em CDN rápida, bar.update por pedaço
+# (milhares) gastava loop/terminal sem mudar o desenho. O total final é
+# sempre descarregado (flush) antes de fechar a barra.
+BARRA_INTERVALO_S = 0.1
+
+
+class _BarraComThrottle:
+    """Acumula deltas e só redesenha a barra a cada ``BARRA_INTERVALO_S``."""
+
+    def __init__(self, bar: Any) -> None:
+        self._bar = bar
+        self._pendente = 0
+        self._ultimo = 0.0
+
+    @property
+    def efetivo(self) -> int:
+        """Bytes já contados (desenhados + pendentes)."""
+        return int(self._bar.n) + self._pendente
+
+    def somar(self, delta: int, *, forcar: bool = False) -> None:
+        if not delta:
+            return
+        self._pendente += delta
+        agora = time.monotonic()
+        if forcar or delta < 0 or agora - self._ultimo >= BARRA_INTERVALO_S:
+            self.flush()
+
+    def flush(self) -> None:
+        if self._pendente:
+            self._bar.update(self._pendente)
+            self._pendente = 0
+        self._ultimo = time.monotonic()
+
 
 def _quality_tag(file_format: Any, bit_depth: Any, sampling_rate: Any = None) -> Any:
     """``{quality_tag}`` da pasta: ``FLAC 24/96`` (bits E taxa), só ``MP3``.
@@ -1694,9 +1727,11 @@ class Download:
                 or not sentinel_tracks.get(str(_t.get("id")), {}).get("path")
             )
             _no_disco: dict[str, Any] = {}
+            _scan_ok = False
             if _precisa_scan and os.path.isdir(working_dirn):
                 try:
                     _no_disco = await asyncio.to_thread(scan_dest_folder, working_dirn)
+                    _scan_ok = True
                 except Exception:
                     _no_disco = {}
             for _t, _res in zip(_items_album, results):
@@ -1843,7 +1878,18 @@ class Download:
                     album=db_album,
                 )
 
+                # Reaproveita a varredura já feita (caminhos remapeados da
+                # pasta provisória para a final): sem varrer o álbum de novo.
+                _dest_files_scan = None
+                if _scan_ok and _no_disco:
+                    _dest_files_scan = {
+                        tid: os.path.join(
+                            final_dirn, os.path.relpath(caminho, working_dirn)
+                        )
+                        for tid, caminho in _no_disco.items()
+                    }
                 await self._absorb_playlist_copies(
+                    dest_files=_dest_files_scan,
                     dest_dir=final_dirn,
                     file_format=_formato_agregado,
                     quality_met=_quality_met_final,
@@ -3185,6 +3231,57 @@ class Download:
             )
             mb_task = asyncio.create_task(_musicbrainz_ids(track_metadata, _album_mb))
 
+        # Pré-buscas do pós, junto do download (rede × rede/disco, sem
+        # segurar a vaga de pós depois): a lista completa de faixas para a
+        # numeração das tags e as letras do Qobuz (original e tradução em
+        # paralelo, não em série). Nenhuma levanta exceção; se a faixa for
+        # descartada antes do pós, terminam sozinhas como a do MusicBrainz.
+        async def _lista_para_tags() -> tuple:
+            try:
+                if is_track:
+                    return (
+                        await self._com_lista_completa_de_faixas(track_metadata),
+                        album_or_track_metadata,
+                    )
+                album_completo = (
+                    await self._com_lista_completa_de_faixas(
+                        {"album": album_or_track_metadata}
+                    )
+                )["album"]
+                return track_metadata, album_completo
+            except Exception:
+                # Sem a lista, numeração por disco (comportamento anterior).
+                logger.debug("Falha ao completar lista de faixas", exc_info=True)
+                return track_metadata, album_or_track_metadata
+
+        lista_task = asyncio.create_task(_lista_para_tags())
+
+        letras_task = None
+        if getattr(self, "fetch_lyrics", False) and hasattr(self, "lyrics_engine"):
+
+            async def _letras_qobuz() -> tuple:
+                idioma = getattr(self.settings, "lyrics_translation_lang", "pt")
+                if idioma:
+                    original, traducao_json = await asyncio.gather(
+                        self._fetch_qobuz_lyrics_json(track_metadata["id"]),
+                        self._fetch_qobuz_lyrics_json(
+                            track_metadata["id"], language=idioma
+                        ),
+                    )
+                    traducao = (
+                        traducao_json.get("translation")
+                        if isinstance(traducao_json, dict)
+                        else None
+                    )
+                    return original, traducao, idioma
+                return (
+                    await self._fetch_qobuz_lyrics_json(track_metadata["id"]),
+                    None,
+                    idioma,
+                )
+
+            letras_task = asyncio.create_task(_letras_qobuz())
+
         # Faixa já baixada em OUTRA pasta (típico: veio por uma playlist)? Só copia o
         # arquivo em vez de baixar de novo DEPOIS de conferir com o Qobuz (ID,
         # duração, formato, bit depth e taxa) e de verificar a integridade (ffmpeg).
@@ -3403,19 +3500,7 @@ class Download:
         tag_function = metadata.tag_mp3 if is_mp3 else metadata.tag_flac
         # Faixa avulsa/playlist: busca a lista de faixas do álbum para a
         # numeração contínua (1..N) das tags em álbuns com vários discos.
-        tag_track_metadata = track_metadata
-        tag_album_metadata = album_or_track_metadata
-        if is_track:
-            tag_track_metadata = await self._com_lista_completa_de_faixas(
-                track_metadata
-            )
-        else:
-            # Álbum com lista de faixas incompleta: mesma busca, sobre o álbum.
-            tag_album_metadata = (
-                await self._com_lista_completa_de_faixas(
-                    {"album": album_or_track_metadata}
-                )
-            )["album"]
+        tag_track_metadata, tag_album_metadata = await lista_task
         mb_ids = await mb_task if mb_task is not None else None
         # So' passa o argumento quando há IDs confirmados: sem --musicbrainz a
         # chamada continua idêntica à de antes.
@@ -3458,18 +3543,14 @@ class Download:
             )
             search_album = _safe_get(track_metadata, "album", "title", default="")
 
-            qobuz_lyrics_response = await self._fetch_qobuz_lyrics_json(
-                track_metadata["id"]
-            )
-
-            qobuz_translation_response = None
-            translation_lang = getattr(self.settings, "lyrics_translation_lang", "pt")
-            if translation_lang:
-                translation_json = await self._fetch_qobuz_lyrics_json(
-                    track_metadata["id"], language=translation_lang
-                )
-                if isinstance(translation_json, dict):
-                    qobuz_translation_response = translation_json.get("translation")
+            # Buscado em paralelo junto do download (ver letras_task; a
+            # condição acima é a mesma que criou a tarefa).
+            assert letras_task is not None
+            (
+                qobuz_lyrics_response,
+                qobuz_translation_response,
+                translation_lang,
+            ) = await letras_task
 
             translation_note = None
             if (
@@ -3548,6 +3629,12 @@ class Download:
                     )
                 )
 
+        # Probe da qualidade real junto da verificação (leituras
+        # independentes do mesmo arquivo; uma escrita só, nas tags/letras,
+        # já terminou). Se a verificação reprovar, o probe é descartado.
+        _probe_task = asyncio.ensure_future(
+            asyncio.to_thread(qualidade_do_arquivo, final_file)
+        )
         if (
             getattr(self.settings, "verify_after_download", False)
             and not abort_event.is_set()
@@ -3599,6 +3686,7 @@ class Download:
                     caminho=remaining_path or None,
                     erro=verify_message,
                 )
+                _probe_task.cancel()
                 return False
             if ok is None:
                 ui.warn(f"Integridade do áudio não verificada: {verify_message}")
@@ -3606,7 +3694,7 @@ class Download:
         # Qualidade REAL entregue: probe do arquivo final; sem probe,
         # o stream que entregou (fallback incluído); sem nenhum dos
         # dois, só o formato do tier entregue -- nunca o pedido.
-        _sondada_final = await asyncio.to_thread(qualidade_do_arquivo, final_file)
+        _sondada_final = await _probe_task
         if _sondada_final is not None and _sondada_final.conhecida:
             _qualidade_final = _sondada_final
         elif _stream_entregue is not None:
@@ -4177,16 +4265,18 @@ async def _tqdm_download_atomic(
     elif position_pool:
         ui.progress(ui.tail(f"Em Progresso: {track_name}", _progress_tail(track_name)))
 
+    barra = _BarraComThrottle(bar) if bar is not None else None
+
     def on_progress(downloaded: int, total: int | None) -> None:
         vigia.pulso()  # bytes chegando = não está travado (vigia do modo Atalho)
         progresso_bytes.registrar(str(fname), downloaded, total)  # anel do Atalho
-        if bar is None:
+        if bar is None or barra is None:
             return
         if total is not None and bar.total != total:
             bar.total = total
-        delta = downloaded - bar.n
+        delta = downloaded - barra.efetivo
         if delta > 0:
-            bar.update(delta)
+            barra.somar(delta, forcar=total is not None and downloaded >= total)
 
     try:
         result = await download_file(
@@ -4203,7 +4293,8 @@ async def _tqdm_download_atomic(
             should_abort=abort_event.is_set,
             parts=parts,
         )
-        if bar is not None:
+        if bar is not None and barra is not None:
+            barra.flush()
             bar.close()
             bar = None
         if result.parts_note:
@@ -4232,6 +4323,8 @@ async def _tqdm_download_atomic(
     finally:
         progresso_bytes.concluir(str(fname))
         if bar is not None:
+            if barra is not None:
+                barra.flush()
             bar.close()
         if owns_session:
             try:
@@ -4840,6 +4933,8 @@ async def tqdm_download_segments(
 
     _baixados = [0]  # bytes já baixados (o tqdm desligado do modo paralelo não conta)
 
+    _barra_ref: list = []  # _BarraComThrottle, criada junto da barra
+
     def _contar_bytes(delta: int) -> None:
         _baixados[0] = max(_baixados[0] + delta, 0)
         progresso_bytes.registrar(str(fname), _baixados[0], total_size or None)
@@ -4863,7 +4958,8 @@ async def tqdm_download_segments(
 
                 if attempt.retry_state.attempt_number > 1:
                     if seg_data:
-                        bar.update(-len(seg_data))
+                        if _barra_ref:
+                            _barra_ref[0].somar(-len(seg_data), forcar=True)
                         _contar_bytes(-len(seg_data))
                     _n = attempt.retry_state.attempt_number
                     ui.warn(
@@ -4885,7 +4981,8 @@ async def tqdm_download_segments(
                             return bytearray()
                         seg_data.extend(chunk)
                         vigia.pulso()
-                        bar.update(len(chunk))
+                        if _barra_ref:
+                            _barra_ref[0].somar(len(chunk))
                         _contar_bytes(len(chunk))
                         await rede.consumir(len(chunk))  # --limit-rate
                 return seg_data
@@ -4932,6 +5029,7 @@ async def tqdm_download_segments(
                 dynamic_ncols=dynamic_ncols,
                 disable=is_parallel or not progress_bar,
             ) as bar:
+                _barra_ref.append(_BarraComThrottle(bar))
                 segment_uuid = None
 
                 for i in range(2):
@@ -4954,38 +5052,92 @@ async def tqdm_download_segments(
                     await write_segment_file(file, decrypted_data)
 
                 if n_segments >= 2:
-                    # Mantém no máximo ``workers`` segmentos em memória e
-                    # grava cada janela em ordem (pool do núcleo dentro da
-                    # janela, sem uma task por segmento do lote inteiro).
-                    # Acumular a faixa inteira antes de escrever o primeiro
-                    # byte estouraria a memória numa faixa longa. Falha de
-                    # um segmento relança depois que a janela encerra --
-                    # sem task órfã escrevendo na barra.
-                    async def _busca_segmento(_worker_index: int, seg_num: int) -> Any:
-                        return await fetch_segment_fluid(seg_num)
+                    # Janela deslizante: no máximo ``workers`` buscas em voo
+                    # e ``2 * workers`` segmentos em memória (em voo +
+                    # prontos aguardando a vez de gravar). Antes era uma
+                    # barreira por janela: um segmento lento deixava os
+                    # outros workers ociosos até a janela inteira fechar, e
+                    # decrypt+escrita só começavam depois. Agora cada
+                    # segmento é descriptografado ao chegar (semáforo de
+                    # ``workers``) e gravado em ordem assim que os anteriores
+                    # saem; uma vaga de busca libera sem esperar a janela.
+                    # Falha de um segmento cancela os demais e relança -- sem
+                    # task órfã escrevendo na barra.
+                    teto_memoria = max(1, workers) * 2
+                    semaforo_decrypt = asyncio.Semaphore(max(1, workers))
 
-                    for inicio in range(2, n_segments + 1, workers):
-                        lote = range(inicio, min(inicio + workers, n_segments + 1))
-                        results = await run_pool(
-                            lote,
-                            _busca_segmento,
-                            workers=max(1, len(lote)),
-                            queue_size=max(1, len(lote)) * 2,
-                            is_fatal=falha_de_item_nao_eh_fatal,
-                        )
-                        for resultado in results:
-                            if isinstance(resultado, BaseException):
-                                raise resultado
-
-                        for seg_data in results:
-                            if not abort_event.is_set():
-                                decrypted_data = await asyncio.to_thread(
+                    async def _busca_e_descriptografa(seg_num: int) -> Any:
+                        # BaseException vira VALOR: SystemExit/KeyboardInterrupt
+                        # dentro de uma task crua derruba o loop em vez de
+                        # propagar para quem espera (contrato do pool do
+                        # núcleo, que a janela deslizante precisa manter).
+                        try:
+                            seg_data = await fetch_segment_fluid(seg_num)
+                            async with semaforo_decrypt:
+                                return await asyncio.to_thread(
                                     _decrypt_qobuz_segment,
                                     seg_data,
                                     raw_key,
                                     segment_uuid,
                                 )
-                                await write_segment_file(file, decrypted_data)
+                        except BaseException as exc:
+                            return exc
+
+                    proximo_buscar = 2
+                    proximo_gravar = 2
+                    em_voo: dict[int, asyncio.Task] = {}
+                    prontos: dict[int, bytes] = {}
+                    try:
+                        while proximo_gravar <= n_segments:
+                            if abort_event.is_set():
+                                return
+                            while (
+                                proximo_buscar <= n_segments
+                                and len(em_voo) < max(1, workers)
+                                and len(em_voo) + len(prontos) < teto_memoria
+                            ):
+                                em_voo[proximo_buscar] = asyncio.ensure_future(
+                                    _busca_e_descriptografa(proximo_buscar)
+                                )
+                                proximo_buscar += 1
+                            if proximo_gravar in prontos:
+                                await write_segment_file(
+                                    file, prontos.pop(proximo_gravar)
+                                )
+                                proximo_gravar += 1
+                                continue
+                            if not em_voo:  # pragma: no cover - teto >= 1
+                                break
+                            concluidas, _pendentes = await asyncio.wait(
+                                set(em_voo.values()),
+                                return_when=asyncio.FIRST_COMPLETED,
+                            )
+                            for seg_num, tarefa in list(em_voo.items()):
+                                if tarefa in concluidas:
+                                    del em_voo[seg_num]
+                                    resultado = tarefa.result()
+                                    if isinstance(resultado, BaseException):
+                                        raise resultado
+                                    prontos[seg_num] = resultado
+                    except BaseException:
+                        for tarefa in em_voo.values():
+                            tarefa.cancel()
+                        if em_voo:
+                            await asyncio.gather(
+                                *em_voo.values(), return_exceptions=True
+                            )
+                        raise
+                    finally:
+                        # Abort/retorno também cancela quem ficou em voo.
+                        if em_voo:
+                            for tarefa in em_voo.values():
+                                tarefa.cancel()
+                            await asyncio.gather(
+                                *em_voo.values(), return_exceptions=True
+                            )
+                            em_voo.clear()
+                        if _barra_ref:
+                            _barra_ref[0].flush()
 
         if abort_event.is_set():
             return

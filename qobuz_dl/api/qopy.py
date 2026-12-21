@@ -374,7 +374,7 @@ class Client:
             headers=headers,
             timeout=client_timeout,
             max_connections=50,
-            max_keepalive_connections=10,
+            max_keepalive_connections=32,
         )
         _log_startup_timing(
             "criação do cliente HTTP", time.perf_counter() - http_client_started
