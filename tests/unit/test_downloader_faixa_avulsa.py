@@ -221,3 +221,52 @@ async def test_faixa_avulsa_nao_usa_notas_de_capa(monkeypatch, tmp_path):
     await obj.download_track()
 
     assert recebidos == [None]
+
+
+async def test_capa_do_cache_consulta_link_apple_da_faixa(monkeypatch, tmp_path):
+    """Capa reaproveitada do álbum: link direto desta faixa é consultado."""
+    obj, _ = _preparar(monkeypatch, tmp_path, is_playlist=True)
+    obj.settings.embed_art = True
+    obj.settings.no_cover = False
+    obj.cover_cache = {"alb1": {"bytes": 4, "em_voo": 0, "itens": {"apple": b"x"}}}
+    meta_album = {"id": "alb1"}
+    consultas = []
+
+    async def fake_cover(*args, **kwargs):
+        return downloader.COVER_SOURCE_APPLE_LABEL
+
+    async def apple_link(session, **kwargs):
+        consultas.append(kwargs.get("isrc"))
+        destino = downloader.apple_links.destino_atual()
+        if destino is not None:
+            destino["track_url"] = "https://music.apple.com/faixa-1"
+        return b"\xff\xd8capa"
+
+    monkeypatch.setattr(downloader, "_get_cover_and_embed", fake_cover)
+    monkeypatch.setattr(downloader, "_try_apple_cover_bytes", apple_link)
+    monkeypatch.setattr(
+        downloader.apple_links, "obter", lambda album_id, item: (None, "album-url")
+    )
+    guardados = []
+    monkeypatch.setattr(
+        downloader.apple_links,
+        "guardar",
+        lambda album_id, track_id, links: guardados.append((album_id, track_id, links)),
+    )
+    # Álbum com ID para a chave do cache casar.
+    original_meta = obj.client.get_track_meta
+
+    async def meta_com_album(*args, **kwargs):
+        meta = await original_meta(*args, **kwargs)
+        meta["album"] = {**meta["album"], **meta_album}
+        meta["isrc"] = "ISRC1"
+        return meta
+
+    obj.client.get_track_meta = meta_com_album
+
+    await obj.download_track()
+
+    assert consultas == ["ISRC1"]
+    assert guardados and guardados[-1][2].get("track_url") == (
+        "https://music.apple.com/faixa-1"
+    )

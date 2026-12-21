@@ -2502,6 +2502,17 @@ class Download:
                     _trava_capa = (
                         _get_dir_lock(dirn) if save_cover_now else nullcontext()
                     )
+                    # A capa deste álbum já estava no cache do lote? Então
+                    # a busca Apple desta faixa não rodou (ver link abaixo).
+                    _chave_capa = str(
+                        (track_meta.get("album") or {}).get("id")
+                        or (track_meta.get("album") or {}).get("upc")
+                        or ""
+                    )
+                    _entrada_capa = (getattr(self, "cover_cache", None) or {}).get(
+                        _chave_capa
+                    ) or {}
+                    _capa_veio_do_cache = "apple" in (_entrada_capa.get("itens") or {})
                     async with _trava_capa:
                         # Guarda os links do Apple Music achados junto com a capa.
                         _apple_cap = apple_links.iniciar_captura()
@@ -2550,6 +2561,55 @@ class Download:
                             (track_meta.get("album") or {}).get("id"),
                             track_meta.get("id"),
                         )
+                        if (
+                            _capa_veio_do_cache
+                            and cover_source == COVER_SOURCE_APPLE_LABEL
+                        ):
+                            # Cache de capa por álbum: os bytes vieram da
+                            # busca de outra faixa e o link DIRETO desta
+                            # pode não estar no registro (lista do álbum
+                            # sem ela). Sem link resolvível, consulta só
+                            # o link desta faixa — nunca reaproveita o
+                            # link direto da outra.
+                            _album_id_links = (track_meta.get("album") or {}).get("id")
+                            _link_faixa, _link_album = apple_links.obter(
+                                _album_id_links, track_meta
+                            )
+                            if not _link_faixa:
+                                _cap_link = apple_links.iniciar_captura()
+                                try:
+                                    await _try_apple_cover_bytes(
+                                        self.http_session,
+                                        artist=_artist_label(
+                                            track_meta,
+                                            fallback=track_meta.get("album", {})
+                                            .get("artist", {})
+                                            .get("name", ""),
+                                        ),
+                                        album=album_titulo_completo(
+                                            track_meta.get("album", {})
+                                        ),
+                                        upc=track_meta.get("album", {}).get("upc", ""),
+                                        isrc=track_meta.get("isrc", ""),
+                                        release_kind=_apple_release_kind(
+                                            track_meta.get("album", {})
+                                        ),
+                                        track_title=track_meta.get("title", ""),
+                                        identidade=qobuz_provas_de_identidade(
+                                            track_meta.get("album", {}), track_meta
+                                        ),
+                                    )
+                                except Exception:
+                                    logger.debug(
+                                        "Busca do link Apple da faixa falhou",
+                                        exc_info=True,
+                                    )
+                                finally:
+                                    apple_links.finalizar_captura(
+                                        _cap_link,
+                                        _album_id_links,
+                                        track_meta.get("id"),
+                                    )
                 if notas_capa:
                     _PROGRESS_NOTES[rotulo_faixa] = ui.join_meta(
                         *dict.fromkeys(notas_capa)
@@ -3427,6 +3487,43 @@ class Download:
                 and isinstance(track_url_dict, dict)
                 and bool(track_url_dict.get("url") or track_url_dict.get("sample"))
             )
+
+            async def _renovar_e_baixar(_fmt: Any = attempt_fmt) -> Any:
+                """Renova a URL reaproveitada UMA vez e tenta o direto de novo.
+
+                Devolve o stream renovado em caso de sucesso, ``False`` se a
+                renovação falhou de forma genérica (quem chama segue para o
+                segmentado) e relança erro permanente/local da URL NOVA —
+                aí a rejeição é definitiva, não expiração da sondada.
+                """
+                try:
+                    renovado = await get_fresh_url(force_segments=False)
+                    if not renovado.get("url") or renovado.get("sample"):
+                        return False
+                    await tqdm_download(
+                        renovado["url"],
+                        filename,
+                        desc,
+                        is_parallel=is_parallel,
+                        session=self.http_session,
+                        position_pool=position_pool,
+                        parts=download_parts_efetivo(
+                            getattr(self.settings, "download_parts", 1),
+                            getattr(self.settings, "max_workers", 1),
+                        ),
+                        progress_bar=getattr(self.settings, "progress_bar", True),
+                        retries=getattr(self.settings, "retries", 5),
+                    )
+                    return renovado
+                except (_PermanentDownloadError, LocalDownloadIOError):
+                    raise
+                except Exception as renova_e:
+                    logger.debug(
+                        "Download direto com URL renovada também "
+                        f"falhou (tier {_fmt}): {renova_e}"
+                    )
+                    return False
+
             try:
                 fresh_track_dict = (
                     track_url_dict
@@ -3470,6 +3567,30 @@ class Download:
                     except _PermanentDownloadError as e:
                         if abort_event.is_set():
                             return False
+                        if _reaproveitou_inicial:
+                            # 403 da CDN também é URL sondada expirada:
+                            # renova uma vez antes de classificar a faixa
+                            # como indisponível (senão o álbum fechava
+                            # "completo" sem ela). Permanente na URL nova
+                            # continua pulando, como antes.
+                            try:
+                                _renovado = await _renovar_e_baixar()
+                            except _PermanentDownloadError as _perm:
+                                ui.warn(f"Faixa indisponivel, pulando: {_perm}")
+                                _registrar_resultado("skipped")
+                                return False
+                            except LocalDownloadIOError as _local:
+                                ui.error(
+                                    "Falha local de disco ao baixar a faixa "
+                                    f"[{track_no}]: {_local} "
+                                    f"(errno={_local.errno})"
+                                )
+                                return False
+                            if _renovado:
+                                success = True
+                                final_fmt = attempt_fmt
+                                _stream_entregue = _renovado
+                                break
                         ui.warn(f"Faixa indisponivel, pulando: {e}")
                         _registrar_resultado("skipped")
                         return False
@@ -3493,28 +3614,7 @@ class Download:
                             # sonda e o download: renova UMA vez e tenta o
                             # direto de novo antes do segmentado.
                             try:
-                                _renovado = await get_fresh_url(force_segments=False)
-                                if _renovado.get("url") and not _renovado.get("sample"):
-                                    await tqdm_download(
-                                        _renovado["url"],
-                                        filename,
-                                        desc,
-                                        is_parallel=is_parallel,
-                                        session=self.http_session,
-                                        position_pool=position_pool,
-                                        parts=download_parts_efetivo(
-                                            getattr(self.settings, "download_parts", 1),
-                                            getattr(self.settings, "max_workers", 1),
-                                        ),
-                                        progress_bar=getattr(
-                                            self.settings, "progress_bar", True
-                                        ),
-                                        retries=getattr(self.settings, "retries", 5),
-                                    )
-                                    success = True
-                                    final_fmt = attempt_fmt
-                                    _stream_entregue = _renovado
-                                    break
+                                _renovado = await _renovar_e_baixar()
                             except _PermanentDownloadError as _perm:
                                 if abort_event.is_set():
                                     return False
@@ -3528,11 +3628,11 @@ class Download:
                                     f"(errno={_local.errno})"
                                 )
                                 return False
-                            except Exception as _renova_e:
-                                logger.debug(
-                                    "Download direto com URL renovada também "
-                                    f"falhou (tier {attempt_fmt}): {_renova_e}"
-                                )
+                            if _renovado:
+                                success = True
+                                final_fmt = attempt_fmt
+                                _stream_entregue = _renovado
+                                break
                         if handoff is not None:
                             handoff.report_throttle(
                                 "falha de rede ou bloqueio do servidor"

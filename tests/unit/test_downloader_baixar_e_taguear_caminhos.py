@@ -208,3 +208,64 @@ async def test_download_and_tag_permanent_failure(monkeypatch, tmp_path):
         str(tmp_path), 1, {"url": "initial"}, metadata(), metadata(), True, False
     )
     assert result is False
+
+
+async def test_url_reaproveitada_403_renova_antes_de_pular(monkeypatch, tmp_path):
+    """URL sondada expirada (403 permanente) renova uma vez; a nova baixa."""
+    obj = make_obj(tmp_path, monkeypatch)
+    monkeypatch.setattr(downloader.abort_event, "is_set", lambda: False)
+    tentativas = []
+
+    async def direto(url, filename, desc, **kwargs):
+        tentativas.append(url)
+        if url == "initial":
+            raise downloader._PermanentDownloadError("HTTP 403")
+        Path(filename).write_bytes(b"audio")
+
+    async def fresh_url(item_id, fmt_id=None, force_segments=False):
+        return {"url": "renovada"}
+
+    def fake_tag(src, root, final, *args, **kwargs):
+        Path(final).write_bytes(b"tagged")
+
+    obj.client.get_track_url = fresh_url
+    monkeypatch.setattr(downloader, "tqdm_download", direto)
+    monkeypatch.setattr(downloader.metadata, "tag_flac", fake_tag)
+
+    result = await obj._download_and_tag(
+        str(tmp_path), 1, {"url": "initial"}, metadata(), metadata(), True, False
+    )
+    assert result is True
+    assert tentativas == ["initial", "renovada"]
+
+
+async def test_url_renovada_403_tambem_pula(monkeypatch, tmp_path):
+    """Permanente também na URL nova: faixa indisponível, sem segmentado."""
+    obj = make_obj(tmp_path, monkeypatch)
+    monkeypatch.setattr(downloader.abort_event, "is_set", lambda: False)
+    tentativas = []
+
+    async def direto(url, filename, desc, **kwargs):
+        tentativas.append(url)
+        raise downloader._PermanentDownloadError("HTTP 403")
+
+    async def fresh_url(item_id, fmt_id=None, force_segments=False):
+        return {"url": "renovada"}
+
+    obj.client.get_track_url = fresh_url
+    monkeypatch.setattr(downloader, "tqdm_download", direto)
+
+    outcome = {}
+    result = await obj._download_and_tag(
+        str(tmp_path),
+        1,
+        {"url": "initial"},
+        metadata(),
+        metadata(),
+        True,
+        False,
+        outcome_out=outcome,
+    )
+    assert result is False
+    assert tentativas == ["initial", "renovada"]
+    assert outcome.get("outcome") == "skipped"
