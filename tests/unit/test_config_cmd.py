@@ -601,6 +601,8 @@ def _valores_da_chave(chave):
     """(inicial no INI, valor do set, Antes exibido, Agora exibido, gravado)."""
     if chave.nome == "accent_color":
         return "red", "azul", "red", "0;0;255", "0;0;255"
+    if chave.nome == "limit_rate":
+        return "2048000", "2M", "2048000", "2M", "2M"
     if chave.tipo == "bool":
         return "true", "false", "True", "False", "false"
     if chave.tipo == "int":
@@ -628,3 +630,13 @@ def test_set_antes_agora_de_todas_as_chaves_da_tabela(tmp_path, capsys, nome):
     assert _rodar(ini, action="set", key=nome, value=valor) == 0
     assert _antes_agora(capsys.readouterr().out) == (antes_esperado, agora_esperado)
     assert f"{nome} = {gravado}" in open(ini, encoding="utf-8").read()
+
+
+def test_set_limit_rate_invalido_nao_grava(tmp_path, capsys):
+    ini = _ini_texto(tmp_path, "[qobuz]\nlimit_rate = 2048000\n")
+    assert _rodar(ini, action="set", key="limit_rate", value="2MBps") == 1
+    assert "limite de banda inválido" in capsys.readouterr().out
+    assert "limit_rate = 2048000" in open(ini, encoding="utf-8").read()
+    # Unidade válida substituindo o número antigo continua aceita.
+    assert _rodar(ini, action="set", key="limit_rate", value="2MB/s") == 0
+    assert _antes_agora(capsys.readouterr().out) == ("2048000", "2MB/s")

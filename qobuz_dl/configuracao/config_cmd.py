@@ -266,10 +266,26 @@ def validar_valor(antigo: Optional[str], novo: str) -> None:
 
 
 def validar_opcao(chave: str, valor: str) -> None:
-    """Confere o valor de uma opção de lista fechada (ex.: ``interactive_layout``)."""
+    """Confere o valor de uma opção com formato próprio.
+
+    Lista fechada (ex.: ``interactive_layout``) e as opções de rede
+    (``limit_rate``/``proxy``), cujo formato quem define é
+    ``qobuz_dl.rede``: sem isto, ``config set limit_rate 2MBps``
+    gravava um valor que o próximo download recusava.
+    """
     validos = OPCOES_COM_LISTA.get(chave.lower())
     if validos and valor.strip().lower() not in validos:
         raise ConfigErro(f"valores aceitos para {chave}: {', '.join(validos)}.")
+    if chave.lower() in ("limit_rate", "proxy"):
+        from qobuz_dl.rede import RedeErro, interpretar_taxa, validar_proxy
+
+        try:
+            if chave.lower() == "limit_rate":
+                interpretar_taxa(valor)
+            else:
+                validar_proxy(valor)
+        except RedeErro as erro:
+            raise ConfigErro(str(erro)) from erro
 
 
 def definir_chave(
