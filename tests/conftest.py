@@ -367,6 +367,16 @@ def pytest_runtest_logreport(report):
     mensagem = f"{report.nodeid}{detalhe}"
     mensagem = mensagem.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
     print(f"::error title=Teste falhou::{mensagem}", flush=True)
+    # O workflow redireciona a saída do pytest para um log, então o
+    # ::error acima não vira anotação: o nome também vai para o step
+    # summary, que a página da execução mostra sem precisar do log.
+    resumo = os.environ.get("GITHUB_STEP_SUMMARY")
+    if resumo:
+        try:
+            with open(resumo, "a", encoding="utf-8") as arquivo:
+                arquivo.write(f"- ❌ `{report.nodeid}`{detalhe}\n")
+        except OSError:
+            pass
 
 
 def pytest_unconfigure(config):
