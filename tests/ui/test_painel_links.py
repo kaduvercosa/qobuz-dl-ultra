@@ -278,6 +278,13 @@ def test_destrinchar_comentario_parte_por_parte():
         ("Nota", "-3 dBTP de pico; referência em"),
         ("Link", "https://example.org/ref"),
     ]
+    # Travessão sozinho entre links é separador, não vira nota.
+    assert inspect_data.destrinchar_comentario(
+        "Nota: https://example.org/master — https://example.org/ref"
+    ) == [
+        ("Link", "https://example.org/master"),
+        ("Link", "https://example.org/ref"),
+    ]
     # Parêntese balanceado é da URL; o da frase, não.
     assert inspect_data.destrinchar_comentario(
         "Nota: (veja https://example.org/a_(b))"

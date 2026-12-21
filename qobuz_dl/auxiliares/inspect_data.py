@@ -339,6 +339,8 @@ def _trecho_entre_links(trecho: str) -> str:
     em número: ``-3 dBTP`` continua ``-3 dBTP``.
     """
     trecho = trecho.strip(" :;,)]")
+    if trecho in ("-", "–", "—"):
+        return ""
     trecho = re.sub(r"^[-–—]\s+", "", trecho)
     trecho = re.sub(r"\s+[-–—]$", "", trecho)
     return trecho.strip(" :;,)]")
