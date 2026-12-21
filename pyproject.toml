@@ -314,6 +314,7 @@ module = [
     "qobuz_dl.tags.tags_progress",
     "qobuz_dl.downloads.track_identity",
     "qobuz_dl.ui",
+    "qobuz_dl.ui.links",
     "qobuz_dl.auxiliares.update_check",
     "qobuz_dl.auxiliares.utils",
     "qobuz_dl.auxiliares.watcher",

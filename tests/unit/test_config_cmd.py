@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import stat
 from types import SimpleNamespace
 
@@ -475,3 +476,154 @@ def test_path_funciona_mesmo_sem_arquivo(tmp_path, capsys):
     caminho = str(tmp_path / "x.ini")
     assert _rodar(caminho, action="path") == 0
     assert capsys.readouterr().out.strip() == caminho
+
+
+# --- Antes/Agora do `config set` ---------------------------------------------
+# O Antes é o valor efetivo anterior (canônico, antigo migrado invertido
+# ou [DEFAULT]), nunca o de outra chave; o Agora é o valor gravado,
+# exibido do mesmo jeito (booleano True/False, vazio como "(vazio)").
+
+
+def _ini_texto(tmp_path, texto):
+    caminho = tmp_path / "config.ini"
+    caminho.write_text(texto, encoding="utf-8")
+    return str(caminho)
+
+
+def _antes_agora(saida):
+    limpo = re.sub(r"[│╭╮╰╯─]", " ", saida)
+    limpo = " ".join(limpo.split())
+    antes = re.search(r"Antes:\s*(.+?)\s+Agora:", limpo)
+    agora = re.search(r"Agora:\s*(.+)$", limpo)
+    assert antes and agora, limpo
+    return antes.group(1), agora.group(1)
+
+
+def test_set_directory_antes_e_a_pasta_anterior_real(tmp_path, capsys):
+    # Regressão: `config set directory` já mostrou "Antes: FLAC" (valor
+    # de outra chave). Com outra chave valendo FLAC no arquivo, o Antes
+    # continua sendo o directory anterior de verdade.
+    ini = _ini_texto(
+        tmp_path,
+        "[qobuz]\n"
+        "rotulo_qualidade = FLAC\n"
+        "folder_format = {album_title} [FLAC]\n"
+        "directory = $PWD/Qobuz Downloads\n",
+    )
+    assert _rodar(ini, action="set", key="directory", value="Pasta Nova") == 0
+    antes, agora = _antes_agora(capsys.readouterr().out)
+    assert antes == "$PWD/Qobuz Downloads"
+    assert agora == "Pasta Nova"
+
+
+def test_set_directory_antes_vem_do_default_folder_antigo(tmp_path, capsys):
+    ini = _ini_texto(
+        tmp_path,
+        "[qobuz]\nrotulo_qualidade = FLAC\ndefault_folder = Pasta Antiga\n",
+    )
+    assert _rodar(ini, action="set", key="directory", value="Pasta Nova") == 0
+    antes, agora = _antes_agora(capsys.readouterr().out)
+    assert (antes, agora) == ("Pasta Antiga", "Pasta Nova")
+    texto = open(ini, encoding="utf-8").read()
+    assert "directory = Pasta Nova" in texto
+    assert "default_folder = Pasta Antiga" in texto  # antiga preservada
+
+
+@pytest.mark.parametrize(
+    "ini_texto,chave,valor,antes_esperado,agora_esperado",
+    [
+        # Canônica ausente, antiga presente (com e sem inversão).
+        ("[qobuz]\ndefault_quality = 27\n", "quality", "6", "27", "6"),
+        (
+            "[qobuz]\nno_fallback = true\n",
+            "allow_quality_fallback",
+            "true",
+            "False",
+            "True",
+        ),
+        ("[qobuz]\nno_lrc_files = false\n", "save_lrc", "false", "True", "False"),
+        ("[qobuz]\ncover_size = 600\n", "embedded_art_size", "org", "600", "org"),
+        (
+            "[qobuz]\nfetch_lyrics = true\nembed_lyrics = false\n",
+            "lyrics",
+            "true",
+            "False",
+            "True",
+        ),
+        # Herança da seção [DEFAULT].
+        (
+            "[DEFAULT]\ndirectory = Pasta Padrao\n\n[qobuz]\nmax_workers = 3\n",
+            "directory",
+            "Pasta Nova",
+            "Pasta Padrao",
+            "Pasta Nova",
+        ),
+        # Ausente com padrão da tabela: o padrão era o valor em uso.
+        ("[qobuz]\ndirectory = X\n", "max_workers", "4", "3 (padrão)", "4"),
+        # Ausente sem padrão da tabela: chave nova de verdade.
+        (
+            "[qobuz]\nmax_workers = 3\n",
+            "directory",
+            "Pasta Nova",
+            "(nova)",
+            "Pasta Nova",
+        ),
+        # Vazio explícito não vira linha em branco no painel.
+        (
+            "[qobuz]\nproxy =\n",
+            "proxy",
+            "http://127.0.0.1:8080",
+            "(vazio)",
+            "http://127.0.0.1:8080",
+        ),
+        (
+            "[qobuz]\nproxy = http://127.0.0.1:8080\n",
+            "proxy",
+            "",
+            "http://127.0.0.1:8080",
+            "(vazio)",
+        ),
+        # 1/0 só é booleano em chave booleana; em número continua número.
+        ("[qobuz]\nlyrics = 1\n", "lyrics", "false", "True", "False"),
+        ("[qobuz]\nmax_workers = 1\n", "max_workers", "2", "1", "2"),
+    ],
+)
+def test_set_antes_agora_da_classe_inteira(
+    tmp_path, capsys, ini_texto, chave, valor, antes_esperado, agora_esperado
+):
+    ini = _ini_texto(tmp_path, ini_texto)
+    assert _rodar(ini, action="set", key=chave, value=valor) == 0
+    assert _antes_agora(capsys.readouterr().out) == (antes_esperado, agora_esperado)
+
+
+def _valores_da_chave(chave):
+    """(inicial no INI, valor do set, Antes exibido, Agora exibido, gravado)."""
+    if chave.nome == "accent_color":
+        return "red", "azul", "red", "0;0;255", "0;0;255"
+    if chave.tipo == "bool":
+        return "true", "false", "True", "False", "false"
+    if chave.tipo == "int":
+        base = int(chave.padrao) if chave.padrao else int(chave.minimo or 0)
+        novo = base + 1
+        if chave.maximo is not None and novo > chave.maximo:
+            novo = base - 1
+        return str(base), str(novo), str(base), str(novo), str(novo)
+    if chave.tipo == "float":
+        inicial = chave.padrao or "0"
+        return inicial, "1.5", inicial, "1.5", "1.5"
+    if chave.tipo == "escolha":
+        inicial, novo = chave.opcoes[0], chave.opcoes[1]
+        return inicial, novo, inicial, novo, novo
+    inicial = chave.padrao or ""
+    novo = f"{inicial}-novo" if inicial else "valor-novo"
+    return inicial, novo, inicial or "(vazio)", novo, novo
+
+
+@pytest.mark.parametrize("nome", sorted(config_cmd.TABELA))
+def test_set_antes_agora_de_todas_as_chaves_da_tabela(tmp_path, capsys, nome):
+    chave = config_cmd.TABELA[nome]
+    inicial, valor, antes_esperado, agora_esperado, gravado = _valores_da_chave(chave)
+    ini = _ini_texto(tmp_path, f"[qobuz]\n{nome} = {inicial}\n")
+    assert _rodar(ini, action="set", key=nome, value=valor) == 0
+    assert _antes_agora(capsys.readouterr().out) == (antes_esperado, agora_esperado)
+    assert f"{nome} = {gravado}" in open(ini, encoding="utf-8").read()
