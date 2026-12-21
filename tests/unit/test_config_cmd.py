@@ -190,7 +190,7 @@ def test_set_altera_e_preserva_o_resto(ini):
 def test_set_deixa_o_arquivo_com_permissao_0600(ini):
     os.chmod(ini, 0o644)
     assert _rodar(ini, action="set", key="default_quality", value="6") == 0
-    assert stat.S_IMODE(os.stat(ini).st_mode) == 0o600
+    assert os.name == "nt" or stat.S_IMODE(os.stat(ini).st_mode) == 0o600
 
 
 def test_set_nao_deixa_temporarios_na_pasta(ini):

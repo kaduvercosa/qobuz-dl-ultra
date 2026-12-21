@@ -51,7 +51,7 @@ def test_config_e_gravado_com_permissao_restrita(tmp_path):
 
     assert path.read_text(encoding="utf-8")
     if os.name == "posix":
-        assert path.stat().st_mode & 0o777 == 0o600
+        assert os.name == "nt" or path.stat().st_mode & 0o777 == 0o600
 
 
 def test_exibicao_da_configuracao_oculta_segredos():

@@ -184,7 +184,12 @@ def consertar(config_file: str) -> str:
     }:
         q["disable_keyring"] = "true"
         mudancas.append("disable_keyring = true (o container não tem Keyring)")
-    if not dentro_da_pasta_de_musica(q.get("directory", "")):
+    # Só o Compose promete montar MUSIC_DIR. Na imagem direta, um volume
+    # personalizado (ex.: /music) é escolha do usuário e não pode ser
+    # reescrito para uma pasta não montada.
+    if os.environ.get(
+        "QOBUZ_DL_DOCKER_COMPOSE"
+    ) == "1" and not dentro_da_pasta_de_musica(q.get("directory", "")):
         anterior = q.get("directory", "(ausente)")
         q["directory"] = MUSIC_DIR
         mudancas.append(f"directory = {MUSIC_DIR} (antes: {anterior})")
@@ -231,20 +236,30 @@ def main() -> None:
             "       Use: docker compose run --rm qobuz-dl <comando>"
         )
 
+    args = sys.argv[1:]
+    if any(a in ("-h", "--help", "--version", "-V") for a in args):
+        os.execv(sys.executable, [sys.executable, "-m", "qobuz_dl", *args])
+    try:
+        from qobuz_dl.cli import _dispensa_assistente
+
+        if _dispensa_assistente(args):
+            os.execv(sys.executable, [sys.executable, "-m", "qobuz_dl", *args])
+    except ImportError:
+        pass
+
     caminhos = get_config_paths()
     config_path, config_file = caminhos["config_path"], caminhos["config_file"]
 
     checar_pasta_gravavel(config_path, "a pasta de configuração")
     try:
-        ensure_directory_ready(MUSIC_DIR)
+        if os.environ.get("QOBUZ_DL_DOCKER_COMPOSE") == "1":
+            ensure_directory_ready(MUSIC_DIR)
     except DirectoryNotUsable as e:
         erro(
             f"Pasta de downloads inutilizável: {e}\n"
             "       Rode o comando de novo (o serviço 'permissoes' tenta corrigir "
             "o dono) ou libere escrita na pasta do host."
         )
-
-    args = sys.argv[1:]
 
     if "-r" in args or "--reset" in args:
         # O usuário pediu para refazer a configuração: deixa o programa fazer

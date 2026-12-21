@@ -61,6 +61,24 @@ def _sem_prefixo_windows(texto: str) -> str:
     return texto
 
 
+def caminho_para_acesso_windows(texto: str) -> str:
+    """Forma estendida só na fronteira de disco, para caminho longo existente.
+
+    Identidade/exibição/config usam a forma comum; ``os.path.isdir``/scan de
+    uma biblioteca já existente acima de 260 caracteres precisa do prefixo
+    quando o Windows não tem long paths habilitado. UNC vira
+    ``\\\\?\\UNC\\servidor\\share``.
+    """
+    limpo = _sem_prefixo_windows(texto)
+    if os.name != "nt" or len(limpo) < 240:
+        return limpo
+    if limpo.startswith("\\\\"):
+        return "\\\\?\\UNC\\" + limpo[2:]
+    if len(limpo) >= 3 and limpo[1] == ":" and limpo[2] in "\\/":
+        return "\\\\?\\" + limpo.replace("/", "\\")
+    return limpo
+
+
 def _expandir_til(texto: str) -> str:
     """Expande ``~`` pelo HOME do processo, inclusive no Windows/a-Shell."""
     if texto == "~" or texto.startswith(("~/", "~\\")):
