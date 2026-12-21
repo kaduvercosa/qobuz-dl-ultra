@@ -340,7 +340,14 @@ def ajustar_nome_faixa(
             )
         if orcamento < 1:
             # Só a identidade cabe: nome é o hash curto + extensão.
-            return os.path.join(prefixo, f"{curto}{ext}")
+            # Se nem isso cabe, erro claro em vez de destino inválido.
+            destino_curto = os.path.join(prefixo, f"{curto}{ext}")
+            if len(destino_curto) <= LIMITE_CAMINHO_WINDOWS:
+                return destino_curto
+            raise ValueError(
+                f"pasta longa demais para o limite de {LIMITE_CAMINHO_WINDOWS} "
+                f"caracteres: {pasta!r}; escolha uma pasta mais curta"
+            )
     if orcamento < 1:
         raise ValueError(
             f"pasta longa demais para o limite de {LIMITE_CAMINHO_WINDOWS} "
@@ -668,6 +675,7 @@ def backup_config_sem_segredos(config_file: str, destino: str | None = None) -> 
         linhas = arquivo.read().splitlines(keepends=True)
     saida: list[str] = []
     continuacao_sensivel = False
+    indent_sensivel = 0
     for linha in linhas:
         # Continuação indentada de valor sensível (INI multilinha)
         # também é segredo: redige a linha inteira.
@@ -675,10 +683,13 @@ def backup_config_sem_segredos(config_file: str, destino: str | None = None) -> 
         _opcao_conhecida = bool(
             _chave_indentada and _chave_indentada.group(1).lower() in _CHAVES_CONHECIDAS
         )
+        # ConfigParser: continuação é indentada MAIS que a opção;
+        # mesma indentação é opção nova (mesmo fora da lista conhecida).
+        _indent = len(linha) - len(linha.lstrip(" \t"))
         if (
             continuacao_sensivel
-            and linha[:1] in (" ", "\t")
             and linha.strip()
+            and _indent > indent_sensivel
             and not _opcao_conhecida
         ):
             fim = "\n" if linha.endswith("\n") else ""
@@ -688,6 +699,7 @@ def backup_config_sem_segredos(config_file: str, destino: str | None = None) -> 
         achou = re.match(r"^(\s*[^#;=\[][^=]*?)(\s*=\s*)(.*?)(\r?\n)?$", linha)
         if achou and _SENSIVEL.search(achou.group(1)):
             continuacao_sensivel = True
+            indent_sensivel = _indent
             if achou.group(3).strip():
                 fim = achou.group(4) or "\n"
                 saida.append(f"{achou.group(1)}{achou.group(2)}<redacted>{fim}")
