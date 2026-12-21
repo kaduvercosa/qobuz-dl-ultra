@@ -269,3 +269,44 @@ async def test_url_renovada_403_tambem_pula(monkeypatch, tmp_path):
     assert result is False
     assert tentativas == ["initial", "renovada"]
     assert outcome.get("outcome") == "skipped"
+
+
+async def test_renovacao_segmentada_baixa_em_vez_de_pular(monkeypatch, tmp_path):
+    """403 na reaproveitada + renovação segmentada: baixa pelos segmentos."""
+    obj = make_obj(tmp_path, monkeypatch)
+    monkeypatch.setattr(downloader.abort_event, "is_set", lambda: False)
+
+    async def direto(url, filename, desc, **kwargs):
+        raise downloader._PermanentDownloadError("HTTP 403")
+
+    async def fresh_url(item_id, fmt_id=None, force_segments=False):
+        return {"url_template": "https://cdn/seg-$SEGMENT$", "n_segments": 3}
+
+    segmentos = []
+
+    async def fake_segmentos(track_dict, filename, desc, **kwargs):
+        segmentos.append(track_dict["url_template"])
+        Path(filename).write_bytes(b"audio")
+
+    def fake_tag(src, root, final, *args, **kwargs):
+        Path(final).write_bytes(b"tagged")
+
+    obj.client.get_track_url = fresh_url
+    monkeypatch.setattr(downloader, "tqdm_download", direto)
+    monkeypatch.setattr(downloader, "tqdm_download_segments", fake_segmentos)
+    monkeypatch.setattr(downloader.metadata, "tag_flac", fake_tag)
+
+    outcome = {}
+    result = await obj._download_and_tag(
+        str(tmp_path),
+        1,
+        {"url": "initial"},
+        metadata(),
+        metadata(),
+        True,
+        False,
+        outcome_out=outcome,
+    )
+    assert result is True
+    assert segmentos == ["https://cdn/seg-$SEGMENT$"]
+    assert outcome.get("outcome") != "skipped"

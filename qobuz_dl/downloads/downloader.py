@@ -3498,8 +3498,28 @@ class Download:
                 """
                 try:
                     renovado = await get_fresh_url(force_segments=False)
-                    if not renovado.get("url") or renovado.get("sample"):
+                    if renovado.get("sample"):
                         return False
+                    if not renovado.get("url"):
+                        # A renovação pode devolver stream segmentado
+                        # (sem url, com url_template) mesmo sem
+                        # force_segments: baixa por ele em vez de
+                        # descartar a faixa como indisponível.
+                        if "url_template" not in renovado:
+                            return False
+                        await tqdm_download_segments(
+                            renovado,
+                            filename,
+                            desc,
+                            is_parallel=is_parallel,
+                            session=self.http_session,
+                            segment_workers=getattr(
+                                self.settings, "segment_workers", None
+                            ),
+                            position_pool=position_pool,
+                            progress_bar=getattr(self.settings, "progress_bar", True),
+                        )
+                        return renovado
                     await tqdm_download(
                         renovado["url"],
                         filename,
