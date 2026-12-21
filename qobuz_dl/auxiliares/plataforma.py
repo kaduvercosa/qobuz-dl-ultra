@@ -322,6 +322,10 @@ def ajustar_nome_faixa(
     sufixo_id = f" [{track_id}]" if track_id else ""
     prefixo = os.path.join(pasta, subpasta) if subpasta else pasta
     orcamento = LIMITE_CAMINHO_WINDOWS - len(prefixo) - 1 - len(ext) - len(sufixo_id)
+    if orcamento < 1 and sufixo_id:
+        # Extensão de áudio manda mais que o [id]: sem ele ainda cabe.
+        sufixo_id = ""
+        orcamento = LIMITE_CAMINHO_WINDOWS - len(prefixo) - 1 - len(ext)
     if orcamento < 1:
         raise ValueError(
             f"pasta longa demais para o limite de {LIMITE_CAMINHO_WINDOWS} "
@@ -596,7 +600,8 @@ def abrir_pasta(
 
 
 _SENSIVEL = re.compile(
-    r"(password|senha|token|secret|api[_-]?key|auth|cookie|credential)",
+    r"(password|senha|token|secret|api[_-]?key|auth|cookie|credential|"
+    r"proxy|webhook|ntfy|app_id|secrets|email)",
     re.IGNORECASE,
 )
 
@@ -619,13 +624,23 @@ def backup_config_sem_segredos(config_file: str, destino: str | None = None) -> 
     with open(config_file, encoding="utf-8") as arquivo:
         linhas = arquivo.read().splitlines(keepends=True)
     saida: list[str] = []
+    continuacao_sensivel = False
     for linha in linhas:
+        # Continuação indentada de valor sensível (INI multilinha)
+        # também é segredo: redige a linha inteira.
+        if continuacao_sensivel and linha[:1] in (" ", "\t") and linha.strip():
+            fim = "\n" if linha.endswith("\n") else ""
+            saida.append(f"    <redacted>{fim}")
+            continue
+        continuacao_sensivel = False
         achou = re.match(r"^(\s*[^#;=\[][^=]*?)(\s*=\s*)(.*?)(\r?\n)?$", linha)
-        if achou and _SENSIVEL.search(achou.group(1)) and achou.group(3).strip():
-            fim = achou.group(4) or "\n"
-            saida.append(f"{achou.group(1)}{achou.group(2)}<redacted>{fim}")
-        else:
-            saida.append(linha)
+        if achou and _SENSIVEL.search(achou.group(1)):
+            continuacao_sensivel = True
+            if achou.group(3).strip():
+                fim = achou.group(4) or "\n"
+                saida.append(f"{achou.group(1)}{achou.group(2)}<redacted>{fim}")
+                continue
+        saida.append(linha)
     alvo = destino or f"{config_file}.backup.ini"
     raiz, ext = os.path.splitext(alvo)
     candidato, numero = alvo, 2

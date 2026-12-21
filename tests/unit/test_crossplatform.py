@@ -186,3 +186,43 @@ def test_ajustar_nome_faixa_windows_preserva_extensao_e_id():
     assert len(a) <= 260 and a.endswith("[111].flac")
     assert len(b) <= 260 and b.endswith("[222].flac")
     assert a != b
+
+
+def test_backup_redige_proxy_webhook_e_continuacao(tmp_path):
+    config = tmp_path / "config.ini"
+    config.write_text(
+        "[qobuz]\nproxy = http://user:pass@host:8080\n"
+        "webhook_url = https://hooks.example/segredo\n"
+        "ntfy = topico-secreto\n"
+        "user_auth_token = parte1\n    parte2-secreta\n"
+        "quality = 27\n",
+        encoding="utf-8",
+    )
+    destino = plat.backup_config_sem_segredos(str(config))
+    texto = open(destino, encoding="utf-8").read()
+    for segredo in ("pass@host", "hooks.example", "topico-secreto", "parte2"):
+        assert segredo not in texto
+    assert "quality = 27" in texto
+
+
+def test_plataforma_variantes():
+    assert plat.rotulo_dispositivo("termux") == "Android/Termux"
+    assert plat.rotulo_dispositivo("x") == "este dispositivo"
+    assert plat.eh_windows("win32") and not plat.eh_windows("linux")
+    for aparelho, comando in [
+        ("termux", "termux-notification"),
+        ("macos", "osascript"),
+        ("linux", "notify-send"),
+        ("windows", "powershell"),
+    ]:
+        assert plat.comando_notificacao("t", "m", dispositivo=aparelho)[0] == comando
+    assert plat.comando_notificacao("t", "m", dispositivo="ios") is None
+    estado = plat.estado_terminal(env={"NO_COLOR": "1"}, sistema="linux")
+    assert estado["no_color"] and estado["vt"]
+    with plat.sinais_encerramento(lambda s: None, sinais=[]):
+        pass
+    assert plat.truncar_componente_bytes("curto.flac") == "curto.flac"
+    assert plat.ajustar_caminho_total("/tmp/base", "a/b.flac") == "/tmp/base/a/b.flac"
+    assert plat.pasta_downloads_padrao(
+        env={}, sistema="darwin", casa="/Users/u"
+    ).endswith("Downloads")
