@@ -314,8 +314,18 @@ def _sanitizar_no_proxy(valor: str) -> str:
         entrada = entrada.strip()
         if not entrada:
             continue
-        if entrada.startswith("[") and "]" in entrada:
-            entrada = entrada[1 : entrada.index("]")]
+        if entrada.startswith("[") and entrada.endswith("]"):
+            # Só tira os colchetes de um literal IPv6 válido: "[*]" virar
+            # "*" desativaria o proxy para TODOS os destinos.
+            import ipaddress
+
+            try:
+                ip = ipaddress.ip_address(entrada[1:-1])
+            except ValueError:
+                continue
+            if not isinstance(ip, ipaddress.IPv6Address):
+                continue
+            entrada = entrada[1:-1]
         # Valida do mesmo jeito que o httpx transforma a entrada em padrão
         # de mount (all://*host, all://[ipv6], ...): o que ele não aceita
         # sai, o resto fica intacto.
@@ -358,8 +368,10 @@ def _proxy_do_ambiente() -> str | None:
         "http_proxy",
     ):
         valor = (os.environ.get(nome) or "").strip()
-        if not valor or "://" not in valor:
+        if not valor:
             continue
+        if "://" not in valor:
+            valor = f"http://{valor}"  # formato que o httpx também aceita
         try:
             url = httpx.URL(valor)
         except Exception:

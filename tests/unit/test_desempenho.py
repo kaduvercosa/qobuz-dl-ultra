@@ -274,3 +274,8 @@ def test_proxy_herdado_invalido_nao_impede_cliente(monkeypatch):
     monkeypatch.delenv("http_proxy", raising=False)
     cliente = hd.make_client()
     assert cliente is not None
+
+
+def test_sanitizar_no_proxy_colchetes_so_em_ipv6():
+    # "[*]" não pode virar "*": desativaria o proxy para todos os destinos.
+    assert hd._sanitizar_no_proxy("[::1],[*]") == "::1"
