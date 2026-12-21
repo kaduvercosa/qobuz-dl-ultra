@@ -36,6 +36,7 @@ Para a ajuda completa de um comando no terminal: `qobuz-dl <comando> --help`.
 - [`watch`](#watch)
 - [`update`](#update)
 - [`completion`](#completion)
+- [`hooks`](#hooks)
 - [Flags globais](#flags-globais)
 - [Códigos de saída](#códigos-de-saída)
 
@@ -155,6 +156,8 @@ Baixa por URL de álbum, faixa, artista, gravadora ou playlist do Qobuz, ou um a
 | `--since` | `DATA` | Baixa apenas lançamentos a partir desta data, inclusive (YYYY-MM-DD ou YYYY). |  |
 | `--before` | `DATA` | Baixa apenas lançamentos até esta data, inclusive (YYYY-MM-DD ou YYYY). |  |
 | `--tag-only` |  | Reaplica as tags nos arquivos já baixados sem baixar novamente. Pula ausentes. |  |
+| `--abrir-pasta` |  | ao terminar, abre a pasta de downloads no gerenciador de arquivos (Explorer/Finder/xdg-open; no iOS/a-Shell não há rota e nada acontece) |  |
+| `--notificar` |  | avisa o fim do download com notificação do sistema (opt-in; também notificar = true no config.ini) |  |
 | `--no-sentinel` |  | não grava o arquivo .streamrip.json (sentinela de dedup) nas pastas dos álbuns |  |
 | `-d`, `--directory` | `PASTA` | diretório para os downloads (padrão: "~/Qobuz Downloads") | `~/Qobuz Downloads` |
 | `--no-lrc-files` |  | não salva letras sincronizadas em arquivos .lrc externos |  |
@@ -868,7 +871,7 @@ Status e manutenção do catálogo local; `review` audita tags, capas, letras, t
 
 | Opção | Valor | O que faz | Padrão |
 | :--- | :--- | :--- | :--- |
-| `ação` | `ação` | uma de: status, missing, list, history, review, reconcile, reset-stuck, unmark | `status` |
+| `ação` | `ação` | uma de: status, missing, list, history, review, reconcile, reset-stuck, unmark, exportar-favoritos | `status` |
 | `ALVO` | `ALVO` | pasta (reconcile) ou ID do álbum (unmark) |  |
 | `--limit` | `N` | limita a listagem |  |
 | `--fix` |  | reconcile: devolve a not_downloaded o que sumiu do disco |  |
@@ -943,7 +946,7 @@ Diagnostica ambiente, config, bancos e sentinelas (--fix corrige o seguro).
 
 Mostra e altera o config.ini sem abrir um editor: show, path, get CHAVE, set CHAVE VALOR (preserva comentários), reset (recria com todas as opções), completar (acrescenta as opções que faltam) e perfis. Credenciais ficam ocultas.
 
-**Uso:** `qobuz-dl config [show|path|get|set|reset|completar|perfis|preferencias] [CHAVE] [VALOR]`
+**Uso:** `qobuz-dl config [show|path|get|set|reset|completar|perfis|preferencias|backup] [CHAVE] [VALOR]`
 
 **Apelidos:** `cfg`
 
@@ -951,7 +954,7 @@ Mostra e altera o config.ini sem abrir um editor: show, path, get CHAVE, set CHA
 
 | Opção | Valor | O que faz | Padrão |
 | :--- | :--- | :--- | :--- |
-| `action` | `show|path|get|set|reset|completar|perfis|preferencias` | o que fazer (padrão: show) | `show` |
+| `action` | `show|path|get|set|reset|completar|perfis|preferencias|backup` | o que fazer (padrão: show) | `show` |
 | `CHAVE` | `CHAVE` | opção |  |
 | `VALOR` | `VALOR` | novo valor (set) |  |
 | `--nova` |  | com 'set': cria a opção se ela ainda não existir |  |
@@ -1104,13 +1107,31 @@ Confere o PyPI e atualiza o programa pelo jeito certo (pip, pipx, Docker, a-Shel
 
 ## completion
 
-Gera o autocompletar do shell (bash, zsh, fish) a partir dos comandos reais.
+Gera o autocompletar do shell (bash, zsh, fish, powershell) a partir dos comandos reais.
 
-**Uso:** `qobuz-dl completion bash|zsh|fish`
+**Uso:** `qobuz-dl completion bash|zsh|fish|powershell`
 
 | Opção | Valor | O que faz | Padrão |
 | :--- | :--- | :--- | :--- |
-| `SHELL` | `SHELL` | bash, zsh ou fish |  |
+| `SHELL` | `SHELL` | bash, zsh, fish ou powershell (pwsh) |  |
+| `-v`, `--verbose` |  | mostra mensagens de diagnóstico (nível DEBUG) |  |
+| `--quiet` |  | mostra apenas avisos e erros (bom para cron/scripts) |  |
+| `--no-color` |  | desliga as cores ANSI (respeita também a variável NO_COLOR) |  |
+| `--ui` | `auto|compact|comfortable|cartao|compacto|tabela` | densidade visual: auto detecta a largura; compact usa cartões para celular/iPad; comfortable privilegia detalhes (cartao\|compacto\|tabela, valores antigos do tidal, viram --layout) |  |
+| `--layout`, `--interactive-layout` | `auto|cartao|compacto|tabela` | layout do seletor interativo (interactive_layout no config.ini) |  |
+| `--log-level` | `DEBUG|INFO|WARNING|ERROR|CRITICAL` | controle fino do logger (sobrepõe -v/--quiet). Útil pra isolar ruído de rede/retry sem ligar todo o DEBUG do programa |  |
+| `--perfil`, `--profile` | `NOME` | usa outra conta: config.ini, token e bancos separados em perfis/NOME (também QOBUZ_DL_PROFILE). Sem a opção, vale o perfil padrão |  |
+| `--proxy` | `URL` | usa um proxy em todas as conexões (http://, https://, socks5://; também QOBUZ_DL_PROXY). socks5 exige: pip install httpx[socks] |  |
+
+## hooks
+
+Exemplos de hooks (--on-complete/--on-finish) para PowerShell, CMD, bash/zsh e Termux, com os dados em variáveis QOBUZ_DL_*.
+
+**Uso:** `qobuz-dl hooks exemplos`
+
+| Opção | Valor | O que faz | Padrão |
+| :--- | :--- | :--- | :--- |
+| `action` | `exemplos` | o que mostrar (padrão: exemplos) | `exemplos` |
 | `-v`, `--verbose` |  | mostra mensagens de diagnóstico (nível DEBUG) |  |
 | `--quiet` |  | mostra apenas avisos e erros (bom para cron/scripts) |  |
 | `--no-color` |  | desliga as cores ANSI (respeita também a variável NO_COLOR) |  |

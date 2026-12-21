@@ -1,0 +1,83 @@
+# Cross-platform: Windows, macOS, Linux, iOS/a-Shell e Termux
+
+Adoção da fatia cross-platform do núcleo (`ultra_core.plataforma`,
+PR #34 do ultra-core, mergeado sem publicar). Como o núcleo publicado
+(0.9.2, dentro do pin `ultra-core>=0.9.1,<0.10`) ainda não traz o
+módulo, `qobuz_dl/auxiliares/plataforma.py` é uma **ponte de
+compatibilidade**: delega ao núcleo quando ele tem as primitivas e usa
+reserva local equivalente enquanto não tem. Quando o núcleo publicar,
+a reserva sai sem mudar chamador. Nada aqui publica/tag/release.
+
+## O que vale em todo sistema
+
+- **Orçamento de caminho:** componente em 255 **bytes** UTF-8 e, no
+  Windows, caminho **total** em 260 caracteres (trunca o relativo mais
+  longo, extensão preservada; base longa demais é erro claro, nunca
+  baixar em outra pasta). Colisão case-insensitive/NFC-NFD
+  (`Álbum` x `álbum`) ganha sufixo ` (2)` em vez de misturar álbuns.
+- **Terminal:** UTF-8 com `errors="replace"` e VT no Windows na
+  partida (CMD em cp1252 não derruba acento/emoji; cor e OSC 8
+  funcionam). Links OSC 8 delegam ao `hiperlink` do núcleo quando
+  presente; o painel segmentado dentro do retângulo continua o desenho
+  aprovado, sem mudança visual.
+- **SIGTERM:** mesma limpeza do Ctrl+C, código de saída 143
+  (Ctrl+C continua 130).
+- **Notificação opt-in:** `dl --notificar` ou `notificar = true` no
+  config.ini (padrão desligada). Termux:API, `osascript`,
+  `notify-send` ou toast do PowerShell, best-effort.
+- **`dl --abrir-pasta`:** abre a pasta de downloads no Explorer,
+  Finder ou `xdg-open` ao terminar (no iOS/a-Shell não há rota e o
+  programa só avisa o caminho).
+
+## PowerShell e hooks
+
+```powershell
+qobuz-dl completion powershell | Out-String | Invoke-Expression  # no $PROFILE
+```
+
+`qobuz-dl hooks exemplos` mostra hooks para PowerShell, CMD, bash/zsh
+e Termux. Os dados vão por variáveis `QOBUZ_DL_*` (ex.:
+`QOBUZ_DL_PASTA`), nunca interpolados na linha de comando.
+
+## Termux (Android)
+
+```sh
+pkg install python ffmpeg
+termux-setup-storage
+pip install -U qobuz-dl-ultra
+```
+
+Sem pasta configurada, o destino padrão é
+`~/storage/shared/Download/Qobuz Downloads` quando o
+`termux-setup-storage` já rodou (visível nos outros apps), senão
+`~/Downloads` dentro do app. Keyring costuma não existir no Termux:
+use `disable_keyring = true` no config.ini (o login fica em
+`credentials.json` 0600). Simulação em teste cobre detecção/destino;
+aparelho real continua pendente de validação.
+
+## Doctor, backup e favoritos
+
+- `qobuz-dl doctor [--json]` mostra também dispositivo, destino
+  padrão, terminal (encoding/TTY/VT/`NO_COLOR`), estado do Termux e a
+  versão do ultra-core (e se a plataforma veio do núcleo ou da ponte).
+- `qobuz-dl config backup [destino]`: backup do config.ini com
+  segredos redigidos (`<redacted>`), arquivo privado, sem sobrescrever
+  backup anterior.
+- `qobuz-dl library exportar-favoritos [arquivo.json]`: exporta os
+  favoritos do catálogo local em JSON (id, artista, título, estado,
+  qualidade real registrada e URL), sem rede e sem sobrescrever
+  arquivo existente. Com `--json` e sem arquivo, imprime no stdout.
+
+## CI Windows/macOS/arm64/canário (colável)
+
+O app do GitHub não grava `.github/workflows/`. Os arquivos prontos
+para colar estão em `docs/ci-colavel/` (e na cópia entregue ao dono):
+
+| Arquivo | Destino | O que muda |
+| :--- | :--- | :--- |
+| `tests.yml` | `.github/workflows/tests.yml` | + Windows 3.10/3.13, + macOS 3.10 (mantém Ubuntu 3.10–3.15 e macOS 3.13); ffmpeg via choco; `PYTHONUTF8=1` |
+| `arm64-semanal.yml` | `.github/workflows/arm64-semanal.yml` (novo) | Testes semanais em `ubuntu-24.04-arm` / Python 3.13 |
+| `canary.yaml` | `.github/workflows/canary.yaml` | Falha abre/reusa issue automática; e-mail vira `continue-on-error` |
+
+Enquanto não colar, **não** há CI Windows/macOS/arm64 verde para
+afirmar: a validação desta fatia é simulação em teste no Linux.

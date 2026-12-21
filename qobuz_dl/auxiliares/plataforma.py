@@ -1,0 +1,597 @@
+"""Ponte cross-platform: adota ``ultra_core.plataforma`` (PR #34 do núcleo).
+
+O núcleo publicado (0.9.2, dentro do pin ``>=0.9.1,<0.10``) ainda não
+traz ``ultra_core.plataforma``/``cache`` -- eles entraram na main do
+núcleo sem publicar. Para o qobuz não quebrar com o núcleo publicado
+nem esperar a publicação, este módulo delega ao núcleo quando ele tem
+as primitivas e usa uma reserva local equivalente (mesmas assinaturas e
+regras) enquanto não tem. Quando o núcleo publicar a fatia, a reserva
+sai sem mudar chamador nenhum -- é o mesmo desenho da ponte de links.
+
+Regras adotadas (iguais ao núcleo): orçamento de caminho total no
+Windows (260) e componente em 255 **bytes**, colisão
+case-insensitive/NFC-NFD com sufixo `` (2)``, Termux com destino
+``~/storage/shared/Download``, terminal UTF-8 + VT no Windows,
+notificação só opt-in e SIGTERM/SIGINT com código 143/130.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import importlib
+import os
+import re
+import signal
+import subprocess
+import sys
+import threading
+import unicodedata
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from typing import Any
+
+try:  # núcleo com a fatia cross-platform (pós-PR #34, ainda sem publicar)
+    _nucleo: Any = importlib.import_module("ultra_core.plataforma")
+except ImportError:  # núcleo publicado 0.9.2: reserva local abaixo
+    _nucleo = None
+
+TEM_PLATAFORMA_NUCLEO = _nucleo is not None
+
+LIMITE_CAMINHO_WINDOWS = 260
+LIMITE_COMPONENTE_BYTES = 255
+
+_ROTULOS = {
+    "ios": "iOS/a-Shell",
+    "termux": "Android/Termux",
+    "windows": "Windows",
+    "macos": "macOS",
+    "linux": "Linux",
+    "outro": "este dispositivo",
+}
+
+__all__ = [
+    "LIMITE_CAMINHO_WINDOWS",
+    "LIMITE_COMPONENTE_BYTES",
+    "TEM_PLATAFORMA_NUCLEO",
+    "abrir_pasta",
+    "ajustar_caminho_total",
+    "backup_config_sem_segredos",
+    "chave_colisao",
+    "comando_abrir_pasta",
+    "comando_notificacao",
+    "detectar_dispositivo",
+    "eh_windows",
+    "estado_terminal",
+    "exemplos_hooks",
+    "notificar",
+    "pasta_downloads_padrao",
+    "preparar_terminal",
+    "resolver_colisao",
+    "rotulo_dispositivo",
+    "sinais_encerramento",
+    "truncar_componente_bytes",
+]
+
+
+def eh_windows(sistema: str | None = None) -> bool:
+    if _nucleo is not None:
+        return bool(_nucleo.eh_windows(sistema))
+    return (sys.platform if sistema is None else sistema).startswith("win")
+
+
+def detectar_dispositivo(
+    env: Mapping[str, str] | None = None,
+    sistema: str | None = None,
+    casa: str | None = None,
+) -> str:
+    """ios/termux/windows/macos/linux/outro (simulável por parâmetro)."""
+    if _nucleo is not None:
+        return str(_nucleo.detectar_dispositivo(env, sistema, casa))
+    ambiente = os.environ if env is None else env
+    plataforma = sys.platform if sistema is None else sistema
+    lar = os.path.expanduser("~") if casa is None else casa
+    if plataforma == "ios" or (
+        plataforma == "darwin" and "/Containers/Data/Application/" in lar
+    ):
+        return "ios"
+    if (
+        plataforma == "android"
+        or ambiente.get("TERMUX_VERSION")
+        or "com.termux" in ambiente.get("PREFIX", "")
+        or "com.termux" in lar
+    ):
+        return "termux"
+    if plataforma.startswith("win"):
+        return "windows"
+    if plataforma == "darwin":
+        return "macos"
+    if plataforma.startswith("linux"):
+        return "linux"
+    return "outro"
+
+
+def rotulo_dispositivo(dispositivo: str) -> str:
+    if _nucleo is not None:
+        return str(_nucleo.rotulo_dispositivo(dispositivo))
+    return _ROTULOS.get(dispositivo, _ROTULOS["outro"])
+
+
+def pasta_downloads_padrao(
+    *,
+    env: Mapping[str, str] | None = None,
+    sistema: str | None = None,
+    casa: str | None = None,
+    dispositivo: str | None = None,
+) -> str:
+    """Destino padrão sugerido (não cria): Termux/iOS/Windows/macOS/Linux."""
+    if _nucleo is not None:
+        return str(
+            _nucleo.pasta_downloads_padrao(
+                env=env, sistema=sistema, casa=casa, dispositivo=dispositivo
+            )
+        )
+    ambiente = os.environ if env is None else env
+    aparelho = dispositivo or detectar_dispositivo(ambiente, sistema, casa)
+    lar = casa or ambiente.get("HOME") or os.path.expanduser("~")
+    if aparelho == "ios":
+        return os.path.join(lar, "Documents")
+    if aparelho == "termux":
+        if os.path.isdir(os.path.join(lar, "storage")):
+            return os.path.join(lar, "storage", "shared", "Download")
+        return os.path.join(lar, "Downloads")
+    if aparelho == "linux":
+        xdg = ambiente.get("XDG_DOWNLOAD_DIR", "").strip()
+        if xdg:
+            return os.path.expanduser(xdg.replace("$HOME", lar))
+    return os.path.join(lar, "Downloads")
+
+
+def _bytes(texto: str) -> int:
+    return len(texto.encode("utf-8"))
+
+
+def _cortar_bytes(texto: str, limite: int) -> str:
+    if limite <= 0:
+        return ""
+    cortado = texto.encode("utf-8")[:limite].decode("utf-8", errors="ignore")
+    while cortado and unicodedata.combining(cortado[-1]):
+        cortado = cortado[:-1]
+    return cortado.rstrip(" .")
+
+
+def truncar_componente_bytes(nome: str, limite: int = LIMITE_COMPONENTE_BYTES) -> str:
+    """Componente em ``limite`` bytes UTF-8, extensão e fim preservados."""
+    if _nucleo is not None:
+        return str(_nucleo.truncar_componente_bytes(nome, limite))
+    texto = unicodedata.normalize("NFC", str(nome))
+    if _bytes(texto) <= limite:
+        return texto
+    raiz, ext = os.path.splitext(texto)
+    if not ext or _bytes(ext) > 16 or raiz in ("", "."):
+        raiz, ext = texto, ""
+    orcamento = limite - _bytes(ext) - 3
+    if orcamento < 8:
+        return _cortar_bytes(texto, limite) or "_"
+    inicio = _cortar_bytes(raiz, (orcamento * 2) // 3)
+    resto = orcamento - _bytes(inicio)
+    fim = (
+        raiz.encode("utf-8")[-resto:].decode("utf-8", errors="ignore").lstrip(" .")
+        if resto > 0
+        else ""
+    )
+    while fim and unicodedata.combining(fim[0]):
+        fim = fim[1:]
+    resultado = f"{inicio}...{fim}{ext}" if fim else f"{inicio}...{ext}"
+    return (
+        resultado if _bytes(resultado) <= limite else _cortar_bytes(resultado, limite)
+    )
+
+
+def chave_colisao(caminho: str) -> str:
+    """NFC + casefold: NFC/NFD/caixa trocada são o mesmo arquivo."""
+    if _nucleo is not None:
+        return str(_nucleo.chave_colisao(caminho))
+    texto = unicodedata.normalize("NFC", str(caminho)).replace("\\", "/")
+    return "/".join(parte.casefold() for parte in texto.split("/"))
+
+
+def resolver_colisao(caminho: str, existentes: Iterable[str] | None = None) -> str:
+    """Caminho livre de colisão, com `` (2)``/`` (3)`` sem apagar nada."""
+    if _nucleo is not None:
+        return str(_nucleo.resolver_colisao(caminho, existentes))
+    destino = unicodedata.normalize("NFC", str(caminho))
+    if existentes is None:
+        pasta = os.path.dirname(os.path.abspath(destino))
+        try:
+            ocupados = {
+                chave_colisao(os.path.join(pasta, nome)) for nome in os.listdir(pasta)
+            }
+        except OSError:
+            ocupados = set()
+        alvo = chave_colisao(os.path.abspath(destino))
+    else:
+        lista = list(existentes)
+        ocupados = {chave_colisao(item) for item in lista}
+        ocupados |= {chave_colisao(os.path.basename(item)) for item in lista}
+        alvo = chave_colisao(destino)
+        if chave_colisao(os.path.basename(destino)) in ocupados:
+            alvo = chave_colisao(os.path.basename(destino))
+    if alvo not in ocupados:
+        return destino
+    raiz, ext = os.path.splitext(destino)
+    for numero in range(2, 1000):
+        candidato = f"{raiz} ({numero}){ext}"
+        chaves = {chave_colisao(candidato), chave_colisao(os.path.basename(candidato))}
+        if not chaves & ocupados:
+            return candidato
+    return f"{raiz} (copia){ext}"
+
+
+def ajustar_caminho_total(
+    base: str,
+    relativo: str,
+    *,
+    limite_total: int | None = None,
+    sistema: str | None = None,
+    limite_componente: int = LIMITE_COMPONENTE_BYTES,
+) -> str:
+    """``base/relativo`` no orçamento: componente em bytes; total 260 no Windows.
+
+    Base sozinha longa demais é ``ValueError`` claro -- nunca truncar a
+    base e baixar em outra pasta em silêncio.
+    """
+    if _nucleo is not None:
+        return str(
+            _nucleo.ajustar_caminho_total(
+                base,
+                relativo,
+                limite_total=limite_total,
+                sistema=sistema,
+                limite_componente=limite_componente,
+            )
+        )
+    win = eh_windows(sistema)
+    teto = (
+        limite_total
+        if limite_total is not None
+        else (LIMITE_CAMINHO_WINDOWS if win else None)
+    )
+    base_limpa = str(base).rstrip("/\\") or str(base)
+    partes = [
+        truncar_componente_bytes(parte, limite_componente)
+        for parte in str(relativo).replace("\\", "/").split("/")
+        if parte not in ("", ".")
+    ]
+    if not partes:
+        return base_limpa
+    separador = "\\" if win else os.path.sep
+
+    def montar() -> str:
+        return separador.join([base_limpa, *partes])
+
+    if teto is None:
+        return montar()
+    if len(base_limpa) + 1 + len(partes) > teto:
+        raise ValueError(
+            f"pasta base longa demais para o limite de {teto} caracteres: "
+            f"{base_limpa!r}; escolha uma pasta mais curta"
+        )
+    while len(montar()) > teto:
+        indice = max(range(len(partes)), key=lambda i: len(partes[i]))
+        atual = partes[indice]
+        if len(atual) <= 8:
+            raise ValueError(f"caminho não cabe em {teto} caracteres: {montar()!r}")
+        excesso = len(montar()) - teto
+        novo = truncar_componente_bytes(atual, max(8, _bytes(atual) - excesso))
+        if len(novo) >= len(atual):
+            raiz, ext = os.path.splitext(atual)
+            corte = max(4, len(raiz) - excesso - 3)
+            novo = f"{raiz[:corte]}...{ext}" if ext else f"{atual[:corte]}..."
+        partes[indice] = novo
+    return montar()
+
+
+def _habilitar_vt_windows() -> bool:
+    try:
+        import ctypes
+
+        kernel32 = ctypes.windll.kernel32  # type: ignore[attr-defined]
+        for handle_id in (-11, -12):
+            handle = kernel32.GetStdHandle(handle_id)
+            modo = ctypes.c_ulong()
+            if kernel32.GetConsoleMode(handle, ctypes.byref(modo)):
+                kernel32.SetConsoleMode(handle, modo.value | 0x0004)
+        return True
+    except Exception:  # sem console: cor degrada, nunca quebra
+        return False
+
+
+def preparar_terminal(
+    *,
+    sistema: str | None = None,
+    fluxos: Sequence[Any] | None = None,
+    habilitar_vt: Callable[[], bool] | None = None,
+) -> dict[str, Any]:
+    """UTF-8 (``errors="replace"``) nos fluxos + VT no Windows. Idempotente."""
+    if _nucleo is not None:
+        return dict(
+            _nucleo.preparar_terminal(
+                sistema=sistema, fluxos=fluxos, habilitar_vt=habilitar_vt
+            )
+        )
+    win = eh_windows(sistema)
+    vt = (habilitar_vt or _habilitar_vt_windows)() if win else False
+    utf8 = True
+    for fluxo in fluxos if fluxos is not None else (sys.stdout, sys.stderr):
+        reconfigurar = getattr(fluxo, "reconfigure", None)
+        if reconfigurar is None:
+            continue
+        try:
+            reconfigurar(encoding="utf-8", errors="replace")
+        except (OSError, ValueError):
+            utf8 = False
+    return {"windows": win, "vt": vt, "utf8": utf8}
+
+
+def estado_terminal(
+    *,
+    env: Mapping[str, str] | None = None,
+    sistema: str | None = None,
+    fluxo: Any = None,
+) -> dict[str, Any]:
+    """Estado do terminal para o doctor (sem tocar em nada)."""
+    if _nucleo is not None:
+        return dict(_nucleo.estado_terminal(env=env, sistema=sistema, fluxo=fluxo))
+    ambiente = os.environ if env is None else env
+    saida = sys.stdout if fluxo is None else fluxo
+    encoding = str(getattr(saida, "encoding", "") or "")
+    return {
+        "tty": bool(getattr(saida, "isatty", lambda: False)()),
+        "encoding": encoding,
+        "utf8": encoding.lower().replace("-", "") == "utf8",
+        "no_color": "NO_COLOR" in ambiente,
+        "term": ambiente.get("TERM", ""),
+        "vt": bool(
+            ambiente.get("WT_SESSION")
+            or ambiente.get("ANSICON")
+            or ambiente.get("TERM_PROGRAM")
+            or not eh_windows(sistema)
+        ),
+    }
+
+
+def comando_notificacao(
+    titulo: str,
+    mensagem: str,
+    *,
+    dispositivo: str | None = None,
+    env: Mapping[str, str] | None = None,
+    sistema: str | None = None,
+    casa: str | None = None,
+) -> list[str] | None:
+    if _nucleo is not None:
+        comando = _nucleo.comando_notificacao(
+            titulo,
+            mensagem,
+            dispositivo=dispositivo,
+            env=env,
+            sistema=sistema,
+            casa=casa,
+        )
+        return list(comando) if comando else None
+    aparelho = dispositivo or detectar_dispositivo(env, sistema, casa)
+    if aparelho == "termux":
+        return ["termux-notification", "--title", titulo, "--content", mensagem]
+    if aparelho == "macos":
+        seguro = mensagem.replace('"', "'")
+        titulo_seguro = titulo.replace('"', "'")
+        return [
+            "osascript",
+            "-e",
+            f'display notification "{seguro}" with title "{titulo_seguro}"',
+        ]
+    if aparelho == "linux":
+        return ["notify-send", titulo, mensagem]
+    if aparelho == "windows":
+        titulo_ps = titulo.replace("'", "''")
+        mensagem_ps = mensagem.replace("'", "''")
+        script = (
+            "[Windows.UI.Notifications.ToastNotificationManager, "
+            "Windows.UI.Notifications, ContentType = WindowsRuntime] > $null; "
+            "$xml = [Windows.UI.Notifications.ToastNotificationManager]::"
+            "GetTemplateContent([Windows.UI.Notifications.ToastTemplateType]::"
+            "ToastText02); $textos = $xml.GetElementsByTagName('text'); "
+            f"$textos.Item(0).AppendChild($xml.CreateTextNode('{titulo_ps}')) "
+            "> $null; "
+            f"$textos.Item(1).AppendChild($xml.CreateTextNode('{mensagem_ps}')) "
+            "> $null; [Windows.UI.Notifications.ToastNotificationManager]::"
+            "CreateToastNotifier('qobuz-dl-ultra').Show([Windows.UI."
+            "Notifications.ToastNotification]::new($xml))"
+        )
+        return ["powershell", "-NoProfile", "-Command", script]
+    return None
+
+
+def notificar(
+    titulo: str,
+    mensagem: str,
+    *,
+    habilitado: bool = False,
+    dispositivo: str | None = None,
+    env: Mapping[str, str] | None = None,
+    runner: Callable[..., Any] | None = None,
+) -> bool:
+    """Notifica **só** com opt-in explícito; falha nunca levanta."""
+    if not habilitado:
+        return False
+    if _nucleo is not None:
+        return bool(
+            _nucleo.notificar(
+                titulo,
+                mensagem,
+                habilitado=habilitado,
+                dispositivo=dispositivo,
+                env=env,
+                runner=runner,
+            )
+        )
+    comando = comando_notificacao(titulo, mensagem, dispositivo=dispositivo, env=env)
+    if comando is None:
+        return False
+    try:
+        resultado = (runner or subprocess.run)(
+            comando, capture_output=True, text=True, timeout=15, check=False
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return getattr(resultado, "returncode", 1) == 0
+
+
+@contextlib.contextmanager
+def sinais_encerramento(
+    callback: Callable[[int], None],
+    *,
+    sinais: Sequence[int] | None = None,
+) -> Iterator[None]:
+    """SIGTERM/SIGINT chamam ``callback(sinal)``; fora da thread principal, no-op."""
+    if _nucleo is not None:
+        with _nucleo.sinais_encerramento(callback, sinais=sinais):
+            yield
+        return
+    alvos = list(sinais) if sinais is not None else [signal.SIGTERM, signal.SIGINT]
+    if threading.current_thread() is not threading.main_thread():
+        yield
+        return
+    anteriores: dict[int, Any] = {}
+
+    def _handler(numero: int, _frame: Any) -> None:
+        callback(numero)
+
+    try:
+        for numero in alvos:
+            with contextlib.suppress(OSError, ValueError, AttributeError):
+                anteriores[numero] = signal.signal(numero, _handler)
+        yield
+    finally:
+        for numero, anterior in anteriores.items():
+            with contextlib.suppress(OSError, ValueError):
+                signal.signal(numero, anterior)
+
+
+def exemplos_hooks() -> str:
+    """Exemplos de hook por shell; caminho vai por variável, nunca interpolado."""
+    if _nucleo is not None:
+        return str(_nucleo.exemplos_hooks())
+    return "\n".join(
+        [
+            "Hooks são comandos seus rodados ao fim de cada lançamento; o",
+            "programa passa os dados por variáveis de ambiente (QOBUZ_DL_*)",
+            "e pelo stdin, nunca interpolados na linha de comando.",
+            "",
+            "PowerShell (Windows):",
+            "  qobuz-dl dl <url> --on-finish 'powershell -NoProfile -Command "
+            '"Add-Content $HOME\\qobuz.log $env:QOBUZ_DL_PASTA"\'',
+            "",
+            "CMD (Windows):",
+            '  qobuz-dl dl <url> --on-finish "cmd /c echo %QOBUZ_DL_PASTA% '
+            '>> %USERPROFILE%\\qobuz.log"',
+            "",
+            "bash/zsh (macOS/Linux):",
+            '  qobuz-dl dl <url> --on-finish \'printf "%s\\n" '
+            '"$QOBUZ_DL_PASTA" >> ~/qobuz.log\'',
+            "",
+            "Termux (Android, com Termux:API):",
+            "  qobuz-dl dl <url> --on-finish 'termux-notification "
+            '--title qobuz-dl --content "$QOBUZ_DL_PASTA"\'',
+            "",
+            "Caminho com espaço/aspas vai só na variável: hook que cola o",
+            "caminho no texto do comando quebra no primeiro álbum com aspa.",
+        ]
+    )
+
+
+def comando_abrir_pasta(
+    pasta: str,
+    *,
+    dispositivo: str | None = None,
+    env: Mapping[str, str] | None = None,
+    sistema: str | None = None,
+    casa: str | None = None,
+) -> list[str] | None:
+    """Comando do gerenciador de arquivos do sistema (``None`` sem rota)."""
+    aparelho = dispositivo or detectar_dispositivo(env, sistema, casa)
+    if aparelho == "windows":
+        return ["explorer", pasta]
+    if aparelho == "macos":
+        return ["open", pasta]
+    if aparelho == "termux":
+        return ["termux-open", pasta]
+    if aparelho == "linux":
+        return ["xdg-open", pasta]
+    return None  # iOS/a-Shell: sem gerenciador para abrir de fora
+
+
+def abrir_pasta(
+    pasta: str,
+    *,
+    dispositivo: str | None = None,
+    runner: Callable[..., Any] | None = None,
+) -> bool:
+    """Abre ``pasta`` no gerenciador de arquivos; falha nunca levanta."""
+    if not pasta or not os.path.isdir(pasta):
+        return False
+    comando = comando_abrir_pasta(pasta, dispositivo=dispositivo)
+    if comando is None:
+        return False
+    try:
+        resultado = (runner or subprocess.run)(
+            comando, capture_output=True, text=True, timeout=15, check=False
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    # explorer devolve 1 mesmo abrindo certo; sucesso é não ter explodido.
+    return comando[0] == "explorer" or getattr(resultado, "returncode", 1) == 0
+
+
+_SENSIVEL = re.compile(
+    r"(password|senha|token|secret|api[_-]?key|auth|cookie|credential)",
+    re.IGNORECASE,
+)
+
+
+def backup_config_sem_segredos(config_file: str, destino: str | None = None) -> str:
+    """Backup do config com segredos redigidos, sem sobrescrever anterior.
+
+    Delega a ``ultra_core.configuracao.backup_sem_segredos`` quando o
+    núcleo novo está presente; na reserva, mesma regra: valor de chave
+    sensível vira ``<redacted>``, gravação privada (0600) e destino
+    ocupado ganha sufixo em vez de ser sobrescrito.
+    """
+    try:
+        configuracao = importlib.import_module("ultra_core.configuracao")
+        backup = getattr(configuracao, "backup_sem_segredos", None)
+    except ImportError:
+        backup = None
+    if backup is not None:
+        return str(backup(config_file, destino))
+    with open(config_file, encoding="utf-8") as arquivo:
+        linhas = arquivo.read().splitlines(keepends=True)
+    saida: list[str] = []
+    for linha in linhas:
+        achou = re.match(r"^(\s*[^#;=\[][^=]*?)(\s*=\s*)(.*?)(\r?\n)?$", linha)
+        if achou and _SENSIVEL.search(achou.group(1)) and achou.group(3).strip():
+            fim = achou.group(4) or "\n"
+            saida.append(f"{achou.group(1)}{achou.group(2)}<redacted>{fim}")
+        else:
+            saida.append(linha)
+    alvo = destino or f"{config_file}.backup.ini"
+    raiz, ext = os.path.splitext(alvo)
+    candidato, numero = alvo, 2
+    while os.path.exists(candidato):
+        candidato = f"{raiz} ({numero}){ext}"
+        numero += 1
+    pasta = os.path.dirname(os.path.abspath(candidato))
+    os.makedirs(pasta, exist_ok=True)
+    fd = os.open(candidato, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as arquivo:
+        arquivo.writelines(saida)
+    return candidato

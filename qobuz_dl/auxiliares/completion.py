@@ -26,7 +26,7 @@ import argparse
 import re
 from typing import Any, Optional
 
-SHELLS = ("bash", "zsh", "fish")
+SHELLS = ("bash", "zsh", "fish", "powershell", "pwsh")
 PROGRAMAS = ("qobuz-dl", "qdl")
 
 
@@ -186,8 +186,41 @@ def _fish_opcao(
     return f"complete -c $prog {cond} {flag}{escolhas}{esc}".replace("  ", " ")
 
 
+def _powershell(dados: dict[str, Any]) -> str:
+    """Register-ArgumentCompleter para PowerShell/pwsh (Windows e Termux não)."""
+    comandos = dados["comandos"]
+    todos = [n for c in comandos for n in c["nomes"]]
+    linhas = [
+        "# Autocompletar do qobuz-dl (gerado por `qobuz-dl completion powershell`)",
+        "# Cole no $PROFILE: qobuz-dl completion powershell | Out-String | Invoke-Expression",
+        "$script:QobuzDlComandos = @(" + ", ".join(f"'{n}'" for n in todos) + ")",
+        "$script:QobuzDlOpcoes = @{",
+    ]
+    for c in comandos:
+        palavras = _palavras(c).split()
+        for nome in c["nomes"]:
+            linhas.append(
+                f"    '{nome}' = @(" + ", ".join(f"'{w}'" for w in palavras) + ")"
+            )
+    globais = _palavras(dados["globais"]).split()
+    linhas += [
+        "}",
+        "$script:QobuzDlGlobais = @(" + ", ".join(f"'{w}'" for w in globais) + ")",
+        "Register-ArgumentCompleter -Native -CommandName qobuz-dl,qdl -ScriptBlock {",
+        "    param($wordToComplete, $commandAst, $cursorPosition)",
+        "    $palavras = @($commandAst.CommandElements | ForEach-Object { $_.Extent.Text })",
+        "    $cmd = $palavras | Where-Object { $script:QobuzDlComandos -contains $_ } | Select-Object -First 1",
+        "    $candidatos = if ($cmd) { $script:QobuzDlOpcoes[$cmd] } else { $script:QobuzDlComandos + $script:QobuzDlGlobais }",
+        '    $candidatos | Where-Object { $_ -like "$wordToComplete*" } | ForEach-Object {',
+        "        [System.Management.Automation.CompletionResult]::new($_, $_, 'ParameterValue', $_)",
+        "    }",
+        "}",
+    ]
+    return "\n".join(linhas) + "\n"
+
+
 def gerar(shell: str, parser: Optional[argparse.ArgumentParser] = None) -> str:
-    """Texto do script de autocompletar para ``shell`` (bash, zsh ou fish)."""
+    """Texto do script de autocompletar (bash, zsh, fish, powershell/pwsh)."""
     if shell not in SHELLS:
         raise ValueError(f"shell desconhecido: {shell!r} (use {', '.join(SHELLS)})")
     if parser is None:
@@ -195,7 +228,13 @@ def gerar(shell: str, parser: Optional[argparse.ArgumentParser] = None) -> str:
 
         parser = qobuz_dl_args()
     dados = coletar(parser)
-    return {"bash": _bash, "zsh": _zsh, "fish": _fish}[shell](dados)
+    return {
+        "bash": _bash,
+        "zsh": _zsh,
+        "fish": _fish,
+        "powershell": _powershell,
+        "pwsh": _powershell,
+    }[shell](dados)
 
 
 def cmd_completion(args: Any) -> int:

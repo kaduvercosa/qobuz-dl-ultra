@@ -1,0 +1,152 @@
+"""Cross-platform (adoção do ultra-core PR #34 com ponte de compatibilidade)."""
+
+from __future__ import annotations
+
+import json
+import os
+import unicodedata
+from types import SimpleNamespace
+
+import pytest
+
+from qobuz_dl.auxiliares import plataforma as plat
+from qobuz_dl.auxiliares.completion import gerar
+from qobuz_dl.auxiliares.doctor import check_plataforma, run_checks
+
+
+def test_detectar_dispositivo_simulado():
+    assert (
+        plat.detectar_dispositivo({"TERMUX_VERSION": "1"}, "linux", "/home/u")
+        == "termux"
+    )
+    assert plat.detectar_dispositivo({}, "win32", "C:/Users/u") == "windows"
+    assert plat.detectar_dispositivo({}, "darwin", "/Users/u") == "macos"
+    assert plat.detectar_dispositivo({}, "linux", "/home/u") == "linux"
+    assert (
+        plat.detectar_dispositivo(
+            {}, "darwin", "/var/mobile/Containers/Data/Application/X"
+        )
+        == "ios"
+    )
+
+
+def test_termux_destino_compartilhado(tmp_path):
+    (tmp_path / "storage").mkdir()
+    destino = plat.pasta_downloads_padrao(
+        env={"TERMUX_VERSION": "1"}, sistema="linux", casa=str(tmp_path)
+    )
+    assert destino == str(tmp_path / "storage" / "shared" / "Download")
+    sem_storage = plat.pasta_downloads_padrao(
+        env={"TERMUX_VERSION": "1"}, sistema="linux", casa=str(tmp_path / "outra")
+    )
+    assert sem_storage.endswith("Downloads")
+
+
+def test_orcamento_caminho_windows_e_bytes():
+    caminho = plat.ajustar_caminho_total(
+        r"C:\Users\Eduardo\Music",
+        "A" * 120 + "/" + "B" * 120 + ".flac",
+        sistema="win32",
+    )
+    assert len(caminho) <= 260
+    assert caminho.endswith(".flac")
+    # Componente em bytes: 200 caracteres fullwidth estouram 255 bytes.
+    nome = plat.truncar_componente_bytes("音" * 200 + ".flac")
+    assert len(nome.encode("utf-8")) <= 255
+    with pytest.raises(ValueError):
+        plat.ajustar_caminho_total("C:\\" + "x" * 300, "a.flac", sistema="win32")
+
+
+def test_colisao_case_e_nfc_nfd():
+    nfd = unicodedata.normalize("NFD", "Álbum.flac")
+    assert plat.chave_colisao(nfd) == plat.chave_colisao("álbum.FLAC")
+    assert plat.resolver_colisao("Álbum.flac", ["álbum.FLAC"]) == "Álbum (2).flac"
+    assert plat.resolver_colisao("Novo.flac", ["Outro.flac"]) == "Novo.flac"
+
+
+def test_completion_powershell():
+    texto = gerar("powershell")
+    assert "Register-ArgumentCompleter" in texto
+    assert "-Native" in texto
+    assert "'dl'" in texto
+    assert gerar("pwsh") == texto
+
+
+def test_backup_sem_segredos(tmp_path):
+    config = tmp_path / "config.ini"
+    config.write_text(
+        "[qobuz]\nemail = a@b.c\nuser_auth_token = segredo\nquality = 27\n",
+        encoding="utf-8",
+    )
+    destino = plat.backup_config_sem_segredos(str(config))
+    texto = open(destino, encoding="utf-8").read()
+    assert "segredo" not in texto
+    assert "<redacted>" in texto
+    assert "quality = 27" in texto
+    # Segundo backup não sobrescreve o primeiro.
+    destino2 = plat.backup_config_sem_segredos(str(config))
+    assert destino2 != destino
+    assert os.path.isfile(destino)
+
+
+def test_notificacao_so_opt_in():
+    chamadas = []
+    runner = lambda *a, **k: chamadas.append(a) or SimpleNamespace(returncode=0)
+    assert not plat.notificar("t", "m", habilitado=False, runner=runner)
+    assert not chamadas
+    assert plat.notificar("t", "m", habilitado=True, dispositivo="linux", runner=runner)
+    assert chamadas
+
+
+def test_abrir_pasta_comandos(tmp_path):
+    assert (
+        plat.comando_abrir_pasta(str(tmp_path), dispositivo="windows")[0] == "explorer"
+    )
+    assert plat.comando_abrir_pasta(str(tmp_path), dispositivo="macos")[0] == "open"
+    assert plat.comando_abrir_pasta(str(tmp_path), dispositivo="linux")[0] == "xdg-open"
+    assert plat.comando_abrir_pasta(str(tmp_path), dispositivo="ios") is None
+    assert not plat.abrir_pasta(str(tmp_path / "nao-existe"))
+
+
+def test_doctor_plataforma_e_json(tmp_path):
+    nomes = {c.name for c in check_plataforma()}
+    assert {"Dispositivo", "Destino padrão", "Terminal", "ultra-core"} <= nomes
+    resultados = run_checks(
+        config_file=str(tmp_path / "config.ini"),
+        downloads_db=str(tmp_path / "db"),
+        library_db=str(tmp_path / "lib"),
+        directory=str(tmp_path),
+    )
+    json.dumps([c.__dict__ for c in resultados])  # serializável p/ --json
+
+
+def test_exemplos_hooks_sem_interpolacao():
+    texto = plat.exemplos_hooks()
+    for shell in ("PowerShell", "CMD", "bash", "Termux"):
+        assert shell in texto
+    assert "QOBUZ_DL_PASTA" in texto or "ULTRA_CAMINHO" in texto
+
+
+def test_preparar_terminal_utf8():
+    class Fluxo:
+        def __init__(self):
+            self.kwargs = None
+
+        def reconfigure(self, **kwargs):
+            self.kwargs = kwargs
+
+    fluxo = Fluxo()
+    estado = plat.preparar_terminal(sistema="linux", fluxos=[fluxo])
+    assert fluxo.kwargs == {"encoding": "utf-8", "errors": "replace"}
+    assert estado["utf8"]
+
+
+def test_config_backup_e_library_export(tmp_path, monkeypatch):
+    from qobuz_dl.configuracao.config_cmd import cmd_config
+
+    config = tmp_path / "config.ini"
+    config.write_text("[qobuz]\npassword = segredo\n", encoding="utf-8")
+    args = SimpleNamespace(action="backup", key=None, json=False)
+    assert cmd_config(args, config_file=str(config), db_path="") == 0
+    backups = list(tmp_path.glob("config.ini.backup*.ini"))
+    assert backups and "segredo" not in backups[0].read_text(encoding="utf-8")

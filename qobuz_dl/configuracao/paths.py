@@ -425,6 +425,7 @@ def resolve_library_directory(
     ios_home: str | None = None,
     home: str | None = None,
     windows: bool | None = None,
+    env: dict[str, str] | None = None,
 ) -> str:
     """Resolve the single library directory used by directory-based commands.
 
@@ -441,7 +442,25 @@ def resolve_library_directory(
     The function does not create or validate the directory; callers decide
     whether a missing directory should be created or reported.
     """
-    raw = explicit_directory or configured_directory or "Qobuz Downloads"
+    if explicit_directory or configured_directory:
+        raw = str(explicit_directory or configured_directory)
+    else:
+        # Sem pasta configurada: no Termux o padrão é a pasta
+        # compartilhada (~/storage/shared/Download/Qobuz Downloads,
+        # visível nos outros apps); nos demais, o histórico relativo.
+        from qobuz_dl.auxiliares.plataforma import (
+            detectar_dispositivo,
+            pasta_downloads_padrao,
+        )
+
+        ambiente = os.environ if env is None else env
+        if detectar_dispositivo(ambiente, casa=home or None) == "termux":
+            raw = os.path.join(
+                pasta_downloads_padrao(env=ambiente, casa=home or None),
+                "Qobuz Downloads",
+            )
+        else:
+            raw = "Qobuz Downloads"
     target = expandir(raw)
     if not target:
         target = "Qobuz Downloads"

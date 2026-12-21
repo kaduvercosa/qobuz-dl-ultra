@@ -202,6 +202,8 @@ _EXTRAS_QOBUZ: tuple[ChaveConfig, ...] = tuple(
     ChaveConfig("default_quality", "int", None, minimo=0, completavel=False),
     ChaveConfig("default_folder", "texto", None, completavel=False),
     ChaveConfig("cover_size", "texto", "org", completavel=False),
+    # Notificação de fim de download: opt-in (padrão desligada, igual ao udl).
+    ChaveConfig("notificar", "bool", "false", completavel=False),
 )
 
 # Tabela completa (comuns do núcleo + extras daqui), p/ get/set/completar.

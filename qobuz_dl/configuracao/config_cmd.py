@@ -56,7 +56,17 @@ from qobuz_dl.config_padroes import CONFIG_PADROES, EXTRAS_QOBUZ, TABELA, valor_
 from qobuz_dl.constants import DEFAULT_FOLDER, DEFAULT_TRACK
 from qobuz_dl.ui.color import normalizar_accent
 
-ACOES = ("show", "path", "get", "set", "reset", "completar", "perfis", "preferencias")
+ACOES = (
+    "show",
+    "path",
+    "get",
+    "set",
+    "reset",
+    "completar",
+    "perfis",
+    "preferencias",
+    "backup",
+)
 OCULTO = "<redacted>"
 
 # Opções com lista fechada de valores. Além de validar o `set`, elas são criadas
@@ -673,6 +683,26 @@ def cmd_config(
         return 0
     if acao == "perfis":
         return _listar_perfis(config_file, bool(getattr(args, "json", False)))
+
+    if acao == "backup":
+        # Backup sem segredos: valor sensível vira <redacted>, arquivo
+        # privado e destino ocupado nunca é sobrescrito (ganha sufixo).
+        from qobuz_dl.auxiliares.plataforma import backup_config_sem_segredos
+
+        if not os.path.isfile(config_file):
+            ui.error(f"config.ini não encontrado: {config_file}")
+            return 1
+        destino = getattr(args, "key", None)
+        try:
+            caminho = backup_config_sem_segredos(config_file, destino)
+        except OSError as erro:
+            ui.error(f"Não consegui gravar o backup: {erro}")
+            return 1
+        if bool(getattr(args, "json", False)):
+            ui.emit_json({"backup": caminho, "segredos": "redigidos"})
+        else:
+            ui.ok(f"Backup sem segredos gravado: {caminho}")
+        return 0
 
     cfg = ler_config(config_file)
     if acao == "show":
