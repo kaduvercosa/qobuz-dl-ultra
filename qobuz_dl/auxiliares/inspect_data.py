@@ -316,6 +316,21 @@ _URL_NO_TEXTO = re.compile(r"https?://[^\s<>\"']+")
 _QUALIDADE_ANTIGA = re.compile(r"^\d+b/[\d.,]+kHz$")
 
 
+def _url_sem_pontuacao_final(url: str) -> str:
+    """Tira pontuação da frase colada na URL, sem cortar a URL de verdade.
+
+    ``(veja https://exemplo.com/a)`` perde o ``)`` da frase, mas
+    ``https://exemplo.com/a_(b)`` mantém o parêntese balanceado que
+    faz parte do endereço (idem ``[``/``]``).
+    """
+    while url and url[-1] in ".,;":
+        url = url[:-1]
+    for abre, fecha in (("(", ")"), ("[", "]")):
+        while url.endswith(fecha) and url.count(fecha) > url.count(abre):
+            url = url[:-1].rstrip(".,;")
+    return url
+
+
 def _parte_comentario(parte: str) -> list:
     """Uma parte do COMMENT -> [(rótulo, valor)] (link sai separado)."""
     texto = parte.strip()
@@ -337,16 +352,24 @@ def _parte_comentario(parte: str) -> list:
     valor = valor.strip()
     if _URL_NO_TEXTO.fullmatch(valor):
         return [(_ROTULOS_LINK_COMMENT.get(rotulo.lower(), rotulo), valor)]
-    achado = _URL_NO_TEXTO.search(valor)
-    if achado:
-        # URL no meio do texto: o texto vira a parte e a URL sai como
-        # link próprio (inteira, clicável), sem perder o resto.
-        url = achado.group(0).rstrip(".,;)]")
-        resto = (valor[: achado.start()] + valor[achado.start() + len(url) :]).strip(
-            " -–—:;,"
-        )
-        partes = [(rotulo, resto)] if resto else []
-        partes.append((_ROTULOS_LINK_COMMENT.get(rotulo.lower(), "Link"), url))
+    if _URL_NO_TEXTO.search(valor):
+        # URLs no meio do texto: cada uma sai como link próprio
+        # (inteira, clicável), na ordem, sem perder os trechos de
+        # texto entre elas.
+        partes = []
+        posicao = 0
+        rotulo_texto = rotulo
+        for achado in _URL_NO_TEXTO.finditer(valor):
+            url = _url_sem_pontuacao_final(achado.group(0))
+            trecho = valor[posicao : achado.start()].strip(" -–—:;,)]")
+            if trecho:
+                partes.append((rotulo_texto, trecho))
+                rotulo_texto = "Nota"
+            partes.append((_ROTULOS_LINK_COMMENT.get(rotulo.lower(), "Link"), url))
+            posicao = achado.start() + len(url)
+        trecho = valor[posicao:].strip(" -–—:;,)]")
+        if trecho:
+            partes.append((rotulo_texto, trecho))
         return partes
     return [(rotulo, valor)]
 

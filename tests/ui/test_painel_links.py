@@ -249,9 +249,24 @@ def test_destrinchar_comentario_parte_por_parte():
     ]
     # URL no meio do texto sai como link próprio, sem perder o texto.
     assert inspect_data.destrinchar_comentario(f"Veja: {_URL_FAIXA} depois") == [
-        ("Veja", "depois"),
         ("Link", _URL_FAIXA),
+        ("Veja", "depois"),
     ]
+    # Vários links na mesma nota: todos clicáveis, texto preservado.
+    assert inspect_data.destrinchar_comentario(
+        "Nota: encarte em https://example.org/booklet e créditos em "
+        "https://example.org/credits no fim"
+    ) == [
+        ("Nota", "encarte em"),
+        ("Link", "https://example.org/booklet"),
+        ("Nota", "e créditos em"),
+        ("Link", "https://example.org/credits"),
+        ("Nota", "no fim"),
+    ]
+    # Parêntese balanceado é da URL; o da frase, não.
+    assert inspect_data.destrinchar_comentario(
+        "Nota: (veja https://example.org/a_(b))"
+    ) == [("Nota", "(veja"), ("Link", "https://example.org/a_(b)")]
     # COMMENT repetido fundido com " / " separa de novo nos prefixos.
     assert inspect_data.destrinchar_comentario(
         "Fonte: Qobuz\nTipo: Álbum / Capa: Apple Music"
