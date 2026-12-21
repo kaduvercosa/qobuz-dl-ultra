@@ -187,3 +187,46 @@ class TestAvisoNaTelaInicial:
         monkeypatch.setattr(update_check, "nova_versao_disponivel", _boom)
         cli._print_welcome_screen()
         assert "Uso:" in ANSI.sub("", capsys.readouterr().out)
+
+
+class TestLogoVersao:
+    """Logo em bloco no accent e versão cinza centrada logo abaixo (tidal)."""
+
+    def _tela(self, monkeypatch, capsys, largura, cor):
+        from qobuz_dl import cli, update_check
+
+        monkeypatch.setattr(
+            update_check, "nova_versao_disponivel", lambda *a, **k: None
+        )
+        monkeypatch.setattr(cli.ui, "width", lambda *a, **k: largura)
+        # A suíte roda com NO_COLOR: GRAY/RESET/ACCENT nascem vazios no
+        # import. Com cor, injeta os escapes reais para conferir o desenho.
+        monkeypatch.setattr(cli, "GRAY", "\x1b[38;5;245m" if cor else "")
+        monkeypatch.setattr(cli, "RESET", "\x1b[0m" if cor else "")
+        monkeypatch.setattr(cli, "ACCENT", "\x1b[38;2;95;168;211m" if cor else "")
+        monkeypatch.setattr(cli, "OFF", "\x1b[0m" if cor else "")
+        cli._print_welcome_screen()
+        return capsys.readouterr().out.splitlines()
+
+    @pytest.mark.parametrize("largura", [40, 72, 80])
+    @pytest.mark.parametrize("cor", [True, False])
+    def test_versao_cinza_centrada_logo_abaixo_do_logo(
+        self, monkeypatch, capsys, largura, cor
+    ):
+        from qobuz_dl import __version__
+
+        linhas = self._tela(monkeypatch, capsys, largura, cor)
+        texto = f"qobuz-dl v{__version__}"
+        idx = next(i for i, l in enumerate(linhas) if texto in l)
+        # Logo em bloco imediatamente acima, respiro e Uso logo depois.
+        assert "█" in ANSI.sub("", linhas[idx - 1])
+        assert linhas[idx + 1] == ""
+        assert "Uso:" in ANSI.sub("", linhas[idx + 2])
+        # Centrada na largura da tela, igual ao logo.
+        pad = (largura - len(texto)) // 2
+        if cor:
+            assert linhas[idx] == f"{' ' * pad}\x1b[38;5;245m{texto}\x1b[0m"
+            assert "\x1b[38;2;95;168;211m" in linhas[idx - 1]
+        else:
+            assert linhas[idx] == " " * pad + texto
+            assert not ANSI.search(linhas[idx])
