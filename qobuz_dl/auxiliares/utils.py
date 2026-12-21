@@ -36,6 +36,7 @@ from qobuz_dl.apple.cover import (  # noqa: F401  (reexporta o que foi movido)
     faixas_equivalentes,
     faixas_mesma_lista,
     get_apple_hq_cover,
+    limpar_cache_capa,
     marcadores_versao,
     numeros_do_titulo,
     score_artista,

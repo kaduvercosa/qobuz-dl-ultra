@@ -7,6 +7,7 @@ Sem rede, sem ffmpeg real e sem áudio real.
 import os
 import subprocess
 from types import SimpleNamespace
+from urllib.parse import parse_qs, urlparse
 
 import pytest
 
@@ -438,11 +439,21 @@ def _res(artista="Banda", album="Disco", faixa=None, capa="http://x/100x100bb.jp
     return d
 
 
+def _param_lookup(sessao, indice, nome):
+    # ultra-core >= 0.9.2 manda UPC/ISRC em `params=`; o antigo punha na
+    # query da URL. O pedido é o mesmo (o httpx codifica os params).
+    params = sessao.params[indice] or {}
+    if nome in params:
+        return params[nome]
+    valores = parse_qs(urlparse(sessao.urls[indice]).query).get(nome)
+    return valores[0] if valores else None
+
+
 async def test_apple_cover_por_upc():
     s = _Sessao([_Resp({"resultCount": 1, "results": [_res()]})])
     r = await utils.get_apple_hq_cover(s, upc="123", artist="Banda", album="Disco")
     assert r == ("http://x/10000x10000bb.jpg", "Apple/iTunes", None)
-    assert "lookup?upc=123" in s.urls[0]
+    assert "/lookup" in s.urls[0] and _param_lookup(s, 0, "upc") == "123"
 
 
 async def test_apple_cover_fallback_isrc_e_busca_por_texto():
@@ -460,7 +471,7 @@ async def test_apple_cover_fallback_isrc_e_busca_por_texto():
         s, upc="1", isrc="2", artist="Banda", album="Disco"
     )
     assert r == ("http://x/10000x10000bb.jpg", "Apple/iTunes", None)
-    assert "lookup?upc=1" in s.urls[0] and "lookup?isrc=2" in s.urls[2]
+    assert _param_lookup(s, 0, "upc") == "1" and _param_lookup(s, 2, "isrc") == "2"
     assert s.urls[-1].endswith("/search")
     assert s.params[-1]["term"] == "Banda Disco"
     assert s.params[-1]["entity"] == "album"

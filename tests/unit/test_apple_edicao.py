@@ -92,9 +92,10 @@ class _Client:
         return _Resp({})
 
     async def get(self, url, params=None, headers=None, timeout=None):
-        if "lookup?upc" in url:
+        # UPC/ISRC em params= (ultra-core >= 0.9.2) ou na query (antigo).
+        if "lookup?upc" in url or (params and "upc" in params):
             return _Resp({"results": []})
-        if "lookup?isrc" in url:
+        if "lookup?isrc" in url or (params and "isrc" in params):
             return _Resp({"results": [STD_SONG]})
         if params and params.get("entity") == "album":
             return _Resp({"results": [STD, DLX]})
@@ -127,7 +128,11 @@ class _ClientSoDeluxe(_Client):
     """Apple falsa que só conhece a edição Deluxe (a padrão não existe)."""
 
     async def get(self, url, params=None, headers=None, timeout=None):
-        if "lookup?upc" in url or "lookup?isrc" in url:
+        if (
+            "lookup?upc" in url
+            or "lookup?isrc" in url
+            or (params and ("upc" in params or "isrc" in params))
+        ):
             return _Resp({"results": []})
         if params and params.get("entity") == "album":
             return _Resp({"results": [DLX]})

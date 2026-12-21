@@ -7,6 +7,7 @@ importam daí, e há testes que trocam `qobuz_dl.utils.get_apple_hq_cover`).
 """
 
 import inspect
+import urllib
 
 import pytest
 
@@ -38,6 +39,14 @@ def test_utils_reexporta_exatamente_os_mesmos_objetos():
 
 def test_busca_e_assincrona():
     assert inspect.iscoroutinefunction(apple_cover.get_apple_hq_cover)
+
+
+def test_shim_expoe_urllib_da_stdlib_sem_depender_do_nucleo():
+    # Regressão ultra-core 0.9.2: o núcleo removeu `urllib` de
+    # `ultra_core.apple.capa` e o shim o reexportava de lá, quebrando a
+    # importação do programa inteiro. O nome continua exposto, vindo da
+    # biblioteca padrão (vale também com o núcleo 0.9.1).
+    assert apple_cover.urllib is urllib
 
 
 @pytest.mark.parametrize(

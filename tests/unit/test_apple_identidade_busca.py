@@ -9,7 +9,7 @@ import io
 import pytest
 
 from qobuz_dl import apple_memoria as memoria
-from qobuz_dl.utils import get_apple_hq_cover
+from qobuz_dl.utils import get_apple_hq_cover, limpar_cache_capa
 
 pytestmark = pytest.mark.unit
 
@@ -329,6 +329,9 @@ class TestDiarioDeErros:
     async def test_segunda_busca_pula_o_candidato_ja_recusado(self, diario):
         apple = _Apple([_faixa(faixa="Song Part 2")])
         await _buscar(apple, track_title="Song Part 1")
+        # Nova sessão: o cache em memória do núcleo (>= 0.9.2) esvazia e
+        # quem lembra da recusa é o diário em disco.
+        limpar_cache_capa()
         url, _f, motivo = await _buscar(apple, track_title="Song Part 1")
         assert url is None and "já recusada antes" in motivo
         assert memoria.listar()[0]["vezes"] == 1  # pulou, não recontou
@@ -340,6 +343,7 @@ class TestDiarioDeErros:
         assert e["tipo"] == "imagem" and "mesma arte" in e["motivo"]
 
         baixadas_antes = len(apple.chamadas)
+        limpar_cache_capa()  # nova sessão (ver teste acima)
         url, _f, motivo = await _buscar(apple, reference_cover_url=REF)
         assert url is None and "já recusada antes" in motivo
         imagens_novas = [u for u in apple.chamadas[baixadas_antes:] if "300x300bb" in u]
