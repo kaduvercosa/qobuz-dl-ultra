@@ -59,7 +59,9 @@ def test_consertar_aceita_token_no_credentials_json(tmp_path, monkeypatch):
     )
 
 
-def test_consertar_mantem_compatibilidade_com_token_legado_no_ini(tmp_path, monkeypatch):
+def test_consertar_mantem_compatibilidade_com_token_legado_no_ini(
+    tmp_path, monkeypatch
+):
     monkeypatch.setenv("QOBUZ_DL_DOCKER_COMPOSE", "1")
     config_file = tmp_path / "config.ini"
     _write_config(config_file, auth_token="token-legado")

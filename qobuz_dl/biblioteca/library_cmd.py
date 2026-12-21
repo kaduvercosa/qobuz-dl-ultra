@@ -291,7 +291,9 @@ async def _library_review(
         ui.warn("Nenhum arquivo .flac/.mp3 encontrado na pasta.")
         return 1
 
-    stale = await asyncio.to_thread(fileio.cleanup_stale_parts, root_acesso, dry_run=True)
+    stale = await asyncio.to_thread(
+        fileio.cleanup_stale_parts, root_acesso, dry_run=True
+    )
     empty = await asyncio.to_thread(
         library_cleanup.pastas_vazias, root_acesso, frozenset(stale)
     )
@@ -305,7 +307,8 @@ async def _library_review(
 
         groups = await find_duplicate_tracks(root_acesso)
         extras["duplicatas"] = [
-            [os.path.relpath(path, root_acesso) for path in paths] for paths in groups.values()
+            [os.path.relpath(path, root_acesso) for path in paths]
+            for paths in groups.values()
         ]
 
     if getattr(args, "catalog", False):

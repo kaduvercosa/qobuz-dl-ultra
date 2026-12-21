@@ -143,7 +143,6 @@ class TestCarregar:
         assert (cfg.password, cfg.token) == ("", "")
 
     def test_arquivo_continua_privado_apos_migrar(self, ambiente, tmp_path):
-        import os
         import stat
 
         if os.name != "posix":
