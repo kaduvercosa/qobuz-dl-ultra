@@ -79,8 +79,9 @@ para colar estão em `docs/ci-colavel/` (e na cópia entregue ao dono):
 | `canary.yaml` | `.github/workflows/canary.yaml` | Falha abre/reusa issue automática; e-mail vira `continue-on-error` |
 
 Estado em 2026-12-22: o `tests.yml` com Windows/macOS **já está ativo**
-e o modelo `docs/ci-colavel/tests.yml` está **idêntico** ao workflow
-`.github/workflows/tests.yml` (resumo robusto com delimitador único no
+e o modelo `docs/ci-colavel/tests.yml` aguarda o dono colar por
+cima do workflow ativo `.github/workflows/tests.yml` para o ffmpeg
+ficar só no job Ubuntu/Python 3.12 (resumo robusto com delimitador único no
 heredoc do `GITHUB_OUTPUT`, e-mail/step summary só com o fim do log,
 ffmpeg só se ausente no runner e `pip-audit` ignorando só a
 CVE-2026-137940 do Pillow, sem correção publicada). Foi esse CI que

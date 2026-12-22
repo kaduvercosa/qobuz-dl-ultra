@@ -15,7 +15,7 @@
 
 ## Pendências manuais do dono (2026-12-22)
 
-- [ ] Colar `docs/ci-colavel/canary.yaml` em `.github/workflows/canary.yaml` e `docs/ci-colavel/arm64-semanal.yml` em `.github/workflows/arm64-semanal.yml`, conferindo um run verde de cada pelo botão manual (estado em `docs/ci-colavel/README.md`).
+- [ ] Colar `docs/ci-colavel/tests.yml` por cima de `.github/workflows/tests.yml` (ffmpeg só no Ubuntu/Python 3.12; conferir run com passo de ffmpeg só nesse job), `docs/ci-colavel/canary.yaml` em `.github/workflows/canary.yaml` e `docs/ci-colavel/arm64-semanal.yml` em `.github/workflows/arm64-semanal.yml`, conferindo um run verde de cada pelo botão manual (estado em `docs/ci-colavel/README.md`).
 - [ ] Rodar Actions → Publicar wiki → Run workflow (branch `wiki-publicacao-temp` atualizada, 17 páginas) e conferir a wiki ao vivo.
 - [ ] Validação em aparelho/conta real: toque em link segmentado no iPhone/a-Shell, Windows/macOS/Termux reais e conta Qobuz real.
 - [ ] Publicação da 2.7.10 (bump preparado em 2026-12-22): tag/release/PyPI só depois do ultra-core 0.9.3 no PyPI, release com corpo vazio esperando o changelog automático.
