@@ -139,7 +139,7 @@ Busca interativa: procura faixas/álbuns e escolhe o que baixar na hora.
 | `--layout`, `--interactive-layout` | `auto|cartao|compacto|tabela` | layout do seletor interativo (interactive_layout no config.ini) |  |
 | `--log-level` | `DEBUG|INFO|WARNING|ERROR|CRITICAL` | controle fino do logger (sobrepõe -v/--quiet). Útil pra isolar ruído de rede/retry sem ligar todo o DEBUG do programa |  |
 | `--perfil`, `--profile` | `NOME` | usa outra conta: config.ini, token e bancos separados em perfis/NOME (também QOBUZ_DL_PROFILE). Sem a opção, vale o perfil padrão |  |
-| `--proxy` | `URL` | usa um proxy em todas as conexões (http://, https://, socks5://; também QOBUZ_DL_PROXY). socks5 exige: pip install httpx[socks] |  |
+| `--proxy` | `URL` | usa um proxy em todas as conexões (http://, https://, socks5://; também QOBUZ_DL_PROXY; socks5 já vem no httpx[http2,socks]) |  |
 
 ## dl
 
@@ -244,7 +244,7 @@ Baixa por URL de álbum, faixa, artista, gravadora ou playlist do Qobuz, ou um a
 | `--layout`, `--interactive-layout` | `auto|cartao|compacto|tabela` | layout do seletor interativo (interactive_layout no config.ini) |  |
 | `--log-level` | `DEBUG|INFO|WARNING|ERROR|CRITICAL` | controle fino do logger (sobrepõe -v/--quiet). Útil pra isolar ruído de rede/retry sem ligar todo o DEBUG do programa |  |
 | `--perfil`, `--profile` | `NOME` | usa outra conta: config.ini, token e bancos separados em perfis/NOME (também QOBUZ_DL_PROFILE). Sem a opção, vale o perfil padrão |  |
-| `--proxy` | `URL` | usa um proxy em todas as conexões (http://, https://, socks5://; também QOBUZ_DL_PROXY). socks5 exige: pip install httpx[socks] |  |
+| `--proxy` | `URL` | usa um proxy em todas as conexões (http://, https://, socks5://; também QOBUZ_DL_PROXY; socks5 já vem no httpx[http2,socks]) |  |
 
 ## import-playlist
 
@@ -267,7 +267,7 @@ Importa playlists públicas do ListenBrainz, Deezer e TIDAL ou arquivos TXT/CSV/
 | `--layout`, `--interactive-layout` | `auto|cartao|compacto|tabela` | layout do seletor interativo (interactive_layout no config.ini) |  |
 | `--log-level` | `DEBUG|INFO|WARNING|ERROR|CRITICAL` | controle fino do logger (sobrepõe -v/--quiet). Útil pra isolar ruído de rede/retry sem ligar todo o DEBUG do programa |  |
 | `--perfil`, `--profile` | `NOME` | usa outra conta: config.ini, token e bancos separados em perfis/NOME (também QOBUZ_DL_PROFILE). Sem a opção, vale o perfil padrão |  |
-| `--proxy` | `URL` | usa um proxy em todas as conexões (http://, https://, socks5://; também QOBUZ_DL_PROXY). socks5 exige: pip install httpx[socks] |  |
+| `--proxy` | `URL` | usa um proxy em todas as conexões (http://, https://, socks5://; também QOBUZ_DL_PROXY; socks5 já vem no httpx[http2,socks]) |  |
 
 ## export-playlist
 
@@ -287,7 +287,7 @@ Exporta metadados de uma playlist Qobuz para manifesto JSON portátil, compatív
 | `--layout`, `--interactive-layout` | `auto|cartao|compacto|tabela` | layout do seletor interativo (interactive_layout no config.ini) |  |
 | `--log-level` | `DEBUG|INFO|WARNING|ERROR|CRITICAL` | controle fino do logger (sobrepõe -v/--quiet). Útil pra isolar ruído de rede/retry sem ligar todo o DEBUG do programa |  |
 | `--perfil`, `--profile` | `NOME` | usa outra conta: config.ini, token e bancos separados em perfis/NOME (também QOBUZ_DL_PROFILE). Sem a opção, vale o perfil padrão |  |
-| `--proxy` | `URL` | usa um proxy em todas as conexões (http://, https://, socks5://; também QOBUZ_DL_PROXY). socks5 exige: pip install httpx[socks] |  |
+| `--proxy` | `URL` | usa um proxy em todas as conexões (http://, https://, socks5://; também QOBUZ_DL_PROXY; socks5 já vem no httpx[http2,socks]) |  |
 
 ## tidal-login
 
@@ -307,7 +307,7 @@ Autoriza leitura de playlists TIDAL por OAuth PKCE, sem acesso de escrita.
 | `--layout`, `--interactive-layout` | `auto|cartao|compacto|tabela` | layout do seletor interativo (interactive_layout no config.ini) |  |
 | `--log-level` | `DEBUG|INFO|WARNING|ERROR|CRITICAL` | controle fino do logger (sobrepõe -v/--quiet). Útil pra isolar ruído de rede/retry sem ligar todo o DEBUG do programa |  |
 | `--perfil`, `--profile` | `NOME` | usa outra conta: config.ini, token e bancos separados em perfis/NOME (também QOBUZ_DL_PROFILE). Sem a opção, vale o perfil padrão |  |
-| `--proxy` | `URL` | usa um proxy em todas as conexões (http://, https://, socks5://; também QOBUZ_DL_PROXY). socks5 exige: pip install httpx[socks] |  |
+| `--proxy` | `URL` | usa um proxy em todas as conexões (http://, https://, socks5://; também QOBUZ_DL_PROXY; socks5 já vem no httpx[http2,socks]) |  |
 
 ## tidal-logout
 
@@ -324,7 +324,7 @@ Remove as credenciais TIDAL de leitura deste perfil.
 | `--layout`, `--interactive-layout` | `auto|cartao|compacto|tabela` | layout do seletor interativo (interactive_layout no config.ini) |  |
 | `--log-level` | `DEBUG|INFO|WARNING|ERROR|CRITICAL` | controle fino do logger (sobrepõe -v/--quiet). Útil pra isolar ruído de rede/retry sem ligar todo o DEBUG do programa |  |
 | `--perfil`, `--profile` | `NOME` | usa outra conta: config.ini, token e bancos separados em perfis/NOME (também QOBUZ_DL_PROFILE). Sem a opção, vale o perfil padrão |  |
-| `--proxy` | `URL` | usa um proxy em todas as conexões (http://, https://, socks5://; também QOBUZ_DL_PROXY). socks5 exige: pip install httpx[socks] |  |
+| `--proxy` | `URL` | usa um proxy em todas as conexões (http://, https://, socks5://; também QOBUZ_DL_PROXY; socks5 já vem no httpx[http2,socks]) |  |
 
 ## lucky
 
@@ -422,7 +422,7 @@ Baixa os N primeiros resultados de uma busca no Qobuz, sem passar URL.
 | `--layout`, `--interactive-layout` | `auto|cartao|compacto|tabela` | layout do seletor interativo (interactive_layout no config.ini) |  |
 | `--log-level` | `DEBUG|INFO|WARNING|ERROR|CRITICAL` | controle fino do logger (sobrepõe -v/--quiet). Útil pra isolar ruído de rede/retry sem ligar todo o DEBUG do programa |  |
 | `--perfil`, `--profile` | `NOME` | usa outra conta: config.ini, token e bancos separados em perfis/NOME (também QOBUZ_DL_PROFILE). Sem a opção, vale o perfil padrão |  |
-| `--proxy` | `URL` | usa um proxy em todas as conexões (http://, https://, socks5://; também QOBUZ_DL_PROXY). socks5 exige: pip install httpx[socks] |  |
+| `--proxy` | `URL` | usa um proxy em todas as conexões (http://, https://, socks5://; também QOBUZ_DL_PROXY; socks5 já vem no httpx[http2,socks]) |  |
 
 ## lyrics
 
@@ -453,7 +453,7 @@ Varre uma pasta já baixada e injeta letras/traduções que estejam faltando.
 | `--layout`, `--interactive-layout` | `auto|cartao|compacto|tabela` | layout do seletor interativo (interactive_layout no config.ini) |  |
 | `--log-level` | `DEBUG|INFO|WARNING|ERROR|CRITICAL` | controle fino do logger (sobrepõe -v/--quiet). Útil pra isolar ruído de rede/retry sem ligar todo o DEBUG do programa |  |
 | `--perfil`, `--profile` | `NOME` | usa outra conta: config.ini, token e bancos separados em perfis/NOME (também QOBUZ_DL_PROFILE). Sem a opção, vale o perfil padrão |  |
-| `--proxy` | `URL` | usa um proxy em todas as conexões (http://, https://, socks5://; também QOBUZ_DL_PROXY). socks5 exige: pip install httpx[socks] |  |
+| `--proxy` | `URL` | usa um proxy em todas as conexões (http://, https://, socks5://; também QOBUZ_DL_PROXY; socks5 já vem no httpx[http2,socks]) |  |
 
 ## tags
 
@@ -491,7 +491,7 @@ Varre uma pasta já baixada, regrava/corrige as tags de metadados (com ou sem mu
 | `--layout`, `--interactive-layout` | `auto|cartao|compacto|tabela` | layout do seletor interativo (interactive_layout no config.ini) |  |
 | `--log-level` | `DEBUG|INFO|WARNING|ERROR|CRITICAL` | controle fino do logger (sobrepõe -v/--quiet). Útil pra isolar ruído de rede/retry sem ligar todo o DEBUG do programa |  |
 | `--perfil`, `--profile` | `NOME` | usa outra conta: config.ini, token e bancos separados em perfis/NOME (também QOBUZ_DL_PROFILE). Sem a opção, vale o perfil padrão |  |
-| `--proxy` | `URL` | usa um proxy em todas as conexões (http://, https://, socks5://; também QOBUZ_DL_PROXY). socks5 exige: pip install httpx[socks] |  |
+| `--proxy` | `URL` | usa um proxy em todas as conexões (http://, https://, socks5://; também QOBUZ_DL_PROXY; socks5 já vem no httpx[http2,socks]) |  |
 
 ## sync-playlist
 
@@ -590,7 +590,7 @@ Sincroniza uma pasta local com uma playlist do Qobuz (baixa o que falta, remove 
 | `--layout`, `--interactive-layout` | `auto|cartao|compacto|tabela` | layout do seletor interativo (interactive_layout no config.ini) |  |
 | `--log-level` | `DEBUG|INFO|WARNING|ERROR|CRITICAL` | controle fino do logger (sobrepõe -v/--quiet). Útil pra isolar ruído de rede/retry sem ligar todo o DEBUG do programa |  |
 | `--perfil`, `--profile` | `NOME` | usa outra conta: config.ini, token e bancos separados em perfis/NOME (também QOBUZ_DL_PROFILE). Sem a opção, vale o perfil padrão |  |
-| `--proxy` | `URL` | usa um proxy em todas as conexões (http://, https://, socks5://; também QOBUZ_DL_PROXY). socks5 exige: pip install httpx[socks] |  |
+| `--proxy` | `URL` | usa um proxy em todas as conexões (http://, https://, socks5://; também QOBUZ_DL_PROXY; socks5 já vem no httpx[http2,socks]) |  |
 
 ## stats
 
@@ -609,7 +609,7 @@ Mostra estatísticas detalhadas sobre sua biblioteca e downloads efetuados.
 | `--layout`, `--interactive-layout` | `auto|cartao|compacto|tabela` | layout do seletor interativo (interactive_layout no config.ini) |  |
 | `--log-level` | `DEBUG|INFO|WARNING|ERROR|CRITICAL` | controle fino do logger (sobrepõe -v/--quiet). Útil pra isolar ruído de rede/retry sem ligar todo o DEBUG do programa |  |
 | `--perfil`, `--profile` | `NOME` | usa outra conta: config.ini, token e bancos separados em perfis/NOME (também QOBUZ_DL_PROFILE). Sem a opção, vale o perfil padrão |  |
-| `--proxy` | `URL` | usa um proxy em todas as conexões (http://, https://, socks5://; também QOBUZ_DL_PROXY). socks5 exige: pip install httpx[socks] |  |
+| `--proxy` | `URL` | usa um proxy em todas as conexões (http://, https://, socks5://; também QOBUZ_DL_PROXY; socks5 já vem no httpx[http2,socks]) |  |
 
 ## inspect
 
@@ -634,7 +634,7 @@ Mostra tudo de uma faixa local: dados técnicos, tags por assunto, painel `COMME
 | `--layout`, `--interactive-layout` | `auto|cartao|compacto|tabela` | layout do seletor interativo (interactive_layout no config.ini) |  |
 | `--log-level` | `DEBUG|INFO|WARNING|ERROR|CRITICAL` | controle fino do logger (sobrepõe -v/--quiet). Útil pra isolar ruído de rede/retry sem ligar todo o DEBUG do programa |  |
 | `--perfil`, `--profile` | `NOME` | usa outra conta: config.ini, token e bancos separados em perfis/NOME (também QOBUZ_DL_PROFILE). Sem a opção, vale o perfil padrão |  |
-| `--proxy` | `URL` | usa um proxy em todas as conexões (http://, https://, socks5://; também QOBUZ_DL_PROXY). socks5 exige: pip install httpx[socks] |  |
+| `--proxy` | `URL` | usa um proxy em todas as conexões (http://, https://, socks5://; também QOBUZ_DL_PROXY; socks5 já vem no httpx[http2,socks]) |  |
 
 ## auth
 
@@ -658,7 +658,7 @@ Mostra a conta e a assinatura (perfil, plano, limites; --json traz o bruto), ent
 | `--layout`, `--interactive-layout` | `auto|cartao|compacto|tabela` | layout do seletor interativo (interactive_layout no config.ini) |  |
 | `--log-level` | `DEBUG|INFO|WARNING|ERROR|CRITICAL` | controle fino do logger (sobrepõe -v/--quiet). Útil pra isolar ruído de rede/retry sem ligar todo o DEBUG do programa |  |
 | `--perfil`, `--profile` | `NOME` | usa outra conta: config.ini, token e bancos separados em perfis/NOME (também QOBUZ_DL_PROFILE). Sem a opção, vale o perfil padrão |  |
-| `--proxy` | `URL` | usa um proxy em todas as conexões (http://, https://, socks5://; também QOBUZ_DL_PROXY). socks5 exige: pip install httpx[socks] |  |
+| `--proxy` | `URL` | usa um proxy em todas as conexões (http://, https://, socks5://; também QOBUZ_DL_PROXY; socks5 já vem no httpx[http2,socks]) |  |
 
 ## logout
 
@@ -675,7 +675,7 @@ Apaga o login salvo neste aparelho (keyring, credentials.json e segredo antigo d
 | `--layout`, `--interactive-layout` | `auto|cartao|compacto|tabela` | layout do seletor interativo (interactive_layout no config.ini) |  |
 | `--log-level` | `DEBUG|INFO|WARNING|ERROR|CRITICAL` | controle fino do logger (sobrepõe -v/--quiet). Útil pra isolar ruído de rede/retry sem ligar todo o DEBUG do programa |  |
 | `--perfil`, `--profile` | `NOME` | usa outra conta: config.ini, token e bancos separados em perfis/NOME (também QOBUZ_DL_PROFILE). Sem a opção, vale o perfil padrão |  |
-| `--proxy` | `URL` | usa um proxy em todas as conexões (http://, https://, socks5://; também QOBUZ_DL_PROXY). socks5 exige: pip install httpx[socks] |  |
+| `--proxy` | `URL` | usa um proxy em todas as conexões (http://, https://, socks5://; também QOBUZ_DL_PROXY; socks5 já vem no httpx[http2,socks]) |  |
 
 ## retry
 
@@ -693,7 +693,7 @@ Repete as faixas puladas ou que falharam em álbuns já baixados, na mesma pasta
 | `--layout`, `--interactive-layout` | `auto|cartao|compacto|tabela` | layout do seletor interativo (interactive_layout no config.ini) |  |
 | `--log-level` | `DEBUG|INFO|WARNING|ERROR|CRITICAL` | controle fino do logger (sobrepõe -v/--quiet). Útil pra isolar ruído de rede/retry sem ligar todo o DEBUG do programa |  |
 | `--perfil`, `--profile` | `NOME` | usa outra conta: config.ini, token e bancos separados em perfis/NOME (também QOBUZ_DL_PROFILE). Sem a opção, vale o perfil padrão |  |
-| `--proxy` | `URL` | usa um proxy em todas as conexões (http://, https://, socks5://; também QOBUZ_DL_PROXY). socks5 exige: pip install httpx[socks] |  |
+| `--proxy` | `URL` | usa um proxy em todas as conexões (http://, https://, socks5://; também QOBUZ_DL_PROXY; socks5 já vem no httpx[http2,socks]) |  |
 
 ## sync-favorites
 
@@ -799,7 +799,7 @@ Sincroniza os favoritos da conta com o catálogo local (novos/removidos) e baixa
 | `--layout`, `--interactive-layout` | `auto|cartao|compacto|tabela` | layout do seletor interativo (interactive_layout no config.ini) |  |
 | `--log-level` | `DEBUG|INFO|WARNING|ERROR|CRITICAL` | controle fino do logger (sobrepõe -v/--quiet). Útil pra isolar ruído de rede/retry sem ligar todo o DEBUG do programa |  |
 | `--perfil`, `--profile` | `NOME` | usa outra conta: config.ini, token e bancos separados em perfis/NOME (também QOBUZ_DL_PROFILE). Sem a opção, vale o perfil padrão |  |
-| `--proxy` | `URL` | usa um proxy em todas as conexões (http://, https://, socks5://; também QOBUZ_DL_PROXY). socks5 exige: pip install httpx[socks] |  |
+| `--proxy` | `URL` | usa um proxy em todas as conexões (http://, https://, socks5://; também QOBUZ_DL_PROXY; socks5 já vem no httpx[http2,socks]) |  |
 
 ## artists
 
@@ -827,7 +827,7 @@ Lista artistas seguidos em ordem alfabética ou sorteia um para você conferir n
 | `--layout`, `--interactive-layout` | `auto|cartao|compacto|tabela` | layout do seletor interativo (interactive_layout no config.ini) |  |
 | `--log-level` | `DEBUG|INFO|WARNING|ERROR|CRITICAL` | controle fino do logger (sobrepõe -v/--quiet). Útil pra isolar ruído de rede/retry sem ligar todo o DEBUG do programa |  |
 | `--perfil`, `--profile` | `NOME` | usa outra conta: config.ini, token e bancos separados em perfis/NOME (também QOBUZ_DL_PROFILE). Sem a opção, vale o perfil padrão |  |
-| `--proxy` | `URL` | usa um proxy em todas as conexões (http://, https://, socks5://; também QOBUZ_DL_PROXY). socks5 exige: pip install httpx[socks] |  |
+| `--proxy` | `URL` | usa um proxy em todas as conexões (http://, https://, socks5://; também QOBUZ_DL_PROXY; socks5 já vem no httpx[http2,socks]) |  |
 
 ## scan
 
@@ -857,7 +857,7 @@ Casa sua pasta de música com o catálogo (tag de ID, UPC, nome, fuzzy) e grava 
 | `--layout`, `--interactive-layout` | `auto|cartao|compacto|tabela` | layout do seletor interativo (interactive_layout no config.ini) |  |
 | `--log-level` | `DEBUG|INFO|WARNING|ERROR|CRITICAL` | controle fino do logger (sobrepõe -v/--quiet). Útil pra isolar ruído de rede/retry sem ligar todo o DEBUG do programa |  |
 | `--perfil`, `--profile` | `NOME` | usa outra conta: config.ini, token e bancos separados em perfis/NOME (também QOBUZ_DL_PROFILE). Sem a opção, vale o perfil padrão |  |
-| `--proxy` | `URL` | usa um proxy em todas as conexões (http://, https://, socks5://; também QOBUZ_DL_PROXY). socks5 exige: pip install httpx[socks] |  |
+| `--proxy` | `URL` | usa um proxy em todas as conexões (http://, https://, socks5://; também QOBUZ_DL_PROXY; socks5 já vem no httpx[http2,socks]) |  |
 
 ## library
 
@@ -887,7 +887,7 @@ Status e manutenção do catálogo local; `review` audita tags, capas, letras, t
 | `--layout`, `--interactive-layout` | `auto|cartao|compacto|tabela` | layout do seletor interativo (interactive_layout no config.ini) |  |
 | `--log-level` | `DEBUG|INFO|WARNING|ERROR|CRITICAL` | controle fino do logger (sobrepõe -v/--quiet). Útil pra isolar ruído de rede/retry sem ligar todo o DEBUG do programa |  |
 | `--perfil`, `--profile` | `NOME` | usa outra conta: config.ini, token e bancos separados em perfis/NOME (também QOBUZ_DL_PROFILE). Sem a opção, vale o perfil padrão |  |
-| `--proxy` | `URL` | usa um proxy em todas as conexões (http://, https://, socks5://; também QOBUZ_DL_PROXY). socks5 exige: pip install httpx[socks] |  |
+| `--proxy` | `URL` | usa um proxy em todas as conexões (http://, https://, socks5://; também QOBUZ_DL_PROXY; socks5 já vem no httpx[http2,socks]) |  |
 
 ## organize
 
@@ -917,7 +917,7 @@ Reaplica folder_format/track_format aos arquivos existentes, sem rede; use --dry
 | `--layout`, `--interactive-layout` | `auto|cartao|compacto|tabela` | layout do seletor interativo (interactive_layout no config.ini) |  |
 | `--log-level` | `DEBUG|INFO|WARNING|ERROR|CRITICAL` | controle fino do logger (sobrepõe -v/--quiet). Útil pra isolar ruído de rede/retry sem ligar todo o DEBUG do programa |  |
 | `--perfil`, `--profile` | `NOME` | usa outra conta: config.ini, token e bancos separados em perfis/NOME (também QOBUZ_DL_PROFILE). Sem a opção, vale o perfil padrão |  |
-| `--proxy` | `URL` | usa um proxy em todas as conexões (http://, https://, socks5://; também QOBUZ_DL_PROXY). socks5 exige: pip install httpx[socks] |  |
+| `--proxy` | `URL` | usa um proxy em todas as conexões (http://, https://, socks5://; também QOBUZ_DL_PROXY; socks5 já vem no httpx[http2,socks]) |  |
 
 ## doctor
 
@@ -940,7 +940,7 @@ Diagnostica ambiente, config, bancos e sentinelas (--fix corrige o seguro).
 | `--layout`, `--interactive-layout` | `auto|cartao|compacto|tabela` | layout do seletor interativo (interactive_layout no config.ini) |  |
 | `--log-level` | `DEBUG|INFO|WARNING|ERROR|CRITICAL` | controle fino do logger (sobrepõe -v/--quiet). Útil pra isolar ruído de rede/retry sem ligar todo o DEBUG do programa |  |
 | `--perfil`, `--profile` | `NOME` | usa outra conta: config.ini, token e bancos separados em perfis/NOME (também QOBUZ_DL_PROFILE). Sem a opção, vale o perfil padrão |  |
-| `--proxy` | `URL` | usa um proxy em todas as conexões (http://, https://, socks5://; também QOBUZ_DL_PROXY). socks5 exige: pip install httpx[socks] |  |
+| `--proxy` | `URL` | usa um proxy em todas as conexões (http://, https://, socks5://; também QOBUZ_DL_PROXY; socks5 já vem no httpx[http2,socks]) |  |
 
 ## config
 
@@ -967,7 +967,7 @@ Mostra e altera o config.ini sem abrir um editor: show, path, get CHAVE, set CHA
 | `--layout`, `--interactive-layout` | `auto|cartao|compacto|tabela` | layout do seletor interativo (interactive_layout no config.ini) |  |
 | `--log-level` | `DEBUG|INFO|WARNING|ERROR|CRITICAL` | controle fino do logger (sobrepõe -v/--quiet). Útil pra isolar ruído de rede/retry sem ligar todo o DEBUG do programa |  |
 | `--perfil`, `--profile` | `NOME` | usa outra conta: config.ini, token e bancos separados em perfis/NOME (também QOBUZ_DL_PROFILE). Sem a opção, vale o perfil padrão |  |
-| `--proxy` | `URL` | usa um proxy em todas as conexões (http://, https://, socks5://; também QOBUZ_DL_PROXY). socks5 exige: pip install httpx[socks] |  |
+| `--proxy` | `URL` | usa um proxy em todas as conexões (http://, https://, socks5://; também QOBUZ_DL_PROXY; socks5 já vem no httpx[http2,socks]) |  |
 
 ## duplicates
 
@@ -995,7 +995,7 @@ Acha faixas repetidas e diz qual cópia fica; --mover leva as sobras para _dupli
 | `--layout`, `--interactive-layout` | `auto|cartao|compacto|tabela` | layout do seletor interativo (interactive_layout no config.ini) |  |
 | `--log-level` | `DEBUG|INFO|WARNING|ERROR|CRITICAL` | controle fino do logger (sobrepõe -v/--quiet). Útil pra isolar ruído de rede/retry sem ligar todo o DEBUG do programa |  |
 | `--perfil`, `--profile` | `NOME` | usa outra conta: config.ini, token e bancos separados em perfis/NOME (também QOBUZ_DL_PROFILE). Sem a opção, vale o perfil padrão |  |
-| `--proxy` | `URL` | usa um proxy em todas as conexões (http://, https://, socks5://; também QOBUZ_DL_PROXY). socks5 exige: pip install httpx[socks] |  |
+| `--proxy` | `URL` | usa um proxy em todas as conexões (http://, https://, socks5://; também QOBUZ_DL_PROXY; socks5 já vem no httpx[http2,socks]) |  |
 
 ## cleanup
 
@@ -1019,7 +1019,7 @@ Limpa temporários de download abandonados e pastas vazias. Simula por padrão; 
 | `--layout`, `--interactive-layout` | `auto|cartao|compacto|tabela` | layout do seletor interativo (interactive_layout no config.ini) |  |
 | `--log-level` | `DEBUG|INFO|WARNING|ERROR|CRITICAL` | controle fino do logger (sobrepõe -v/--quiet). Útil pra isolar ruído de rede/retry sem ligar todo o DEBUG do programa |  |
 | `--perfil`, `--profile` | `NOME` | usa outra conta: config.ini, token e bancos separados em perfis/NOME (também QOBUZ_DL_PROFILE). Sem a opção, vale o perfil padrão |  |
-| `--proxy` | `URL` | usa um proxy em todas as conexões (http://, https://, socks5://; também QOBUZ_DL_PROXY). socks5 exige: pip install httpx[socks] |  |
+| `--proxy` | `URL` | usa um proxy em todas as conexões (http://, https://, socks5://; também QOBUZ_DL_PROXY; socks5 já vem no httpx[http2,socks]) |  |
 
 ## fila
 
@@ -1043,7 +1043,7 @@ Fila de links do Atalho do iOS: adicionar, listar, nome, repetir, limpar e baixa
 | `--layout`, `--interactive-layout` | `auto|cartao|compacto|tabela` | layout do seletor interativo (interactive_layout no config.ini) |  |
 | `--log-level` | `DEBUG|INFO|WARNING|ERROR|CRITICAL` | controle fino do logger (sobrepõe -v/--quiet). Útil pra isolar ruído de rede/retry sem ligar todo o DEBUG do programa |  |
 | `--perfil`, `--profile` | `NOME` | usa outra conta: config.ini, token e bancos separados em perfis/NOME (também QOBUZ_DL_PROFILE). Sem a opção, vale o perfil padrão |  |
-| `--proxy` | `URL` | usa um proxy em todas as conexões (http://, https://, socks5://; também QOBUZ_DL_PROXY). socks5 exige: pip install httpx[socks] |  |
+| `--proxy` | `URL` | usa um proxy em todas as conexões (http://, https://, socks5://; também QOBUZ_DL_PROXY; socks5 já vem no httpx[http2,socks]) |  |
 
 ## sync-db
 
@@ -1061,7 +1061,7 @@ Restaura no banco de downloads os IDs das faixas que já estão numa pasta (o me
 | `--layout`, `--interactive-layout` | `auto|cartao|compacto|tabela` | layout do seletor interativo (interactive_layout no config.ini) |  |
 | `--log-level` | `DEBUG|INFO|WARNING|ERROR|CRITICAL` | controle fino do logger (sobrepõe -v/--quiet). Útil pra isolar ruído de rede/retry sem ligar todo o DEBUG do programa |  |
 | `--perfil`, `--profile` | `NOME` | usa outra conta: config.ini, token e bancos separados em perfis/NOME (também QOBUZ_DL_PROFILE). Sem a opção, vale o perfil padrão |  |
-| `--proxy` | `URL` | usa um proxy em todas as conexões (http://, https://, socks5://; também QOBUZ_DL_PROXY). socks5 exige: pip install httpx[socks] |  |
+| `--proxy` | `URL` | usa um proxy em todas as conexões (http://, https://, socks5://; também QOBUZ_DL_PROXY; socks5 já vem no httpx[http2,socks]) |  |
 
 ## watch
 
@@ -1079,7 +1079,7 @@ Observa a pasta e injeta letras em arquivos novos (o mesmo que --watch).
 | `--layout`, `--interactive-layout` | `auto|cartao|compacto|tabela` | layout do seletor interativo (interactive_layout no config.ini) |  |
 | `--log-level` | `DEBUG|INFO|WARNING|ERROR|CRITICAL` | controle fino do logger (sobrepõe -v/--quiet). Útil pra isolar ruído de rede/retry sem ligar todo o DEBUG do programa |  |
 | `--perfil`, `--profile` | `NOME` | usa outra conta: config.ini, token e bancos separados em perfis/NOME (também QOBUZ_DL_PROFILE). Sem a opção, vale o perfil padrão |  |
-| `--proxy` | `URL` | usa um proxy em todas as conexões (http://, https://, socks5://; também QOBUZ_DL_PROXY). socks5 exige: pip install httpx[socks] |  |
+| `--proxy` | `URL` | usa um proxy em todas as conexões (http://, https://, socks5://; também QOBUZ_DL_PROXY; socks5 já vem no httpx[http2,socks]) |  |
 
 ## update
 
@@ -1103,7 +1103,7 @@ Confere o PyPI e atualiza o programa pelo jeito certo (pip, pipx, Docker, a-Shel
 | `--layout`, `--interactive-layout` | `auto|cartao|compacto|tabela` | layout do seletor interativo (interactive_layout no config.ini) |  |
 | `--log-level` | `DEBUG|INFO|WARNING|ERROR|CRITICAL` | controle fino do logger (sobrepõe -v/--quiet). Útil pra isolar ruído de rede/retry sem ligar todo o DEBUG do programa |  |
 | `--perfil`, `--profile` | `NOME` | usa outra conta: config.ini, token e bancos separados em perfis/NOME (também QOBUZ_DL_PROFILE). Sem a opção, vale o perfil padrão |  |
-| `--proxy` | `URL` | usa um proxy em todas as conexões (http://, https://, socks5://; também QOBUZ_DL_PROXY). socks5 exige: pip install httpx[socks] |  |
+| `--proxy` | `URL` | usa um proxy em todas as conexões (http://, https://, socks5://; também QOBUZ_DL_PROXY; socks5 já vem no httpx[http2,socks]) |  |
 
 ## completion
 
@@ -1121,7 +1121,7 @@ Gera o autocompletar do shell (bash, zsh, fish, powershell) a partir dos comando
 | `--layout`, `--interactive-layout` | `auto|cartao|compacto|tabela` | layout do seletor interativo (interactive_layout no config.ini) |  |
 | `--log-level` | `DEBUG|INFO|WARNING|ERROR|CRITICAL` | controle fino do logger (sobrepõe -v/--quiet). Útil pra isolar ruído de rede/retry sem ligar todo o DEBUG do programa |  |
 | `--perfil`, `--profile` | `NOME` | usa outra conta: config.ini, token e bancos separados em perfis/NOME (também QOBUZ_DL_PROFILE). Sem a opção, vale o perfil padrão |  |
-| `--proxy` | `URL` | usa um proxy em todas as conexões (http://, https://, socks5://; também QOBUZ_DL_PROXY). socks5 exige: pip install httpx[socks] |  |
+| `--proxy` | `URL` | usa um proxy em todas as conexões (http://, https://, socks5://; também QOBUZ_DL_PROXY; socks5 já vem no httpx[http2,socks]) |  |
 
 ## hooks
 
@@ -1139,7 +1139,7 @@ Exemplos de hooks (--on-complete/--on-finish) para PowerShell, CMD, bash/zsh e T
 | `--layout`, `--interactive-layout` | `auto|cartao|compacto|tabela` | layout do seletor interativo (interactive_layout no config.ini) |  |
 | `--log-level` | `DEBUG|INFO|WARNING|ERROR|CRITICAL` | controle fino do logger (sobrepõe -v/--quiet). Útil pra isolar ruído de rede/retry sem ligar todo o DEBUG do programa |  |
 | `--perfil`, `--profile` | `NOME` | usa outra conta: config.ini, token e bancos separados em perfis/NOME (também QOBUZ_DL_PROFILE). Sem a opção, vale o perfil padrão |  |
-| `--proxy` | `URL` | usa um proxy em todas as conexões (http://, https://, socks5://; também QOBUZ_DL_PROXY). socks5 exige: pip install httpx[socks] |  |
+| `--proxy` | `URL` | usa um proxy em todas as conexões (http://, https://, socks5://; também QOBUZ_DL_PROXY; socks5 já vem no httpx[http2,socks]) |  |
 
 ## Flags globais
 
@@ -1161,7 +1161,7 @@ Valem antes do comando (`qobuz-dl -v stats`) e, as de saída, também depois del
 | `--layout`, `--interactive-layout` | `auto|cartao|compacto|tabela` | layout do seletor interativo (interactive_layout no config.ini) |  |
 | `--log-level` | `DEBUG|INFO|WARNING|ERROR|CRITICAL` | controle fino do logger (sobrepõe -v/--quiet). Útil pra isolar ruído de rede/retry sem ligar todo o DEBUG do programa |  |
 | `--perfil`, `--profile` | `NOME` | usa outra conta: config.ini, token e bancos separados em perfis/NOME (também QOBUZ_DL_PROFILE). Sem a opção, vale o perfil padrão |  |
-| `--proxy` | `URL` | usa um proxy em todas as conexões (http://, https://, socks5://; também QOBUZ_DL_PROXY). socks5 exige: pip install httpx[socks] |  |
+| `--proxy` | `URL` | usa um proxy em todas as conexões (http://, https://, socks5://; também QOBUZ_DL_PROXY; socks5 já vem no httpx[http2,socks]) |  |
 
 ## Códigos de saída
 

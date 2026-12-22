@@ -45,10 +45,10 @@ REQUIRED_MODULES = [
     "prompt_toolkit",
     "packaging",
     "colorama",
-    "cryptography",
-    "keyring",
 ]
 OPTIONAL_MODULES = {
+    "cryptography": "sessão/download segmentado cifrado (extra 'crypto'; sem ele o resto baixa normal)",
+    "keyring": "cofre de senhas do sistema (extra 'keyring'; sem ele o login fica em credentials.json 0600)",
     "rapidfuzz": "match fuzzy mais rápido no scan",
     "brotli": "respostas HTTP comprimidas",
     "PIL": "recompactar capas acima de 16MB (extra 'covers'; no a-Shell usa o já instalado)",
@@ -251,7 +251,15 @@ def check_config(config_file: str) -> list[Check]:
             else:
                 out.append(Check(PASS, "Keyring", name))
         except Exception as exc:
-            out.append(Check(WARN, "Keyring", f"indisponível: {exc}"))
+            out.append(
+                Check(
+                    WARN,
+                    "Keyring",
+                    f"indisponível: {exc} (extra opcional; instale com "
+                    'pip install "qobuz-dl-ultra[keyring]" ou use '
+                    "disable_keyring=true e o login fica em credentials.json)",
+                )
+            )
     return out
 
 

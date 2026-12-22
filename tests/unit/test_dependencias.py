@@ -88,12 +88,19 @@ class TestNucleoInstalavelEmAmbienteRestrito:
     """O a-Shell (iOS/iPadOS) so' instala pacotes Python PUROS via pip.
 
     Cada pacote compilado no nucleo torna o programa impossivel de instalar
-    la'. O unico aceito e' o `cryptography` (AES/HKDF sao insubstituiveis e o
-    a-Shell o embute pre-compilado).
+    la'. Nem o `cryptography` fica mais no nucleo: virou o extra `crypto`
+    (igual ao tidal), com degradacao elegante sem ele.
     """
 
-    COMPILADOS = {"rapidfuzz", "pillow", "watchdog", "brotli", "pyacoustid"}
-    EXCECAO_JUSTIFICADA = {"cryptography"}
+    COMPILADOS = {
+        "rapidfuzz",
+        "pillow",
+        "watchdog",
+        "brotli",
+        "pyacoustid",
+        "cryptography",
+    }
+    EXCECAO_JUSTIFICADA: set = set()
 
     def test_sem_pacote_compilado_desnecessario_no_nucleo(self, meta):
         nomes = {
@@ -110,17 +117,34 @@ class TestNucleoInstalavelEmAmbienteRestrito:
         forcar upgrade la' instala um wheel que falha no dlopen
         (github.com/holzschu/a-shell/issues/797). Sem piso, o pip aceita o que
         ja' esta instalado."""
-        decl = [d for d in meta["dependencies"] if d.lower().startswith("cryptography")]
+        assert not [
+            d for d in meta["dependencies"] if d.lower().startswith("cryptography")
+        ], "cryptography voltou pro nucleo: ele e o extra `crypto`"
+        decl = meta["optional-dependencies"]["crypto"]
         assert decl == ["cryptography"], (
             f"cryptography ganhou um especificador de versao: {decl}. "
             "Ver o comentario no pyproject.toml antes de mudar isso."
         )
+
+    def test_keyring_e_extra_e_httpx_traz_socks(self, meta):
+        nucleo = meta["dependencies"]
+        assert not [d for d in nucleo if d.lower().startswith("keyring")], (
+            "keyring voltou pro nucleo: ele e extra opcional (igual ao tidal)"
+        )
+        assert meta["optional-dependencies"]["keyring"] == ["keyring"]
+        assert "httpx[http2,socks]" in nucleo, (
+            "proxy socks5 precisa do socksio ja no nucleo (httpx[http2,socks])"
+        )
+        # Pin do nucleo nao aperta para versao nao publicada.
+        assert "ultra-core>=0.9.1,<0.10" in nucleo
 
 
 class TestExtras:
     def test_extras_esperados_existem(self, meta):
         extras = meta["optional-dependencies"]
         for nome in (
+            "crypto",
+            "keyring",
             "speed",
             "covers",
             "watch",
@@ -154,7 +178,15 @@ class TestExtras:
         nucleo = {
             re.split(r"[<>=!\[; ]", d)[0].strip().lower() for d in meta["dependencies"]
         }
-        for pkg in ("pillow", "watchdog", "pyacoustid", "rapidfuzz", "lyricsgenius"):
+        for pkg in (
+            "pillow",
+            "watchdog",
+            "pyacoustid",
+            "rapidfuzz",
+            "lyricsgenius",
+            "cryptography",
+            "keyring",
+        ):
             assert pkg not in nucleo
 
 

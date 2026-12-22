@@ -1199,7 +1199,7 @@ def add_conexao_args(parser: Any, suppress: bool = False) -> Any:
         metavar="URL",
         help=(
             "usa um proxy em todas as conexões (http://, https://, socks5://; "
-            "também QOBUZ_DL_PROXY). socks5 exige: pip install httpx[socks]"
+            "também QOBUZ_DL_PROXY; socks5 já vem no httpx[http2,socks])"
         ),
         **kwargs,
     )

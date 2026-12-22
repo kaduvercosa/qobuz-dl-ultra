@@ -89,14 +89,16 @@ Pelo **PyPI** use `pip install "qobuz-dl-ultra[extra]"`. Pelo **código-fonte** 
 
 | Extra | O que instala | Para quê | Comando (PyPI) |
 | :--- | :--- | :--- | :--- |
-| *(nenhum)* | núcleo | tudo o que o programa precisa para baixar, etiquetar e organizar | `pip install qobuz-dl-ultra` |
+| *(nenhum)* | núcleo | baixar, etiquetar e organizar (proxy `socks5://` já vem no `httpx[http2,socks]`); login em `credentials.json` 0600 | `pip install qobuz-dl-ultra` |
+| `crypto` | cryptography | sessão/download segmentado cifrado; sem ele o resto baixa normal e o caminho cifrado avisa claro | `pip install "qobuz-dl-ultra[crypto]"` |
+| `keyring` | keyring | login no cofre de senhas do sistema; sem ele fica em `credentials.json` 0600, com aviso | `pip install "qobuz-dl-ultra[keyring]"` |
 | `speed` | rapidfuzz, brotli | comparação fuzzy mais rápida e respostas HTTP comprimidas | `pip install "qobuz-dl-ultra[speed]"` |
 | `covers` | Pillow | recompactar capas acima do limite de 16 MB do FLAC | `pip install "qobuz-dl-ultra[covers]"` |
 | `watch` | watchdog | `qobuz-dl watch` e `--watch` (injeta letras em arquivos novos) | `pip install "qobuz-dl-ultra[watch]"` |
 | `duplicates` | pyacoustid | detecção por impressão digital de áudio na flag `--find-duplicates` (precisa também do programa `fpcalc`) | `pip install "qobuz-dl-ultra[duplicates]"` |
 | `genius` | lyricsgenius | letras via Genius | `pip install "qobuz-dl-ultra[genius]"` |
 | `analyze` | numpy | análise espectral no `inspect` | `pip install "qobuz-dl-ultra[analyze]"` |
-| `enhanced` | aiolimiter | protege as chamadas à API contra rajadas | `pip install "qobuz-dl-ultra[enhanced]"` |
+| `enhanced` | aiolimiter | limitador da API pelo pacote avulso (sem ele vale a ponte do núcleo/reserva local, com o mesmo limite) | `pip install "qobuz-dl-ultra[enhanced]"` |
 | `all` | todos os acima | todos os recursos opcionais de uma vez | `pip install "qobuz-dl-ultra[all]"` |
 
 **Para desenvolver e rodar os testes** (modo editável + pytest), veja [🧪 Desenvolvimento e Testes](#-desenvolvimento-e-testes).
@@ -550,7 +552,7 @@ export QOBUZ_DL_PROFILE=trabalho                 # vale para toda a sessão do t
 
 Os perfis ficam em `perfis/NOME/`, dentro da pasta de configuração. O nome aceita letras, números, `.`, `_` e `-` (até 32). A pasta de músicas (`directory`) é escolhida no `config.ini` de cada perfil.
 
-**Proxy: `--proxy URL`.** Vale para todas as conexões do programa (download, letras, hooks, fila e `update`). Também vale `proxy = http://host:porta` no `config.ini` e `QOBUZ_DL_PROXY`; precedência: flag > variável > `config.ini` > `HTTPS_PROXY` herdado (a mesma do tidal-dl-ultra). Aceita `http://`, `https://`, `socks5://` e `socks5h://`; para SOCKS instale `pip install "httpx[socks]"`. Senhas no endereço nunca aparecem nas mensagens.
+**Proxy: `--proxy URL`.** Vale para todas as conexões do programa (download, letras, hooks, fila e `update`). Também vale `proxy = http://host:porta` no `config.ini` e `QOBUZ_DL_PROXY`; precedência: flag > variável > `config.ini` > `HTTPS_PROXY` herdado (a mesma do tidal-dl-ultra). Aceita `http://`, `https://`, `socks5://` e `socks5h://`; SOCKS já vem no núcleo (`httpx[http2,socks]`), sem instalar nada a mais. Senhas no endereço nunca aparecem nas mensagens.
 
 ```bash
 qobuz-dl --proxy http://127.0.0.1:8080 dl "<URL_DO_QOBUZ>"

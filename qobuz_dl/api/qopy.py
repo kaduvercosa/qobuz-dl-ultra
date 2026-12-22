@@ -53,6 +53,8 @@ except ImportError:
     # _CRYPTO_AVAILABLE False; quem precisa de HKDF/AES checa isso antes.
     pass
 
+# AsyncLimiter vem da ponte de utilidades (núcleo > aiolimiter do extra
+# `enhanced` > reserva local): o limite da API vale sempre.
 from qobuz_dl import ui
 from qobuz_dl.api.namespaces import (
     CatalogNamespace,
@@ -60,6 +62,7 @@ from qobuz_dl.api.namespaces import (
     PlaylistsNamespace,
     StreamingNamespace,
 )
+from qobuz_dl.auxiliares.utilidades import criar_limitador
 from qobuz_dl.color import GREEN, OFF, RED, RESET
 from qobuz_dl.color import INFO as CYAN
 from qobuz_dl.color import WARNING as YELLOW
@@ -77,14 +80,6 @@ from qobuz_dl.metadata_cache import (
     default_cache_path,
 )
 
-AsyncLimiter: Any = None
-try:
-    from aiolimiter import AsyncLimiter as _AsyncLimiter
-
-    AsyncLimiter = _AsyncLimiter
-except ImportError:  # pragma: no cover - exercised on minimal installations
-    pass
-
 Bundle: Any = None
 try:
     from qobuz_dl.bundle import Bundle as _Bundle
@@ -93,6 +88,9 @@ try:
 except ImportError:
     # Dependência opcional ausente.
     pass
+
+# Any: os testes desligam o limitador com AsyncLimiter = None.
+AsyncLimiter: Any = criar_limitador
 
 logger = logging.getLogger("qobuz_dl.qopy")
 
@@ -221,6 +219,7 @@ class Client:
         # QOBUZ_API_RATE_LIMIT/PERIOD continuam mandando quando presentes.
         self.requests_per_minute: int = 480
         self._api_limiter_loop: Any = None
+        self._api_limiter_taxa: Any = None
         # Dedup em voo de get_track_url: (id, fmt, segmentos) -> tarefa.
         self._track_url_em_voo: dict = {}
         # Dedup em voo de leituras de metadados (album/get, track/get...).
@@ -662,7 +661,9 @@ class Client:
         """Derive session key from Qobuz API response."""
         if not _CRYPTO_AVAILABLE:
             raise RuntimeError(
-                "cryptography nao esta disponivel. HKDF requer extensoes nativas."
+                "cryptography não está disponível (extra opcional): a sessão "
+                "segmentada precisa dele. Instale com: "
+                'pip install "qobuz-dl-ultra[crypto]"'
             )
         salt, info = self.session_infos.split(".")
         hkdf = HKDF(
@@ -677,7 +678,9 @@ class Client:
         """Unwrap encrypted track key."""
         if not _CRYPTO_AVAILABLE:
             raise RuntimeError(
-                "cryptography nao esta disponivel. AES-CBC requer extensoes nativas."
+                "cryptography não está disponível (extra opcional): abrir a "
+                "chave da faixa segmentada precisa dele. Instale com: "
+                'pip install "qobuz-dl-ultra[crypto]"'
             )
         _, wrapped, iv = key_token.split(".")
         decryptor = Cipher(
@@ -689,24 +692,33 @@ class Client:
 
     @asynccontextmanager
     async def _api_rate_slot(self) -> Any:
-        """Reserve one API slot when the optional limiter is installed."""
+        """Reserva uma vaga da API no limitador da ponte de utilidades."""
         if AsyncLimiter is None or not isinstance(self, Client):
             yield
             return
         loop = asyncio.get_running_loop()
-        if self._api_limiter is None or self._api_limiter_loop is not loop:
-            try:
-                if "QOBUZ_API_RATE_LIMIT" in os.environ:
-                    rate = float(os.environ["QOBUZ_API_RATE_LIMIT"])
-                    period = float(os.environ.get("QOBUZ_API_RATE_PERIOD", "1"))
-                elif self.requests_per_minute:
-                    rate, period = self.requests_per_minute / 60.0, 1.0
-                else:
-                    rate, period = 8.0, 1.0
-            except ValueError:
+        try:
+            if "QOBUZ_API_RATE_LIMIT" in os.environ:
+                rate = float(os.environ["QOBUZ_API_RATE_LIMIT"])
+                period = float(os.environ.get("QOBUZ_API_RATE_PERIOD", "1"))
+            elif self.requests_per_minute:
+                rate, period = self.requests_per_minute / 60.0, 1.0
+            else:
                 rate, period = 8.0, 1.0
-            self._api_limiter = AsyncLimiter(max(1, rate), max(0.1, period))
+        except ValueError:
+            rate, period = 8.0, 1.0
+        taxa = (max(1.0, rate), max(0.1, period))
+        # Recria quando a taxa muda: o login (Client.create) pode criar
+        # o limitador com o padrão antes de o config aplicar
+        # requests_per_minute -- o limite configurado tem de valer.
+        if (
+            self._api_limiter is None
+            or self._api_limiter_loop is not loop
+            or getattr(self, "_api_limiter_taxa", None) != taxa
+        ):
+            self._api_limiter = AsyncLimiter(*taxa)
             self._api_limiter_loop = loop
+            self._api_limiter_taxa = taxa
         async with self._api_limiter:
             yield
 

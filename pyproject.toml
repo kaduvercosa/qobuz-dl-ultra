@@ -44,7 +44,9 @@ dependencies = [
     # qobuz_dl/ reexportam.
     "ultra-core>=0.9.1,<0.10",
     "pathvalidate",
-    "httpx[http2]",
+    # http2 (h2) + socks (socksio, Python puro): proxy socks5:// funciona
+    # sem instalar nada a mais, inclusive no a-Shell.
+    "httpx[http2,socks]",
     "aiosqlite",
     "send2trash",
     "humanize",
@@ -57,13 +59,25 @@ dependencies = [
     "prompt_toolkit",
     "packaging",
     "colorama>=0.4.6",
-    "cryptography",
-    "keyring",
     "certifi",
     'tomli>=2.0.1; python_version < "3.11"',
 ]
 
 [project.optional-dependencies]
+# Compilado, sempre opcional com degradação elegante (igual ao tidal,
+# onde é o extra `video`): só a sessão/download segmentado cifrado
+# precisa dele; sem ele o resto baixa normal e o caminho cifrado falha
+# com aviso claro. Sem piso de versão DE PROPÓSITO: no a-Shell o
+# cryptography já vem instalado (3.4.8) e deve ser usado como está.
+crypto = [
+    "cryptography",
+]
+# Cofre de senhas do sistema (mesmo nome do tidal): sem ele o login
+# mora em credentials.json 0600, com aviso; no a-Shell o padrão já é o
+# arquivo (disable_keyring ligado).
+keyring = [
+    "keyring",
+]
 speed = [
     "rapidfuzz",
     "brotli",
@@ -87,10 +101,15 @@ analyze = [
     "numpy",
 ]
 enhanced = [
+    # Acelerador do limitador da API: sem ele a ponte de utilidades
+    # (auxiliares/utilidades.py) usa a primitiva do ultra-core quando
+    # ele publicar a fatia, ou a reserva local equivalente -- o limite
+    # configurado vale nos três casos. filelock/wcwidth seguem a mesma
+    # ponte e NÃO viram dependência direta daqui: chegam pelo núcleo.
     "aiolimiter>=1.2",
 ]
 all = [
-    "qobuz-dl-ultra[speed,covers,watch,duplicates,genius,analyze,enhanced]",
+    "qobuz-dl-ultra[crypto,keyring,speed,covers,watch,duplicates,genius,analyze,enhanced]",
 ]
 dev = [
     "pytest>=8",
@@ -317,6 +336,7 @@ module = [
     "qobuz_dl.ui",
     "qobuz_dl.ui.links",
     "qobuz_dl.auxiliares.update_check",
+    "qobuz_dl.auxiliares.utilidades",
     "qobuz_dl.auxiliares.utils",
     "qobuz_dl.auxiliares.watcher",
 ]

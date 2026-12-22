@@ -52,6 +52,8 @@ ENV_DISABLE_KEYRING = "QOBUZ_DL_DISABLE_KEYRING"
 KEYRING_SERVICE = "qobuz-dl"  # base; com --perfil NOME vira "qobuz-dl:NOME"
 _CHAVE_KEYRING = "credentials"
 _CHAVES_KEYRING_ANTIGAS = ("auth_token", "genius_token")
+# Aviso "keyring indisponível, usando arquivo" uma vez por processo.
+_AVISOU_SEM_KEYRING = False
 
 # Chaves do config.ini que guardavam segredo e migram para cá.
 CHAVES_SEGREDO_INI = (
@@ -226,15 +228,31 @@ class CredentialStore:
             if self._keyring_module is not None:
                 kr = self._keyring_module
             else:
-                import keyring as kr  # noqa: PLC0415 - opcional no a-Shell
+                import keyring as kr  # noqa: PLC0415 - extra opcional
             get_keyring = getattr(kr, "get_keyring", None)
             if callable(get_keyring):
                 nome = get_keyring().__class__.__name__.lower()
                 if "fail" in nome or "null" in nome:
+                    self._avisar_sem_keyring()
                     return None
             return kr
         except Exception:
-            return None  # sem keyring instalado/backend: usa o arquivo
+            # Sem o extra `keyring` (ou sem backend): usa o arquivo 0600,
+            # com um aviso claro uma vez por processo -- nunca crash.
+            self._avisar_sem_keyring()
+            return None
+
+    def _avisar_sem_keyring(self) -> None:
+        global _AVISOU_SEM_KEYRING
+        if _AVISOU_SEM_KEYRING or not self.use_keyring:
+            return
+        _AVISOU_SEM_KEYRING = True
+        logger.warning(
+            "keyring não está disponível (extra opcional); o login fica em "
+            "credentials.json (0600). Para usar o cofre do sistema: "
+            'pip install "qobuz-dl-ultra[keyring]"; para calar o aviso, '
+            "disable_keyring = true no config.ini."
+        )
 
     def save(self, creds: Credentials) -> str:
         """Devolve onde gravou: ``"keyring"`` ou o caminho do arquivo."""

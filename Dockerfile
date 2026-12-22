@@ -29,9 +29,12 @@ COPY docker/iniciar.py /setup/iniciar.py
 # (tools/gerar_requirements.py), instalar direto do pyproject elimina o
 # fallback e a possibilidade de build "com sucesso" a partir de
 # dependências erradas/desatualizadas.
-# Extras de runtime: Pillow (recompactar capas acima do limite de 16MB do FLAC),
-# rapidfuzz, Genius, --watch e analise espectral. `dev`/`dev-full` ficam de fora.
-RUN pip install --no-cache-dir ".[speed,covers,watch,genius,analyze]"
+# Extras de runtime: cryptography (sessao/download segmentado cifrado),
+# Pillow (recompactar capas acima do limite de 16MB do FLAC), rapidfuzz,
+# Genius, --watch e analise espectral. `keyring` fica de fora (sem
+# chaveiro no container: login em credentials.json) e `dev`/`dev-full`
+# tambem.
+RUN pip install --no-cache-dir ".[crypto,speed,covers,watch,genius,analyze]"
 
 USER qobuz
 WORKDIR /home/qobuz

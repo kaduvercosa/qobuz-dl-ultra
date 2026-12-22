@@ -21,7 +21,6 @@ from typing import Any, AsyncIterator, Optional
 
 import aiofiles
 import httpx
-from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 from pathvalidate import sanitize_filename
 from tenacity import (
     AsyncRetrying,
@@ -39,6 +38,22 @@ from ultra_core.biblioteca.nomes import (
     truncar_nome_faixa,
 )
 from ultra_core.pool import run_pool
+
+# cryptography é extra opcional (``crypto``): só o download segmentado
+# com quadros cifrados precisa dele. Sem o pacote o programa importa e
+# baixa normal; o segmento cifrado falha com aviso claro (ver
+# ``_decrypt_qobuz_segment``), nunca com ImportError na partida.
+Cipher: Any = None
+algorithms: Any = None
+modes: Any = None
+try:
+    from cryptography.hazmat.primitives.ciphers import Cipher as _Cipher
+    from cryptography.hazmat.primitives.ciphers import algorithms as _algorithms
+    from cryptography.hazmat.primitives.ciphers import modes as _modes
+
+    Cipher, algorithms, modes = _Cipher, _algorithms, _modes
+except ImportError:
+    pass  # extra `crypto` ausente: degrada no segmento cifrado
 
 from qobuz_dl import rede, ui
 from qobuz_dl.api import musicbrainz
@@ -5801,6 +5816,13 @@ def _decrypt_qobuz_segment(segment_data: Any, raw_key: Any, segment_uuid: Any) -
                 frame_start, data_end = data_end, data_end + frame_len
 
                 if flags:
+                    if Cipher is None:
+                        raise RuntimeError(
+                            "cryptography não está disponível (extra "
+                            "opcional): o download segmentado cifrado "
+                            "precisa dele. Instale com: "
+                            'pip install "qobuz-dl-ultra[crypto]"'
+                        )
                     counter = bytes(buf[pointer : pointer + counter_len]) + (
                         b"\x00" * (16 - counter_len)
                     )
