@@ -509,7 +509,14 @@ def eh_raiz_pasta(texto: str | os.PathLike[str]) -> bool:
     normalizado = limpo.replace("\\", "/")
     resto = None
     drive = re.match(r"^[A-Za-z]:(/.*)$", normalizado)
-    unc = re.match(r"^//[^/]+/[^/]+(/.*)?$", normalizado)
+    # "//Volumes/Musica" no POSIX é só "/Volumes/Musica" com barra
+    # dobrada, não share: UNC só com duas barras invertidas ou no
+    # Windows.
+    unc = (
+        re.match(r"^//[^/]+/[^/]+(/.*)?$", normalizado)
+        if limpo.startswith("\\\\") or os.name == "nt"
+        else None
+    )
     if drive:
         resto = drive.group(1)
     elif unc:

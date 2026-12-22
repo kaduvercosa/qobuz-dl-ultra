@@ -225,6 +225,14 @@ def test_leitura_do_config_corrige_til(ios, monkeypatch):
     assert cfg.default_folder == str(docs / "Musica" / "Q")
 
 
+@pytest.mark.skipif(os.name == "nt", reason="no Windows // é UNC")
+def test_barra_dobrada_posix_nao_e_share():
+    # macOS/Linux: "//Volumes/Musica" é a mesma pasta que
+    # "/Volumes/Musica", não a raiz de um compartilhamento.
+    assert validar_directory("//Volumes/Musica") == "//Volumes/Musica"
+    assert validar_directory("//tmp/Musica") == "//tmp/Musica"
+
+
 @pytest.mark.parametrize("invalido", ["", "/"])
 def test_leitura_do_config_recusa_vazio_e_raiz(invalido):
     from qobuz_dl import cli
