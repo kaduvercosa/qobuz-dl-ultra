@@ -219,6 +219,7 @@ class Client:
         # QOBUZ_API_RATE_LIMIT/PERIOD continuam mandando quando presentes.
         self.requests_per_minute: int = 480
         self._api_limiter_loop: Any = None
+        self._api_limiter_taxa: Any = None
         # Dedup em voo de get_track_url: (id, fmt, segmentos) -> tarefa.
         self._track_url_em_voo: dict = {}
         # Dedup em voo de leituras de metadados (album/get, track/get...).
@@ -696,19 +697,28 @@ class Client:
             yield
             return
         loop = asyncio.get_running_loop()
-        if self._api_limiter is None or self._api_limiter_loop is not loop:
-            try:
-                if "QOBUZ_API_RATE_LIMIT" in os.environ:
-                    rate = float(os.environ["QOBUZ_API_RATE_LIMIT"])
-                    period = float(os.environ.get("QOBUZ_API_RATE_PERIOD", "1"))
-                elif self.requests_per_minute:
-                    rate, period = self.requests_per_minute / 60.0, 1.0
-                else:
-                    rate, period = 8.0, 1.0
-            except ValueError:
+        try:
+            if "QOBUZ_API_RATE_LIMIT" in os.environ:
+                rate = float(os.environ["QOBUZ_API_RATE_LIMIT"])
+                period = float(os.environ.get("QOBUZ_API_RATE_PERIOD", "1"))
+            elif self.requests_per_minute:
+                rate, period = self.requests_per_minute / 60.0, 1.0
+            else:
                 rate, period = 8.0, 1.0
-            self._api_limiter = AsyncLimiter(max(1, rate), max(0.1, period))
+        except ValueError:
+            rate, period = 8.0, 1.0
+        taxa = (max(1.0, rate), max(0.1, period))
+        # Recria quando a taxa muda: o login (Client.create) pode criar
+        # o limitador com o padrão antes de o config aplicar
+        # requests_per_minute -- o limite configurado tem de valer.
+        if (
+            self._api_limiter is None
+            or self._api_limiter_loop is not loop
+            or getattr(self, "_api_limiter_taxa", None) != taxa
+        ):
+            self._api_limiter = AsyncLimiter(*taxa)
             self._api_limiter_loop = loop
+            self._api_limiter_taxa = taxa
         async with self._api_limiter:
             yield
 

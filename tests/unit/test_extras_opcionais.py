@@ -182,3 +182,41 @@ class TestPonteUtilidades:
             await tarefa
 
         asyncio.run(cenario())
+
+
+class TestRegressoesDevin:
+    def test_trava_nao_trunca_o_arquivo_de_dados(self, tmp_path):
+        # O FileLock abre o caminho literal (versões antigas truncam):
+        # a ponte trava sempre o `<caminho>.lock` ao lado, nunca o dado.
+        dados = tmp_path / "nomes.json"
+        dados.write_text('{"album:1": "Um"}', encoding="utf-8")
+        with utilidades.trava_de_arquivo(str(dados)):
+            assert dados.read_text(encoding="utf-8") == '{"album:1": "Um"}'
+        assert dados.read_text(encoding="utf-8") == '{"album:1": "Um"}'
+
+    async def test_limitador_acompanha_requests_per_minute(self, monkeypatch):
+        # O login pode criar o limitador com o padrão (480/min) antes de
+        # o config aplicar requests_per_minute: a taxa nova tem de valer.
+        from qobuz_dl.api import qopy
+
+        taxas = []
+
+        class LimitadorFake:
+            def __init__(self, taxa, periodo):
+                taxas.append((taxa, periodo))
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *_exc):
+                return None
+
+        monkeypatch.delenv("QOBUZ_API_RATE_LIMIT", raising=False)
+        monkeypatch.setattr(qopy, "AsyncLimiter", LimitadorFake)
+        cliente = qopy.Client()
+        async with cliente._api_rate_slot():
+            pass
+        cliente.requests_per_minute = 120
+        async with cliente._api_rate_slot():
+            pass
+        assert taxas == [(8.0, 1.0), (2.0, 1.0)]

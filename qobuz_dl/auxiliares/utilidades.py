@@ -257,14 +257,21 @@ def origem_trava() -> str:
 
 
 def criar_trava(caminho: str, timeout: float = -1.0) -> Any:
-    """Trava de arquivo da ponte (núcleo > filelock > reserva local)."""
+    """Trava de arquivo da ponte (núcleo > filelock > reserva local).
+
+    O arquivo travado é sempre ``<caminho>.lock``, em qualquer origem:
+    o ``FileLock`` do filelock abre o caminho literal que recebe (em
+    versões antigas, truncando), então passar o arquivo de dados
+    apagaria o conteúdo dele -- a trava mora ao lado, nunca nele.
+    """
+    caminho_trava = caminho if caminho.endswith(".lock") else caminho + ".lock"
     do_nucleo = _do_nucleo("FileLock", "TravaArquivo")
     if do_nucleo is not None:
-        return do_nucleo(caminho, timeout=timeout)
+        return do_nucleo(caminho_trava, timeout=timeout)
     pacote = _pacote("filelock")
     if pacote is not None and getattr(pacote, "FileLock", None) is not None:
-        return pacote.FileLock(caminho, timeout=timeout)
-    return TravaArquivo(caminho, timeout=timeout)
+        return pacote.FileLock(caminho_trava, timeout=timeout)
+    return TravaArquivo(caminho_trava, timeout=timeout)
 
 
 @contextlib.contextmanager
