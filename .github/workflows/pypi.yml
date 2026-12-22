@@ -26,6 +26,7 @@ jobs:
     name: Build and publish to PyPI
     needs: testes
     runs-on: ubuntu-latest
+    timeout-minutes: 15
 
     permissions:
       id-token: write
@@ -34,11 +35,15 @@ jobs:
     steps:
     - name: Checkout do código
       uses: actions/checkout@v7
+      with:
+        persist-credentials: false
 
     - name: Setup Python 3.12
       uses: actions/setup-python@v7
       with:
         python-version: '3.12'
+        cache: 'pip'
+        cache-dependency-path: pyproject.toml
 
     - name: Extrai a versão
       id: extract_version
@@ -71,7 +76,7 @@ jobs:
         fi
 
     - name: Instala as ferramentas de build
-      run: python -m pip install --upgrade pip build
+      run: python -m pip install build
 
     - name: Compila o pacote
       run: python -m build
