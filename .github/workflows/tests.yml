@@ -58,15 +58,18 @@ jobs:
       - name: Instala o ffmpeg (testes com arquivos de áudio de verdade)
         shell: bash
         run: |
-          if [ "$RUNNER_OS" = "Linux" ]; then
+          if command -v ffmpeg >/dev/null 2>&1; then
+            echo "ffmpeg já presente no runner; sem instalar nada"
+          elif [ "$RUNNER_OS" = "Linux" ]; then
             sudo apt-get update -y
             sudo apt-get install -y ffmpeg
           elif [ "$RUNNER_OS" = "macOS" ]; then
             brew install ffmpeg
           elif [ "$RUNNER_OS" = "Windows" ]; then
             choco install ffmpeg -y --no-progress
+            export PATH="$PATH:/c/ProgramData/chocolatey/bin"
           fi
-          ffmpeg -version | head -n 1
+          ffmpeg -version | sed -n '1p'
 
       - name: Roda a suíte de testes
         id: pytest
@@ -97,11 +100,11 @@ jobs:
           if [ -f pytest_saida.log ]; then
             cat pytest_saida.log
             {
-              echo "## Saída do pytest"
+              echo "## Saída do pytest (últimas 400 linhas)"
               echo
-              echo '```text'
-              cat pytest_saida.log
-              echo '```'
+              echo '````text'
+              tail -n 400 pytest_saida.log | tr -d '\r'
+              echo '````'
             } >> "$GITHUB_STEP_SUMMARY"
           fi
 
@@ -138,12 +141,14 @@ jobs:
         run: |
           assunto="🚨 qobuz-dl-ultra: testes falharam (${{ matrix.os }} / py${{ matrix.python-version }})"
           echo "assunto=$assunto" >> "$GITHUB_OUTPUT"
+          delimitador="EOF_QOBUZ_${GITHUB_RUN_ID:-0}_${RANDOM:-0}"
           {
-            echo 'corpo<<EOF'
-            echo "Falha nos testes em ${{ matrix.os }} / Python${{ matrix.python-version }}"
+            echo "corpo<<$delimitador"
+            echo "Falha nos testes em ${{ matrix.os }} / Python${{ matrix.python-version }} (últimas 200 linhas do log)"
             echo
-            cat pytest_saida.log
-            echo 'EOF'
+            tail -n 200 pytest_saida.log | tr -d '\r'
+            echo
+            echo "$delimitador"
           } >> "$GITHUB_OUTPUT"
 
       - name: Envia e-mail com o erro exato
@@ -209,7 +214,10 @@ jobs:
         continue-on-error: true
         shell: bash
         run: |
-          pip-audit --strict --progress-spinner off > pip_audit_saida.log 2>&1
+          # CVE-2026-137940 (Pillow/ImageMath): correção só no Pillow
+          # 13.1.0, ainda não publicado (previsto 2027-01-02); o programa
+          # não usa ImageMath. Remover o --ignore-vuln quando sair.
+          pip-audit --strict --progress-spinner off --ignore-vuln CVE-2026-137940 > pip_audit_saida.log 2>&1
 
       - name: Mostra o resultado do pip-audit
         if: always()
@@ -217,11 +225,11 @@ jobs:
         run: |
           cat pip_audit_saida.log
           {
-            echo "## Resultado do pip-audit"
+            echo "## Resultado do pip-audit (últimas 400 linhas)"
             echo
-            echo '```text'
-            cat pip_audit_saida.log
-            echo '```'
+            echo '````text'
+            tail -n 400 pip_audit_saida.log | tr -d '\r'
+            echo '````'
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Sobe o relatório da auditoria
@@ -238,10 +246,12 @@ jobs:
         shell: bash
         run: |
           echo "assunto=🔒 qobuz-dl-ultra: vulnerabilidade encontrada numa dependência" >> "$GITHUB_OUTPUT"
+          delimitador="EOF_QOBUZ_${GITHUB_RUN_ID:-0}_${RANDOM:-0}"
           {
-            echo 'corpo<<EOF'
-            cat pip_audit_saida.log
-            echo 'EOF'
+            echo "corpo<<$delimitador"
+            tail -n 200 pip_audit_saida.log | tr -d '\r'
+            echo
+            echo "$delimitador"
           } >> "$GITHUB_OUTPUT"
 
       - name: Envia e-mail com a vulnerabilidade exata
@@ -297,11 +307,11 @@ jobs:
         run: |
           cat mypy_saida.log
           {
-            echo "## Saída do mypy"
+            echo "## Saída do mypy (últimas 400 linhas)"
             echo
-            echo '```text'
-            cat mypy_saida.log
-            echo '```'
+            echo '````text'
+            tail -n 400 mypy_saida.log | tr -d '\r'
+            echo '````'
           } >> "$GITHUB_STEP_SUMMARY"
 
       # Baseline é obrigatório: sem ele o mypy não bloqueia nada.
