@@ -1,8 +1,10 @@
 """`inspect_data`: leitura detalhada de UM arquivo, com áudio de verdade.
 
-FLAC, MP3, M4A (ALAC), Ogg Vorbis e Opus minúsculos são gerados pelo ffmpeg e
-lidos pelo mutagen real. Pula sozinho se um dos dois não estiver disponível
-(no CI o ffmpeg é instalado de propósito).
+FLAC e MP3 minúsculos são gerados pelo ffmpeg e lidos pelo mutagen real:
+são os únicos formatos que o Qobuz entrega (format_id 5 = MP3; 6/7/27 =
+FLAC), então é só neles que a cobertura com áudio de verdade precisa
+existir. Pula sozinho se ffmpeg/mutagen não estiver disponível (no CI o
+ffmpeg é instalado só no job Linux/Python 3.12).
 """
 
 import json
@@ -53,17 +55,11 @@ def _encoders_disponiveis():
 
 _ENCODERS = _encoders_disponiveis()
 
-# ext -> [(encoder necessário, argumentos do ffmpeg)]; vale o primeiro disponível.
-# No a-Shell não existe libvorbis: só o encoder nativo (experimental) `vorbis`.
+# ext -> [(encoder necessário, argumentos do ffmpeg)]; vale o primeiro
+# disponível. Só FLAC/MP3: são os formatos baixados do Qobuz.
 _OPCOES = {
     "flac": [("flac", ["-c:a", "flac"])],
     "mp3": [("libmp3lame", ["-c:a", "libmp3lame", "-b:a", "192k"])],
-    "m4a": [("alac", ["-c:a", "alac"])],
-    "ogg": [
-        ("libvorbis", ["-c:a", "libvorbis"]),
-        ("vorbis", ["-c:a", "vorbis", "-strict", "-2", "-ac", "2"]),
-    ],
-    "opus": [("libopus", ["-c:a", "libopus"])],
 }  # fmt: skip
 
 FORMATOS = {}
@@ -233,12 +229,6 @@ def test_tecnico_mp3_e_com_perdas(audios):
     assert tec["Qualidade"].endswith("kbps") and "MP3" not in tec["Qualidade"]
 
 
-def test_tecnico_alac_e_sem_perdas(audios):
-    tec = inspect_data.ler_arquivo(audios["m4a"])["tecnico"]
-    assert tec["Codec"] == "ALAC" and tec["Compressão"].startswith("sem perdas")
-    assert tec["Profundidade de bits"] == "16 bits"
-
-
 # ---------------------------------------------------------------------------
 # Capas, letras e diagnóstico
 # ---------------------------------------------------------------------------
@@ -321,11 +311,11 @@ def test_listar_audios_ordena_e_ignora_o_resto(tmp_path):
     (tmp_path / ".oculto.flac").write_bytes(b"x")
     sub = tmp_path / "sub"
     sub.mkdir()
-    (sub / "c.m4a").write_bytes(b"x")
+    (sub / "c.mp3").write_bytes(b"x")
     nomes = [
         os.path.relpath(p, tmp_path) for p in inspect_data.listar_audios(str(tmp_path))
     ]
-    assert nomes == ["a.FLAC", "b.mp3", os.path.join("sub", "c.m4a")]
+    assert nomes == ["a.FLAC", "b.mp3", os.path.join("sub", "c.mp3")]
 
 
 @pytest.mark.parametrize(
