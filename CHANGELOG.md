@@ -680,7 +680,8 @@ publicar, renomeie a seção para a nova versão e a data.
   número de álbuns baixados entra no histórico do modo interativo e o limite em
   `pick_download_targets` é convertido com segurança para inteiro ou `None`.
 
-[Não lançado]: https://github.com/kaduvercosa/qobuz-dl-ultra/compare/v2.6.8.5...HEAD
+[Não lançado]: https://github.com/kaduvercosa/qobuz-dl-ultra/compare/v2.7.10...HEAD
+[2.7.10]: https://github.com/kaduvercosa/qobuz-dl-ultra/compare/v2.7.9...v2.7.10
 [2.6.8.5]: https://github.com/kaduvercosa/qobuz-dl-ultra/compare/v2.6.8...v2.6.8.5
 [2.6.8]: https://github.com/kaduvercosa/qobuz-dl-ultra/compare/v2.6.5.5...v2.6.8
 [2.6.5.5]: https://github.com/kaduvercosa/qobuz-dl-ultra/compare/v2.6.5.4...v2.6.5.5
