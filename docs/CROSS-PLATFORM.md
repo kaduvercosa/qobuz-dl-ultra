@@ -79,20 +79,24 @@ para colar estão em `docs/ci-colavel/` (e na cópia entregue ao dono):
 | `arm64-semanal.yml` | `.github/workflows/arm64-semanal.yml` (novo) | Testes semanais em `ubuntu-24.04-arm` / Python 3.13 |
 | `canary.yaml` | `.github/workflows/canary.yaml` | Falha abre/reusa issue automática; e-mail vira `continue-on-error` |
 
-Estado em 2026-12-21: o `tests.yml` com Windows/macOS **já foi colado**
-(commit `adb8443`) e roda no CI de verdade — foi ele que expôs o exit 15
-do Windows (`os.kill(SIGTERM)` no teste de sinais mata o processo no
-Windows, onde não há sinal de verdade) e as falhas de separador de
-caminho. A cópia em `docs/ci-colavel/tests.yml` está sincronizada com o
-workflow colado e traz, **aguardando nova colagem**, o resumo robusto:
-delimitador único no heredoc do `GITHUB_OUTPUT` (o `EOF` fixo quebrava
-se o log tivesse uma linha `EOF` ou não terminasse em newline), corpo do
-e-mail só com as últimas 200 linhas, step summary com as últimas 400
-linhas (o log inteiro estoura o limite de 1 MiB) e ffmpeg só instalado
-se ausente no runner (o `brew install` no macOS demorou ~15 min).
+Estado em 2026-12-22: o `tests.yml` com Windows/macOS **já está ativo**
+e o modelo `docs/ci-colavel/tests.yml` está **idêntico** ao workflow
+`.github/workflows/tests.yml` (resumo robusto com delimitador único no
+heredoc do `GITHUB_OUTPUT`, e-mail/step summary só com o fim do log,
+ffmpeg só se ausente no runner e `pip-audit` ignorando só a
+CVE-2026-137940 do Pillow, sem correção publicada). Foi esse CI que
+expôs o exit 15 do Windows (`os.kill(SIGTERM)` no teste de sinais mata
+o processo no Windows, onde não há sinal de verdade) e as falhas de
+separador de caminho; as correções entraram no PR #84 (mergeado em
+2026-12-22, CI Windows/macOS verde) junto com as correções de caminho
+do Windows resumidas abaixo, e a normalização de `get_track_url` em
+todos os caminhos entrou no PR #83 (mergeado no mesmo dia). A matriz
+ativa é Ubuntu Python 3.10–3.15, macOS 3.10/3.13 e Windows 3.10/3.13.
 `arm64-semanal.yml` e o `canary.yaml` melhorado (issue automática +
-e-mail `continue-on-error`) continuam **aguardando colagem**; enquanto
-não colar, não há CI arm64 nem alerta por issue para afirmar.
+e-mail `continue-on-error`) continuam **aguardando colagem manual** do
+dono em `.github/workflows/`; enquanto não colar, não há CI arm64 nem
+alerta por issue para afirmar. O estado de cada modelo está em
+`docs/ci-colavel/README.md`.
 
 
 ## Windows: caminhos, iCloud e arquivo em uso

@@ -1,5 +1,9 @@
 name: CI arm64 (semanal)
 
+# MODELO COLÁVEL (docs/ci-colavel/): destino
+# `.github/workflows/arm64-semanal.yml` (arquivo novo) deste
+# repositório. Aguardando colagem manual do dono -- o app não grava
+# `.github/workflows/`; enquanto não colar, não há CI arm64 ativo.
 # Cobertura arm64 (Termux/a-Shell são arm64): roda 1x/semana e no botão
 # manual, sem pesar no CI de cada PR.
 on:
@@ -17,6 +21,7 @@ jobs:
     env:
       QOBUZ_REQUIRE_REAL_TOOLS: "1"
       PYTHONUTF8: "1"
+      PYTHONIOENCODING: "utf-8"
     steps:
       - name: Checkout do código
         uses: actions/checkout@v7

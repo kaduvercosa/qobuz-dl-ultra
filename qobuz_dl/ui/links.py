@@ -1,6 +1,6 @@
 """Painel de links clicáveis (OSC 8) -- PONTE LOCAL TEMPORÁRIA.
 
-O ``ultra-core`` publicado (0.9.1; o pin daqui é ``>=0.9.1,<0.10``) ainda
+O ``ultra-core`` publicado (0.9.2; o pin daqui é ``>=0.9.1,<0.10``) ainda
 não tem a primitiva de link/painel ``LINKS`` do desenho aprovado (o mesmo
 do tidal-dl-ultra), então ela vive aqui, equivalente, para o CI passar
 sem depender de núcleo não publicado. Quando o núcleo publicar a
