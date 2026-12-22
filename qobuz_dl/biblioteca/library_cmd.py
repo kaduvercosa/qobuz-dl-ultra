@@ -36,8 +36,10 @@ def library_db_path(config_path: Optional[str] = None) -> str:
         from qobuz_dl.utils import get_config_paths
 
         config_path = get_config_paths()["config_path"]
-    # normpath: config gravado com "/" no Windows não pode gerar separador misto.
-    return os.path.normpath(os.path.join(config_path, "library.db"))
+    caminho = os.path.join(config_path, "library.db")
+    # Só o separador: normpath apagaria "link/.." em POSIX antes de o
+    # sistema seguir o link, apontando o catálogo para outra configuração.
+    return caminho.replace("/", "\\") if os.name == "nt" else caminho
 
 
 def _relativo(caminho: str, raiz: str) -> str:
