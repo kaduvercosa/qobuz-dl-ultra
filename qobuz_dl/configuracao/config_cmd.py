@@ -180,6 +180,16 @@ _PREFERENCIAS: tuple[dict[str, Any], ...] = (
     },
     {
         "grupo": "Tags, letras e capas",
+        "rotulo": (
+            "Tradução automática (Google Tradutor web não oficial; "
+            "as linhas da letra são enviadas ao Google; só quando "
+            "nenhuma fonte traz tradução humana)"
+        ),
+        "chave": "lyrics_auto_translation",
+        "opcoes": (("false", "Não"), ("true", "Sim")),
+    },
+    {
+        "grupo": "Tags, letras e capas",
         "rotulo": "Embutir capa no arquivo de áudio",
         "chave": "embed_art",
         "opcoes": (("true", "Sim"), ("false", "Não")),

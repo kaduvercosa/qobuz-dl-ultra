@@ -3366,6 +3366,9 @@ async def async_main() -> None:
         watch_settings.fetch_translation = config.getboolean(
             section, "fetch_translation", fallback=True
         )
+        watch_settings.lyrics_auto_translation = bool(
+            getattr(arguments, "lyrics_auto_translation", False)
+        ) or config.getboolean(section, "lyrics_auto_translation", fallback=False)
         watch_settings.default_folder = watch_dir
         watch_settings.lyrics_providers = _provedores_de_letra_da_config(
             arguments, config, section
@@ -3429,6 +3432,9 @@ async def async_main() -> None:
         local_settings.fetch_translation = config.getboolean(
             section, "fetch_translation", fallback=True
         )
+        local_settings.lyrics_auto_translation = bool(
+            getattr(arguments, "lyrics_auto_translation", False)
+        ) or config.getboolean(section, "lyrics_auto_translation", fallback=False)
         local_settings.default_folder = target_dir
         local_settings.lyrics_providers = _provedores_de_letra_da_config(
             arguments, config, section

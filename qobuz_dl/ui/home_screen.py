@@ -487,6 +487,7 @@ GRUPOS_DOWNLOAD = [
             "--no-lrc-files",
             "--provedor",
             "--lyrics-word-sync",
+            "--lyrics-auto-translation",
         ],
     ),
     (

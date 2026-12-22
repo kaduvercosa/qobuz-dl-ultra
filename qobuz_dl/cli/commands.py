@@ -601,6 +601,23 @@ def _add_provedor_arg(parser: Any) -> None:
     )
 
 
+def _add_traducao_automatica_arg(parser: Any) -> None:
+    """--lyrics-auto-translation: opt-in liga-só (igual ao tidal)."""
+    parser.add_argument(
+        "--lyrics-auto-translation",
+        dest="lyrics_auto_translation",
+        action="store_true",
+        default=argparse.SUPPRESS,
+        help=(
+            "tradução automática opt-in pelo Google Tradutor web não "
+            "oficial: as linhas da letra são enviadas ao Google e ela só "
+            "entra quando nenhuma fonte traz tradução humana (ou "
+            "lyrics_auto_translation = true no config.ini; padrão "
+            "desligado)"
+        ),
+    )
+
+
 def lyrics_args(subparsers: Any, default_folder: Any = None) -> Any:
     """Define the 'lyrics' subcommand and its arguments."""
     lyrics = subparsers.add_parser(
@@ -617,6 +634,7 @@ def lyrics_args(subparsers: Any, default_folder: Any = None) -> Any:
         help=f'O diretório local contendo os arquivos a serem escaneados (padrão: "{default_folder}")',
     )
     _add_provedor_arg(lyrics)
+    _add_traducao_automatica_arg(lyrics)
     lyrics.add_argument(
         "--force",
         action="store_true",
@@ -1379,6 +1397,7 @@ def add_common_arg(
             "a maioria dos players só lê por linha"
         ),
     )
+    _add_traducao_automatica_arg(custom_parser)
     custom_parser.add_argument(
         "--multi-tags",
         dest="multi_value_tags",
@@ -2534,6 +2553,7 @@ def watch_args(subparsers: Any) -> Any:
         default=None,
         help="pasta a observar (padrão: a do config.ini)",
     )
+    _add_traducao_automatica_arg(wt)
     return wt
 
 

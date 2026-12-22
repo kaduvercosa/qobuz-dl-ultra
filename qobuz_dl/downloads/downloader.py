@@ -728,6 +728,7 @@ def _build_letras_report(
         "situacao": situacao,
         "sincronizada": bool(resultado.get("synchronized")),
         "bilingue": bool(resultado.get("bilingual")),
+        "tipo_traducao": resultado.get("translation_kind") or "",
         "idioma_original": idioma_original,
         "traducao_disponivel": (
             bool(qobuz_translation_response) if translation_lang else None

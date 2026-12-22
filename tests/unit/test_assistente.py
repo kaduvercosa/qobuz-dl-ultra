@@ -103,7 +103,9 @@ def test_login_oauth_embutido_com_armazenamento(tmp_path, monkeypatch, capsys):
         return creds, {"language_code": "pt"}
 
     # Começar, OAuth, armazenamento=arquivo, resto no padrão.
-    _responder(monkeypatch, ["", "1", "2", "", "", "", "", "", "", "", "", "", "", ""])
+    _responder(
+        monkeypatch, ["", "1", "2", "", "", "", "", "", "", "", "", "", "", "", ""]
+    )
     assert _rodar(caminho, obter_oauth=oauth_ok) == 0
     out = capsys.readouterr().out
     assert "Onde guardar o token?" in out
@@ -185,7 +187,7 @@ def test_login_existente_mantido_e_valores_atuais(tmp_path, monkeypatch, capsys)
         encoding="utf-8",
     )
     # Começar, manter login, resto Enter (valores atuais como padrão).
-    _responder(monkeypatch, ["", "", "", "", "", "", "", "", "", "", "", "", ""])
+    _responder(monkeypatch, ["", "", "", "", "", "", "", "", "", "", "", "", "", ""])
     assert _rodar(caminho) == 0
     out = capsys.readouterr().out
     assert "Você já está logado (conta@example.com, pelo navegador)" in out

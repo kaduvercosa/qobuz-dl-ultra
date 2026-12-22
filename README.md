@@ -468,6 +468,8 @@ python3 -m tests.manual.ver_pausas_qobuz LINK --so-pausas   # só as pausas
 python3 -m tests.manual.ver_pausas_qobuz LINK --min 2       # testa outro mínimo (2 s), só nesta execução
 ```
 
+**Tradução automática (opt-in).** Desligada por padrão: ligue com `lyrics_auto_translation = true`, `--lyrics-auto-translation` ou no assistente (`Tradução automática: [ Não ] Sim`). Usa o Google Tradutor web não oficial — as linhas da letra são enviadas ao Google — e só entra quando nenhuma fonte traz tradução humana (incl. LrcRed); o COMMENT marca `tradução automática`. O efeito depende do ultra-core novo; com o publicado 0.9.2 nada é enviado.
+
 **Corrigir pausas já gravadas.** O `lyrics` normal não mexe numa letra do Qobuz que já está no arquivo. Para refazer só as pausas de uma biblioteca antiga, use:
 
 ```

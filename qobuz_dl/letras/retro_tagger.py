@@ -152,6 +152,7 @@ def inspect_existing_lyrics(file_path: str) -> dict:
     embedded_bilingual = False
     embedded_source = None
     comment_source = None
+    comment_texts: list = []
     if ext == ".flac":
         try:
             audio_flac = FLAC(file_path)
@@ -162,9 +163,8 @@ def inspect_existing_lyrics(file_path: str) -> dict:
             source_vals = audio_flac.get("LYRICS_SOURCE")
             if source_vals:
                 embedded_source = str(source_vals[0]).strip() or None
-            comment_source = lyrics_comment.source_from_comment(
-                audio_flac.get("COMMENT")
-            )
+            comment_texts = list(audio_flac.get("COMMENT") or [])
+            comment_source = lyrics_comment.source_from_comment(comment_texts)
             lang_vals = audio_flac.get("LYRICS_LANG")
             if lang_vals:
                 embedded_lang = str(lang_vals[0]).strip().lower() or None
@@ -185,11 +185,8 @@ def inspect_existing_lyrics(file_path: str) -> dict:
                     )
                     break
             for comm in audio_id3.getall("COMM"):
-                comment_source = lyrics_comment.source_from_comment(
-                    list(getattr(comm, "text", None) or [])
-                )
-                if comment_source:
-                    break
+                comment_texts.extend(getattr(comm, "text", None) or [])
+            comment_source = lyrics_comment.source_from_comment(comment_texts)
             for txxx in audio_id3.getall("TXXX:LYRICS_LANG"):
                 if txxx.text:
                     embedded_lang = str(txxx.text[0]).strip().lower() or None
@@ -252,9 +249,28 @@ def inspect_existing_lyrics(file_path: str) -> dict:
         elif language and "+" in language:
             is_bilingual = True
 
+    # A marca do COMMENT distingue automática de humana: sem ela, o
+    # retroativo trataria a automática como humana e nunca trocaria.
+    traducao_automatica = bool(
+        is_bilingual
+        and any(
+            "tradução automática" in str(texto).lower()
+            or "traducao automatica" in str(texto).lower()
+            for texto in comment_texts
+        )
+    )
     return {
         "has_lyrics": has_lyrics,
         "is_bilingual": is_bilingual,
+        # Bilíngue só no .lrc (sem COMMENT): tipo desconhecido ("") --
+        # o .lrc não guarda a marca; presumir humana pularia a faixa.
+        "translation_kind": (
+            "automatica"
+            if traducao_automatica
+            else "humana"
+            if is_bilingual and embedded
+            else ""
+        ),
         # True quando a letra ATUAL (embutida ou do .lrc/.txt) tem marcas de
         # tempo [mm:ss.xx], venha ela do Qobuz ou de qualquer outro provedor.
         # E isso, e nao a existencia de um .lrc ao lado do audio, que diz se
@@ -485,7 +501,11 @@ def _descrever_letra(estado: dict) -> str:
     else:
         partes.append("idioma não identificado")
     if estado.get("is_bilingual"):
-        partes.append("bilíngue")
+        partes.append(
+            "bilíngue (tradução automática)"
+            if estado.get("translation_kind") == "automatica"
+            else "bilíngue"
+        )
     origem = str(estado.get("source") or "").strip()
     partes.append(f"via {origem}" if origem else "origem não registrada")
     return " · ".join(partes)
@@ -502,7 +522,11 @@ def _descrever_resultado(resultado: Any) -> str:
     if idioma and idioma != "unknown":
         partes.append(idioma.upper())
     if resultado.get("bilingual"):
-        partes.append("bilíngue")
+        partes.append(
+            "bilíngue (tradução automática)"
+            if resultado.get("translation_kind") == "automatica"
+            else "bilíngue"
+        )
     if resultado.get("source"):
         partes.append(f"via {resultado['source']}")
     return " · ".join(partes)
@@ -533,9 +557,19 @@ def _rank_letra_atual(estado: dict) -> Any:
         return None
     if not estado.get("is_synced"):
         return RANK_PLAIN
-    return lyrics_source_rank(
-        estado.get("source"), bilingual=bool(estado.get("is_bilingual"))
-    )
+    try:
+        return lyrics_source_rank(
+            estado.get("source"),
+            bilingual=bool(estado.get("is_bilingual")),
+            translation_kind=estado.get("translation_kind") or "",
+        )
+    except TypeError:
+        # ultra-core publicado antigo: automática não ganha impulso.
+        return lyrics_source_rank(
+            estado.get("source"),
+            bilingual=bool(estado.get("is_bilingual"))
+            and estado.get("translation_kind") != "automatica",
+        )
 
 
 def _decidir_troca(estado: dict, melhor_rank: int, idioma_esperado: str) -> Any:
@@ -1050,6 +1084,10 @@ async def process_retroactive_lyrics_async(
                 and lyrics_state.get("is_synced")
                 and fonte_qobuz
                 and idioma_alvo_presente
+                and (
+                    not lyrics_state.get("is_bilingual")
+                    or lyrics_state.get("translation_kind") == "humana"
+                )
             ):
                 stats["unchanged_already_pt"] += 1
                 status_counts["SEM ALTERAÇÃO"] += 1
@@ -1182,38 +1220,117 @@ async def process_retroactive_lyrics_async(
 
             resultado: dict = {}
 
-            async def _injetar(orig: Any, trans: Any, melhor_que: Any = None) -> Any:
+            async def _injetar(
+                orig: Any,
+                trans: Any,
+                melhor_que: Any = None,
+                humana_garantida: bool = False,
+                exigir_traducao: bool = False,
+            ) -> Any:
                 """Grava a letra (em thread) e guarda o retorno para o bloco.
 
                 `melhor_que`: so aceita fontes de prioridade melhor que esta.
+                Aceitação na MESMA chamada que grava: automática gravada só
+                sai por tradução humana (sem --force) e caminho aberto só
+                pelo opt-in só grava com tradução no idioma alvo; candidata
+                recusada restaura áudio/.lrc do snapshot. Vale igual no
+                --dry-run (só não grava).
                 """
                 nonlocal resultado
-                # Simulação: o motor só procura; nada é gravado nem registrado.
-                extra = {"dry_run": True} if dry_run else {}
+                extra: dict = {"dry_run": True} if dry_run else {}
                 diario = None if dry_run else journal
+                exigir_humana = (
+                    not force
+                    and not humana_garantida
+                    and lyrics_state.get("translation_kind") == "automatica"
+                )
+
+                def _aceita(res: Any, suporta_tipo: bool) -> bool:
+                    if not res.get("success"):
+                        return False
+                    tipo = str(res.get("translation_kind") or "")
+                    if exigir_humana and not (
+                        tipo == "humana"
+                        or (not suporta_tipo and bool(res.get("bilingual")))
+                    ):
+                        return False
+                    if exigir_traducao:
+                        idioma = str(res.get("language") or "").lower()
+                        partes = {p.strip() for p in idioma.split("+")}
+                        if not res.get("bilingual") or (
+                            target_lang and target_lang.lower() not in partes
+                        ):
+                            return False
+                    return True
 
                 def _gravar() -> Any:
+                    import inspect as _inspect
+
+                    from qobuz_dl import lyrics_journal as _lj
+                    from qobuz_dl import tags_journal as _tj
+
                     snap = diario.snapshot(file_path) if diario else None
-                    try:
-                        return engine.fetch_and_inject(
-                            **lookup_hints,
-                            file_path=file_path,
-                            artist=artist,
-                            track=title,
-                            album=album,
-                            save_lrc=save_lrc,
-                            embed_lyrics=embed_lyrics,
-                            qobuz_lyrics_response=orig,
-                            qobuz_translation_response=trans,
-                            track_number=index,
-                            quiet=True,
-                            better_than=melhor_que,
-                            network_budget=LYRICS_NETWORK_BUDGET,
-                            **extra,
+                    # Snapshot próprio p/ restaurar se a candidata for
+                    # recusada (mesmo sem diário/--no-undo).
+                    snap_local = None
+                    if (exigir_humana or exigir_traducao) and not dry_run:
+                        snap_local = _lj.Snapshot(
+                            _tj.read_head(file_path),
+                            _lj._read_lrc(_lj._lrc_path(file_path)),
                         )
-                    finally:
-                        if diario and snap is not None:
-                            diario.record(file_path, snap)
+                    suporta_tipo = (
+                        "current_translation_kind"
+                        in _inspect.signature(engine.fetch_and_inject).parameters
+                    )
+                    if suporta_tipo:
+                        extra["current_translation_kind"] = lyrics_state.get(
+                            "translation_kind"
+                        ) or (
+                            "nenhuma"
+                            if lyrics_state.get("has_lyrics")
+                            and not lyrics_state.get("is_bilingual")
+                            else ""
+                        )
+                    res = engine.fetch_and_inject(
+                        **lookup_hints,
+                        file_path=file_path,
+                        artist=artist,
+                        track=title,
+                        album=album,
+                        save_lrc=save_lrc,
+                        embed_lyrics=embed_lyrics,
+                        qobuz_lyrics_response=orig,
+                        qobuz_translation_response=trans,
+                        track_number=index,
+                        quiet=True,
+                        better_than=melhor_que,
+                        network_budget=LYRICS_NETWORK_BUDGET,
+                        **extra,
+                    )
+                    if (exigir_humana or exigir_traducao) and not _aceita(
+                        res, suporta_tipo
+                    ):
+                        if snap_local is not None and res.get("success"):
+                            # Restaura metadados e .lrc de antes da chamada.
+                            if snap_local.head is not None:
+                                atual = _tj.read_head(file_path)
+                                if atual is not None:
+                                    _tj._write_with_new_head(
+                                        file_path,
+                                        snap_local.head.data,
+                                        len(atual.data),
+                                    )
+                            if snap_local.lrc is not None:
+                                existia, conteudo = snap_local.lrc
+                                lrc_path = _lj._lrc_path(file_path)
+                                if existia and conteudo is not None:
+                                    _lj._write_bytes_atomic(lrc_path, conteudo)
+                                elif not existia and os.path.exists(lrc_path):
+                                    os.remove(lrc_path)
+                        return dict(res, success=False)
+                    if diario and snap is not None:
+                        diario.record(file_path, snap)
+                    return res
 
                 resultado = await rodar("escrita", _gravar)
                 return resultado
@@ -1252,6 +1369,17 @@ async def process_retroactive_lyrics_async(
                 for line in (qobuz_trans_block.get("lines") or [])
             )
             alvo_up = (target_lang or "").upper()
+
+            if (
+                qobuz_usavel
+                and lyrics_state.get("translation_kind") == "automatica"
+                and not trans_sync
+                and orig_lang != (target_lang or "").lower()
+            ):
+                # Nunca rebaixa bilíngue automática para só original:
+                # sem tradução humana do Qobuz, tenta humana nos fallbacks
+                # (o motor só grava se superar rank+tipo; senão mantém).
+                qobuz_usavel = False
 
             if qobuz_usavel:
                 # Melhor letra que o Qobuz pode dar: bilingue (prioridade 1) se
@@ -1304,7 +1432,9 @@ async def process_retroactive_lyrics_async(
                     precisa_trocar = True
 
                 if not has_lyrics:
-                    res = await _injetar(qobuz_orig_json, trans)
+                    res = await _injetar(
+                        qobuz_orig_json, trans, humana_garantida=bool(trans)
+                    )
                     if res.get("success"):
                         stats[chave_nova] += 1
                         status, desc = "ATUALIZADO", msg_inserida
@@ -1313,7 +1443,9 @@ async def process_retroactive_lyrics_async(
                         status, desc = "FALHA", msg_falha_inserir
 
                 elif precisa_trocar and track_id_is_trusted:
-                    res = await _injetar(qobuz_orig_json, trans)
+                    res = await _injetar(
+                        qobuz_orig_json, trans, humana_garantida=bool(trans)
+                    )
                     if res.get("success"):
                         stats[chave_troca] += 1
                         status, desc = _status_da_troca(
@@ -1335,7 +1467,9 @@ async def process_retroactive_lyrics_async(
 
                 elif modo == "bilingue" and not is_bilingual and track_id_is_trusted:
                     # Idioma ja composto (ex.: "en+pt") mas sem a marca de bilingue.
-                    res = await _injetar(qobuz_orig_json, trans)
+                    res = await _injetar(
+                        qobuz_orig_json, trans, humana_garantida=bool(trans)
+                    )
                     if res.get("success"):
                         stats["updated_to_bilingual"] += 1
                         status = "ATUALIZADO -> BILINGUE"
@@ -1349,6 +1483,32 @@ async def process_retroactive_lyrics_async(
                     stats["unchanged_no_trans_yet"] += 1
                     desc = "Já possui letra; Track ID não confiável (match por busca) -- pulado por segurança"
 
+                elif (
+                    modo == "original"
+                    and track_id_is_trusted
+                    and not is_bilingual
+                    and target_lang
+                    and getattr(settings, "lyrics_auto_translation", False)
+                ):
+                    # Opt-in ligado e falta o idioma alvo: o motor traduz
+                    # automaticamente a original já sincronizada (empate de
+                    # rank desempatado pelo tipo; sem tradução, não grava).
+                    res = await _injetar(
+                        qobuz_orig_json,
+                        None,
+                        _rank_letra_atual(lyrics_state),
+                        exigir_traducao=True,
+                    )
+                    if res.get("success"):
+                        stats["updated_to_bilingual"] += 1
+                        status = "ATUALIZADO -> BILINGUE"
+                        desc = (
+                            f"Letra existente ganhou tradução automática "
+                            f"{alvo_up} (opt-in)"
+                        )
+                    else:
+                        stats[chave_igual] += 1
+                        desc = msg_igual
                 else:
                     stats[chave_igual] += 1
                     desc = msg_igual
@@ -1374,12 +1534,32 @@ async def process_retroactive_lyrics_async(
                     force
                     or rank_atual == RANK_PLAIN
                     or (rank_atual is not None and rank_atual > RANK_BINILYRICS)
+                    or lyrics_state.get("translation_kind") == "automatica"
+                    or (
+                        not is_bilingual
+                        and target_lang
+                        and not idioma_alvo_presente
+                        and getattr(settings, "lyrics_auto_translation", False)
+                    )
                 ):
                     # Texto simples (qualquer fonte vence) ou fonte inferior
                     # (Musixmatch/LRCLIB): so troca por uma fonte MELHOR.
                     plano = rank_atual == RANK_PLAIN
+                    so_opt_in = not (
+                        force
+                        or plano
+                        or (rank_atual is not None and rank_atual > RANK_BINILYRICS)
+                        or lyrics_state.get("translation_kind") == "automatica"
+                    )
                     res = await _injetar(
-                        None, None, None if (plano or force) else rank_atual
+                        None,
+                        None,
+                        None
+                        if (plano or force)
+                        else rank_atual
+                        if rank_atual is not None
+                        else 5,
+                        exigir_traducao=so_opt_in,
                     )
                     if res.get("success"):
                         stats["updated_fallback"] += 1
