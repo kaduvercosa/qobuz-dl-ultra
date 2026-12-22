@@ -18,6 +18,7 @@ jobs:
   tests-arm64:
     name: Testes (pytest) - ubuntu-24.04-arm / py3.13
     runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
     env:
       QOBUZ_REQUIRE_REAL_TOOLS: "0"
       PYTHONUTF8: "1"
@@ -25,14 +26,16 @@ jobs:
     steps:
       - name: Checkout do código
         uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - name: Setup Python
         uses: actions/setup-python@v7
         with:
           python-version: "3.13"
           cache: "pip"
+          cache-dependency-path: pyproject.toml
       - name: Instala o projeto com as dependências de dev
         run: |
-          python -m pip install --upgrade pip
           python -m pip install -e ".[all, dev]"
       - name: Roda a suíte de testes
         shell: bash
@@ -44,3 +47,4 @@ jobs:
           name: junit-ubuntu-24.04-arm-py3.13
           path: test-results.xml
           if-no-files-found: ignore
+          retention-days: 7

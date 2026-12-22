@@ -7,21 +7,31 @@ mesmo nome em `.github/workflows/` deste repositório
 (`kaduvercosa/qobuz-dl-ultra`). Depois de colar, conferir um run verde
 na aba Actions antes de afirmar que o workflow existe.
 
-Estado conferido em 2026-12-22 contra a `master` (`e92e1b1`):
+Estado conferido em 2026-12-22 contra a `master` (`1a2e48c`): os nove
+modelos abaixo foram colados pelo dono em 2026-12-22 (commits
+`f836271` a `1a2e48c`) e estão **byte a byte idênticos** aos workflows
+ativos de mesmo nome em `.github/workflows/` (sha256 conferido arquivo
+a arquivo). Não há colagem pendente nesta tabela.
 
 | Modelo aqui | Destino | Estado |
 | :--- | :--- | :--- |
-| `tests.yml` | `.github/workflows/tests.yml` | **Aguardando colagem do dono**: modelo novo com ffmpeg + `QOBUZ_REQUIRE_REAL_TOOLS=1` **só no job Ubuntu/Python 3.12** (decisão de 2026-12-22; nos demais jobs, inclusive Windows e macOS semanal/manual, sem ffmpeg e testes com áudio real pulados). O workflow **ativo** ainda é o anterior (ffmpeg em todos os jobs) até o dono colar este modelo por cima dele; modelo mergeado não prova CI novo. Depois de colar, conferir um run: passo de ffmpeg só no Ubuntu 3.12. |
-| `canary.yaml` | `.github/workflows/canary.yaml` | **Aguardando colagem**: difere do ativo só por abrir/reusar issue automática na falha (`issues: write`) e pelo e-mail com `continue-on-error`. |
-| `arm64-semanal.yml` | `.github/workflows/arm64-semanal.yml` (novo) | **Aguardando colagem**: testes semanais em `ubuntu-24.04-arm` / Python 3.13, sem ffmpeg (`QOBUZ_REQUIRE_REAL_TOOLS=0`, mesma regra do `tests.yml`). Enquanto não colar, não há CI arm64 ativo. |
+| `docker.yml` | `.github/workflows/docker.yml` | Colado e idêntico ao ativo: em push na `master` só roda (gate de testes + build/push da imagem) se mudar algo que entra na imagem; sem login no Docker Hub (imagem só no GHCR); cache Buildx `mode=min`. |
+| `tests.yml` | `.github/workflows/tests.yml` | Colado e idêntico ao ativo: ffmpeg + `QOBUZ_REQUIRE_REAL_TOOLS=1` **só no job Ubuntu/Python 3.12** (decisão de 2026-12-22; nos demais jobs, inclusive Windows e macOS semanal/manual, sem ffmpeg e testes com áudio real pulados); sem `pip install --upgrade pip`; job mypy instala só `.[all]` + mypy/baseline/types. |
+| `qualidade.yml` | `.github/workflows/qualidade.yml` | Colado e idêntico ao ativo: sem `schedule` semanal (Vulture é estático; gate continua em push/PR/manual), cache pip, concurrency de PR, timeout 15. |
+| `ruff.yml` | `.github/workflows/ruff.yml` | Colado e idêntico ao ativo: cache pip, concurrency de PR, timeout 15, checkout sem credencial persistida. |
+| `canary.yaml` | `.github/workflows/canary.yaml` | Colado e idêntico ao ativo: abre/reusa issue automática na falha (`issues: write`), e-mail com `continue-on-error`, cache pip, timeout 15. Run manual de conferência ainda não disparado nesta sincronização. |
+| `arm64-semanal.yml` | `.github/workflows/arm64-semanal.yml` | Colado e idêntico ao ativo: testes semanais em `ubuntu-24.04-arm` / Python 3.13, sem ffmpeg (`QOBUZ_REQUIRE_REAL_TOOLS=0`, mesma regra do `tests.yml`). Run manual de conferência ainda não disparado nesta sincronização. |
+| `mypy-baseline.yml` | `.github/workflows/mypy-baseline.yml` | Colado e idêntico ao ativo: o passo de install pula de verdade quando o baseline já existe; quando roda, instala só `.[all]` + mypy/baseline/types. Manual apenas. |
+| `pypi.yml` | `.github/workflows/pypi.yml` | Colado e idêntico ao ativo: cache pip, sem upgrade de pip, timeout 15; gate de testes e conferência tag × `__version__` intactos. Só roda em release/manual. |
+| `ruff-autofix.yml` | `.github/workflows/ruff-autofix.yml` | Colado e idêntico ao ativo: cache pip + timeout 15. Manual apenas. |
 
-Os demais workflows ativos (`changelog.yml`, `docker.yml`, `pypi.yml`,
-`qualidade.yml`, `ruff.yml`, `ruff-autofix.yml`,
-`dependabot-auto-merge.yml`, `mypy-baseline.yml` e
-`publicar-wiki.yml`) não têm modelo aqui porque não há mudança
+Os demais workflows ativos (`changelog.yml`, `publicar-wiki.yml` e
+`dependabot-auto-merge.yml`) não têm modelo aqui porque não há mudança
 pendente neles: o arquivo ativo em `.github/workflows/` é a fonte.
 
-Ao colar `tests.yml`/`canary.yaml`/`arm64-semanal.yml`, atualizar a linha
-"Aguardando colagem" desta tabela na mesma fatia e conferir:
-canário pelo botão manual (`workflow_dispatch`) e arm64 pelo botão
-manual, um run verde de cada.
+Ao mudar qualquer workflow no futuro: atualizar o modelo aqui na mesma
+fatia, o dono cola por cima do ativo, e a linha de estado desta tabela
+só volta a "colado e idêntico" depois de conferir o conteúdo ativo e um
+run verde na aba Actions (canário e arm64 pelo botão manual,
+`workflow_dispatch`; `pypi.yml` e `publicar-wiki.yml` nunca disparar só
+para conferir).

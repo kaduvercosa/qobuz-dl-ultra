@@ -21,14 +21,19 @@ permissions:
 jobs:
   canario:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - name: Checkout do código
         uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Setup Python
         uses: actions/setup-python@v7
         with:
           python-version: "3.12"
+          cache: "pip"
+          cache-dependency-path: pyproject.toml
 
       - name: Instala só o necessário (httpx) -- sem precisar do projeto inteiro
         run: pip install httpx

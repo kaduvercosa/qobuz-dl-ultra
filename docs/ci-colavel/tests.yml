@@ -65,6 +65,8 @@ jobs:
     steps:
       - name: Checkout do código
         uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Setup Python
         uses: actions/setup-python@v7
@@ -75,7 +77,6 @@ jobs:
 
       - name: Instala o projeto com as dependências de dev
         run: |
-          python -m pip install --upgrade pip
           python -m pip install -e ".[all, dev]"
 
       - name: Instala o ffmpeg (só Linux/Python 3.12, testes com áudio de verdade)
@@ -134,6 +135,7 @@ jobs:
           name: junit-${{ matrix.os }}-py${{ matrix.python-version }}
           path: test-results.xml
           if-no-files-found: ignore
+          retention-days: 7
 
       # codecov/test-results-action está deprecated; o envio de
       # resultados de teste é o codecov-action com report_type.
@@ -224,6 +226,8 @@ jobs:
     steps:
       - name: Checkout do código
         uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Setup Python
         uses: actions/setup-python@v7
@@ -234,7 +238,6 @@ jobs:
 
       - name: Instala o projeto com as dependências de dev
         run: |
-          python -m pip install --upgrade pip
           python -m pip install -e ".[all, dev]"
 
       - name: Roda a suíte de testes
@@ -266,6 +269,7 @@ jobs:
           name: junit-macos-15-py3.10
           path: test-results.xml
           if-no-files-found: ignore
+          retention-days: 7
 
       - name: Monta o resumo do que falhou
         id: resumo
@@ -319,6 +323,8 @@ jobs:
     steps:
       - name: Checkout do código
         uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Setup Python
         uses: actions/setup-python@v7
@@ -329,7 +335,6 @@ jobs:
 
       - name: Instala o projeto com as dependências de dev
         run: |
-          python -m pip install --upgrade pip
           python -m pip install -e ".[all, dev]"
 
       - name: Roda a suíte de testes
@@ -361,6 +366,7 @@ jobs:
           name: junit-macos-latest-py3.13
           path: test-results.xml
           if-no-files-found: ignore
+          retention-days: 7
 
       - name: Monta o resumo do que falhou
         id: resumo
@@ -410,17 +416,20 @@ jobs:
     steps:
       - name: Checkout do código
         uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Setup Python
         uses: actions/setup-python@v7
         with:
           python-version: "3.12"
           cache: "pip"
+          cache-dependency-path: pyproject.toml
 
       - name: Instala as dependências declaradas no pyproject e o pip-audit
         shell: bash
         run: |
-          python -m pip install --upgrade pip pip-audit
+          python -m pip install pip-audit
           # Lista única: tudo o que o pyproject declara (núcleo + extras de
           # execução). O projeto em si NÃO é instalado, para o pip-audit não
           # tentar auditar um pacote que não está no PyPI.
@@ -468,6 +477,7 @@ jobs:
           name: pip-audit-report
           path: pip_audit_saida.log
           if-no-files-found: warn
+          retention-days: 7
 
       - name: Monta o resumo do que falhou
         id: resumo
@@ -514,17 +524,19 @@ jobs:
     steps:
       - name: Checkout do código
         uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Setup Python
         uses: actions/setup-python@v7
         with:
           python-version: "3.12"
           cache: "pip"
+          cache-dependency-path: pyproject.toml
 
       - name: Instala o projeto, mypy e mypy-baseline
         run: |
-          python -m pip install --upgrade pip
-          python -m pip install -e ".[all,dev-full]"
+          python -m pip install -e ".[all]" "mypy>=1.15.0" "mypy-baseline>=0.7" types-aiofiles
 
       - name: Roda o mypy
         shell: bash
