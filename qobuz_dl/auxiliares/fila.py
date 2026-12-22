@@ -521,6 +521,26 @@ class Fila:
                 return achado
         return nome_do_slug(link)
 
+    def _base_nova(self) -> str:
+        """Nome ordenável estritamente depois dos que já estão na fila.
+
+        ``time.time_ns()`` no Windows tem resolução de ~15 ms: dois links
+        adicionados em seguida empatam no instante e o UUID desempatava ao
+        acaso, embaralhando a ordem. Olhar os arquivos existentes e ficar
+        um passo acima do maior instante garante a ordem de chegada.
+        """
+        maior = 0
+        try:
+            nomes = os.listdir(self.dir)
+        except OSError:
+            nomes = []
+        for nome in nomes:
+            prefixo, _, _ = nome.partition("-")
+            if prefixo.isdigit():
+                maior = max(maior, int(prefixo))
+        instante = max(time.time_ns(), maior + 1)
+        return f"{instante:020d}-{uuid.uuid4().hex}"
+
     def contar_pendentes(self) -> int:
         try:
             return sum(1 for n in os.listdir(self.dir) if n.endswith(SUFIXO_PENDENTE))
@@ -542,7 +562,7 @@ class Fila:
             if chave_do_link(item.link) == chave:
                 return Adicao(link, "andamento", 0, rodando)
         self._garantir()
-        base = f"{time.time_ns():020d}-{uuid.uuid4().hex}"
+        base = self._base_nova()
         temporario = os.path.join(self.dir, f".tmp-{base}")
         with open(temporario, "w", encoding="utf-8") as arquivo:
             arquivo.write(link + "\n")
@@ -600,7 +620,7 @@ class Fila:
         """Link dado na linha de comando que falhou: `repetir` também o traz."""
         try:
             self._garantir()
-            base = f"{time.time_ns():020d}-{uuid.uuid4().hex}"
+            base = self._base_nova()
             temporario = os.path.join(self.dir, f".tmp-{base}")
             with open(temporario, "w", encoding="utf-8") as arquivo:
                 arquivo.write(str(link).strip() + "\n")

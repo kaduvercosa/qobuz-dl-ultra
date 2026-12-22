@@ -124,6 +124,11 @@ def test_escritas_concorrentes_nunca_deixam_json_incompleto(tmp_path):
         if destino.exists():
             try:
                 json.loads(destino.read_text(encoding="utf-8"))
+            except PermissionError:
+                # No Windows, abrir para leitura bem no instante do
+                # replace pode ser recusado; é transitório, não é JSON
+                # truncado. Espera um pouco e lê de novo.
+                time.sleep(0.001)
             except ValueError as exc:  # JSON truncado seria detectado aqui
                 leituras_invalidas.append(exc)
     for t in threads:

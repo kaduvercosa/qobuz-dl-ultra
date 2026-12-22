@@ -23,6 +23,7 @@ import hashlib
 import json
 import logging
 import os
+import threading
 import time
 import uuid
 from typing import Any, Iterator, Union
@@ -263,6 +264,16 @@ def atomic_write_json(
     atomic_write_text(dest, text + "\n", fsync=fsync)
 
 
+_TRAVAS_APPEND: dict[str, threading.Lock] = {}
+_TRAVA_REGISTRO = threading.Lock()
+
+
+def _trava_append(path: str) -> threading.Lock:
+    chave = os.path.normcase(os.path.abspath(path))
+    with _TRAVA_REGISTRO:
+        return _TRAVAS_APPEND.setdefault(chave, threading.Lock())
+
+
 def append_line(
     path: PathLike, line: str, *, encoding: str = "utf-8", fsync: bool = False
 ) -> None:
@@ -276,6 +287,15 @@ def append_line(
     directory = os.path.dirname(os.path.abspath(path))
     os.makedirs(directory, exist_ok=True)
     data = (line.rstrip("\r\n") + "\n").encode(encoding)
+    # O_APPEND no Windows não é atômico entre threads: duas escritas podem
+    # buscar o mesmo fim de arquivo e uma sobrescrever a outra (linhas
+    # perdidas). A trava por caminho serializa as threads deste processo;
+    # entre processos o O_APPEND continua sendo a melhor garantia.
+    with _trava_append(path):
+        _append_line_sem_trava(path, data, fsync=fsync)
+
+
+def _append_line_sem_trava(path: str, data: bytes, *, fsync: bool) -> None:
     fd = -1
     flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, "O_BINARY", 0)
     for attempt in range(50):

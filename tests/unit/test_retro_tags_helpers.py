@@ -48,8 +48,10 @@ class TestResolveLibraryDir:
             home, "Documents", "FLAC"
         )
 
-    def test_ios_pasta_ja_em_documents_fica(self, monkeypatch):
-        home = "/private/var/mobile/Containers/Data/Application/ABC"
+    def test_ios_pasta_ja_em_documents_fica(self, monkeypatch, tmp_path):
+        # HOME de verdade: "/private/..." no Windows é caminho enraizado
+        # sem drive e o abspath poria o drive atual na frente.
+        home = str(tmp_path / "private/var/mobile/Containers/Data/Application/ABC")
         monkeypatch.setenv("HOME", home)
         alvo = os.path.join(home, "Documents", "FLAC")
         assert retro_tags.resolve_library_dir(alvo) == alvo
