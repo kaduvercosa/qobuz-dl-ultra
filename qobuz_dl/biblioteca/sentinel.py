@@ -127,6 +127,7 @@ __all__ = [
     "write_sentinel",
 ]
 
+
 def write_sentinel(folder: str | os.PathLike, payload: dict) -> bool:
     """Grava a sentinela só em pasta existente (best-effort).
 
