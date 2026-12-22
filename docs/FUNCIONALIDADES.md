@@ -185,3 +185,7 @@ Diga adeus a bibliotecas desorganizadas e downloads corrompidos. O baixador agor
 * **Estado Limpo (Clean State)**: Somente quando um álbum for baixado com **100% de sucesso** a pasta será renomeada para seu estado final limpo (ex.: `Artista - Álbum`).
 
 *Nota: O mecanismo é inteligente o suficiente para retomar downloads diretamente em pastas `[INCOMPLETE]` ou `[IN PROGRESS]` na sua próxima execução!*
+
+## 🖥️ Cross-platform (master, ainda não publicado)
+
+Fatia mergeada depois da 2.7.9 publicada (ainda não está no PyPI): Windows, macOS, Linux, iOS/a-Shell e Termux com as mesmas regras — orçamento de caminho (total 260 no Windows, componente em 255 bytes, colisão de caixa/NFC-NFD com sufixo ` (2)`), terminal UTF-8/VT no Windows, SIGTERM com a mesma limpeza do Ctrl+C (143), notificação de fim só opt-in (`dl --notificar`), `dl --abrir-pasta`, `completion powershell`, `hooks exemplos`, Termux com destino padrão em `~/storage/shared/Download/Qobuz Downloads`, `doctor` expandido, `config backup` sem segredos e `library exportar-favoritos` em JSON. CI ativo e verde em Ubuntu Python 3.10–3.15, macOS 3.10/3.13 e Windows 3.10/3.13. Detalhes em [`CROSS-PLATFORM.md`](CROSS-PLATFORM.md).

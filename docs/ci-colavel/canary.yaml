@@ -1,5 +1,11 @@
 name: Canário -- API do Qobuz
 
+# MODELO COLÁVEL (docs/ci-colavel/): destino
+# `.github/workflows/canary.yaml` deste repositório. Diferença para o
+# workflow ativo em 2026-12-22: falha abre/reusa issue automática
+# (`issues: write`) e o e-mail vira `continue-on-error`. Aguardando
+# colagem manual do dono -- o app não grava `.github/workflows/`.
+
 # Roda sozinho, num horário fixo, sem precisar de push/PR nenhum. Ajuste
 # o cron como quiser -- "0 9 * * *" = todo dia às 9h UTC (~6h em
 # horário de Brasília). Sintaxe: minuto hora dia mês dia-da-semana.
@@ -68,7 +74,10 @@ jobs:
       #    QOBUZ_EMAIL/QOBUZ_TOKEN (usados pelo canario_busca acima --
       #    recomendo uma conta separada só pra isso). Se você já confiou
       #    na camada 1, pode simplesmente apagar este passo.
-      # Alternativa aos secrets de e-mail (inválidos): abre/reusa issue.
+      # Alerta principal: abre/reusa issue automática. Não depende de
+      # secret de e-mail; o e-mail abaixo é só camada extra opcional e
+      # roda com `continue-on-error`, para credencial de SMTP inválida
+      # não mascarar o resultado real do canário.
       - name: Abre issue de alerta (só se algum canário falhou)
         if: failure()
         env:
