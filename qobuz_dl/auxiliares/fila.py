@@ -536,7 +536,9 @@ class Fila:
             nomes = []
         for nome in nomes:
             prefixo, _, _ = nome.partition("-")
-            if prefixo.isdigit():
+            # Só o formato que o gerador usa: arquivo alheio na pasta
+            # (ex.: "2²-notas.txt") não pode derrubar a adição.
+            if len(prefixo) == 20 and prefixo.isascii() and prefixo.isdecimal():
                 maior = max(maior, int(prefixo))
         instante = max(time.time_ns(), maior + 1)
         return f"{instante:020d}-{uuid.uuid4().hex}"

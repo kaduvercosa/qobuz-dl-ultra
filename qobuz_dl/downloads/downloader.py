@@ -3941,10 +3941,9 @@ class Download:
                 remaining_path = corrupt_path
                 # O probe de qualidade roda em thread e pode estar com o
                 # arquivo aberto: no Windows o replace falharia com
-                # WinError 32 e o .corrupt nunca nasceria. Cancela e espera
-                # a thread soltar o arquivo antes de isolar.
-                _probe_task.cancel()
-                with contextlib.suppress(asyncio.CancelledError):
+                # WinError 32 e o .corrupt nunca nasceria. Cancelar não
+                # fecha o arquivo da thread; espera ela terminar de ler.
+                with contextlib.suppress(Exception):
                     await _probe_task
                 try:
                     replace_atomic(final_file, corrupt_path)

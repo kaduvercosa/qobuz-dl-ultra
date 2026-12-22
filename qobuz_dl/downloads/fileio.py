@@ -397,7 +397,12 @@ def cleanup_stale_parts(
                 continue
             full = os.path.join(dirpath, name)
             try:
-                if os.path.islink(full) or os.stat(full).st_mtime > cutoff:
+                # Idade zero = sem filtro de idade: no Windows o mtime de
+                # um arquivo recém-criado pode ficar um tique à frente do
+                # relógio e ele escaparia da limpeza pedida.
+                if os.path.islink(full) or (
+                    max_age_seconds > 0 and os.stat(full).st_mtime > cutoff
+                ):
                     continue
             except OSError:
                 # O arquivo sumiu durante a varredura.
