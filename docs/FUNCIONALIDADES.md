@@ -130,6 +130,7 @@ O Qobuz-DL Ultra permite profunda personalização da estrutura da sua bibliotec
 -  **Substituição de Modo de Álbum (`--playlist-as-albums`):**  
   *Novo recurso.* Se você usa playlists para buscar músicas específicas, essa flag ignora completamente a lógica de Pasta Plana. O mecanismo vai “explodir” a playlist, direcionando cada faixa para sua respectiva pasta de álbum original usando o seu `folder_format` padrão, mantendo os números de faixa originais e baixando a capa específica de cada álbum.
 -  **Variáveis Poderosas:** `folder_format` e `track_format` agora suportam dezenas de novas variáveis (ex.: `{isrc}`, `{barcode}`, `{label}`, `{track_composer}`).
+-  **Pasta só com o artista principal:** `{album_artist}`/`{artist}` no `folder_format` mostram só o 1º artista principal (compilação continua `Various Artists`, nome com vírgula fica intacto), no download e no `organize`; tags e nome do arquivo continuam com todos. Pasta existente não renomeia sozinha — `organize --dry-run` mostra antes.
  
 *  **Tipo de Lançamento (`{release_type}`):** Identifica automaticamente a categoria de publicação a partir das APIs do Qobuz (ex.: `Album`, `EP`, `Single`), permitindo que você encaminhe dinamicamente downloads para subdiretórios ou use como prefixo de nomenclatura sem impor uma estrutura fixa.
 

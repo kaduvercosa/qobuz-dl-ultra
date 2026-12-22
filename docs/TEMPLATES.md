@@ -16,6 +16,11 @@ mais exemplos; aqui está a lista completa e as regras.
 Para reaplicar os formatos a arquivos que já estão no disco, sem baixar de novo:
 `qobuz-dl organize` (veja `--dry-run` primeiro).
 
+Na pasta, `{album_artist}`/`{artist}` são só o 1º artista principal — da lista
+estruturada da API no download e da tag (`ALBUMARTIST` multivalorada ou unida,
+com `artists_with_comma` protegendo nome com vírgula) no `organize`. No nome do
+arquivo (`track_format`), os artistas continuam todos, como nas tags.
+
 ## Regras
 
 - É o `str.format` do Python: `{variavel}`. Para chaves literais, dobre-as:
@@ -38,8 +43,8 @@ Para reaplicar os formatos a arquivos que já estão no disco, sem baixar de nov
 
 | Variável | Conteúdo |
 |:--- |:--- |
-| `{album_artist}` | artista do álbum (vários artistas juntos) |
-| `{artist}` | artista principal conforme o Qobuz |
+| `{album_artist}` | só o **1º artista principal** do álbum (compilação: `Various Artists`) |
+| `{artist}` | idem: 1º artista principal, igual a `{album_artist}` na pasta |
 | `{album_title}` | título **com a versão** entre parênteses, se ela ainda não está no título: `Rare (Deluxe)` |
 | `{album_title_base}` | título sem a versão |
 | `{album}` | o mesmo que `{album_title}` |

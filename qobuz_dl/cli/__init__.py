@@ -2979,6 +2979,15 @@ async def async_main() -> None:
                         _sec, "multiple_disc_prefix", fallback="CD"
                     ),
                     multiple_disc_one_dir=_config_bool("multiple_disc_one_dir", False),
+                    # Protege nome com vírgula (ex.: Tyler, The Creator)
+                    # ao separar a tag unida p/ achar o artista da pasta.
+                    artists_with_comma=tuple(
+                        nome.strip()
+                        for nome in _cfg.get(
+                            _sec, "artists_with_comma", fallback=""
+                        ).split(";")
+                        if "," in nome
+                    ),
                 )
             )
         if not _cfg.getboolean(_sec, "write_sentinel", fallback=True):

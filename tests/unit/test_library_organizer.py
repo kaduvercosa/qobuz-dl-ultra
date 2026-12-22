@@ -125,7 +125,13 @@ def test_leitor_flac_normaliza_chaves_e_valores(monkeypatch):
     values, returned_audio = organizer._read_tag_values("track.flac")
 
     assert returned_audio is audio
-    assert values == {"GENRE": "Rock", "EMPTY": "", "NONE": "", "SINGLE": "value"}
+    # Multivalorado fica como lista; único continua texto.
+    assert values == {
+        "GENRE": ["Rock", "ignored"],
+        "EMPTY": "",
+        "NONE": "",
+        "SINGLE": "value",
+    }
 
 
 def test_metadata_for_file_reconstroi_placeholders_e_qualidade(monkeypatch):
@@ -285,7 +291,7 @@ def test_dry_run_lista_movimentos_sem_tocar_nos_arquivos(tmp_path, monkeypatch):
     output = []
     monkeypatch.setattr(organizer.ui, "emit", output.append)
     monkeypatch.setattr(organizer.ui, "step", output.append)
-    monkeypatch.setattr(organizer, "metadata_for_file", lambda _path: _attrs())
+    monkeypatch.setattr(organizer, "metadata_for_file", lambda _path, *_a: _attrs())
 
     result = _organizar(root, tmp_path / "config", dry_run=True)
 
@@ -311,7 +317,7 @@ def test_dry_run_show_files_exibe_detalhes_relativos(tmp_path, monkeypatch):
     output = []
     monkeypatch.setattr(organizer.ui, "emit", output.append)
     monkeypatch.setattr(organizer.ui, "step", output.append)
-    monkeypatch.setattr(organizer, "metadata_for_file", lambda _path: _attrs())
+    monkeypatch.setattr(organizer, "metadata_for_file", lambda _path, *_a: _attrs())
 
     _organizar(root, tmp_path / "config", dry_run=True, show_files=True)
 
@@ -330,7 +336,7 @@ def test_nao_acrescenta_marcador_explicito_ausente_do_nome_original(
     attrs = _attrs("Erro Favorito 🅴")
     attrs["track_number"] = "08"
     attrs["ExplicitFlag"] = ""
-    monkeypatch.setattr(organizer, "metadata_for_file", lambda _path: attrs)
+    monkeypatch.setattr(organizer, "metadata_for_file", lambda _path, *_a: attrs)
 
     result = _organizar(root, tmp_path / "config", dry_run=True)
 
@@ -347,7 +353,7 @@ def test_arquivos_ocultos_e_assets_da_pasta_acompanham_o_album(tmp_path, monkeyp
     cover = source.parent / "art" / "cover.jpg"
     cover.parent.mkdir()
     cover.write_bytes(b"cover")
-    monkeypatch.setattr(organizer, "metadata_for_file", lambda _path: _attrs())
+    monkeypatch.setattr(organizer, "metadata_for_file", lambda _path, *_a: _attrs())
 
     original_snapshot = {
         path.relative_to(root).as_posix(): path.read_bytes()
@@ -394,7 +400,7 @@ def test_arquivos_ocultos_e_assets_da_pasta_acompanham_o_album(tmp_path, monkeyp
 def test_resumo_cli_separa_alterados_sem_mudancas_e_pulados(tmp_path, monkeypatch):
     root = tmp_path / "music"
     _preparar(root)
-    monkeypatch.setattr(organizer, "metadata_for_file", lambda _path: _attrs())
+    monkeypatch.setattr(organizer, "metadata_for_file", lambda _path, *_a: _attrs())
     output = []
     for name in ("emit", "step", "ok", "warn", "error"):
         monkeypatch.setattr(organizer.ui, name, output.append)
@@ -436,7 +442,7 @@ def test_move_audio_e_lrc_pode_ser_desfeito(tmp_path, monkeypatch):
     output = []
     monkeypatch.setattr(organizer.ui, "emit", output.append)
     monkeypatch.setattr(organizer.ui, "step", output.append)
-    monkeypatch.setattr(organizer, "metadata_for_file", lambda _path: _attrs())
+    monkeypatch.setattr(organizer, "metadata_for_file", lambda _path, *_a: _attrs())
 
     result = _organizar(root, tmp_path / "config")
     destination = root / "Artista" / "Meu álbum" / "01 - Minha faixa.flac"
@@ -462,7 +468,7 @@ def test_colisao_de_destino_nao_sobrescreve_arquivo(tmp_path, monkeypatch):
     target = root / "Artista" / "Meu álbum" / "01 - Minha faixa.flac"
     target.parent.mkdir(parents=True)
     target.write_bytes(b"arquivo existente")
-    monkeypatch.setattr(organizer, "metadata_for_file", lambda _path: _attrs())
+    monkeypatch.setattr(organizer, "metadata_for_file", lambda _path, *_a: _attrs())
 
     result = _organizar(root, tmp_path / "config")
 
@@ -481,7 +487,7 @@ def test_formato_nao_pode_escapar_da_pasta_da_biblioteca(tmp_path, monkeypatch):
         (root / "link").symlink_to(outside, target_is_directory=True)
     except (NotImplementedError, OSError):
         pytest.skip("symlinks indisponíveis neste sistema")
-    monkeypatch.setattr(organizer, "metadata_for_file", lambda _path: _attrs())
+    monkeypatch.setattr(organizer, "metadata_for_file", lambda _path, *_a: _attrs())
 
     result = organizer.organize_directory(
         str(root),
@@ -500,7 +506,7 @@ def test_formato_nao_pode_escapar_da_pasta_da_biblioteca(tmp_path, monkeypatch):
 def test_undo_last_resolve_journal_mais_recente(tmp_path, monkeypatch):
     root = tmp_path / "music"
     source = _preparar(root)
-    monkeypatch.setattr(organizer, "metadata_for_file", lambda _path: _attrs())
+    monkeypatch.setattr(organizer, "metadata_for_file", lambda _path, *_a: _attrs())
 
     result = _organizar(root, tmp_path / "config")
     undone = organizer.undo_run(str(tmp_path / "config"), "last")
@@ -513,9 +519,161 @@ def test_undo_last_resolve_journal_mais_recente(tmp_path, monkeypatch):
 def test_playlist_e_preservada_por_padrao(tmp_path, monkeypatch):
     root = tmp_path / "music"
     source = _preparar(root / "Playlist" / "Mix")
-    monkeypatch.setattr(organizer, "metadata_for_file", lambda _path: _attrs())
+    monkeypatch.setattr(organizer, "metadata_for_file", lambda _path, *_a: _attrs())
 
     result = _organizar(root, tmp_path / "config", dry_run=True)
 
     assert result["planned"] == 0
     assert source.exists()
+
+
+def _metadata_com_tags(monkeypatch, tags, artists_with_comma=()):
+    audio = SimpleNamespace(
+        info=SimpleNamespace(bits_per_sample=24, sample_rate=96000, length=210)
+    )
+    monkeypatch.setattr(organizer, "_read_tag_values", lambda _path: (tags, audio))
+    monkeypatch.setattr(organizer, "qualidade_do_arquivo", lambda _path: None)
+    return organizer.metadata_for_file("track.flac", artists_with_comma)
+
+
+def test_pasta_so_com_primeiro_artista_principal_tag_unida(monkeypatch):
+    # multi_value_tags desligado: ALBUMARTIST é um texto só, unido.
+    result = _metadata_com_tags(
+        monkeypatch,
+        {
+            "TITLE": "Faixa",
+            "ALBUM": "Disco",
+            "ARTIST": "Artista A, Artista B",
+            "ALBUMARTIST": "Artista A, Artista B",
+        },
+    )
+    # Nome do arquivo mantém todos; a pasta, só o principal.
+    assert result["album_artist"] == "Artista A, Artista B"
+    assert result["artist"] == "Artista A, Artista B"
+    assert result["_artista_pasta"] == "Artista A"
+
+
+def test_pasta_so_com_primeiro_artista_principal_tag_multivalorada(monkeypatch):
+    result = _metadata_com_tags(
+        monkeypatch,
+        {
+            "TITLE": "Faixa",
+            "ALBUM": "Disco",
+            "ARTIST": ["Artista A", "Artista B"],
+            "ALBUMARTIST": ["Artista A", "Artista B"],
+        },
+    )
+    assert result["album_artist"] == "Artista A, Artista B"
+    assert result["_artista_pasta"] == "Artista A"
+
+
+def test_pasta_nome_com_virgula_fica_intacto(monkeypatch):
+    # Embutido (Tyler, The Creator) e do config (artists_with_comma).
+    result = _metadata_com_tags(
+        monkeypatch,
+        {
+            "TITLE": "Faixa",
+            "ALBUM": "Disco",
+            "ARTIST": "Tyler, The Creator, Convidado",
+            "ALBUMARTIST": "Tyler, The Creator",
+        },
+    )
+    assert result["_artista_pasta"] == "Tyler, The Creator"
+
+    result = _metadata_com_tags(
+        monkeypatch,
+        {
+            "TITLE": "Faixa",
+            "ALBUM": "Disco",
+            "ARTIST": "Banda, Do Fulano, Outro",
+            "ALBUMARTIST": "Banda, Do Fulano, Outro",
+        },
+        artists_with_comma=("Banda, Do Fulano",),
+    )
+    assert result["_artista_pasta"] == "Banda, Do Fulano"
+    assert result["album_artist"] == "Banda, Do Fulano, Outro"
+
+
+def test_pasta_compilacao_continua_various_artists(monkeypatch):
+    result = _metadata_com_tags(
+        monkeypatch,
+        {
+            "TITLE": "Faixa",
+            "ALBUM": "Coletânea",
+            "ARTIST": "Artista A",
+            "ALBUMARTIST": "Various Artists",
+        },
+    )
+    assert result["_artista_pasta"] == "Various Artists"
+
+
+def test_organize_pasta_principal_e_arquivo_com_todos(tmp_path, monkeypatch):
+    root = tmp_path / "music"
+    source = _preparar(root)
+    attrs = _attrs()
+    attrs.update(
+        {
+            "album_artist": "Artista A, Artista B",
+            "artist": "Artista A, Artista B",
+            "_artista_pasta": "Artista A",
+        }
+    )
+    monkeypatch.setattr(organizer, "metadata_for_file", lambda _path, *_a: dict(attrs))
+
+    result = organizer.organize_directory(
+        str(root),
+        folder_format="{artist} - {album_title}",
+        track_format="{track_number} - {artist} - {track_title}",
+        multiple_disc_track_format="{disc_number}.{track_number} - {track_title}",
+        journal_base=str(tmp_path / "config"),
+        dry_run=True,
+    )
+
+    destino = result["changes"][0]["destination"]
+    assert os.path.join("Artista A - Meu álbum", "01 - ") in destino
+    assert "Artista A, Artista B - Minha faixa.flac" in destino
+    assert source.exists()  # dry-run não move nada
+
+
+def test_leitor_id3_preserva_artistas_multivalorados(monkeypatch):
+    class Frame:
+        def __init__(self, frame_id, text):
+            self.FrameID = frame_id
+            self.text = text
+
+    audio = SimpleNamespace(
+        tags={
+            "a": Frame("TPE1", ["Artista A", "Artista B"]),
+            "b": Frame("TPE2", ["Artista A, Artista B"]),
+        }
+    )
+    monkeypatch.setattr(organizer, "MP3", lambda _path: audio)
+
+    values, _ = organizer._id3_values("track.mp3")
+
+    assert values["ARTIST"] == ["Artista A", "Artista B"]
+    assert values["ALBUMARTIST"] == "Artista A, Artista B"
+    assert organizer._artistas_da_tag(values, "ARTIST") == [
+        "Artista A",
+        "Artista B",
+    ]
+    assert organizer._artistas_da_tag(values, "ALBUMARTIST") == [
+        "Artista A",
+        "Artista B",
+    ]
+
+
+def test_pasta_multivalorada_nao_redivide_nome_com_virgula(monkeypatch):
+    # Cada entrada da tag multivalorada já é um artista: mesmo sem
+    # cadastro em artists_with_comma, a vírgula do nome fica intacta.
+    result = _metadata_com_tags(
+        monkeypatch,
+        {
+            "TITLE": "Faixa",
+            "ALBUM": "Disco",
+            "ARTIST": ["Fulano, O Grande", "Sem Virgula"],
+            "ALBUMARTIST": ["Fulano, O Grande", "Sem Virgula"],
+        },
+    )
+    assert result["_artista_pasta"] == "Fulano, O Grande"
+    assert result["album_artist"] == "Fulano, O Grande, Sem Virgula"

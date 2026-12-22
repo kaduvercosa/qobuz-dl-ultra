@@ -15,6 +15,9 @@ publicar, renomeie a seção para a nova versão e a data.
 
 ## Não lançado
 
+### Alterado
+- **Pasta só com o artista principal (sem lançamento):** `{album_artist}` e `{artist}` do `folder_format` mostram só o 1º artista principal (ex.: `Album/Artista A - Disco (2026) [FLAC 24/96]/`), no álbum, na faixa avulsa, na playlist como álbuns e no `organize` retroativo — antes o `organize` relia a tag `ALBUMARTIST` unida e recriava a pasta com todos, e o `{artist}` do álbum vinha do `artist.name` cru da API. A lista é a estruturada da API/tag multivalorada, nunca um corte cego na vírgula: nome com vírgula (Tyler, The Creator; `artists_with_comma` protege o retroativo) fica intacto e compilação continua `Various Artists`. Tags, créditos, relatório e nome do arquivo seguem com todos os artistas; pasta existente não renomeia sozinha (`organize --dry-run` mostra antes). Sem config nova, sem dependência nova, versão 2.7.10 e pin do ultra-core intactos; paridade com o tidal-dl-ultra.
+
 ### Adicionado
 - **Tradução automática opt-in (sem lançamento):** `lyrics_auto_translation = false` por padrão (config get/set/completar/preferências, assistente perguntando `Tradução automática: [ Não ] Sim` com aviso explícito e flag `--lyrics-auto-translation` nos downloads, no retroativo `lyrics` e no `watch`, no padrão liga-só do `--lyrics-word-sync`). Ligada, usa o Google Tradutor web não oficial: as linhas da letra são enviadas ao Google e ela só entra quando nenhuma fonte traz tradução humana (motor no ultra-core, incl. LrcRed); o COMMENT marca `tradução automática`. O efeito depende do ultra-core novo: com o publicado 0.9.2 (sem o recurso) o programa tolera o núcleo antigo sem erro e nada é enviado. No retroativo, bilíngue com a marca no COMMENT não conta como humana: só é trocada por tradução humana, nunca rebaixada nem apagada por resultado vazio. Sem tag/release/PyPI nesta fatia; versão 2.7.10 e pin intactos.
 
