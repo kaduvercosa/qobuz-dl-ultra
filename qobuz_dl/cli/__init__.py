@@ -45,6 +45,7 @@ from qobuz_dl.configuracao.paths import (
     DirectoryNotUsable,
     autocorrigir_container_antigo,
     corrigir_caminho_ios,
+    eh_absoluto_ou_com_raiz,
     ensure_download_directory_ready,
     expandir_se_possivel,
     validar_directory,
@@ -2469,7 +2470,7 @@ def _config_directory_if_exists() -> Optional[str]:
     if not configured:
         return None
     path = corrigir_caminho_ios(expandir_se_possivel(configured))
-    if IOS_HOME and not os.path.isabs(path):
+    if IOS_HOME and not eh_absoluto_ou_com_raiz(path):
         path = os.path.join(IOS_HOME, path)
     return path if os.path.isdir(path) else None
 
@@ -2604,7 +2605,7 @@ def _load_cli_config(
     # gravável): já sai da leitura do config dentro de Documents, para
     # todos os comandos enxergarem a mesma pasta.
     cfg.default_folder = corrigir_caminho_ios(expandir_se_possivel(cfg.default_folder))
-    if IOS_HOME and not os.path.isabs(cfg.default_folder):
+    if IOS_HOME and not eh_absoluto_ou_com_raiz(cfg.default_folder):
         cfg.default_folder = os.path.join(IOS_HOME, cfg.default_folder)
 
     cfg.default_limit = config.get(section, "default_limit")
@@ -2865,7 +2866,7 @@ async def async_main() -> None:
                 doctor.resolve_directory(CONFIG_FILE) or "Qobuz Downloads"
             )
         )
-        if IOS_HOME and not os.path.isabs(cfg_dir):
+        if IOS_HOME and not eh_absoluto_ou_com_raiz(cfg_dir):
             cfg_dir = os.path.join(IOS_HOME, cfg_dir)
 
         if offline_command in ("duplicates", "dups"):
@@ -2940,7 +2941,7 @@ async def async_main() -> None:
                     _sec, "default_folder", fallback="Qobuz Downloads"
                 )
             configured_dir = corrigir_caminho_ios(expandir_se_possivel(configured_dir))
-            if IOS_HOME and not os.path.isabs(configured_dir):
+            if IOS_HOME and not eh_absoluto_ou_com_raiz(configured_dir):
                 configured_dir = os.path.join(IOS_HOME, configured_dir)
             target_dir = resolve_library_dir(offline_args.DIR or configured_dir)
 

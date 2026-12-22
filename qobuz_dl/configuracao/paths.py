@@ -61,6 +61,26 @@ def _sem_prefixo_windows(texto: str) -> str:
     return texto
 
 
+def eh_absoluto_ou_com_raiz(texto: str | os.PathLike[str]) -> bool:
+    """True se o caminho é absoluto ou já nasce na raiz (nunca relativo).
+
+    No Windows com Python 3.13+, ``ntpath.isabs("/Musica")`` e
+    ``ntpath.isabs("\\Musica")`` são False: falta o drive, então o caminho
+    é relativo ao drive atual -- mas NÃO é relativo à pasta atual nem ao
+    container do iOS. Tratar ``/externa/Musica`` como relativo fazia o
+    resolvedor remapear a pasta digitada para ``Documents/Musica`` quando
+    o HOME parecia o sandbox do a-Shell (falha do CI Windows/py3.13; no
+    3.10 o ``isabs`` ainda devolvia True). Quem decide "é relativo?" usa
+    esta função, não ``os.path.isabs`` direto.
+    """
+    limpo = _sem_prefixo_windows(os.fspath(texto).strip())
+    if os.path.isabs(limpo) or limpo.startswith(("/", "\\")):
+        return True
+    # Drive/UNC do Windows valem em qualquer SO (config portátil lido
+    # fora do Windows não pode virar caminho relativo).
+    return bool(re.match(r"[A-Za-z]:[\\/]", limpo))
+
+
 def caminho_para_acesso_windows(texto: str) -> str:
     """Forma estendida só na fronteira de disco, para caminho longo existente.
 
@@ -246,7 +266,7 @@ def corrigir_caminho_ios(
         expandido = expandir(texto)
     except DirectoryNotUsable:
         return texto
-    if not container or not os.path.isabs(expandido):
+    if not container or not eh_absoluto_ou_com_raiz(expandido):
         return expandido
     documentos = os.path.join(container, "Documents")
     alvo = os.path.abspath(_sem_prefixo_windows(expandido))
@@ -307,7 +327,7 @@ def caminho_portatil_container_antigo(
     if not container:
         return None
     bruto = os.fspath(caminho).strip() if caminho is not None else ""
-    if not os.path.isabs(bruto):
+    if not eh_absoluto_ou_com_raiz(bruto):
         return None
     normalizado = os.path.normpath(_sem_prefixo_windows(bruto))
     documentos = os.path.normpath(os.path.join(container, "Documents"))
@@ -569,7 +589,7 @@ def resolve_library_directory(
         # "/" e "\\" no Windows são a raiz do drive atual, não a pasta
         # atual: abspath resolve o drive sem anexar o cwd.
         return _sem_prefixo_windows(os.path.abspath(target))
-    was_relative = not os.path.isabs(target)
+    was_relative = not eh_absoluto_ou_com_raiz(target)
     if was_relative and ios_home:
         target = os.path.join(ios_home, target)
 
@@ -611,7 +631,7 @@ def caminho_externo_usavel(target: str | os.PathLike[str]) -> bool:
     caminho relativo devolvem False e seguem a regra antiga de ``Documents``.
     """
     texto = _expandir_til(_sem_prefixo_windows(os.fspath(target).strip()))
-    if not texto or eh_raiz_pasta(texto) or not os.path.isabs(texto):
+    if not texto or eh_raiz_pasta(texto) or not eh_absoluto_ou_com_raiz(texto):
         return False
     pasta = os.path.abspath(texto)
     if os.path.dirname(pasta) == pasta:

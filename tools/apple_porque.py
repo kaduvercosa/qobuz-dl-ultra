@@ -593,13 +593,14 @@ def achar_audios(pasta: str) -> list:
 
 def pasta_padrao():
     from qobuz_dl.doctor import resolve_directory
+    from qobuz_dl.paths import eh_absoluto_ou_com_raiz
     from qobuz_dl.retro_tags import resolve_library_dir
     from qobuz_dl.utils import get_config_paths
 
     config_file = get_config_paths()["config_file"]
     pasta = resolve_directory(config_file) or "Qobuz Downloads"
     ios_home = os.environ.get("QOBUZ_DL_IOS_HOME")
-    if ios_home and not os.path.isabs(pasta):
+    if ios_home and not eh_absoluto_ou_com_raiz(pasta):
         pasta = os.path.join(ios_home, pasta)
     return resolve_library_dir(pasta)
 

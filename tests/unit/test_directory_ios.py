@@ -19,7 +19,9 @@ import pytest
 from qobuz_dl import doctor, paths
 from qobuz_dl.paths import (
     DirectoryNotUsable,
+    caminho_externo_usavel,
     corrigir_caminho_ios,
+    eh_absoluto_ou_com_raiz,
     ensure_directory_ready,
     resolve_library_directory,
     validar_directory,
@@ -101,6 +103,54 @@ def test_resolve_library_directory_corrige_til_e_container(ios):
 def test_resolve_library_dir_corrige_til_preservando_subpastas(ios):
     _, docs = ios
     assert resolve_library_dir("~/Musica/Q") == str(docs / "Musica" / "Q")
+
+
+def test_caminho_com_raiz_sem_drive_nao_e_relativo():
+    # Windows/py3.13: ntpath.isabs("/Musica") é False (falta o drive),
+    # mas o caminho nasce na raiz do drive atual, não na pasta atual.
+    assert eh_absoluto_ou_com_raiz("/externa/Musica")
+    assert eh_absoluto_ou_com_raiz("\\externa\\Musica")
+    assert eh_absoluto_ou_com_raiz("C:\\Musica")
+    assert eh_absoluto_ou_com_raiz("\\\\servidor\\share\\Musica")
+    assert not eh_absoluto_ou_com_raiz("Musica/Qobuz")
+    assert not eh_absoluto_ou_com_raiz("")
+
+
+def _isabs_windows_py313(monkeypatch):
+    """Simula o ntpath.isabs do Python 3.13 em qualquer SO do CI."""
+    real = os.path.isabs
+
+    def falso(caminho):
+        texto = os.fspath(caminho)
+        if texto.startswith(("/", "\\")) and not texto.startswith(("//", "\\\\")):
+            return False
+        return real(caminho)
+
+    monkeypatch.setattr(os.path, "isabs", falso)
+
+
+def test_raiz_sem_drive_nao_remapeia_para_documents(ios, monkeypatch):
+    # Regressão do CI Windows/py3.13: "/externa/Musica" digitado virava
+    # Documents/Musica porque o isabs novo o chamava de relativo.
+    home, _docs = ios
+    _isabs_windows_py313(monkeypatch)
+    assert resolve_library_directory(
+        "/externa/Musica", home=str(home), windows=True
+    ) == os.path.abspath("/externa/Musica")
+
+
+def test_container_antigo_sem_drive_e_externa_com_isabs_py313(
+    ios, tmp_path, monkeypatch
+):
+    _home, docs = ios
+    _isabs_windows_py313(monkeypatch)
+    antigo = (
+        "/qobuz-test-sandbox/Containers/Data/Application/UUID-ANTIGO/Documents/Musica"
+    )
+    assert corrigir_caminho_ios(antigo) == str(docs / "Musica")
+    externa = tmp_path / "externa"
+    externa.mkdir()
+    assert caminho_externo_usavel(str(externa))
 
 
 def test_ensure_directory_ready_cria_dentro_de_documents(ios):
