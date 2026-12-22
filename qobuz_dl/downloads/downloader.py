@@ -643,17 +643,19 @@ def _registrar_identidade_pasta(
     download posterior de álbum homônimo pode reaproveitá-la. As faixas
     entram como não baixadas: é identidade, não conclusão. Nunca
     substitui sentinela existente (registro rico de álbum já baixado) e
-    não grava se o áudio já se identifica pela tag; pasta antiga com
-    áudio SEM identidade ganha a sentinela do encarte, senão um
-    homônimo posterior a adotaria e marcaria faixa alheia como baixada.
+    não grava em pasta com áudio: atribuir o ID do encarte a áudio
+    preexistente sem identidade verificável marcaria a pasta como do
+    álbum errado. O destino do ``--booklet-only`` já é separado nesse
+    caso (``exigir_identidade`` no resolvedor).
     """
     try:
         from qobuz_dl import sentinel as _sentinel
 
         if os.path.exists(os.path.join(pasta, _sentinel.SENTINEL_FILENAME)):
             return
-        if _identidade_album_da_pasta(pasta) is not None:
-            return
+        for _raiz, _dirs, arquivos in os.walk(pasta):
+            if any(nome.lower().endswith((".flac", ".mp3")) for nome in arquivos):
+                return
 
         _sentinel.write_sentinel(
             pasta,
@@ -671,7 +673,10 @@ def _registrar_identidade_pasta(
 
 
 def _resolver_destino_album(
-    base_path: str, folder_name: str, album_id: Any
+    base_path: str,
+    folder_name: str,
+    album_id: Any,
+    exigir_identidade: bool = False,
 ) -> tuple[str, str]:
     """Destino do álbum sem misturar álbuns homônimos; ``(pasta, sufixo)``.
 
@@ -686,17 +691,33 @@ def _resolver_destino_album(
     ``[INCOMPLETE]`` e a pasta legada com outra tag de qualidade. A
     escolha reserva o caminho para este ID neste processo (workers
     paralelos da playlist como álbuns não adotam pasta recém-criada e
-    ainda sem identidade de outro homônimo).
+    ainda sem identidade de outro homônimo). Com
+    ``exigir_identidade`` (``--booklet-only``), pasta existente com
+    áudio e sem identidade verificável também é conflito: o encarte
+    vai para destino separado em vez de atribuir a pasta ao álbum
+    pedido sem prova.
     """
     album_id = str(album_id or "").strip()
     if not album_id or not folder_name:
         return os.path.join(base_path, folder_name), ""
     with _PASTAS_RESERVADAS_TRAVA:
-        return _resolver_destino_album_com_trava(base_path, folder_name, album_id)
+        return _resolver_destino_album_com_trava(
+            base_path, folder_name, album_id, exigir_identidade
+        )
+
+
+def _pasta_tem_audio(pasta: str) -> bool:
+    for _raiz, _dirs, arquivos in os.walk(pasta):
+        if any(nome.lower().endswith((".flac", ".mp3")) for nome in arquivos):
+            return True
+    return False
 
 
 def _resolver_destino_album_com_trava(
-    base_path: str, folder_name: str, album_id: str
+    base_path: str,
+    folder_name: str,
+    album_id: str,
+    exigir_identidade: bool = False,
 ) -> tuple[str, str]:
     for sufixo in ("", f" [{album_id}]", f" [{album_id}] (2)", f" [{album_id}] (3)"):
         nome = _com_sufixo_homonimo(folder_name, sufixo)
@@ -713,11 +734,13 @@ def _resolver_destino_album_com_trava(
             for pasta in candidatas
         )
         existentes = [p for p in candidatas if os.path.isdir(p)]
-        conflito = reservado_outro or any(
-            (identidade := _identidade_album_da_pasta(pasta)) is not None
-            and identidade != album_id
-            for pasta in existentes
-        )
+        conflito = reservado_outro
+        for pasta in existentes:
+            identidade = _identidade_album_da_pasta(pasta)
+            if identidade is not None and identidade != album_id:
+                conflito = True
+            elif exigir_identidade and identidade is None and _pasta_tem_audio(pasta):
+                conflito = True
         if not conflito:
             for pasta in candidatas:
                 _PASTAS_RESERVADAS[_chave_pasta(pasta)] = album_id
@@ -1589,7 +1612,10 @@ class Download:
             )
         if not _eh_raiz and not _pasta_forcada:
             target_dirn, _sufixo_homonimo = _resolver_destino_album(
-                base_path, folder_name, album_meta.get("id") or self.item_id
+                base_path,
+                folder_name,
+                album_meta.get("id") or self.item_id,
+                exigir_identidade=bool(getattr(self, "booklet_only", False)),
             )
             if _sufixo_homonimo:
                 base_path, folder_name = os.path.split(target_dirn)
