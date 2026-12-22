@@ -162,9 +162,6 @@ from ultra_core.auxiliares.relatorio import (
     datetime as datetime,
 )
 from ultra_core.auxiliares.relatorio import (
-    errno as errno,
-)
-from ultra_core.auxiliares.relatorio import (
     generate_index_entry as generate_index_entry,
 )
 from ultra_core.auxiliares.relatorio import (
@@ -270,3 +267,4 @@ class _ModuloShim(_types.ModuleType):
 
 
 _sys.modules[__name__].__class__ = _ModuloShim
+errno=__import__('errno')
