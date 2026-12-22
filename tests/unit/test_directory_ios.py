@@ -105,15 +105,25 @@ def test_resolve_library_dir_corrige_til_preservando_subpastas(ios):
     assert resolve_library_dir("~/Musica/Q") == str(docs / "Musica" / "Q")
 
 
-def test_caminho_com_raiz_sem_drive_nao_e_relativo():
+def test_caminho_com_raiz_sem_drive_nao_e_relativo(monkeypatch):
     # Windows/py3.13: ntpath.isabs("/Musica") é False (falta o drive),
     # mas o caminho nasce na raiz do drive atual, não na pasta atual.
     assert eh_absoluto_ou_com_raiz("/externa/Musica")
-    assert eh_absoluto_ou_com_raiz("\\externa\\Musica")
-    assert eh_absoluto_ou_com_raiz("C:\\Musica")
-    assert eh_absoluto_ou_com_raiz("\\\\servidor\\share\\Musica")
     assert not eh_absoluto_ou_com_raiz("Musica/Qobuz")
     assert not eh_absoluto_ou_com_raiz("")
+    if os.name != "nt":
+        # No POSIX/a-Shell, drive e barra invertida são nomes
+        # relativos: config do Windows não pode pular Documents.
+        assert not eh_absoluto_ou_com_raiz("C:/Musica")
+        assert not eh_absoluto_ou_com_raiz("\\externa\\Musica")
+    monkeypatch.setattr(os, "name", "nt")
+    assert eh_absoluto_ou_com_raiz("\\externa\\Musica")
+
+
+@pytest.mark.skipif(os.name == "nt", reason="no Windows C:/ é absoluto")
+def test_config_windows_no_ios_resolve_para_documents(ios):
+    _home, docs = ios
+    assert resolve_library_directory("C:/Musica") == str(docs / "Musica")
 
 
 def _isabs_windows_py313(monkeypatch):
@@ -161,7 +171,23 @@ def test_ensure_directory_ready_cria_dentro_de_documents(ios):
 
 
 @pytest.mark.parametrize(
-    "invalido", ["", "   ", "/", "\\", os.sep, "C:\\", "C:/", "\\\\srv\\share"]
+    "invalido",
+    [
+        "",
+        "   ",
+        "/",
+        "\\",
+        os.sep,
+        "C:\\",
+        "C:/",
+        "\\\\srv\\share",
+        "/.",
+        "/..",
+        "/var/..",
+        "D:/.",
+        "D:/x/..",
+        "\\\\srv\\share\\.",
+    ],
 )
 def test_vazio_e_raiz_sao_recusados(invalido):
     with pytest.raises(DirectoryNotUsable):

@@ -300,6 +300,25 @@ def test_cleanup_idade_zero_inclui_temporarios_recentes(tmp_path):
     assert "~tmp_novo.tmp" in {os.path.basename(p) for p in achados}
 
 
+def test_cleanup_idade_zero_preserva_criado_durante_a_varredura(tmp_path):
+    # Parcial de download em andamento criado depois do início da
+    # varredura (mtime à frente do início) não pode ser apagado,
+    # mesmo com idade zero; o que já existia continua incluído.
+    existente = tmp_path / "existente.flac.part"
+    existente.write_bytes(b"x")
+    em_andamento = tmp_path / "em_andamento.flac.part"
+    em_andamento.write_bytes(b"y")
+    futuro = time.time() + 60
+    os.utime(em_andamento, (futuro, futuro))
+
+    removidos = fileio.cleanup_stale_parts(
+        tmp_path, recursive=False, max_age_seconds=0, dry_run=False
+    )
+
+    assert [os.path.basename(p) for p in removidos] == ["existente.flac.part"]
+    assert em_andamento.exists()
+
+
 @pytest.mark.skipif(os.name == "nt", reason="symlink exige privilégio no Windows")
 def test_cleanup_ignora_links_simbolicos(tmp_path):
     alvo_real = tmp_path / "importante.flac"

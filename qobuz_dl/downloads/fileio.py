@@ -387,7 +387,8 @@ def cleanup_stale_parts(
     ``dry_run=True`` (padrão) apenas lista; passe ``dry_run=False`` para
     apagar. Devolve os caminhos removidos (ou que seriam removidos).
     """
-    cutoff = time.time() - max_age_seconds
+    inicio = time.time()
+    cutoff = inicio - max_age_seconds
     found: list[str] = []
     for dirpath, dirnames, filenames in os.walk(os.fspath(root)):
         if not recursive:
@@ -397,11 +398,17 @@ def cleanup_stale_parts(
                 continue
             full = os.path.join(dirpath, name)
             try:
-                # Idade zero = sem filtro de idade: no Windows o mtime de
-                # um arquivo recém-criado pode ficar um tique à frente do
-                # relógio e ele escaparia da limpeza pedida.
+                # Idade zero = sem filtro de idade para o que já existia
+                # ao começar (no Windows o mtime de um arquivo
+                # recém-criado pode ficar um tique -- ~16 ms -- à
+                # frente do relógio, daí a tolerância). Mas temporário
+                # criado/modificado DEPOIS do início da varredura é
+                # download em andamento: nunca apagar, senão o parcial
+                # some antes da finalização (Linux/macOS apagam nome
+                # de arquivo aberto).
+                mtime = os.stat(full).st_mtime
                 if os.path.islink(full) or (
-                    max_age_seconds > 0 and os.stat(full).st_mtime > cutoff
+                    mtime > cutoff if max_age_seconds > 0 else mtime > inicio + 0.05
                 ):
                     continue
             except OSError:

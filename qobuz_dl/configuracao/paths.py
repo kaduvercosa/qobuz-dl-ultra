@@ -74,11 +74,13 @@ def eh_absoluto_ou_com_raiz(texto: str | os.PathLike[str]) -> bool:
     esta função, não ``os.path.isabs`` direto.
     """
     limpo = _sem_prefixo_windows(os.fspath(texto).strip())
-    if os.path.isabs(limpo) or limpo.startswith(("/", "\\")):
+    if os.path.isabs(limpo) or limpo.startswith("/"):
         return True
-    # Drive/UNC do Windows valem em qualquer SO (config portátil lido
-    # fora do Windows não pode virar caminho relativo).
-    return bool(re.match(r"[A-Za-z]:[\\/]", limpo))
+    # "\\pasta" só é raiz no Windows. No POSIX/a-Shell, barra invertida
+    # e letra de drive ("C:/Musica" vindo de um config do Windows) são
+    # nomes relativos comuns: tratá-los como absolutos fazia o
+    # resolvedor pular o redirecionamento para Documents/<nome>.
+    return os.name == "nt" and limpo.startswith("\\")
 
 
 def caminho_para_acesso_windows(texto: str) -> str:
@@ -501,7 +503,31 @@ def eh_raiz_pasta(texto: str | os.PathLike[str]) -> bool:
         return True
     if re.fullmatch(r"[A-Za-z]:[\\/]*", limpo):
         return True
-    return bool(re.fullmatch(r"\\\\[^\\/]+[\\/][^\\/]+[\\/]?", limpo))
+    # Formas equivalentes à raiz ("/.", "/var/..", "D:/.", share com
+    # "/.") também são raiz: normaliza "." e ".." só no texto, sem
+    # tocar o disco, e confere se não sobra componente nenhum.
+    normalizado = limpo.replace("\\", "/")
+    resto = None
+    drive = re.match(r"^[A-Za-z]:(/.*)$", normalizado)
+    unc = re.match(r"^//[^/]+/[^/]+(/.*)?$", normalizado)
+    if drive:
+        resto = drive.group(1)
+    elif unc:
+        resto = unc.group(1) or "/"
+    elif normalizado.startswith("/"):
+        resto = normalizado
+    if resto is None:
+        return False
+    pilha: list[str] = []
+    for parte in resto.split("/"):
+        if parte in ("", "."):
+            continue
+        if parte == "..":
+            if pilha:
+                pilha.pop()
+            continue
+        pilha.append(parte)
+    return not pilha
 
 
 def validar_directory(raw: str | os.PathLike[str] | None) -> str:
