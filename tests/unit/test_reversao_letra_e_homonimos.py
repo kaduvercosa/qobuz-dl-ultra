@@ -456,3 +456,15 @@ def test_booklet_nao_atribui_pasta_antiga_sem_identidade(tmp_path):
     _dl._PASTAS_RESERVADAS.clear()
     destino, sufixo = _resolver_destino_album(str(tmp_path), "Ao Vivo", "111")
     assert (destino, sufixo) == (str(tmp_path / "Ao Vivo"), "")
+
+
+def test_download_completo_prefere_pasta_confirmada_do_encarte(tmp_path):
+    # Pasta antiga desconhecida (do homônimo 111) + encarte do 222 na
+    # pasta separada identificada: o download completo do 222 vai para
+    # a pasta confirmada, não para a desconhecida.
+    antiga = tmp_path / "Ao Vivo"
+    antiga.mkdir()
+    (antiga / "01. Introducao.flac").write_bytes(b"audio sem tag de id")
+    _pasta_com_sentinela(tmp_path, "[INCOMPLETE] Ao Vivo [222]", "222")
+    destino, sufixo = _resolver_destino_album(str(tmp_path), "Ao Vivo", "222")
+    assert (destino, sufixo) == (str(tmp_path / "Ao Vivo [222]"), " [222]")

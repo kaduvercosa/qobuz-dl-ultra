@@ -695,7 +695,10 @@ def _resolver_destino_album(
     ``exigir_identidade`` (``--booklet-only``), pasta existente com
     áudio e sem identidade verificável também é conflito: o encarte
     vai para destino separado em vez de atribuir a pasta ao álbum
-    pedido sem prova.
+    pedido sem prova. Entre os destinos válidos, um com identidade
+    CONFIRMADA deste ID vence um sem identidade: depois do encarte na
+    pasta separada, o download completo reencontra essa pasta em vez
+    de adotar a antiga desconhecida (que pode ser do homônimo).
     """
     album_id = str(album_id or "").strip()
     if not album_id or not folder_name:
@@ -719,6 +722,7 @@ def _resolver_destino_album_com_trava(
     album_id: str,
     exigir_identidade: bool = False,
 ) -> tuple[str, str]:
+    avaliados = []
     for sufixo in ("", f" [{album_id}]", f" [{album_id}] (2)", f" [{album_id}] (3)"):
         nome = _com_sufixo_homonimo(folder_name, sufixo)
         candidatas = [
@@ -735,13 +739,22 @@ def _resolver_destino_album_com_trava(
         )
         existentes = [p for p in candidatas if os.path.isdir(p)]
         conflito = reservado_outro
+        confirmado = False
         for pasta in existentes:
             identidade = _identidade_album_da_pasta(pasta)
-            if identidade is not None and identidade != album_id:
+            if identidade == album_id:
+                confirmado = True
+            elif identidade is not None:
                 conflito = True
-            elif exigir_identidade and identidade is None and _pasta_tem_audio(pasta):
+            elif exigir_identidade and _pasta_tem_audio(pasta):
                 conflito = True
-        if not conflito:
+        avaliados.append((sufixo, nome, candidatas, conflito, confirmado))
+    # Identidade confirmada primeiro; sem nenhuma, o primeiro destino
+    # válido (pasta antiga desconhecida continua adotada).
+    for exigir_confirmado in (True, False):
+        for sufixo, nome, candidatas, conflito, confirmado in avaliados:
+            if conflito or (exigir_confirmado and not confirmado):
+                continue
             for pasta in candidatas:
                 _PASTAS_RESERVADAS[_chave_pasta(pasta)] = album_id
             return os.path.join(base_path, nome), sufixo
