@@ -380,3 +380,38 @@ class TestRodapeId3v1:
 
         assert tj.undo_run(base)["restored"] == 1
         assert (tmp_path / "a.mp3").read_bytes() == original
+
+    def test_undo_flac_nao_trunca_audio_com_tag_a_128_bytes_do_fim(
+        self, tmp_path, base, journal
+    ):
+        """'TAG' dentro do áudio FLAC não é ID3v1: nada é removido."""
+        audio = b"TAG" + bytes(125)
+        original = _flac_bytes(audio=audio)
+        caminho = _write(tmp_path / "a.flac", original)
+        assert journal.begin(caminho) is True
+        _write(tmp_path / "a.flac", _flac_bytes(comment=b"ARTIST=Depois", audio=audio))
+        assert journal.finish(caminho) is True
+        assert tj.undo_run(base)["restored"] == 1
+        assert (tmp_path / "a.flac").read_bytes() == original
+
+    def test_pending_antigo_sem_rodape_preserva_id3v1(self, tmp_path, base):
+        """pending.json de versão antiga: desfazer não apaga o ID3v1."""
+        import json as _json
+
+        id3v1 = b"TAG" + bytes(125)
+        caminho = _write(tmp_path / "a.mp3", AUDIO + id3v1)
+        journal = tj.Journal.create(base, "tags", str(tmp_path))
+        head = tj.read_head(caminho)
+        _json.dump(
+            {
+                "path": caminho,
+                "kind": head.kind,
+                "head": tj._b64(head.data),
+                "mtime_ns": head.mtime_ns,
+                "atime_ns": head.atime_ns,
+            },
+            open(journal.pending_path, "w", encoding="utf-8"),
+        )
+        # Arquivo intacto: nada a registrar, nada a apagar.
+        assert tj.undo_run(base)["restored"] == 0
+        assert (tmp_path / "a.mp3").read_bytes() == AUDIO + id3v1

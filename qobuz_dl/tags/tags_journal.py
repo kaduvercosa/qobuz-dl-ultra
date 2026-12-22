@@ -61,19 +61,27 @@ class Head:
     data: bytes  # do início do arquivo até o fim dos metadados
     mtime_ns: int
     atime_ns: int
-    # Rodapé ID3v1 do MP3 (128 bytes começando com "TAG"), ou b"" se não
-    # houver. O mutagen regrava esse rodapé ao salvar (v1=1 é o padrão),
+    # Rodapé ID3v1 do MP3 (128 bytes começando com "TAG"), b"" se o MP3
+    # não tiver, ou None quando não se aplica/não se sabe (FLAC -- onde
+    # "TAG" a 128 bytes do fim pode ser áudio -- e snapshot antigo sem o
+    # campo). O mutagen regrava esse rodapé ao salvar (v1=1 é o padrão),
     # então ele faz parte do snapshot: sem ele, desfazer/reverter remove
     # o ID3v2 criado mas perde as tags ID3v1 originais.
-    rodape: bytes = b""
+    rodape: Optional[bytes] = None
 
     @property
     def digest(self) -> str:
         return hashlib.sha256(self.data).hexdigest()
 
     def mesmo_estado(self, outro: "Head") -> bool:
-        """Cabeçalho E rodapé ID3v1 iguais (o estado completo guardado)."""
-        return self.digest == outro.digest and self.rodape == outro.rodape
+        """Cabeçalho E rodapé ID3v1 iguais (o estado completo guardado).
+
+        Rodapé desconhecido (None de um lado) não prova diferença:
+        compara só o cabeçalho, como nos diários antigos.
+        """
+        return self.digest == outro.digest and (
+            self.rodape is None or outro.rodape is None or self.rodape == outro.rodape
+        )
 
 
 def _ler_rodape_id3v1(handle: Any, tamanho: int) -> bytes:
@@ -294,7 +302,9 @@ class Journal:
                     "path": os.path.abspath(path),
                     "kind": head.kind,
                     "head": _b64(head.data),
-                    "rodape": _b64(head.rodape),
+                    **(
+                        {"rodape": _b64(head.rodape)} if head.rodape is not None else {}
+                    ),
                     "mtime_ns": head.mtime_ns,
                     "atime_ns": head.atime_ns,
                 }
@@ -362,8 +372,15 @@ class Journal:
             "before": before,
             "before_hash": pre.digest,
             "after_hash": after.digest if after else "",
-            "rodape": _b64(pre.rodape),
-            "after_rodape": _b64(after.rodape) if after else _b64(b""),
+            # Rodapé só entra quando conhecido (MP3): campo ausente =
+            # preservar a cauda do arquivo ao desfazer (FLAC e diário
+            # antigo), nunca truncar 128 bytes de áudio.
+            **({"rodape": _b64(pre.rodape)} if pre.rodape is not None else {}),
+            **(
+                {"after_rodape": _b64(after.rodape)}
+                if after is not None and after.rodape is not None
+                else {}
+            ),
             "mtime_ns": pre.mtime_ns,
             "atime_ns": pre.atime_ns,
         }
@@ -443,7 +460,7 @@ def _recover_pending(run_dir: str) -> bool:
             _unb64(data["head"]),
             int(data.get("mtime_ns", 0)),
             int(data.get("atime_ns", 0)),
-            _unb64(data["rodape"]) if data.get("rodape") else b"",
+            _unb64(data["rodape"]) if data.get("rodape") is not None else None,
         )
         journal = Journal(run_dir)
         current = read_head(data["path"])

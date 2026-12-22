@@ -406,3 +406,31 @@ async def test_lrc_ilegivel_nao_grava(tmp_path, ambiente_retro):
     (tmp_path / "Faixa.lrc").mkdir()  # .lrc ilegível p/ snapshot
     await ambiente_retro()
     assert _EngineQueGrava.instancias[-1].chamadas == []
+
+
+def test_booklet_nao_substitui_sentinela_rica(tmp_path):
+    from qobuz_dl import sentinel
+    from qobuz_dl.downloads.downloader import _registrar_identidade_pasta
+
+    pasta = tmp_path / "Ao Vivo"
+    pasta.mkdir()
+    (pasta / "01. Introducao.flac").write_bytes(b"audio")
+    rica = sentinel.build_payload(
+        "qobuz",
+        "111",
+        "Ao Vivo",
+        "Artista A",
+        1,
+        [{"id": 1, "path": "01. Introducao.flac", "success": True}],
+    )
+    sentinel.write_sentinel(str(pasta), rica)
+    antes = (pasta / ".streamrip.json").read_bytes()
+    _registrar_identidade_pasta(str(pasta), "111", "Ao Vivo", "Artista A", 1)
+    assert (pasta / ".streamrip.json").read_bytes() == antes
+
+
+def test_sufixo_forcada_ignora_id_do_formato():
+    from qobuz_dl.downloads.downloader import _sufixo_da_pasta_forcada
+
+    assert _sufixo_da_pasta_forcada("Ao Vivo [222]", "222", "Ao Vivo [222]") == ""
+    assert _sufixo_da_pasta_forcada("Ao Vivo [222]", "222", "Ao Vivo") == " [222]"

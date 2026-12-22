@@ -616,10 +616,17 @@ def _chave_pasta(caminho: str) -> str:
     return os.path.normcase(os.path.abspath(caminho)).casefold()
 
 
-def _sufixo_da_pasta_forcada(folder_name: str, album_id: Any) -> str:
-    """Sufixo de homônimo já presente no nome (``retry``), ou ``""``."""
+def _sufixo_da_pasta_forcada(
+    folder_name: str, album_id: Any, nome_renderizado: str = ""
+) -> str:
+    """Sufixo de homônimo já presente no nome (``retry``), ou ``""``.
+
+    Se o próprio formato já traz o ID (``{album} [{album_id}]``), o
+    ``[ID]`` da pasta veio do formato, não da desambiguação: devolver
+    sufixo duplicaria o ID na finalização.
+    """
     album_id = str(album_id or "").strip()
-    if not album_id:
+    if not album_id or f"[{album_id}]" in nome_renderizado:
         return ""
     for sufixo in (f" [{album_id}] (3)", f" [{album_id}] (2)", f" [{album_id}]"):
         if sufixo in folder_name:
@@ -634,10 +641,18 @@ def _registrar_identidade_pasta(
 
     Sem ela, a pasta do ``--booklet-only`` fica sem identificação e um
     download posterior de álbum homônimo pode reaproveitá-la. As faixas
-    entram como não baixadas: é identidade, não conclusão.
+    entram como não baixadas: é identidade, não conclusão. Só grava em
+    pasta sem áudio e sem sentinela válida: encarte de álbum já baixado
+    NÃO pode substituir o registro rico das faixas.
     """
     try:
         from qobuz_dl import sentinel as _sentinel
+
+        if _sentinel.read_sentinel(pasta):
+            return
+        for _raiz, _dirs, arquivos in os.walk(pasta):
+            if any(nome.lower().endswith((".flac", ".mp3")) for nome in arquivos):
+                return
 
         _sentinel.write_sentinel(
             pasta,
@@ -1535,6 +1550,7 @@ class Download:
         # folder_format tenha mudado desde então (senão criaria outra pasta e
         # baixaria o álbum inteiro de novo).
         _pasta_forcada = getattr(self, "force_album_dir", None)
+        _nome_renderizado = os.path.basename(target_dirn)
         if _pasta_forcada:
             target_dirn = _pasta_forcada
 
@@ -1568,7 +1584,7 @@ class Download:
             # concluída tenta voltar ao nome do outro álbum e fica
             # marcada [IN PROGRESS].
             _sufixo_homonimo = _sufixo_da_pasta_forcada(
-                folder_name, album_meta.get("id") or self.item_id
+                folder_name, album_meta.get("id") or self.item_id, _nome_renderizado
             )
         if not _eh_raiz and not _pasta_forcada:
             target_dirn, _sufixo_homonimo = _resolver_destino_album(
