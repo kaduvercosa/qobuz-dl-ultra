@@ -605,6 +605,8 @@ Sem prefixo, valem nos dois: `CONFIG_DIR` (pasta de configuração) e `HTTPS_PRO
 Você pode personalizar profundamente seu `config.ini` ou usar as flags CLI `-ff` (Formato de Pasta) e `-tf` (Formato de Faixa) usando as variáveis abaixo. Você também pode usar o caractere `/` para criar subdiretórios aninhados automaticamente!
 
 > O nome da pasta e o nome do arquivo usam conjuntos **diferentes** de variáveis (por exemplo, `{label}` só existe na pasta). A lista separada por formato, com receitas, está em [`docs/TEMPLATES.md`](docs/TEMPLATES.md).
+>
+> Na **pasta**, `{album_artist}` e `{artist}` mostram só o **1º artista principal** (ex.: `Album/Artista A - Disco (2026) [FLAC 24/96]/`, mesmo num disco de Artista A com Artista B); compilação continua `Various Artists` e nome com vírgula (Tyler, The Creator) fica intacto. Tags, créditos, relatório e nome do arquivo continuam com todos os artistas. Pasta que já existe não renomeia sozinha: `qobuz-dl organize --dry-run` mostra antes o que mudaria.
 
 #### 📝 Tabela de Referência de Variáveis Completas
 

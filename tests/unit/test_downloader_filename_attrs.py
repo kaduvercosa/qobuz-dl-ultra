@@ -113,3 +113,43 @@ async def test_get_format_restriction_marks_quality_unmet(monkeypatch):
     result = await downloader.Download._get_format(obj, {"id": "t1"}, is_track_id=True)
 
     assert result == ("FLAC", False, 24, 96000)
+
+
+def test_get_album_attr_pasta_so_com_primeiro_artista_principal():
+    # artist.name cru pode vir unido; a pasta usa a lista estruturada.
+    album = {
+        "id": "a1",
+        "title": "Disco",
+        "artist": {"name": "Artista A, Artista B"},
+        "artists": [
+            {"name": "Artista A", "roles": ["main-artist"]},
+            {"name": "Artista B", "roles": ["main-artist"]},
+        ],
+        "release_date_original": "2026-01-01",
+    }
+    result = downloader.Download._get_album_attr(album, "Disco", "FLAC", 24, 96)
+    assert result["artist"] == "Artista A"
+    assert result["album_artist"] == "Artista A"
+
+
+def test_get_album_attr_nome_com_virgula_e_compilacao_intactos():
+    album = {
+        "id": "a1",
+        "title": "Disco",
+        "artist": {"name": "Tyler, The Creator"},
+        "artists": [{"name": "Tyler, The Creator", "roles": ["main-artist"]}],
+        "release_date_original": "2026-01-01",
+    }
+    result = downloader.Download._get_album_attr(album, "Disco", "FLAC", 24, 96)
+    assert result["artist"] == "Tyler, The Creator"
+    assert result["album_artist"] == "Tyler, The Creator"
+
+    album = {
+        "id": "a2",
+        "title": "Coletânea",
+        "artist": {"name": "Various Artists"},
+        "release_date_original": "2026-01-01",
+    }
+    result = downloader.Download._get_album_attr(album, "Coletânea", "FLAC", 24, 96)
+    assert result["artist"] == "Various Artists"
+    assert result["album_artist"] == "Various Artists"

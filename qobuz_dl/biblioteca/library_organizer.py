@@ -21,6 +21,7 @@ from ultra_core.biblioteca.nomes import (
     sufixo_qualidade,
     truncar_nome_faixa,
 )
+from ultra_core.tags import NOMES_COM_VIRGULA_PADRAO, dividir_multi
 
 from qobuz_dl import ui
 from qobuz_dl.download_utils import (
@@ -67,7 +68,7 @@ def _number(value: str, fallback: int = 0) -> int:
         return fallback
 
 
-def _id3_values(path: str) -> tuple[dict[str, str], Any]:
+def _id3_values(path: str) -> tuple[dict[str, Any], Any]:
     audio = MP3(path)
     tags: ID3 | None = audio.tags
     try:
@@ -75,7 +76,9 @@ def _id3_values(path: str) -> tuple[dict[str, str], Any]:
             tags = ID3(path)
     except (ID3NoHeaderError, OSError):
         tags = audio.tags
-    values: dict[str, str] = {}
+    # Valor multivalorado fica como lista (ARTIST/ALBUMARTIST com vários
+    # artistas); valor único continua texto. Quem lê escalar usa _first.
+    values: dict[str, Any] = {}
     frame_map = {
         "TIT2": "TITLE",
         "TALB": "ALBUM",
@@ -97,37 +100,90 @@ def _id3_values(path: str) -> tuple[dict[str, str], Any]:
             if frame_id in frame_map:
                 text = getattr(frame, "text", None)
                 if text:
-                    values[frame_map[frame_id]] = str(text[0])
+                    textos = [str(item) for item in text]
+                    values[frame_map[frame_id]] = (
+                        textos if len(textos) > 1 else textos[0]
+                    )
             elif frame_id == "TXXX":
                 desc = str(getattr(frame, "desc", "")).strip().upper()
                 text = getattr(frame, "text", None)
                 if text:
-                    values[desc] = str(text[0])
+                    textos = [str(item) for item in text]
+                    values[desc] = textos if len(textos) > 1 else textos[0]
     return values, audio
 
 
-def _read_tag_values(path: str) -> tuple[dict[str, str], Any]:
+def _read_tag_values(path: str) -> tuple[dict[str, Any], Any]:
     if path.lower().endswith(".flac"):
         audio = FLAC(path)
-        values: dict[str, str] = {}
+        values: dict[str, Any] = {}
         tag_data: Any = audio.tags
         for key, value in (tag_data or {}).items():
             if isinstance(value, (list, tuple)):
-                value = value[0] if value else ""
-            values[str(key).strip().upper()] = (
-                str(value).strip() if value is not None else ""
-            )
+                textos = [str(item).strip() for item in value if item is not None]
+                values[str(key).strip().upper()] = (
+                    textos if len(textos) > 1 else (textos[0] if textos else "")
+                )
+            else:
+                values[str(key).strip().upper()] = (
+                    str(value).strip() if value is not None else ""
+                )
         return values, audio
     return _id3_values(path)
 
 
-def metadata_for_file(path: str) -> dict[str, Any]:
-    """Reconstroi, tanto quanto possível, os placeholders a partir das tags locais."""
+def _artistas_da_tag(tags: dict, *keys: str, protegidos: Any = ()) -> list[str]:
+    """Lista de artistas de uma tag, na ordem gravada.
+
+    Tag multivalorada (``multi_value_tags``) já traz um artista por
+    entrada; tag de texto único traz todos unidos por ``", "`` e é
+    separada com os nomes protegidos (embutidos + ``artists_with_comma``
+    do config), para ``Tyler, The Creator`` nunca virar dois artistas.
+    É esta lista -- nunca um corte cego na vírgula -- que decide o
+    artista principal da pasta.
+    """
+    nomes_protegidos = set(NOMES_COM_VIRGULA_PADRAO)
+    for extra in protegidos or ():
+        if isinstance(extra, str) and "," in extra:
+            nomes_protegidos.add(extra.strip())
+    for key in keys:
+        try:
+            value = tags.get(key)
+        except (AttributeError, TypeError):
+            value = None
+        entradas = value if isinstance(value, (list, tuple)) else [value]
+        artistas: list[str] = []
+        for entrada in entradas:
+            if entrada is None or not str(entrada).strip():
+                continue
+            artistas.extend(dividir_multi(str(entrada).strip(), nomes_protegidos))
+        if artistas:
+            return artistas
+    return []
+
+
+def metadata_for_file(path: str, artists_with_comma: Any = ()) -> dict[str, Any]:
+    """Reconstroi, tanto quanto possível, os placeholders a partir das tags locais.
+
+    ``artist``/``album_artist`` (nome do arquivo) mantêm TODOS os
+    artistas da tag; ``_artista_pasta`` guarda só o 1º artista
+    principal, que é o que ``{artist}``/``{album_artist}`` mostram no
+    ``folder_format`` (paridade com o download e com o tidal).
+    Compilação continua ``Various Artists``: é o valor da tag.
+    """
     tags, audio = _read_tag_values(path)
     title = _first(tags, "TITLE")
     album = _first(tags, "ALBUM")
-    track_artist = _first(tags, "ARTIST")
-    album_artist = _first(tags, "ALBUMARTIST", "ALBUM ARTIST", default=track_artist)
+    artistas_faixa = _artistas_da_tag(tags, "ARTIST", protegidos=artists_with_comma)
+    artistas_album = (
+        _artistas_da_tag(
+            tags, "ALBUMARTIST", "ALBUM ARTIST", protegidos=artists_with_comma
+        )
+        or artistas_faixa
+    )
+    track_artist = ", ".join(artistas_faixa)
+    album_artist = ", ".join(artistas_album)
+    artista_pasta = artistas_album[0] if artistas_album else ""
     track_raw, track_total = _split_total(_first(tags, "TRACKNUMBER", "TRACK"))
     disc_raw, disc_total = _split_total(_first(tags, "DISCNUMBER", "DISC"))
     date = _first(tags, "DATE", "YEAR")
@@ -215,6 +271,7 @@ def metadata_for_file(path: str) -> dict[str, Any]:
         "release_type": release_type,
         "explicit": marcador_explicito(is_explicit),
         "ExplicitFlag": marcador_explicito(is_explicit),
+        "_artista_pasta": artista_pasta,
     }
     return attrs
 
@@ -316,6 +373,7 @@ def _plan_moves(
     multiple_disc_one_dir: bool,
     legacy_charmap: bool,
     include_playlists: bool,
+    artists_with_comma: Any = (),
 ) -> tuple[list[dict[str, str]], list[dict[str, str]], list[dict[str, Any]]]:
     audio = _audio_files(root, include_playlists)
     planned: list[dict[str, str]] = []
@@ -335,7 +393,7 @@ def _plan_moves(
     _qualidades_por_pasta: dict[str, list[Any]] = {}
     for _fonte in audio:
         try:
-            _attrs = metadata_for_file(_fonte)
+            _attrs = metadata_for_file(_fonte, artists_with_comma)
         except Exception:
             # A segunda passada relê e registra o erro no plano;
             # aqui só falta o agregado desta faixa.
@@ -355,8 +413,18 @@ def _plan_moves(
         source_dir_key = os.path.normcase(source_dir)
         source_key = os.path.normcase(os.path.abspath(source))
         try:
-            attrs = _attrs_por_fonte.get(source_key) or metadata_for_file(source)
+            attrs = _attrs_por_fonte.get(source_key) or metadata_for_file(
+                source, artists_with_comma
+            )
             attrs_pasta = dict(attrs)
+            # Pasta só com o 1º artista principal ({artist} e
+            # {album_artist} do folder_format), igual ao download;
+            # o nome do arquivo (attrs) mantém todos os artistas.
+            _artista_pasta = attrs.get("_artista_pasta")
+            if _artista_pasta:
+                attrs_pasta["artist"] = _artista_pasta
+                attrs_pasta["album_artist"] = _artista_pasta
+                attrs_pasta["albumartist"] = _artista_pasta
             _agregado = _agregado_por_pasta.get(source_dir_key)
             if _agregado is not None and _agregado.distintas:
                 attrs_pasta.update(valores_template_agregado(_agregado))
@@ -948,6 +1016,7 @@ def organize_directory(
     multiple_disc_one_dir: bool = False,
     include_playlists: bool = False,
     show_files: bool = False,
+    artists_with_comma: Any = (),
 ) -> dict[str, Any]:
     root = os.path.abspath(os.path.expanduser(root))
     if not os.path.isdir(root):
@@ -961,6 +1030,7 @@ def organize_directory(
         multiple_disc_one_dir=multiple_disc_one_dir,
         legacy_charmap=legacy_charmap,
         include_playlists=include_playlists,
+        artists_with_comma=artists_with_comma,
     )
     track_count = sum(
         item["source"].lower().endswith(AUDIO_EXTENSIONS) for item in moves
@@ -1204,6 +1274,7 @@ def cmd_organize(
     legacy_charmap: bool = False,
     multiple_disc_prefix: str = "CD",
     multiple_disc_one_dir: bool = False,
+    artists_with_comma: Any = (),
 ) -> int:
     if getattr(arguments, "undo_list", False):
         runs = list_runs(journal_base)
@@ -1282,6 +1353,7 @@ def cmd_organize(
             multiple_disc_one_dir=multiple_disc_one_dir,
             include_playlists=bool(getattr(arguments, "include_playlists", False)),
             show_files=bool(getattr(arguments, "show_files", False)),
+            artists_with_comma=artists_with_comma,
         )
     except (OSError, ValueError) as exc:
         if isinstance(exc, (FileNotFoundError, NotADirectoryError)):

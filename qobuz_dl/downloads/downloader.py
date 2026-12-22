@@ -219,7 +219,15 @@ def _quality_tag(file_format: Any, bit_depth: Any, sampling_rate: Any = None) ->
 
 
 def _flatten_artists(artist_data: Any) -> str:
-    """Flatten an artist value to the string used by download metadata."""
+    """Só o 1º artista principal da lista estruturada da API.
+
+    É o valor de ``{artist}``/``{album_artist}`` na PASTA (álbum,
+    faixa avulsa e playlist como álbuns): pasta com um artista só,
+    sem cortar texto na vírgula -- nome com vírgula (ex.: Tyler, The
+    Creator) é uma entrada da lista e fica intacto, e compilação
+    continua ``Various Artists``. Tags, créditos, relatório e nome
+    do arquivo seguem com todos os artistas.
+    """
     if isinstance(artist_data, list) and artist_data:
         return str(artist_data[0])
     return str(artist_data) if artist_data else ""
@@ -4234,7 +4242,10 @@ class Download:
         )
 
         return {
-            "artist": meta.get("artist", {}).get("name", ""),
+            # {artist} da pasta = 1º artista principal da lista
+            # estruturada, igual a {album_artist}; o artist.name cru
+            # da API pode vir unido ("Artista A, Artista B").
+            "artist": album_artist_str or meta.get("artist", {}).get("name", ""),
             "album": album_title,
             "album_id": meta.get("id", ""),
             "album_url": meta.get("url", ""),
