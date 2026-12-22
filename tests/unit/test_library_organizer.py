@@ -661,3 +661,19 @@ def test_leitor_id3_preserva_artistas_multivalorados(monkeypatch):
         "Artista A",
         "Artista B",
     ]
+
+
+def test_pasta_multivalorada_nao_redivide_nome_com_virgula(monkeypatch):
+    # Cada entrada da tag multivalorada já é um artista: mesmo sem
+    # cadastro em artists_with_comma, a vírgula do nome fica intacta.
+    result = _metadata_com_tags(
+        monkeypatch,
+        {
+            "TITLE": "Faixa",
+            "ALBUM": "Disco",
+            "ARTIST": ["Fulano, O Grande", "Sem Virgula"],
+            "ALBUMARTIST": ["Fulano, O Grande", "Sem Virgula"],
+        },
+    )
+    assert result["_artista_pasta"] == "Fulano, O Grande"
+    assert result["album_artist"] == "Fulano, O Grande, Sem Virgula"

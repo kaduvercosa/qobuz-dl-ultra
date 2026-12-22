@@ -152,11 +152,19 @@ def _artistas_da_tag(tags: dict, *keys: str, protegidos: Any = ()) -> list[str]:
         except (AttributeError, TypeError):
             value = None
         entradas = value if isinstance(value, (list, tuple)) else [value]
+        limpas = [
+            str(entrada).strip()
+            for entrada in entradas
+            if entrada is not None and str(entrada).strip()
+        ]
+        if len(limpas) > 1:
+            # Tag multivalorada: cada entrada JÁ é um artista, mesmo
+            # com vírgula no nome fora da lista de proteção -- não
+            # redividir, senão "Fulano, O Grande" viraria "Fulano".
+            return limpas
         artistas: list[str] = []
-        for entrada in entradas:
-            if entrada is None or not str(entrada).strip():
-                continue
-            artistas.extend(dividir_multi(str(entrada).strip(), nomes_protegidos))
+        for entrada in limpas:
+            artistas.extend(dividir_multi(entrada, nomes_protegidos))
         if artistas:
             return artistas
     return []
