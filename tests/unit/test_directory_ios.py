@@ -110,7 +110,9 @@ def test_ensure_directory_ready_cria_dentro_de_documents(ios):
     assert not (home / "Nova").exists()
 
 
-@pytest.mark.parametrize("invalido", ["", "   ", "/", os.sep])
+@pytest.mark.parametrize(
+    "invalido", ["", "   ", "/", "\\", os.sep, "C:\\", "C:/", "\\\\srv\\share"]
+)
 def test_vazio_e_raiz_sao_recusados(invalido):
     with pytest.raises(DirectoryNotUsable):
         validar_directory(invalido)

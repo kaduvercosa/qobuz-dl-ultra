@@ -464,6 +464,26 @@ def autocorrigir_container_antigo(
     return correcoes
 
 
+def eh_raiz_pasta(texto: str | os.PathLike[str]) -> bool:
+    """True se ``texto`` é só a raiz, em qualquer SO.
+
+    No Windows, ``/`` e ``\\`` são relativos ao drive atual:
+    ``ntpath.isabs("/")`` é False (Python 3.13) e ``abspath("/")`` vira a
+    pasta atual com drive, então a checagem antiga por ``isabs`` deixava a
+    raiz passar como pasta de downloads. Raiz de drive (``C:\\``,
+    ``C:/``, ``C:``) e raiz de share UNC (``\\\\servidor\\share``)
+    também são raiz, não pasta de música.
+    """
+    limpo = _sem_prefixo_windows(os.fspath(texto).strip())
+    if not limpo:
+        return False
+    if set(limpo) <= {"/", "\\"}:
+        return True
+    if re.fullmatch(r"[A-Za-z]:[\\/]*", limpo):
+        return True
+    return bool(re.fullmatch(r"\\\\[^\\/]+[\\/][^\\/]+[\\/]?", limpo))
+
+
 def validar_directory(raw: str | os.PathLike[str] | None) -> str:
     """Recusa ``directory`` vazio ou a raiz, com erro claro.
 
@@ -478,8 +498,7 @@ def validar_directory(raw: str | os.PathLike[str] | None) -> str:
             "informe uma pasta, por exemplo directory = Qobuz Downloads."
         )
     expandido = _expandir_til(_sem_prefixo_windows(texto))
-    absoluto = os.path.abspath(expandido)
-    if os.path.isabs(expandido) and os.path.dirname(absoluto) == absoluto:
+    if eh_raiz_pasta(expandido):
         raise DirectoryNotUsable(
             f"'{texto}' é a raiz do aparelho, não uma pasta de downloads; "
             "informe uma pasta dentro dela, por exemplo "
@@ -546,6 +565,10 @@ def resolve_library_directory(
     # corrige para Documents antes de decidir se o caminho é relativo.
     target = corrigir_caminho_ios(target, home=home)
 
+    if eh_raiz_pasta(target):
+        # "/" e "\\" no Windows são a raiz do drive atual, não a pasta
+        # atual: abspath resolve o drive sem anexar o cwd.
+        return _sem_prefixo_windows(os.path.abspath(target))
     was_relative = not os.path.isabs(target)
     if was_relative and ios_home:
         target = os.path.join(ios_home, target)
@@ -588,7 +611,7 @@ def caminho_externo_usavel(target: str | os.PathLike[str]) -> bool:
     caminho relativo devolvem False e seguem a regra antiga de ``Documents``.
     """
     texto = _expandir_til(_sem_prefixo_windows(os.fspath(target).strip()))
-    if not texto or not os.path.isabs(texto):
+    if not texto or eh_raiz_pasta(texto) or not os.path.isabs(texto):
         return False
     pasta = os.path.abspath(texto)
     if os.path.dirname(pasta) == pasta:
