@@ -1,0 +1,324 @@
+"""Regressões do devin-ai nos PRs #89 (retroativo de letras) e #90 (pasta).
+
+#89: candidata rejeitada no retroativo não pode ficar embutida em MP3 só
+com ID3v1 nem em FLAC com prefixo ID3, e a reversão não pode apagar a
+tradução compartilhada por FLAC+MP3 no mesmo ``.lrc``.
+#90: álbuns homônimos (mesmo título e 1º artista, IDs diferentes) não
+podem compartilhar a pasta -- o segundo ganha destino com sufixo de ID.
+"""
+
+import os
+import struct
+from types import SimpleNamespace
+
+import pytest
+
+from qobuz_dl import retro_tagger as rt
+from qobuz_dl import sentinel as sn
+from qobuz_dl import tags_journal as tj
+from qobuz_dl.downloads.downloader import (
+    _com_sufixo_homonimo,
+    _identidade_album_da_pasta,
+    _resolver_destino_album,
+)
+
+pytestmark = pytest.mark.unit
+
+AUDIO = b"\xff\xfb\x90\x00" + bytes(range(256)) * 4
+
+
+def _syncsafe(n):
+    return bytes([(n >> 21) & 0x7F, (n >> 14) & 0x7F, (n >> 7) & 0x7F, n & 0x7F])
+
+
+def _id3v2_com_letra(texto=b"letra rejeitada"):
+    frames = (
+        b"USLT\x00\x00\x00" + bytes([len(texto) + 4]) + b"\x00\x00\x03eng\x00" + texto
+    )
+    return b"ID3\x04\x00\x00" + _syncsafe(len(frames)) + frames
+
+
+def _mp3_so_id3v1():
+    id3v1 = (
+        b"TAG"
+        + b"Faixa".ljust(30, b"\x00")
+        + b"Artista".ljust(30, b"\x00")
+        + b"Album".ljust(30, b"\x00")
+        + b"2026"
+        + b"Trk ID: 123".ljust(28, b"\x00")
+        + bytes([0, 1, 255])
+    )
+    assert len(id3v1) == 128
+    return AUDIO + id3v1
+
+
+def _flac_minimo(comentario=b"COMMENT=Trk ID: 123"):
+    info = (
+        struct.pack(">HH", 4096, 4096)
+        + (0).to_bytes(3, "big")
+        + (0).to_bytes(3, "big")
+        + ((44100 << 44) | (1 << 41) | (15 << 36)).to_bytes(8, "big")
+        + bytes(16)
+    )
+    blocks = [(0, info), (4, comentario)]
+    return tj._join_flac_blocks(blocks) + AUDIO
+
+
+def _estado_automatica():
+    return {
+        "has_lyrics": True,
+        "is_bilingual": True,
+        "is_synced": True,
+        "source": "LrcRed",
+        "content": "[00:01.00]hello\n[00:01.00]ola\n",
+        "lrc_exists": True,
+        "language": "en+pt",
+        "translation_kind": "automatica",
+    }
+
+
+class _EngineQueGrava:
+    """Motor falso: grava a candidata (letra + .lrc) como o motor real."""
+
+    instancias = []
+
+    def __init__(self, *args, **kwargs):
+        self.chamadas = []
+        _EngineQueGrava.instancias.append(self)
+
+    def fetch_and_inject(self, **kwargs):
+        self.chamadas.append(kwargs)
+        caminho = kwargs["file_path"]
+        lrc = os.path.splitext(caminho)[0] + ".lrc"
+        if caminho.lower().endswith(".mp3"):
+            # Como o mutagen: cria um ID3v2 novo no início do MP3.
+            with open(caminho, "rb") as handle:
+                original = handle.read()
+            with open(caminho, "wb") as handle:
+                handle.write(_id3v2_com_letra() + original)
+            with open(lrc, "w", encoding="utf-8") as handle:
+                handle.write("[00:01.00]so original\n")
+            return {
+                "success": True,
+                "bilingual": False,
+                "language": "en",
+                "translation_kind": "nenhuma",
+                "synchronized": True,
+            }
+        # FLAC: regrava os blocos (sem o prefixo ID3) com a letra nova.
+        with open(caminho, "wb") as handle:
+            handle.write(_flac_minimo(b"LYRICS=letra rejeitada"))
+        with open(lrc, "w", encoding="utf-8") as handle:
+            handle.write("[00:01.00]so original\n")
+        return {
+            "success": True,
+            "bilingual": False,
+            "language": "en",
+            "translation_kind": "nenhuma",
+            "synchronized": True,
+        }
+
+    def close(self):
+        pass
+
+
+@pytest.fixture
+def ambiente_retro(tmp_path, monkeypatch):
+    _EngineQueGrava.instancias = []
+    monkeypatch.setattr(rt.ui, "emit", lambda texto="", end="\n": None)
+    monkeypatch.setattr(rt, "LyricsEngine", _EngineQueGrava)
+    monkeypatch.setattr(rt, "extract_track_id", lambda p: "123")
+    monkeypatch.setattr(rt, "inspect_existing_lyrics", lambda p: _estado_automatica())
+
+    async def sem_qobuz(cli, tid, language=None):
+        return None
+
+    monkeypatch.setattr(rt, "fetch_qobuz_lyrics_raw", sem_qobuz)
+
+    async def rodar():
+        settings = SimpleNamespace(
+            lyrics_translation_lang="pt",
+            lrc_files=True,
+            embed_lyrics=True,
+            max_workers=3,
+        )
+        await rt.process_retroactive_lyrics_async(
+            str(tmp_path), SimpleNamespace(), settings=settings
+        )
+
+    return rodar
+
+
+async def test_rejeitada_nao_fica_em_mp3_so_com_id3v1(tmp_path, ambiente_retro):
+    caminho = tmp_path / "Faixa.mp3"
+    original = _mp3_so_id3v1()
+    caminho.write_bytes(original)
+    lrc_original = "[00:01.00]hello\n[00:01.00]ola\n"
+    (tmp_path / "Faixa.lrc").write_text(lrc_original, encoding="utf-8")
+
+    await ambiente_retro()
+
+    # A candidata monolíngue foi recusada (automática só sai por humana):
+    # nem o ID3v2 criado nem o .lrc novo podem sobrar.
+    assert caminho.read_bytes() == original
+    assert (tmp_path / "Faixa.lrc").read_text(encoding="utf-8") == lrc_original
+
+
+async def test_rejeitada_nao_fica_em_flac_com_prefixo_id3(tmp_path, ambiente_retro):
+    caminho = tmp_path / "Faixa.flac"
+    prefixo = _id3v2_com_letra(b"Trk ID: 123")
+    original = prefixo + _flac_minimo()
+    caminho.write_bytes(original)
+    lrc_original = "[00:01.00]hello\n[00:01.00]ola\n"
+    (tmp_path / "Faixa.lrc").write_text(lrc_original, encoding="utf-8")
+
+    await ambiente_retro()
+
+    assert caminho.read_bytes() == original
+    assert (tmp_path / "Faixa.lrc").read_text(encoding="utf-8") == lrc_original
+
+
+def test_trava_do_lrc_e_a_mesma_para_flac_e_mp3(tmp_path):
+    flac = str(tmp_path / "Faixa.flac")
+    mp3 = str(tmp_path / "Faixa.mp3")
+    outra = str(tmp_path / "Outra.flac")
+    assert rt._trava_do_lrc(flac) is rt._trava_do_lrc(mp3)
+    assert rt._trava_do_lrc(flac) is not rt._trava_do_lrc(outra)
+
+
+async def test_reversao_nao_apaga_traducao_compartilhada(tmp_path, monkeypatch):
+    """FLAC rejeitado + MP3 aceito no mesmo .lrc: a humana do MP3 fica."""
+    _EngineQueGrava.instancias = []
+
+    class _EngineMista(_EngineQueGrava):
+        def fetch_and_inject(self, **kwargs):
+            caminho = kwargs["file_path"]
+            lrc = os.path.splitext(caminho)[0] + ".lrc"
+            if caminho.lower().endswith(".mp3"):
+                with open(lrc, "w", encoding="utf-8") as handle:
+                    handle.write("[00:01.00]hello\n[00:01.00]ola humana\n")
+                return {
+                    "success": True,
+                    "bilingual": True,
+                    "language": "en+pt",
+                    "translation_kind": "humana",
+                    "synchronized": True,
+                }
+            return super().fetch_and_inject(**kwargs)
+
+    monkeypatch.setattr(rt.ui, "emit", lambda texto="", end="\n": None)
+    monkeypatch.setattr(rt, "LyricsEngine", _EngineMista)
+    monkeypatch.setattr(rt, "extract_track_id", lambda p: "123")
+    monkeypatch.setattr(rt, "inspect_existing_lyrics", lambda p: _estado_automatica())
+
+    async def sem_qobuz(cli, tid, language=None):
+        return None
+
+    monkeypatch.setattr(rt, "fetch_qobuz_lyrics_raw", sem_qobuz)
+
+    (tmp_path / "Faixa.flac").write_bytes(_flac_minimo())
+    (tmp_path / "Faixa.mp3").write_bytes(_mp3_so_id3v1())
+    (tmp_path / "Faixa.lrc").write_text(
+        "[00:01.00]hello\n[00:01.00]ola automatica\n", encoding="utf-8"
+    )
+
+    settings = SimpleNamespace(
+        lyrics_translation_lang="pt",
+        lrc_files=True,
+        embed_lyrics=True,
+        max_workers=3,
+    )
+    await rt.process_retroactive_lyrics_async(
+        str(tmp_path), SimpleNamespace(), settings=settings
+    )
+
+    assert "ola humana" in (tmp_path / "Faixa.lrc").read_text(encoding="utf-8")
+
+
+# --------------------------------------------------------------------------
+# Álbuns homônimos (#90)
+# --------------------------------------------------------------------------
+def _pasta_com_sentinela(base, nome, album_id, fonte="qobuz"):
+    pasta = base / nome
+    pasta.mkdir(parents=True)
+    (pasta / "01. Introducao.flac").write_bytes(b"x")
+    sn.write_sentinel(
+        pasta,
+        sn.build_payload(
+            fonte, album_id, "Ao Vivo", "Artista A", 1, [{"id": "1", "success": True}]
+        ),
+    )
+    return pasta
+
+
+def test_homonimo_ganha_sufixo_de_id_e_nao_mistura(tmp_path):
+    _pasta_com_sentinela(tmp_path, "Ao Vivo", "111")
+    destino, sufixo = _resolver_destino_album(str(tmp_path), "Ao Vivo", "222")
+    assert sufixo == " [222]"
+    assert destino == str(tmp_path / "Ao Vivo [222]")
+
+
+def test_mesmo_album_reencontra_a_pasta(tmp_path):
+    _pasta_com_sentinela(tmp_path, "Ao Vivo", "111")
+    destino, sufixo = _resolver_destino_album(str(tmp_path), "Ao Vivo", "111")
+    assert (destino, sufixo) == (str(tmp_path / "Ao Vivo"), "")
+    # E o homônimo já baixado reencontra a pasta com sufixo dele.
+    _pasta_com_sentinela(tmp_path, "Ao Vivo [222]", "222")
+    destino, sufixo = _resolver_destino_album(str(tmp_path), "Ao Vivo", "222")
+    assert (destino, sufixo) == (str(tmp_path / "Ao Vivo [222]"), " [222]")
+
+
+def test_homonimo_com_tag_de_qualidade_sufixo_antes_da_tag(tmp_path):
+    _pasta_com_sentinela(tmp_path, "Ao Vivo [FLAC 24/96]", "111")
+    destino, sufixo = _resolver_destino_album(
+        str(tmp_path), "Ao Vivo [FLAC 24/96]", "222"
+    )
+    assert destino == str(tmp_path / "Ao Vivo [222] [FLAC 24/96]")
+    assert _com_sufixo_homonimo("Ao Vivo [FLAC 24/96]", sufixo) == (
+        "Ao Vivo [222] [FLAC 24/96]"
+    )
+
+
+def test_homonimo_incompleto_tambem_nao_e_adotado(tmp_path):
+    _pasta_com_sentinela(tmp_path, "[INCOMPLETE] Ao Vivo", "111")
+    destino, sufixo = _resolver_destino_album(str(tmp_path), "Ao Vivo", "222")
+    assert (destino, sufixo) == (str(tmp_path / "Ao Vivo [222]"), " [222]")
+
+
+def test_pasta_sem_identidade_continua_adotada(tmp_path):
+    pasta = tmp_path / "Ao Vivo"
+    pasta.mkdir()
+    (pasta / "01. Introducao.flac").write_bytes(b"sem tags")
+    assert _identidade_album_da_pasta(str(pasta)) is None
+    destino, sufixo = _resolver_destino_album(str(tmp_path), "Ao Vivo", "222")
+    assert (destino, sufixo) == (str(pasta), "")
+
+
+def test_identidade_pela_tag_qobuzalbumid(tmp_path):
+    from mutagen.flac import FLAC
+
+    pasta = tmp_path / "Ao Vivo"
+    pasta.mkdir()
+    caminho = pasta / "01. Introducao.flac"
+    # FLAC mínimo válido p/ o mutagen: só o STREAMINFO, ele cria o resto.
+    info = (
+        struct.pack(">HH", 4096, 4096)
+        + (0).to_bytes(3, "big")
+        + (0).to_bytes(3, "big")
+        + ((44100 << 44) | (1 << 41) | (15 << 36)).to_bytes(8, "big")
+        + bytes(16)
+    )
+    caminho.write_bytes(b"fLaC" + bytes([0x80, 0, 0, 34]) + info)
+    audio = FLAC(str(caminho))
+    audio["QOBUZALBUMID"] = "111"
+    audio.save()
+    assert _identidade_album_da_pasta(str(pasta)) == "111"
+    destino, sufixo = _resolver_destino_album(str(tmp_path), "Ao Vivo", "222")
+    assert (destino, sufixo) == (str(tmp_path / "Ao Vivo [222]"), " [222]")
+
+
+def test_sentinela_de_outra_fonte_nao_e_adotada(tmp_path):
+    _pasta_com_sentinela(tmp_path, "Ao Vivo", "999", fonte="tidal")
+    assert _identidade_album_da_pasta(str(tmp_path / "Ao Vivo")) == "tidal:999"
+    destino, sufixo = _resolver_destino_album(str(tmp_path), "Ao Vivo", "222")
+    assert (destino, sufixo) == (str(tmp_path / "Ao Vivo [222]"), " [222]")

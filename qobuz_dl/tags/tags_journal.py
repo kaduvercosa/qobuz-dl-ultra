@@ -6,8 +6,12 @@
 # arquivo guardamos o BLOCO DE METADADOS original, byte a byte:
 #
 #   - FLAC: os blocos de metadados (STREAMINFO, VORBIS_COMMENT, PICTURE...),
-#     tudo entre "fLaC" e o primeiro quadro de áudio;
-#   - MP3 : o cabeçalho ID3v2 inteiro (quadros de texto e capa).
+#     tudo entre "fLaC" e o primeiro quadro de áudio; FLAC precedido de um
+#     prefixo ID3 guarda o prefixo JUNTO com os blocos (senão a restauração
+#     devolveria só o ID3 e perderia os comentários Vorbis alterados);
+#   - MP3 : o cabeçalho ID3v2 inteiro (quadros de texto e capa); MP3 sem
+#     ID3v2 (só ID3v1 no fim, ou nenhum) guarda o cabeçalho VAZIO, para a
+#     restauração remover o ID3v2 que uma gravação tenha criado.
 #
 # O ÁUDIO em si nunca é copiado. Como o registro trabalha direto nos bytes do
 # contêiner (Python puro, sem mutagen), a restauração é exata e não depende de
@@ -53,7 +57,7 @@ _CHUNK = 1024 * 1024
 class Head:
     """Estado cru dos metadados de um arquivo, num instante."""
 
-    kind: str  # "flac" | "mp3"
+    kind: str  # "flac" | "flac-id3" (prefixo ID3 + blocos) | "mp3"
     data: bytes  # do início do arquivo até o fim dos metadados
     mtime_ns: int
     atime_ns: int
@@ -67,41 +71,80 @@ def _syncsafe(raw: bytes) -> int:
     return (raw[0] << 21) | (raw[1] << 14) | (raw[2] << 7) | raw[3]
 
 
+def _ler_blocos_flac(handle: Any, ja_lidos: int) -> Optional[bytes]:
+    """Blocos de metadados do FLAC a partir do ``fLaC`` já conferido.
+
+    O cursor deve estar logo depois do ``fLaC``; ``ja_lidos`` é o tamanho
+    do que vem antes dele (prefixo ID3, se houver), para o teto de tamanho.
+    Devolve ``fLaC`` + blocos, ou None se truncado/absurdo.
+    """
+    parts = [b"fLaC"]
+    total = ja_lidos + 4
+    while True:
+        header = handle.read(4)
+        if len(header) < 4:
+            return None
+        length = int.from_bytes(header[1:4], "big")
+        total += 4 + length
+        if total > MAX_HEAD_BYTES:
+            return None
+        body = handle.read(length)
+        if len(body) < length:
+            return None
+        parts += [header, body]
+        if header[0] & 0x80:
+            break
+    return b"".join(parts)
+
+
 def read_head(path: str) -> Optional[Head]:
-    """Lê o bloco de metadados cru de um FLAC ou MP3; None se não reconhecer."""
+    """Lê o bloco de metadados cru de um FLAC ou MP3; None se não reconhecer.
+
+    Dois formatos reais que o snapshot precisa cobrir, senão uma gravação
+    rejeitada/desfeita não volta atrás:
+
+    - MP3 sem ID3v2 no início (só ID3v1 no fim do arquivo, ou nenhum):
+      o cabeçalho é VAZIO (``data == b""``). O mutagen lê o ID3v1 e, ao
+      gravar, cria um ID3v2 novo no início; restaurar o vazio remove esse
+      ID3v2 e preserva o áudio e o ID3v1 do fim, byte a byte.
+    - FLAC precedido de prefixo ID3: o cabeçalho é o prefixo MAIS os
+      blocos de metadados do FLAC (``kind == "flac-id3"``), porque é nos
+      comentários Vorbis que a gravação mexe, não no prefixo.
+    """
     try:
         stat = os.stat(path)
         with open(path, "rb") as handle:
             start = handle.read(10)
             if start[:4] == b"fLaC":
                 handle.seek(4)
-                parts = [b"fLaC"]
-                total = 4
-                while True:
-                    header = handle.read(4)
-                    if len(header) < 4:
-                        return None
-                    length = int.from_bytes(header[1:4], "big")
-                    total += 4 + length
-                    if total > MAX_HEAD_BYTES:
-                        return None
-                    body = handle.read(length)
-                    if len(body) < length:
-                        return None
-                    parts += [header, body]
-                    if header[0] & 0x80:
-                        break
-                return Head("flac", b"".join(parts), stat.st_mtime_ns, stat.st_atime_ns)
+                data = _ler_blocos_flac(handle, 0)
+                if data is None:
+                    return None
+                return Head("flac", data, stat.st_mtime_ns, stat.st_atime_ns)
             if start[:3] == b"ID3" and len(start) == 10:
                 size = _syncsafe(start[6:10])
                 total = 10 + size + (10 if start[5] & 0x10 else 0)
                 if total > MAX_HEAD_BYTES:
                     return None
                 handle.seek(0)
-                data = handle.read(total)
-                if len(data) < total:
+                prefixo = handle.read(total)
+                if len(prefixo) < total:
                     return None
-                return Head("mp3", data, stat.st_mtime_ns, stat.st_atime_ns)
+                # FLAC com prefixo ID3: o que segue o prefixo é o FLAC.
+                if handle.read(4) == b"fLaC":
+                    blocos = _ler_blocos_flac(handle, total)
+                    if blocos is None:
+                        return None
+                    return Head(
+                        "flac-id3",
+                        prefixo + blocos,
+                        stat.st_mtime_ns,
+                        stat.st_atime_ns,
+                    )
+                return Head("mp3", prefixo, stat.st_mtime_ns, stat.st_atime_ns)
+            if path.lower().endswith(".mp3"):
+                # Sem ID3v2 no início: cabeçalho vazio (ver docstring).
+                return Head("mp3", b"", stat.st_mtime_ns, stat.st_atime_ns)
     except OSError as exc:
         logger.debug("Falha ao ler metadados crus de %s: %s", path, exc)
     return None

@@ -22,6 +22,8 @@
 
 ## Concluído recentemente
 
+- [x] Pendências finais da 2.7.10 em 2026-12-22: devin-ai do PR #89 (reversão do retroativo cobre MP3 só com ID3v1 e FLAC com prefixo ID3, trava pelo caminho do `.lrc` compartilhado FLAC+MP3, sem snapshot verificável não grava) e do PR #90 (álbuns homônimos ganham destino com sufixo de ID após conferir sentinela/tag da pasta existente), CHANGELOG fechado na 2.7.10 (tradução automática e artista principal dentro da seção datada, *Não lançado* vazio) e pin `ultra-core>=0.9.1,<0.10` mantido sem subir o piso, com a degradação documentada. Sem tag/release/PyPI.
+
 - [x] Cross-platform mergeado (PR #82) + CI Windows/macOS verde e correções de caminho do Windows (PR #84) + normalização de `get_track_url` em todos os caminhos (PR #83), mergeados em 2026-12-22 e reunidos na 2.7.10; matriz em PR/push Ubuntu 3.10–3.15 + Windows 3.10/3.13, macOS 3.10/3.13 só semanal/manual. Thread devin do PR #76 resolvida com evidência em 2026-12-22.
 
 - [x] **JUnit XML na matriz inteira do CI:** colado pelo dono em `.github/workflows/tests.yml` em 2026-12-20 (commit `8cbc3be`): `--junitxml` em todos os jobs, artefato `junit-<os>-py<versão>` por job e `codecov/codecov-action@v7` com `report_type: test_results` no lugar da deprecated `test-results-action`.

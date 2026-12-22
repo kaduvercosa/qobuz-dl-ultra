@@ -86,6 +86,22 @@ class TestReadHead:
     def test_arquivo_inexistente_devolve_none(self, tmp_path):
         assert tj.read_head(str(tmp_path / "nao-existe.flac")) is None
 
+    def test_mp3_sem_id3v2_tem_cabecalho_vazio(self, tmp_path):
+        # Só ID3v1 no fim: o snapshot é o cabeçalho vazio, para a
+        # restauração remover o ID3v2 que uma gravação criar no início.
+        id3v1 = b"TAG" + bytes(125)
+        caminho = _write(tmp_path / "a.mp3", AUDIO + id3v1)
+        head = tj.read_head(caminho)
+        assert head.kind == "mp3"
+        assert head.data == b""
+
+    def test_flac_com_prefixo_id3_guarda_prefixo_e_blocos(self, tmp_path):
+        prefixo = _mp3_bytes()[: -len(AUDIO)]
+        caminho = _write(tmp_path / "a.flac", prefixo + _flac_bytes())
+        head = tj.read_head(caminho)
+        assert head.kind == "flac-id3"
+        assert head.data == prefixo + _flac_bytes()[: -len(AUDIO)]
+
 
 # --------------------------------------------------------------------------
 # Gravar + desfazer (ida e volta exata)
@@ -122,6 +138,29 @@ class TestIdaEVolta:
 
         assert tj.undo_run(base)["restored"] == 1
         assert (tmp_path / "a.mp3").read_bytes() == original
+
+    def test_mp3_so_id3v1_volta_sem_o_id3v2_criado(self, tmp_path, base, journal):
+        original = AUDIO + b"TAG" + bytes(125)
+        caminho = _write(tmp_path / "a.mp3", original)
+        assert journal.begin(caminho) is True
+        # A gravação cria um ID3v2 no início (como o mutagen faz).
+        _write(tmp_path / "a.mp3", _mp3_bytes(audio=original))
+        assert journal.finish(caminho) is True
+
+        assert tj.undo_run(base)["restored"] == 1
+        assert (tmp_path / "a.mp3").read_bytes() == original
+
+    def test_flac_com_prefixo_id3_volta_identico(self, tmp_path, base, journal):
+        prefixo = _mp3_bytes()[: -len(AUDIO)]
+        original = prefixo + _flac_bytes()
+        caminho = _write(tmp_path / "a.flac", original)
+        assert journal.begin(caminho) is True
+        # A gravação regrava os blocos Vorbis e perde o prefixo ID3.
+        _write(tmp_path / "a.flac", _flac_bytes(b"ARTIST=Depois"))
+        assert journal.finish(caminho) is True
+
+        assert tj.undo_run(base)["restored"] == 1
+        assert (tmp_path / "a.flac").read_bytes() == original
 
     def test_data_de_modificacao_e_restaurada(self, tmp_path, base, journal):
         caminho = _write(tmp_path / "a.flac", _flac_bytes())
