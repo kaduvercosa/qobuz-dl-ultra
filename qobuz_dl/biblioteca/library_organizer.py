@@ -611,7 +611,8 @@ def _plan_moves(
 
 
 def _relative_label(root: str, path: str) -> str:
-    relative = os.path.relpath(path, root)
+    # Rótulo de exibição: sempre com "/", igual em Windows/Linux/a-Shell.
+    relative = os.path.relpath(path, root).replace(os.sep, "/")
     return "raiz da biblioteca" if relative == "." else relative
 
 
@@ -728,8 +729,8 @@ def _emit_dry_run(
             ap.titulo_secao("Detalhes por arquivo"),
             ap.lista(
                 [
-                    f"{os.path.relpath(item['source'], root)} → "
-                    f"{os.path.relpath(item['destination'], root)}"
+                    f"{os.path.relpath(item['source'], root).replace(os.sep, '/')} → "
+                    f"{os.path.relpath(item['destination'], root).replace(os.sep, '/')}"
                     for item in moves
                 ]
             ),

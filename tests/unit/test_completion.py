@@ -1,5 +1,6 @@
 """`completion.py`: autocompletar gerado do parser real (bash, zsh, fish)."""
 
+import os
 import shutil
 import subprocess
 import sys
@@ -105,8 +106,8 @@ def test_cmd_completion_codigos_de_saida(capsys):
 
 
 @pytest.mark.skipif(
-    shutil.which("bash") is None or sys.platform == "ios",
-    reason="precisa do bash e de subprocess",
+    shutil.which("bash") is None or sys.platform == "ios" or os.name == "nt",
+    reason="precisa do bash POSIX e de subprocess (no Windows é o stub do WSL)",
 )
 @pytest.mark.parametrize(
     ("palavras", "indice", "esperado", "ausente"),

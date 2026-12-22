@@ -22,6 +22,8 @@ import tempfile
 import time
 from typing import Optional
 
+from qobuz_dl.downloads.fileio import replace_atomic
+
 logger = logging.getLogger(__name__)
 
 FILE_NAME = "tags_progress.json"
@@ -51,7 +53,7 @@ def _atomic_write(path: str, text: str) -> None:
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
             handle.write(text)
-        os.replace(tmp, path)
+        replace_atomic(tmp, path)
     except BaseException:
         try:
             os.remove(tmp)

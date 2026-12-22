@@ -24,6 +24,7 @@ from dataclasses import dataclass
 from typing import Any, Callable, Optional
 
 from qobuz_dl import tags_journal
+from qobuz_dl.downloads.fileio import replace_atomic
 
 logger = logging.getLogger(__name__)
 
@@ -76,7 +77,7 @@ def _write_bytes_atomic(path: str, data: bytes) -> None:
         except OSError:
             # O arquivo atual pode ter sumido: fica com a permissão padrão.
             pass
-        os.replace(tmp, path)
+        replace_atomic(tmp, path)
     except BaseException:
         try:
             os.remove(tmp)

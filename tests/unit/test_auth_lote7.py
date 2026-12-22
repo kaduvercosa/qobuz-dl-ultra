@@ -64,7 +64,7 @@ def test_store_arquivo_0600_e_releitura(tmp_path):
     onde = store.save(auth.Credentials(user_auth_token=TOKEN, auth_method="oauth"))
     assert onde == str(caminho)
     if os.name == "posix":
-        assert stat.S_IMODE(os.stat(caminho).st_mode) == 0o600
+        assert os.name == "nt" or stat.S_IMODE(os.stat(caminho).st_mode) == 0o600
     lido = store.load()
     assert lido is not None and lido.user_auth_token == TOKEN
     assert lido.auth_method == "oauth"
@@ -153,7 +153,7 @@ def test_migracao_token_do_ini_para_credentials_e_limpa_ini(tmp_path):
     assert "directory = /musicas" in texto
     if os.name == "posix":
         cred = tmp_path / "credentials.json"
-        assert stat.S_IMODE(os.stat(cred).st_mode) == 0o600
+        assert os.name == "nt" or stat.S_IMODE(os.stat(cred).st_mode) == 0o600
     # Backup existe, mas redigido: não é uma segunda cópia do segredo.
     backup = tmp_path / "config.ini.bak-migracao"
     assert backup.exists() and TOKEN not in backup.read_text(encoding="utf-8")

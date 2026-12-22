@@ -134,7 +134,11 @@ def main() -> None:
 
         if not user_input:
             target_dir = default_path
-        elif os.path.isabs(user_input) and os.path.isdir(user_input):
+        elif (
+            # "/pasta" no Windows/py3.13 não é isabs (falta o drive),
+            # mas nasce na raiz: não é relativo à pasta padrão.
+            os.path.isabs(user_input) or user_input.startswith(("/", "\\"))
+        ) and os.path.isdir(user_input):
             target_dir = user_input
         else:
             possible_path = os.path.join(default_path, user_input)

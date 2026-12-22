@@ -36,7 +36,7 @@ jobs:
           ffmpeg -version | head -n 1
       - name: Roda a suíte de testes
         shell: bash
-        run: pytest -m "not slow" -q --junitxml=test-results.xml
+        run: pytest -m "not slow" -q -ra --tb=short --junitxml=test-results.xml
       - name: Sobe o relatório JUnit XML como artefato
         if: ${{ !cancelled() && hashFiles('test-results.xml') != '' }}
         uses: actions/upload-artifact@v7

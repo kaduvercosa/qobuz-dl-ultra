@@ -621,6 +621,7 @@ def cmd_live(args: argparse.Namespace) -> int:
 def pasta_padrao() -> tuple[str, str]:
     """Retorna a pasta de downloads e o config.ini usados pelo projeto."""
     from qobuz_dl.doctor import resolve_directory
+    from qobuz_dl.paths import eh_absoluto_ou_com_raiz
     from qobuz_dl.retro_tags import resolve_library_dir
     from qobuz_dl.utils import get_config_paths
 
@@ -628,7 +629,7 @@ def pasta_padrao() -> tuple[str, str]:
     pasta = resolve_directory(config_file) or "Qobuz Downloads"
 
     ios_home = os.environ.get("QOBUZ_DL_IOS_HOME")
-    if ios_home and not os.path.isabs(pasta):
+    if ios_home and not eh_absoluto_ou_com_raiz(pasta):
         pasta = os.path.join(ios_home, pasta)
 
     return resolve_library_dir(pasta), config_file

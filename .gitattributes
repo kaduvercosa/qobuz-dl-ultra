@@ -1,1 +1,4 @@
-* text=auto
+# Checkout sempre com LF (inclusive no Windows): testes que leem o
+# código/docs e scripts de completion não podem depender do CRLF
+# que o Git for Windows aplicaria com core.autocrlf.
+* text=auto eol=lf

@@ -6,6 +6,7 @@ errado é reconhecido, migrado para o lugar certo e nunca vai para `cfg.password
 """
 
 import configparser
+import os
 
 import pytest
 
@@ -142,14 +143,13 @@ class TestCarregar:
         assert (cfg.password, cfg.token) == ("", "")
 
     def test_arquivo_continua_privado_apos_migrar(self, ambiente, tmp_path):
-        import os
         import stat
 
         if os.name != "posix":
             pytest.skip("permissões POSIX")
         cli._load_cli_config(_config(password=TOKEN, disable_keyring="true"), 0.0)
         modo = stat.S_IMODE(os.stat(tmp_path / "config.ini").st_mode)
-        assert modo == 0o600
+        assert os.name == "nt" or modo == 0o600
 
 
 class TestLeituraDeTodosOsLugares:

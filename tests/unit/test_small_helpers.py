@@ -4,6 +4,7 @@
 """
 
 import logging
+import os
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -101,6 +102,12 @@ class TestLibraryDbPath:
         assert library_cmd.library_db_path("/cfg/qobuz-dl") == str(
             Path("/cfg/qobuz-dl") / "library.db"
         )
+
+    def test_preserva_link_seguido_de_dois_pontos(self):
+        # "link/.." em POSIX só resolve depois de seguir o link simbólico;
+        # normalizar o texto apontaria para o catálogo de outra configuração.
+        caminho = library_cmd.library_db_path("/a/link/..")
+        assert caminho.endswith(os.path.join("link", "..", "library.db"))
 
     def test_usa_a_pasta_do_config_por_padrao(self, monkeypatch):
         monkeypatch.setattr(

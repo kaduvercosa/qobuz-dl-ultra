@@ -35,6 +35,7 @@ import shutil
 from typing import Any, Awaitable, Callable, Optional
 
 from qobuz_dl import historico, identidade, ui
+from qobuz_dl.downloads.fileio import replace_atomic
 
 PASTA_SOBRAS = "_duplicatas"
 DIARIO = ".movidos.json"
@@ -98,7 +99,7 @@ def _gravar_diario(diretorio: str, itens: list[dict[str, str]]) -> None:
     temporario = caminho + ".tmp"
     with open(temporario, "w", encoding="utf-8") as arquivo:
         json.dump(itens, arquivo, ensure_ascii=False, indent=2)
-    os.replace(temporario, caminho)
+    replace_atomic(temporario, caminho)
 
 
 def mover_sobras(

@@ -271,9 +271,9 @@ def check_directory(directory: Optional[str]) -> list[Check]:
     if not directory or not directory.strip():
         return [Check(WARN, "Pasta de downloads", "não definida")]
     directory = _pasta_real(directory)
-    if os.path.isabs(directory) and os.path.dirname(
-        os.path.abspath(directory)
-    ) == os.path.abspath(directory):
+    from qobuz_dl.paths import eh_raiz_pasta
+
+    if eh_raiz_pasta(directory):
         return [
             Check(
                 FAIL,

@@ -25,6 +25,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from typing import NoReturn
 
 # Pasta de downloads DENTRO do container; o docker-compose.yml monta a pasta
@@ -67,18 +68,38 @@ def checar_pasta_gravavel(caminho: str, descricao: str) -> None:
         )
 
 
+def _replace_com_retry(origem: str, destino: str) -> None:
+    for tentativa in range(50):
+        try:
+            os.replace(origem, destino)
+            return
+        except OSError as exc:
+            if (
+                os.name != "nt"
+                or getattr(exc, "winerror", None) not in {5, 32, 33}
+                or tentativa == 49
+            ):
+                raise
+            time.sleep(min(0.01 * (tentativa + 1), 0.1))
+
+
+def _chmod_privado(caminho: str) -> None:
+    if os.name != "nt":
+        os.chmod(caminho, 0o600)
+
+
 def gravar_config(config: configparser.ConfigParser, destino: str) -> None:
     """Grava atomicamente com permissão 0600 (mesma regra do programa)."""
     pasta = os.path.dirname(os.path.abspath(destino))
     fd, temporario = tempfile.mkstemp(prefix=".config.", dir=pasta, text=True)
     try:
-        os.fchmod(fd, 0o600)
+        os.fchmod(fd, 0o600) if hasattr(os, "fchmod") else None
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             config.write(f)
             f.flush()
             os.fsync(f.fileno())
-        os.replace(temporario, destino)
-        os.chmod(destino, 0o600)
+        _replace_com_retry(temporario, destino)
+        _chmod_privado(destino)
     except BaseException:
         try:
             os.remove(temporario)
@@ -90,7 +111,7 @@ def gravar_config(config: configparser.ConfigParser, destino: str) -> None:
 def fazer_backup(config_file: str) -> None:
     backup = config_file + ".bak"
     shutil.copy2(config_file, backup)
-    os.chmod(backup, 0o600)
+    _chmod_privado(backup)
     log(f"[i] Cópia de segurança do config anterior: {backup}")
 
 
@@ -163,7 +184,12 @@ def consertar(config_file: str) -> str:
     }:
         q["disable_keyring"] = "true"
         mudancas.append("disable_keyring = true (o container não tem Keyring)")
-    if not dentro_da_pasta_de_musica(q.get("directory", "")):
+    # Só o Compose promete montar MUSIC_DIR. Na imagem direta, um volume
+    # personalizado (ex.: /music) é escolha do usuário e não pode ser
+    # reescrito para uma pasta não montada.
+    if os.environ.get(
+        "QOBUZ_DL_DOCKER_COMPOSE"
+    ) == "1" and not dentro_da_pasta_de_musica(q.get("directory", "")):
         anterior = q.get("directory", "(ausente)")
         q["directory"] = MUSIC_DIR
         mudancas.append(f"directory = {MUSIC_DIR} (antes: {anterior})")
@@ -210,20 +236,30 @@ def main() -> None:
             "       Use: docker compose run --rm qobuz-dl <comando>"
         )
 
+    args = sys.argv[1:]
+    if any(a in ("-h", "--help", "--version", "-V") for a in args):
+        os.execv(sys.executable, [sys.executable, "-m", "qobuz_dl", *args])
+    try:
+        from qobuz_dl.cli import _dispensa_assistente
+
+        if _dispensa_assistente(args):
+            os.execv(sys.executable, [sys.executable, "-m", "qobuz_dl", *args])
+    except ImportError:
+        pass
+
     caminhos = get_config_paths()
     config_path, config_file = caminhos["config_path"], caminhos["config_file"]
 
     checar_pasta_gravavel(config_path, "a pasta de configuração")
     try:
-        ensure_directory_ready(MUSIC_DIR)
+        if os.environ.get("QOBUZ_DL_DOCKER_COMPOSE") == "1":
+            ensure_directory_ready(MUSIC_DIR)
     except DirectoryNotUsable as e:
         erro(
             f"Pasta de downloads inutilizável: {e}\n"
             "       Rode o comando de novo (o serviço 'permissoes' tenta corrigir "
             "o dono) ou libere escrita na pasta do host."
         )
-
-    args = sys.argv[1:]
 
     if "-r" in args or "--reset" in args:
         # O usuário pediu para refazer a configuração: deixa o programa fazer

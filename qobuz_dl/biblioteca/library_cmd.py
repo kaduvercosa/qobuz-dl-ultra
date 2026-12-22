@@ -27,7 +27,7 @@ from qobuz_dl.library_scan import (
     run_scan,
     unmark_album_downloaded,
 )
-from qobuz_dl.paths import resolve_library_directory
+from qobuz_dl.paths import caminho_para_acesso_windows, resolve_library_directory
 
 
 def library_db_path(config_path: Optional[str] = None) -> str:
@@ -36,7 +36,23 @@ def library_db_path(config_path: Optional[str] = None) -> str:
         from qobuz_dl.utils import get_config_paths
 
         config_path = get_config_paths()["config_path"]
-    return os.path.join(config_path, "library.db")
+    caminho = os.path.join(config_path, "library.db")
+    # Só o separador: normpath apagaria "link/.." em POSIX antes de o
+    # sistema seguir o link, apontando o catálogo para outra configuração.
+    return caminho.replace("/", "\\") if os.name == "nt" else caminho
+
+
+def _relativo(caminho: str, raiz: str) -> str:
+    """Relativo seguro: prefixo estendido/drive diferente não derruba.
+
+    A varredura pode devolver caminhos na forma de acesso do Windows
+    (prefixo estendido) e a raiz exibida vai sem prefixo; ``relpath``
+    entre as duas formas levanta ``ValueError``.
+    """
+    try:
+        return os.path.relpath(caminho, raiz)
+    except ValueError:
+        return caminho
 
 
 def _label(a: dict) -> str:
@@ -124,7 +140,8 @@ async def cmd_scan(
     lib = lib or LibraryDB(library_db_path())
     dry = bool(getattr(args, "dry_run", False))
 
-    if not os.path.isdir(root):
+    root_acesso = caminho_para_acesso_windows(root)
+    if not os.path.isdir(root_acesso):
         ui.error(f"Pasta não encontrada: {root}")
         return 1
 
@@ -145,7 +162,7 @@ async def cmd_scan(
 
     report = await run_scan(
         lib,
-        root,
+        root_acesso,
         apply=not dry,
         sentinel_enabled=not getattr(args, "no_sentinel", False),
         adopt_unknown=not getattr(args, "no_adopt", False),
@@ -278,32 +295,36 @@ async def _library_review(
 ) -> int:
     """Auditoria local somente leitura; a única saída escrita é o relatório pedido."""
     root = resolve_library_directory(getattr(args, "TARGET", None), directory)
-    if not os.path.isdir(root):
+    root_acesso = caminho_para_acesso_windows(root)
+    if not os.path.isdir(root_acesso):
         ui.error(f"Pasta não encontrada: {root}")
         return 1
 
     from qobuz_dl import fileio, library_cleanup, library_report
 
-    records = await asyncio.to_thread(library_report.scan_directory, root)
+    records = await asyncio.to_thread(library_report.scan_directory, root_acesso)
     if not records:
         ui.warn("Nenhum arquivo .flac/.mp3 encontrado na pasta.")
         return 1
 
-    stale = await asyncio.to_thread(fileio.cleanup_stale_parts, root, dry_run=True)
+    stale = await asyncio.to_thread(
+        fileio.cleanup_stale_parts, root_acesso, dry_run=True
+    )
     empty = await asyncio.to_thread(
-        library_cleanup.pastas_vazias, root, frozenset(stale)
+        library_cleanup.pastas_vazias, root_acesso, frozenset(stale)
     )
     extras: dict[str, Any] = {
-        "temporarios_abandonados": [os.path.relpath(p, root) for p in stale],
-        "pastas_vazias": [os.path.relpath(p, root) for p in empty],
+        "temporarios_abandonados": [_relativo(p, root_acesso) for p in stale],
+        "pastas_vazias": [_relativo(p, root_acesso) for p in empty],
     }
 
     if getattr(args, "duplicates", False):
         from qobuz_dl.sync import find_duplicate_tracks
 
-        groups = await find_duplicate_tracks(root)
+        groups = await find_duplicate_tracks(root_acesso)
         extras["duplicatas"] = [
-            [os.path.relpath(path, root) for path in paths] for paths in groups.values()
+            [_relativo(path, root_acesso) for path in paths]
+            for paths in groups.values()
         ]
 
     if getattr(args, "catalog", False):
@@ -362,7 +383,7 @@ async def _library_review(
         "problemas": dict(summary["per_issue"]),
         "faixas": [
             {
-                "arquivo": os.path.relpath(record["path"], root),
+                "arquivo": _relativo(record["path"], root),
                 "artista": record["artist"],
                 "album": record["album"],
                 "titulo": record["title"],
