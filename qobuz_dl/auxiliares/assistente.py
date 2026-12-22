@@ -307,6 +307,7 @@ class _Estado:
     letras: bool = True
     salvar_lrc: bool = False
     traducao: bool = True
+    traducao_automatica: bool = False
     paralelos: int = 3
     layout: str = "auto"
 
@@ -362,6 +363,7 @@ def _carregar_estado(config_file: str) -> _Estado:
     else:
         estado.salvar_lrc = not estado.get_bool("no_lrc_files", True)
     estado.traducao = estado.get_bool("fetch_translation", True)
+    estado.traducao_automatica = estado.get_bool("lyrics_auto_translation", False)
     try:
         estado.paralelos = min(16, max(1, int(estado.get("max_workers", "3"))))
     except ValueError:
@@ -944,6 +946,21 @@ def _etapa_preferencias(estado: _Estado) -> None:
                 padrao_sim=False,
             )
         ui.emit_always("")
+        if estado.traducao:
+            # Desenho aprovado: padrão Não, aviso explícito antes.
+            ui.emit_always(
+                "  Tradução automática usa o Google Tradutor web não oficial:"
+            )
+            ui.emit_always("  as linhas da letra são enviadas ao Google e ela só entra")
+            ui.emit_always("  quando nenhuma fonte traz tradução humana.")
+            estado.traducao_automatica = _sim_nao(
+                "Tradução automática: [ Não ] Sim (s/n) "
+                f"[Enter = {'s' if estado.traducao_automatica else 'n'}]",
+                padrao_sim=estado.traducao_automatica,
+            )
+            ui.emit_always("")
+        else:
+            estado.traducao_automatica = False
         linhas = ["Token do Genius (opcional)"]
         if estado.genius_existente:
             linhas.append("  Já há um token salvo; Enter mantém.")
@@ -1037,6 +1054,8 @@ def _resumo(estado: _Estado) -> bool:
             letras_txt += f", com tradução em {estado.idioma_conta}"
         elif estado.traducao:
             letras_txt += ", com tradução"
+        if estado.traducao and estado.traducao_automatica:
+            letras_txt += " (automática opt-in)"
     else:
         letras_txt = "não"
     genius_txt = (
@@ -1078,6 +1097,12 @@ def _aplicar_respostas(estado: _Estado) -> None:
     estado.set(
         "fetch_translation",
         "true" if (estado.letras and estado.traducao) else "false",
+    )
+    estado.set(
+        "lyrics_auto_translation",
+        "true"
+        if (estado.letras and estado.traducao and estado.traducao_automatica)
+        else "false",
     )
     if estado.idioma_conta:
         estado.set("account_language", estado.idioma_conta)

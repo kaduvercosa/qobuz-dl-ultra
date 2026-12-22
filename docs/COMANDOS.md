@@ -77,6 +77,7 @@ Busca interativa: procura faixas/álbuns e escolhe o que baixar na hora.
 | `--no-embed-lyrics` |  | não embute letras nas tags do arquivo de áudio (salva apenas como .lrc/.txt) |  |
 | `--provedor`, `--lyrics-provider` | `NOME` | busca letras só nesta fonte: qobuz, lrcred, betterlyrics, binilyrics, lyricsplus, simpmusic, musixmatch, lrclib, unison, kugou ou megalobiz (vários: separe por vírgula ou repita a opção; a ordem da cascata não muda). Sem a opção, usa todas. SimpMusic requer um YouTube video ID disponível nos metadados. Também lê lyrics_providers do config.ini |  |
 | `--lyrics-word-sync` |  | grava letras sincronizadas por palavra (LRC estendido) quando a fonte oferece (TTML de BiniLyrics, LrcRed/BetterLyrics ou LyricsPlus); a maioria dos players só lê por linha |  |
+| `--lyrics-auto-translation` |  | tradução automática opt-in pelo Google Tradutor web não oficial: as linhas da letra são enviadas ao Google e ela só entra quando nenhuma fonte traz tradução humana (ou lyrics_auto_translation = true no config.ini; padrão desligado) |  |
 | `--multi-tags` |  | grava artistas, compositores e gêneros como tags múltiplas de verdade no próprio campo (vários valores separados, sem campos plurais extras); desligado, grava texto único "A, B" |  |
 | `--no-multi-tags` |  | desativa temporariamente a divisão de metadados em múltiplas tags (sobrescreve config.ini) |  |
 | `--booklet-only` |  | baixa apenas o Encarte Digital (Digital Booklet) e os PDFs extras (pula faixas) |  |
@@ -182,6 +183,7 @@ Baixa por URL de álbum, faixa, artista, gravadora ou playlist do Qobuz, ou um a
 | `--no-embed-lyrics` |  | não embute letras nas tags do arquivo de áudio (salva apenas como .lrc/.txt) |  |
 | `--provedor`, `--lyrics-provider` | `NOME` | busca letras só nesta fonte: qobuz, lrcred, betterlyrics, binilyrics, lyricsplus, simpmusic, musixmatch, lrclib, unison, kugou ou megalobiz (vários: separe por vírgula ou repita a opção; a ordem da cascata não muda). Sem a opção, usa todas. SimpMusic requer um YouTube video ID disponível nos metadados. Também lê lyrics_providers do config.ini |  |
 | `--lyrics-word-sync` |  | grava letras sincronizadas por palavra (LRC estendido) quando a fonte oferece (TTML de BiniLyrics, LrcRed/BetterLyrics ou LyricsPlus); a maioria dos players só lê por linha |  |
+| `--lyrics-auto-translation` |  | tradução automática opt-in pelo Google Tradutor web não oficial: as linhas da letra são enviadas ao Google e ela só entra quando nenhuma fonte traz tradução humana (ou lyrics_auto_translation = true no config.ini; padrão desligado) |  |
 | `--multi-tags` |  | grava artistas, compositores e gêneros como tags múltiplas de verdade no próprio campo (vários valores separados, sem campos plurais extras); desligado, grava texto único "A, B" |  |
 | `--no-multi-tags` |  | desativa temporariamente a divisão de metadados em múltiplas tags (sobrescreve config.ini) |  |
 | `--booklet-only` |  | baixa apenas o Encarte Digital (Digital Booklet) e os PDFs extras (pula faixas) |  |
@@ -360,6 +362,7 @@ Baixa os N primeiros resultados de uma busca no Qobuz, sem passar URL.
 | `--no-embed-lyrics` |  | não embute letras nas tags do arquivo de áudio (salva apenas como .lrc/.txt) |  |
 | `--provedor`, `--lyrics-provider` | `NOME` | busca letras só nesta fonte: qobuz, lrcred, betterlyrics, binilyrics, lyricsplus, simpmusic, musixmatch, lrclib, unison, kugou ou megalobiz (vários: separe por vírgula ou repita a opção; a ordem da cascata não muda). Sem a opção, usa todas. SimpMusic requer um YouTube video ID disponível nos metadados. Também lê lyrics_providers do config.ini |  |
 | `--lyrics-word-sync` |  | grava letras sincronizadas por palavra (LRC estendido) quando a fonte oferece (TTML de BiniLyrics, LrcRed/BetterLyrics ou LyricsPlus); a maioria dos players só lê por linha |  |
+| `--lyrics-auto-translation` |  | tradução automática opt-in pelo Google Tradutor web não oficial: as linhas da letra são enviadas ao Google e ela só entra quando nenhuma fonte traz tradução humana (ou lyrics_auto_translation = true no config.ini; padrão desligado) |  |
 | `--multi-tags` |  | grava artistas, compositores e gêneros como tags múltiplas de verdade no próprio campo (vários valores separados, sem campos plurais extras); desligado, grava texto único "A, B" |  |
 | `--no-multi-tags` |  | desativa temporariamente a divisão de metadados em múltiplas tags (sobrescreve config.ini) |  |
 | `--booklet-only` |  | baixa apenas o Encarte Digital (Digital Booklet) e os PDFs extras (pula faixas) |  |
@@ -434,6 +437,7 @@ Varre uma pasta já baixada e injeta letras/traduções que estejam faltando.
 | :--- | :--- | :--- | :--- |
 | `PASTA` | `PASTA` | O diretório local contendo os arquivos a serem escaneados (padrão: "~/Qobuz Downloads") |  |
 | `--provedor`, `--lyrics-provider` | `NOME` | busca letras só nesta fonte: qobuz, lrcred, betterlyrics, binilyrics, lyricsplus, simpmusic, musixmatch, lrclib, unison, kugou ou megalobiz (vários: separe por vírgula ou repita a opção; a ordem da cascata não muda). Sem a opção, usa todas. SimpMusic requer um YouTube video ID disponível nos metadados. Também lê lyrics_providers do config.ini |  |
+| `--lyrics-auto-translation` |  | tradução automática opt-in pelo Google Tradutor web não oficial: as linhas da letra são enviadas ao Google e ela só entra quando nenhuma fonte traz tradução humana (ou lyrics_auto_translation = true no config.ini; padrão desligado) |  |
 | `--force` |  | substitui letras já existentes (igual ao tidal-dl-ultra) |  |
 | `--limit` | `N` | limita a N arquivos |  |
 | `--max-workers`, `--concurrency` | `N` | arquivos processados ao mesmo tempo (padrão: 3; 1 = sequencial; também lê max_workers do config.ini). O máximo efetivo é 3, porque os provedores de letra limitam requisições |  |
@@ -528,6 +532,7 @@ Sincroniza uma pasta local com uma playlist do Qobuz (baixa o que falta, remove 
 | `--no-embed-lyrics` |  | não embute letras nas tags do arquivo de áudio (salva apenas como .lrc/.txt) |  |
 | `--provedor`, `--lyrics-provider` | `NOME` | busca letras só nesta fonte: qobuz, lrcred, betterlyrics, binilyrics, lyricsplus, simpmusic, musixmatch, lrclib, unison, kugou ou megalobiz (vários: separe por vírgula ou repita a opção; a ordem da cascata não muda). Sem a opção, usa todas. SimpMusic requer um YouTube video ID disponível nos metadados. Também lê lyrics_providers do config.ini |  |
 | `--lyrics-word-sync` |  | grava letras sincronizadas por palavra (LRC estendido) quando a fonte oferece (TTML de BiniLyrics, LrcRed/BetterLyrics ou LyricsPlus); a maioria dos players só lê por linha |  |
+| `--lyrics-auto-translation` |  | tradução automática opt-in pelo Google Tradutor web não oficial: as linhas da letra são enviadas ao Google e ela só entra quando nenhuma fonte traz tradução humana (ou lyrics_auto_translation = true no config.ini; padrão desligado) |  |
 | `--multi-tags` |  | grava artistas, compositores e gêneros como tags múltiplas de verdade no próprio campo (vários valores separados, sem campos plurais extras); desligado, grava texto único "A, B" |  |
 | `--no-multi-tags` |  | desativa temporariamente a divisão de metadados em múltiplas tags (sobrescreve config.ini) |  |
 | `--booklet-only` |  | baixa apenas o Encarte Digital (Digital Booklet) e os PDFs extras (pula faixas) |  |
@@ -737,6 +742,7 @@ Sincroniza os favoritos da conta com o catálogo local (novos/removidos) e baixa
 | `--no-embed-lyrics` |  | não embute letras nas tags do arquivo de áudio (salva apenas como .lrc/.txt) |  |
 | `--provedor`, `--lyrics-provider` | `NOME` | busca letras só nesta fonte: qobuz, lrcred, betterlyrics, binilyrics, lyricsplus, simpmusic, musixmatch, lrclib, unison, kugou ou megalobiz (vários: separe por vírgula ou repita a opção; a ordem da cascata não muda). Sem a opção, usa todas. SimpMusic requer um YouTube video ID disponível nos metadados. Também lê lyrics_providers do config.ini |  |
 | `--lyrics-word-sync` |  | grava letras sincronizadas por palavra (LRC estendido) quando a fonte oferece (TTML de BiniLyrics, LrcRed/BetterLyrics ou LyricsPlus); a maioria dos players só lê por linha |  |
+| `--lyrics-auto-translation` |  | tradução automática opt-in pelo Google Tradutor web não oficial: as linhas da letra são enviadas ao Google e ela só entra quando nenhuma fonte traz tradução humana (ou lyrics_auto_translation = true no config.ini; padrão desligado) |  |
 | `--multi-tags` |  | grava artistas, compositores e gêneros como tags múltiplas de verdade no próprio campo (vários valores separados, sem campos plurais extras); desligado, grava texto único "A, B" |  |
 | `--no-multi-tags` |  | desativa temporariamente a divisão de metadados em múltiplas tags (sobrescreve config.ini) |  |
 | `--booklet-only` |  | baixa apenas o Encarte Digital (Digital Booklet) e os PDFs extras (pula faixas) |  |
@@ -1072,6 +1078,7 @@ Observa a pasta e injeta letras em arquivos novos (o mesmo que --watch).
 | Opção | Valor | O que faz | Padrão |
 | :--- | :--- | :--- | :--- |
 | `PASTA` | `PASTA` | pasta a observar (padrão: a do config.ini) |  |
+| `--lyrics-auto-translation` |  | tradução automática opt-in pelo Google Tradutor web não oficial: as linhas da letra são enviadas ao Google e ela só entra quando nenhuma fonte traz tradução humana (ou lyrics_auto_translation = true no config.ini; padrão desligado) |  |
 | `-v`, `--verbose` |  | mostra mensagens de diagnóstico (nível DEBUG) |  |
 | `--quiet` |  | mostra apenas avisos e erros (bom para cron/scripts) |  |
 | `--no-color` |  | desliga as cores ANSI (respeita também a variável NO_COLOR) |  |

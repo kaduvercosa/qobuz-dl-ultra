@@ -100,6 +100,10 @@ _PADROES_QOBUZ: dict[str, str] = {
     "saved_art_size": "org",
     "only_synced_lyrics": "false",
     "lyrics_word_sync": "false",
+    # Tradução automática opt-in (Google Tradutor web não oficial;
+    # padrão desligado, igual ao tidal-dl-ultra). Com o ultra-core
+    # publicado 0.9.2 a chave é extra local; no núcleo novo ela é comum.
+    "lyrics_auto_translation": "false",
     "lyrics_providers": "",
     "musicbrainz": "false",
     "multi_value_tags": "false",

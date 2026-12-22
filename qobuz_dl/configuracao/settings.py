@@ -263,6 +263,7 @@ class QobuzDLSettings:
     adaptive_workers: bool
     only_synced_lyrics: bool
     lyrics_word_sync: bool
+    lyrics_auto_translation: bool
     lyrics_providers: tuple[str, ...]  # () = todas as fontes da cascata
 
     # Capas
@@ -387,6 +388,11 @@ class QobuzDLSettings:
         self.adaptive_workers = bool(kwargs.get("adaptive_workers", False))
         self.only_synced_lyrics = kwargs.get("only_synced_lyrics", False)
         self.lyrics_word_sync = kwargs.get("lyrics_word_sync", False)
+        # Opt-in: só traduz automaticamente (Google web não oficial)
+        # quando ligado explicitamente; padrão desligado.
+        self.lyrics_auto_translation = bool(
+            kwargs.get("lyrics_auto_translation", False)
+        )
         self.lyrics_providers = normalizar_provedores_de_letra(
             kwargs.get("lyrics_providers", ())
         )
@@ -689,6 +695,13 @@ class QobuzDLSettings:
                 arguments,
                 "lyrics_word_sync",
                 config.getboolean(section, "lyrics_word_sync", fallback=False),
+            ),
+            # --lyrics-auto-translation liga só nesta sessão; senão vale
+            # lyrics_auto_translation do config.ini (padrão false).
+            "lyrics_auto_translation": _merge_bool_opt_in(
+                arguments,
+                "lyrics_auto_translation",
+                config.getboolean(section, "lyrics_auto_translation", fallback=False),
             ),
             # # --provedor NOME[,NOME] restringe a busca de letras a essas fontes.
             "lyrics_providers": _provedores_de_letra_da_config(

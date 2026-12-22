@@ -33,6 +33,7 @@ def test_build_letras_report_success_bilingual():
         "situacao": "sucesso",
         "sincronizada": True,
         "bilingue": True,
+        "tipo_traducao": "",
         "idioma_original": "en",
         "traducao_disponivel": True,
         "fonte": "lrclib",

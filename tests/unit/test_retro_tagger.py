@@ -199,6 +199,7 @@ class TestInspectExistingLyricsFlac:
         assert resultado == {
             "has_lyrics": False,
             "is_bilingual": False,
+            "translation_kind": "",
             "is_synced": False,
             "source": None,
             "content": "",
