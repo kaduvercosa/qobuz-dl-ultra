@@ -1368,14 +1368,14 @@ async def process_retroactive_lyrics_async(
                             # trava do .lrc mantém estável aqui dentro.
                             if snap_local.head is not None:
                                 atual = _tj.read_head(file_path)
-                                if (
-                                    atual is not None
-                                    and atual.digest != snap_local.head.digest
+                                if atual is not None and not atual.mesmo_estado(
+                                    snap_local.head
                                 ):
                                     _tj._write_with_new_head(
                                         file_path,
                                         snap_local.head.data,
                                         len(atual.data),
+                                        snap_local.head.rodape,
                                     )
                             if snap_local.lrc is not None:
                                 lrc_path = _lj._lrc_path(file_path)

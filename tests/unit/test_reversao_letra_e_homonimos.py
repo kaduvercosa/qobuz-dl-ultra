@@ -269,11 +269,13 @@ def test_mesmo_album_reencontra_a_pasta(tmp_path):
 
 
 def test_homonimo_com_tag_de_qualidade_sufixo_antes_da_tag(tmp_path):
+    # A barra de "24/96" é parte do NOME da pasta; montar o caminho com
+    # os.path.join (não Path / nome) p/ o teste valer igual no Windows.
     _pasta_com_sentinela(tmp_path, "Ao Vivo [FLAC 24/96]", "111")
     destino, sufixo = _resolver_destino_album(
         str(tmp_path), "Ao Vivo [FLAC 24/96]", "222"
     )
-    assert destino == str(tmp_path / "Ao Vivo [222] [FLAC 24/96]")
+    assert destino == os.path.join(str(tmp_path), "Ao Vivo [222] [FLAC 24/96]")
     assert _com_sufixo_homonimo("Ao Vivo [FLAC 24/96]", sufixo) == (
         "Ao Vivo [222] [FLAC 24/96]"
     )
@@ -322,3 +324,85 @@ def test_sentinela_de_outra_fonte_nao_e_adotada(tmp_path):
     assert _identidade_album_da_pasta(str(tmp_path / "Ao Vivo")) == "tidal:999"
     destino, sufixo = _resolver_destino_album(str(tmp_path), "Ao Vivo", "222")
     assert (destino, sufixo) == (str(tmp_path / "Ao Vivo [222]"), " [222]")
+
+
+def test_identidade_pela_tag_legada_qdl_album_id_flac_e_mp3(tmp_path):
+    from mutagen import id3
+    from mutagen.flac import FLAC
+
+    for nome in ("Ao Vivo", "Ao Vivo MP3"):
+        pasta = tmp_path / nome
+        pasta.mkdir()
+        if nome.endswith("MP3"):
+            caminho = pasta / "01. Introducao.mp3"
+            caminho.write_bytes(AUDIO)
+            tags = id3.ID3()
+            tags.add(id3.TXXX(encoding=3, desc="QDL_ALBUM_ID", text=["111"]))
+            tags.save(str(caminho))
+        else:
+            caminho = pasta / "01. Introducao.flac"
+            info = (
+                struct.pack(">HH", 4096, 4096)
+                + (0).to_bytes(3, "big")
+                + (0).to_bytes(3, "big")
+                + ((44100 << 44) | (1 << 41) | (15 << 36)).to_bytes(8, "big")
+                + bytes(16)
+            )
+            caminho.write_bytes(b"fLaC" + bytes([0x80, 0, 0, 34]) + info)
+            audio = FLAC(str(caminho))
+            audio["QDL_ALBUM_ID"] = "111"
+            audio.save()
+        assert _identidade_album_da_pasta(str(pasta)) == "111"
+        destino, sufixo = _resolver_destino_album(str(tmp_path), nome, "222")
+        assert sufixo == " [222]"
+        assert destino == os.path.join(str(tmp_path), f"{nome} [222]")
+
+
+def test_reserva_impede_mistura_na_playlist_paralela(tmp_path):
+    # Primeiro worker escolhe e cria a pasta ainda sem identidade; o
+    # segundo (outro homônimo) não pode adotá-la.
+    destino1, sufixo1 = _resolver_destino_album(str(tmp_path), "Ao Vivo", "111")
+    assert (destino1, sufixo1) == (str(tmp_path / "Ao Vivo"), "")
+    os.makedirs(destino1)
+    destino2, sufixo2 = _resolver_destino_album(str(tmp_path), "Ao Vivo", "222")
+    assert (destino2, sufixo2) == (str(tmp_path / "Ao Vivo [222]"), " [222]")
+    # Outra faixa do MESMO álbum reencontra a pasta reservada dele.
+    destino3, sufixo3 = _resolver_destino_album(str(tmp_path), "Ao Vivo", "111")
+    assert (destino3, sufixo3) == (str(tmp_path / "Ao Vivo"), "")
+
+
+def test_sufixo_da_pasta_forcada_do_retry():
+    from qobuz_dl.downloads.downloader import _sufixo_da_pasta_forcada
+
+    assert _sufixo_da_pasta_forcada("Ao Vivo [222] [FLAC 24/96]", "222") == " [222]"
+    assert _sufixo_da_pasta_forcada("Ao Vivo [222] (2)", "222") == " [222] (2)"
+    assert _sufixo_da_pasta_forcada("Ao Vivo", "222") == ""
+    assert _sufixo_da_pasta_forcada("Ao Vivo [111]", "222") == ""
+
+
+def test_registrar_identidade_pasta_sem_audio(tmp_path):
+    from qobuz_dl.downloads.downloader import _registrar_identidade_pasta
+
+    pasta = tmp_path / "[INCOMPLETE] Ao Vivo"
+    pasta.mkdir()
+    _registrar_identidade_pasta(str(pasta), "111", "Ao Vivo", "Artista A", 10)
+    assert _identidade_album_da_pasta(str(pasta)) == "111"
+    destino, sufixo = _resolver_destino_album(str(tmp_path), "Ao Vivo", "222")
+    assert (destino, sufixo) == (str(tmp_path / "Ao Vivo [222]"), " [222]")
+
+
+async def test_sem_snapshot_verificavel_nao_grava(tmp_path, ambiente_retro):
+    # FLAC ilegível: read_head devolve None e o retroativo recusa gravar
+    # candidata que poderia ser rejeitada sem reversão possível.
+    (tmp_path / "Faixa.flac").write_bytes(b"nao e flac")
+    (tmp_path / "Faixa.lrc").write_text("[00:01.00]ola\n", encoding="utf-8")
+    await ambiente_retro()
+    assert _EngineQueGrava.instancias[-1].chamadas == []
+    assert (tmp_path / "Faixa.flac").read_bytes() == b"nao e flac"
+
+
+async def test_lrc_ilegivel_nao_grava(tmp_path, ambiente_retro):
+    (tmp_path / "Faixa.flac").write_bytes(_flac_minimo())
+    (tmp_path / "Faixa.lrc").mkdir()  # .lrc ilegível p/ snapshot
+    await ambiente_retro()
+    assert _EngineQueGrava.instancias[-1].chamadas == []

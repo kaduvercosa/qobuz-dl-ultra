@@ -350,3 +350,33 @@ class TestExecucoes:
         with open(os.path.join(journal.run_dir, "meta.json"), encoding="utf-8") as f:
             meta = json.load(f)
         assert meta["mode"] == "both" and meta["root"] == str(tmp_path)
+
+
+class TestRodapeId3v1:
+    def test_undo_recupera_id3v1_regravado_pelo_mutagen(self, tmp_path, base, journal):
+        """ID3.save real (v1=1) regrava o rodapé; o undo devolve o original."""
+        from mutagen import id3
+
+        id3v1 = (
+            b"TAG"
+            + b"Faixa".ljust(30, b"\x00")
+            + b"Artista".ljust(30, b"\x00")
+            + b"Album".ljust(30, b"\x00")
+            + b"2026"
+            + b"Trk ID: 123".ljust(28, b"\x00")
+            + bytes([0, 1, 255])
+        )
+        original = AUDIO + id3v1
+        caminho = _write(tmp_path / "a.mp3", original)
+        head = tj.read_head(caminho)
+        assert head.data == b"" and head.rodape == id3v1
+
+        assert journal.begin(caminho) is True
+        tags = id3.ID3(caminho)
+        tags.add(id3.USLT(encoding=3, lang="eng", desc="", text="letra nova"))
+        tags.save(caminho)  # padrão v1=1: cria ID3v2 e regrava o ID3v1
+        assert (tmp_path / "a.mp3").read_bytes() != original
+        assert journal.finish(caminho) is True
+
+        assert tj.undo_run(base)["restored"] == 1
+        assert (tmp_path / "a.mp3").read_bytes() == original
