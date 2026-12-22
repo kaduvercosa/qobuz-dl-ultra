@@ -146,3 +146,16 @@ def test_relatorio_registra_tipo_traducao():
     assert "tradução automática" in retro_tagger._descrever_resultado(
         {"synchronized": True, "bilingual": True, "translation_kind": "automatica"}
     )
+
+
+@pytest.mark.unit
+def test_lrc_sozinho_tipo_desconhecido_nao_humana(tmp_path):
+    caminho = tmp_path / "faixa.flac"
+    caminho.write_bytes(b"fLaC")
+    (tmp_path / "faixa.lrc").write_text(
+        "[by:Qobuz]\n[la:en+pt]\n[00:01.00]hello\n[00:01.00]olá\n",
+        encoding="utf-8",
+    )
+    estado = retro_tagger.inspect_existing_lyrics(str(caminho))
+    assert estado["is_bilingual"] is True
+    assert estado["translation_kind"] == ""
