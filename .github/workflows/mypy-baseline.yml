@@ -19,6 +19,7 @@ jobs:
   gerar:
     name: Gera e commita o mypy-baseline.txt
     runs-on: ubuntu-latest
+    timeout-minutes: 30
 
     steps:
       - name: Checkout do código
@@ -41,11 +42,11 @@ jobs:
         with:
           python-version: "3.12"
           cache: "pip"
+          cache-dependency-path: pyproject.toml
 
       - name: Instala o projeto e o baseline
-        run: |
-          python -m pip install --upgrade pip
-          python -m pip install -e ".[all,dev-full]"
+        if: steps.existe.outputs.pular == 'false'
+        run: python -m pip install -e ".[all]" "mypy>=1.15.0" "mypy-baseline>=0.7" types-aiofiles
 
       - name: Roda o mypy
         if: steps.existe.outputs.pular == 'false'
