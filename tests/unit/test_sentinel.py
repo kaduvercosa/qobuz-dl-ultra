@@ -35,7 +35,10 @@ def test_escrita_leitura_e_remocao(tmp_path):
 
 
 def test_escrita_best_effort_em_pasta_inexistente(tmp_path):
+    # ultra-core 0.9.3: atomic_write_json cria as pastas pai; a guarda
+    # do shim impede criar pasta vazia só com a sentinela.
     assert sn.write_sentinel(tmp_path / "nao_existe", {"a": 1}) is False
+    assert not (tmp_path / "nao_existe").exists()
 
 
 def test_leitura_de_json_invalido_ou_nao_objeto(tmp_path):

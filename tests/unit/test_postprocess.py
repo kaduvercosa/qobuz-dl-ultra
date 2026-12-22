@@ -722,3 +722,11 @@ class TestCenarioFaixaSoltaDepoisAlbum:
         r = _ler(str(tmp_path))
         assert r["tipo"] == "album"
         assert "Deluxe" in r["titulo"]
+
+
+def test_errno_vem_da_stdlib(pp):
+    """ultra-core 0.9.3 tirou o ``errno`` do relatório; o shim reexporta
+    o da biblioteca padrão (quem importa daqui continua funcionando)."""
+    import errno
+
+    assert pp.errno is errno
