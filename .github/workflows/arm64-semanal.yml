@@ -1,0 +1,50 @@
+name: CI arm64 (semanal)
+
+# MODELO COLÁVEL (docs/ci-colavel/): destino
+# `.github/workflows/arm64-semanal.yml` (arquivo novo) deste
+# repositório. Aguardando colagem manual do dono -- o app não grava
+# `.github/workflows/`; enquanto não colar, não há CI arm64 ativo.
+# Cobertura arm64 (Termux/a-Shell são arm64): roda 1x/semana e no botão
+# manual, sem pesar no CI de cada PR.
+on:
+  schedule:
+    - cron: "0 7 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tests-arm64:
+    name: Testes (pytest) - ubuntu-24.04-arm / py3.13
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    env:
+      QOBUZ_REQUIRE_REAL_TOOLS: "0"
+      PYTHONUTF8: "1"
+      PYTHONIOENCODING: "utf-8"
+    steps:
+      - name: Checkout do código
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Setup Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+          cache: "pip"
+          cache-dependency-path: pyproject.toml
+      - name: Instala o projeto com as dependências de dev
+        run: |
+          python -m pip install -e ".[all, dev]"
+      - name: Roda a suíte de testes
+        shell: bash
+        run: pytest -m "not slow" -q -ra --tb=short --junitxml=test-results.xml
+      - name: Sobe o relatório JUnit XML como artefato
+        if: ${{ !cancelled() && hashFiles('test-results.xml') != '' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: junit-ubuntu-24.04-arm-py3.13
+          path: test-results.xml
+          if-no-files-found: ignore
+          retention-days: 7
