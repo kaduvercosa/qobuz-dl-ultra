@@ -1084,7 +1084,10 @@ async def process_retroactive_lyrics_async(
                 and lyrics_state.get("is_synced")
                 and fonte_qobuz
                 and idioma_alvo_presente
-                and lyrics_state.get("translation_kind") == "humana"
+                and (
+                    not lyrics_state.get("is_bilingual")
+                    or lyrics_state.get("translation_kind") == "humana"
+                )
             ):
                 stats["unchanged_already_pt"] += 1
                 status_counts["SEM ALTERAÇÃO"] += 1
