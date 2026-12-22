@@ -86,6 +86,22 @@ class TestReadHead:
     def test_arquivo_inexistente_devolve_none(self, tmp_path):
         assert tj.read_head(str(tmp_path / "nao-existe.flac")) is None
 
+    def test_mp3_sem_id3v2_tem_cabecalho_vazio(self, tmp_path):
+        # Só ID3v1 no fim: o snapshot é o cabeçalho vazio, para a
+        # restauração remover o ID3v2 que uma gravação criar no início.
+        id3v1 = b"TAG" + bytes(125)
+        caminho = _write(tmp_path / "a.mp3", AUDIO + id3v1)
+        head = tj.read_head(caminho)
+        assert head.kind == "mp3"
+        assert head.data == b""
+
+    def test_flac_com_prefixo_id3_guarda_prefixo_e_blocos(self, tmp_path):
+        prefixo = _mp3_bytes()[: -len(AUDIO)]
+        caminho = _write(tmp_path / "a.flac", prefixo + _flac_bytes())
+        head = tj.read_head(caminho)
+        assert head.kind == "flac-id3"
+        assert head.data == prefixo + _flac_bytes()[: -len(AUDIO)]
+
 
 # --------------------------------------------------------------------------
 # Gravar + desfazer (ida e volta exata)
@@ -122,6 +138,29 @@ class TestIdaEVolta:
 
         assert tj.undo_run(base)["restored"] == 1
         assert (tmp_path / "a.mp3").read_bytes() == original
+
+    def test_mp3_so_id3v1_volta_sem_o_id3v2_criado(self, tmp_path, base, journal):
+        original = AUDIO + b"TAG" + bytes(125)
+        caminho = _write(tmp_path / "a.mp3", original)
+        assert journal.begin(caminho) is True
+        # A gravação cria um ID3v2 no início (como o mutagen faz).
+        _write(tmp_path / "a.mp3", _mp3_bytes(audio=original))
+        assert journal.finish(caminho) is True
+
+        assert tj.undo_run(base)["restored"] == 1
+        assert (tmp_path / "a.mp3").read_bytes() == original
+
+    def test_flac_com_prefixo_id3_volta_identico(self, tmp_path, base, journal):
+        prefixo = _mp3_bytes()[: -len(AUDIO)]
+        original = prefixo + _flac_bytes()
+        caminho = _write(tmp_path / "a.flac", original)
+        assert journal.begin(caminho) is True
+        # A gravação regrava os blocos Vorbis e perde o prefixo ID3.
+        _write(tmp_path / "a.flac", _flac_bytes(b"ARTIST=Depois"))
+        assert journal.finish(caminho) is True
+
+        assert tj.undo_run(base)["restored"] == 1
+        assert (tmp_path / "a.flac").read_bytes() == original
 
     def test_data_de_modificacao_e_restaurada(self, tmp_path, base, journal):
         caminho = _write(tmp_path / "a.flac", _flac_bytes())
@@ -311,3 +350,90 @@ class TestExecucoes:
         with open(os.path.join(journal.run_dir, "meta.json"), encoding="utf-8") as f:
             meta = json.load(f)
         assert meta["mode"] == "both" and meta["root"] == str(tmp_path)
+
+
+class TestRodapeId3v1:
+    def test_undo_recupera_id3v1_regravado_pelo_mutagen(self, tmp_path, base, journal):
+        """ID3.save real (v1=1) regrava o rodapé; o undo devolve o original."""
+        from mutagen import id3
+
+        id3v1 = (
+            b"TAG"
+            + b"Faixa".ljust(30, b"\x00")
+            + b"Artista".ljust(30, b"\x00")
+            + b"Album".ljust(30, b"\x00")
+            + b"2026"
+            + b"Trk ID: 123".ljust(28, b"\x00")
+            + bytes([0, 1, 255])
+        )
+        original = AUDIO + id3v1
+        caminho = _write(tmp_path / "a.mp3", original)
+        head = tj.read_head(caminho)
+        assert head.data == b"" and head.rodape == id3v1
+
+        assert journal.begin(caminho) is True
+        tags = id3.ID3(caminho)
+        tags.add(id3.USLT(encoding=3, lang="eng", desc="", text="letra nova"))
+        tags.save(caminho)  # padrão v1=1: cria ID3v2 e regrava o ID3v1
+        assert (tmp_path / "a.mp3").read_bytes() != original
+        assert journal.finish(caminho) is True
+
+        assert tj.undo_run(base)["restored"] == 1
+        assert (tmp_path / "a.mp3").read_bytes() == original
+
+    def test_undo_flac_nao_trunca_audio_com_tag_a_128_bytes_do_fim(
+        self, tmp_path, base, journal
+    ):
+        """'TAG' dentro do áudio FLAC não é ID3v1: nada é removido."""
+        audio = b"TAG" + bytes(125)
+        original = _flac_bytes(audio=audio)
+        caminho = _write(tmp_path / "a.flac", original)
+        assert journal.begin(caminho) is True
+        _write(tmp_path / "a.flac", _flac_bytes(comment=b"ARTIST=Depois", audio=audio))
+        assert journal.finish(caminho) is True
+        assert tj.undo_run(base)["restored"] == 1
+        assert (tmp_path / "a.flac").read_bytes() == original
+
+    def test_pending_antigo_sem_rodape_preserva_id3v1(self, tmp_path, base):
+        """pending.json de versão antiga: desfazer não apaga o ID3v1."""
+        import json as _json
+
+        id3v1 = b"TAG" + bytes(125)
+        caminho = _write(tmp_path / "a.mp3", AUDIO + id3v1)
+        journal = tj.Journal.create(base, "tags", str(tmp_path))
+        head = tj.read_head(caminho)
+        _json.dump(
+            {
+                "path": caminho,
+                "kind": head.kind,
+                "head": tj._b64(head.data),
+                "mtime_ns": head.mtime_ns,
+                "atime_ns": head.atime_ns,
+            },
+            open(journal.pending_path, "w", encoding="utf-8"),
+        )
+        # Arquivo intacto: nada a registrar, nada a apagar.
+        assert tj.undo_run(base)["restored"] == 0
+        assert (tmp_path / "a.mp3").read_bytes() == AUDIO + id3v1
+
+    def test_undo_flac_com_rodape_vazio_no_diario_restaura(
+        self, tmp_path, base, journal
+    ):
+        """Diário intermediário com rodape:"" em FLAC não trava o undo."""
+        import json as _json
+
+        audio = b"TAG" + bytes(125)
+        original = _flac_bytes(audio=audio)
+        caminho = _write(tmp_path / "a.flac", original)
+        assert journal.begin(caminho) is True
+        _write(tmp_path / "a.flac", _flac_bytes(comment=b"ARTIST=Depois", audio=audio))
+        assert journal.finish(caminho) is True
+        linhas = open(journal.journal_path, encoding="utf-8").read().splitlines()
+        entrada = _json.loads(linhas[-1])
+        entrada["rodape"] = ""
+        entrada["after_rodape"] = ""
+        with open(journal.journal_path, "w", encoding="utf-8") as handle:
+            handle.write(_json.dumps(entrada) + "\n")
+        resultado = tj.undo_run(base)
+        assert resultado["restored"] == 1 and resultado["changed_since"] == 0
+        assert (tmp_path / "a.flac").read_bytes() == original

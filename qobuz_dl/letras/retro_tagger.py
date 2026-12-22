@@ -8,6 +8,7 @@ import contextvars
 import logging
 import os
 import re
+import threading
 import time
 from typing import Any
 
@@ -40,6 +41,26 @@ logger = logging.getLogger(__name__)
 _TIMEOUT_FAIXA = 300.0
 
 _TIMEOUT_FAIXA = 300.0  # teto total por faixa, em segundos
+
+# Trava por caminho efetivo do ``.lrc``: ``Faixa.flac`` e ``Faixa.mp3``
+# compartilham o MESMO ``Faixa.lrc`` e rodam em workers paralelos. Sem
+# coordenar snapshot + gravação + reversão pelo caminho do ``.lrc``, a
+# reversão de uma candidata rejeitada pode sobrescrever a tradução que a
+# outra faixa acabou de salvar. A trava é por caminho (não global), então
+# faixas sem ``.lrc`` compartilhado continuam em paralelo.
+_TRAVAS_LRC: dict[str, threading.Lock] = {}
+_TRAVAS_LRC_GUARDA = threading.Lock()
+
+
+def _trava_do_lrc(caminho_audio: str) -> threading.Lock:
+    """Trava (única por processo) do ``.lrc`` que ``caminho_audio`` usa."""
+    lrc = os.path.splitext(str(caminho_audio))[0] + ".lrc"
+    chave = os.path.normcase(os.path.abspath(lrc)).casefold()
+    with _TRAVAS_LRC_GUARDA:
+        trava = _TRAVAS_LRC.get(chave)
+        if trava is None:
+            trava = _TRAVAS_LRC[chave] = threading.Lock()
+        return trava
 
 
 def extract_track_id(file_path: str) -> str | None:
@@ -1264,6 +1285,14 @@ async def process_retroactive_lyrics_async(
                     return True
 
                 def _gravar() -> Any:
+                    # Snapshot, gravação e reversão sob a trava do .lrc
+                    # efetivo: FLAC e MP3 de mesmo nome compartilham o
+                    # .lrc e um worker não pode reverter por cima do que
+                    # o outro acabou de salvar (ver _trava_do_lrc).
+                    with _trava_do_lrc(file_path):
+                        return _gravar_com_trava()
+
+                def _gravar_com_trava() -> Any:
                     import inspect as _inspect
 
                     from qobuz_dl import lyrics_journal as _lj
@@ -1278,6 +1307,25 @@ async def process_retroactive_lyrics_async(
                             _tj.read_head(file_path),
                             _lj._read_lrc(_lj._lrc_path(file_path)),
                         )
+                        # Sem cópia verificável do que o motor altera, não
+                        # grava: uma candidata recusada ficaria embutida
+                        # sem registro para desfazer. O snapshot cobre
+                        # MP3 sem ID3v2 (cabeçalho vazio) e FLAC com
+                        # prefixo ID3; o que sobra é formato ilegível.
+                        if embed_lyrics and snap_local.head is None:
+                            logger.debug(
+                                "Retroativo não grava %s: metadados sem "
+                                "snapshot verificável para reversão.",
+                                file_path,
+                            )
+                            return {"success": False}
+                        if save_lrc and snap_local.lrc is None:
+                            logger.debug(
+                                "Retroativo não grava %s: .lrc ilegível "
+                                "para snapshot de reversão.",
+                                file_path,
+                            )
+                            return {"success": False}
                     suporta_tipo = (
                         "current_translation_kind"
                         in _inspect.signature(engine.fetch_and_inject).parameters
@@ -1310,23 +1358,33 @@ async def process_retroactive_lyrics_async(
                     if (exigir_humana or exigir_traducao) and not _aceita(
                         res, suporta_tipo
                     ):
-                        if snap_local is not None and res.get("success"):
-                            # Restaura metadados e .lrc de antes da chamada.
+                        if snap_local is not None:
+                            # Restaura SÓ o que esta chamada alterou
+                            # (mesmo se o motor devolveu success=False
+                            # depois de gravar): metadados e .lrc de
+                            # antes, byte a byte. O que não mudou não é
+                            # tocado -- em especial o .lrc compartilhado
+                            # com o outro formato da mesma faixa, que a
+                            # trava do .lrc mantém estável aqui dentro.
                             if snap_local.head is not None:
                                 atual = _tj.read_head(file_path)
-                                if atual is not None:
+                                if atual is not None and not atual.mesmo_estado(
+                                    snap_local.head
+                                ):
                                     _tj._write_with_new_head(
                                         file_path,
                                         snap_local.head.data,
                                         len(atual.data),
+                                        snap_local.head.rodape,
                                     )
                             if snap_local.lrc is not None:
-                                existia, conteudo = snap_local.lrc
                                 lrc_path = _lj._lrc_path(file_path)
-                                if existia and conteudo is not None:
-                                    _lj._write_bytes_atomic(lrc_path, conteudo)
-                                elif not existia and os.path.exists(lrc_path):
-                                    os.remove(lrc_path)
+                                if _lj._read_lrc(lrc_path) != snap_local.lrc:
+                                    existia, conteudo = snap_local.lrc
+                                    if existia and conteudo is not None:
+                                        _lj._write_bytes_atomic(lrc_path, conteudo)
+                                    elif not existia and os.path.exists(lrc_path):
+                                        os.remove(lrc_path)
                         return dict(res, success=False)
                     if diario and snap is not None:
                         diario.record(file_path, snap)

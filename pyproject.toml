@@ -41,7 +41,11 @@ dependencies = [
     # backpressure, com o contrato de cancelamento da 0.9.1); Python
     # puro, instala no a-Shell. Faixa estreita: minor novo pode mudar
     # a API interna que os shims em
-    # qobuz_dl/ reexportam.
+    # qobuz_dl/ reexportam. O piso NÃO sobe a cada recurso novo do
+    # núcleo (decisão registrada): quem está com núcleo anterior
+    # degrada sem erro -- ponte/reserva local cobre o que dá e o
+    # recurso que só o núcleo novo tem (ex.: tradução automática)
+    # simplesmente não age até o núcleo publicar/atualizar.
     "ultra-core>=0.9.1,<0.10",
     "pathvalidate",
     # http2 (h2) + socks (socksio, Python puro): proxy socks5:// funciona

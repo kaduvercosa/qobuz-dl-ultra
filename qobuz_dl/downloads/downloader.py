@@ -517,6 +517,254 @@ def _pasta_existente_do_album(base_path: str, folder_name: str) -> Optional[str]
     return candidatos[0]
 
 
+def _album_id_da_tag(caminho_audio: str) -> Optional[str]:
+    """ID do álbum Qobuz gravado na tag do arquivo, ou None.
+
+    Mesma precedência da sincronização da biblioteca
+    (``biblioteca/sync.py``): ``QDL_ALBUM_ID`` (legada) antes de
+    ``QOBUZALBUMID``, nos dois formatos.
+    """
+    try:
+        if caminho_audio.lower().endswith(".flac"):
+            from mutagen.flac import FLAC
+
+            audio = FLAC(caminho_audio)
+            for tag in ("QDL_ALBUM_ID", "QOBUZALBUMID", "QOBUZ ALBUM ID", "ALBUM_ID"):
+                valor = audio.get(tag)
+                if valor and str(valor[0]).strip():
+                    return str(valor[0]).strip()
+        elif caminho_audio.lower().endswith(".mp3"):
+            from mutagen.id3 import ID3
+
+            frames: dict[str, str] = {}
+            for frame in ID3(caminho_audio).getall("TXXX"):
+                desc = frame.desc.upper().replace(" ", "").replace("_", "")
+                if desc in ("QDLALBUMID", "QOBUZALBUMID") and frame.text:
+                    valor = str(frame.text[0]).strip()
+                    if valor:
+                        frames.setdefault(desc, valor)
+            return frames.get("QDLALBUMID") or frames.get("QOBUZALBUMID")
+    except Exception as exc:  # arquivo parcial/corrompido/sem tags
+        logger.debug("Falha ao ler QOBUZALBUMID de %s: %s", caminho_audio, exc)
+    return None
+
+
+def _identidade_album_da_pasta(pasta: str) -> Optional[str]:
+    """ID do álbum ao qual ``pasta`` já pertence, ou None se não der p/ saber.
+
+    Primeiro a sentinela ``.streamrip.json`` da pasta; sem ela, a tag
+    ``QOBUZALBUMID`` do primeiro áudio que a trouxer (inclui subpastas de
+    disco). Sentinela de outra fonte devolve ``"fonte:id"`` -- nunca casa
+    com um ID do Qobuz, então a pasta não é adotada por engano. Pasta sem
+    sentinela nem tag de ID devolve None: identidade desconhecida não é
+    prova de outro álbum (biblioteca antiga continua sendo adotada).
+    """
+    try:
+        from qobuz_dl import sentinel as _sentinel
+
+        payload = _sentinel.read_sentinel(pasta)
+        if payload:
+            fonte, album_id = _sentinel.sentinel_identity(payload)
+            if album_id:
+                return str(album_id) if fonte == "qobuz" else f"{fonte}:{album_id}"
+    except Exception as exc:
+        logger.debug("Falha ao ler a sentinela de %s: %s", pasta, exc)
+    try:
+        for raiz, _dirs, arquivos in os.walk(pasta):
+            for nome in sorted(arquivos):
+                if nome.lower().endswith((".flac", ".mp3")):
+                    album_id = _album_id_da_tag(os.path.join(raiz, nome))
+                    if album_id:
+                        return album_id
+    except OSError as exc:
+        logger.debug("Falha ao varrer %s p/ identidade do álbum: %s", pasta, exc)
+    return None
+
+
+def _com_sufixo_homonimo(folder_name: str, sufixo: str) -> str:
+    """``folder_name`` com o sufixo de homônimo ANTES da tag de qualidade.
+
+    ``Album [FLAC 24/96]`` + `` [123]`` vira ``Album [123] [FLAC 24/96]``:
+    a tag de qualidade continua no fim, então ``_sem_tag_qualidade`` e a
+    correção de pasta no fim do download reconhecem a pasta nas próximas
+    execuções.
+    """
+    if not sufixo:
+        return folder_name
+    m = re.search(
+        r"(\s*\[(?:FLAC|MP3|AAC|ALAC|ATMOS|misto)[^\]]*\]\s*)$",
+        folder_name,
+        flags=re.IGNORECASE,
+    )
+    if m:
+        return folder_name[: m.start()] + sufixo + m.group(1)
+    return folder_name + sufixo
+
+
+# Reserva de pasta por ID do álbum, neste processo: na playlist como
+# álbuns em paralelo, o primeiro worker cria a pasta antes de gravar
+# qualquer identificação (tag/sentinela); sem reserva, o segundo worker
+# adota a pasta ainda sem identidade e mistura os homônimos. A reserva
+# vincula o caminho ao ID na mesma operação que escolhe o destino,
+# antes de qualquer espera; a identidade persistente continua sendo a
+# sentinela/tag quando o áudio chega.
+_PASTAS_RESERVADAS: dict[str, str] = {}
+_PASTAS_RESERVADAS_TRAVA = threading.Lock()
+
+
+def _chave_pasta(caminho: str) -> str:
+    return os.path.normcase(os.path.abspath(caminho)).casefold()
+
+
+def _sufixo_da_pasta_forcada(
+    folder_name: str, album_id: Any, nome_renderizado: str = ""
+) -> str:
+    """Sufixo de homônimo já presente no nome (``retry``), ou ``""``.
+
+    Se o próprio formato já traz o ID (``{album} [{album_id}]``), o
+    ``[ID]`` da pasta veio do formato, não da desambiguação: devolver
+    sufixo duplicaria o ID na finalização.
+    """
+    album_id = str(album_id or "").strip()
+    if not album_id or f"[{album_id}]" in nome_renderizado:
+        return ""
+    for sufixo in (f" [{album_id}] (3)", f" [{album_id}] (2)", f" [{album_id}]"):
+        if sufixo in folder_name:
+            return sufixo
+    return ""
+
+
+def _registrar_identidade_pasta(
+    pasta: str, album_id: Any, titulo: str, artista: str, total_faixas: int
+) -> None:
+    """Sentinela de identidade numa pasta criada sem áudio (só encarte).
+
+    Sem ela, a pasta do ``--booklet-only`` fica sem identificação e um
+    download posterior de álbum homônimo pode reaproveitá-la. As faixas
+    entram como não baixadas: é identidade, não conclusão. Nunca
+    substitui sentinela existente (registro rico de álbum já baixado) e
+    não grava em pasta com áudio: atribuir o ID do encarte a áudio
+    preexistente sem identidade verificável marcaria a pasta como do
+    álbum errado. O destino do ``--booklet-only`` já é separado nesse
+    caso (``exigir_identidade`` no resolvedor).
+    """
+    try:
+        from qobuz_dl import sentinel as _sentinel
+
+        if os.path.exists(os.path.join(pasta, _sentinel.SENTINEL_FILENAME)):
+            return
+        for _raiz, _dirs, arquivos in os.walk(pasta):
+            if any(nome.lower().endswith((".flac", ".mp3")) for nome in arquivos):
+                return
+
+        _sentinel.write_sentinel(
+            pasta,
+            _sentinel.build_payload(
+                "qobuz",
+                album_id,
+                titulo,
+                artista,
+                total_faixas,
+                [],
+            ),
+        )
+    except Exception as exc:
+        logger.debug("Sentinela de identidade nao gravada em %s: %s", pasta, exc)
+
+
+def _resolver_destino_album(
+    base_path: str,
+    folder_name: str,
+    album_id: Any,
+    exigir_identidade: bool = False,
+) -> tuple[str, str]:
+    """Destino do álbum sem misturar álbuns homônimos; ``(pasta, sufixo)``.
+
+    Com ``{artist}/{album}`` (pasta só com o 1º artista principal), um
+    disco solo e uma colaboração de mesmo título e primeiro artista
+    calculam a MESMA pasta. Antes de adotar uma pasta existente, confirma
+    a identidade dela (sentinela ou tag ``QOBUZALBUMID``): sendo de OUTRO
+    álbum, o destino ganha sufixo estável com o ID deste álbum
+    (``Album [123]``), e o mesmo sufixo vale na finalização -- o segundo
+    download não trata arquivo do primeiro como já baixado nem substitui
+    a sentinela dele. Considera também as variantes ``[IN PROGRESS]`` /
+    ``[INCOMPLETE]`` e a pasta legada com outra tag de qualidade. A
+    escolha reserva o caminho para este ID neste processo (workers
+    paralelos da playlist como álbuns não adotam pasta recém-criada e
+    ainda sem identidade de outro homônimo). Com
+    ``exigir_identidade`` (``--booklet-only``), pasta existente com
+    áudio e sem identidade verificável também é conflito: o encarte
+    vai para destino separado em vez de atribuir a pasta ao álbum
+    pedido sem prova. Entre os destinos válidos, um com identidade
+    CONFIRMADA deste ID vence um sem identidade: depois do encarte na
+    pasta separada, o download completo reencontra essa pasta em vez
+    de adotar a antiga desconhecida (que pode ser do homônimo).
+    """
+    album_id = str(album_id or "").strip()
+    if not album_id or not folder_name:
+        return os.path.join(base_path, folder_name), ""
+    with _PASTAS_RESERVADAS_TRAVA:
+        return _resolver_destino_album_com_trava(
+            base_path, folder_name, album_id, exigir_identidade
+        )
+
+
+def _pasta_tem_audio(pasta: str) -> bool:
+    for _raiz, _dirs, arquivos in os.walk(pasta):
+        if any(nome.lower().endswith((".flac", ".mp3")) for nome in arquivos):
+            return True
+    return False
+
+
+def _resolver_destino_album_com_trava(
+    base_path: str,
+    folder_name: str,
+    album_id: str,
+    exigir_identidade: bool = False,
+) -> tuple[str, str]:
+    avaliados = []
+    for sufixo in ("", f" [{album_id}]", f" [{album_id}] (2)", f" [{album_id}] (3)"):
+        nome = _com_sufixo_homonimo(folder_name, sufixo)
+        candidatas = [
+            os.path.join(base_path, nome),
+            os.path.join(base_path, f"[INCOMPLETE] {nome}"),
+            os.path.join(base_path, f"[IN PROGRESS] {nome}"),
+        ]
+        legada = _pasta_existente_do_album(base_path, nome)
+        if legada and legada not in candidatas:
+            candidatas.append(legada)
+        reservado_outro = any(
+            _PASTAS_RESERVADAS.get(_chave_pasta(pasta)) not in (None, album_id)
+            for pasta in candidatas
+        )
+        existentes = [p for p in candidatas if os.path.isdir(p)]
+        conflito = reservado_outro
+        confirmado = False
+        for pasta in existentes:
+            identidade = _identidade_album_da_pasta(pasta)
+            if identidade == album_id:
+                confirmado = True
+            elif identidade is not None:
+                conflito = True
+            elif exigir_identidade and _pasta_tem_audio(pasta):
+                conflito = True
+        avaliados.append((sufixo, nome, candidatas, conflito, confirmado))
+    # Identidade confirmada primeiro; sem nenhuma, o primeiro destino
+    # válido (pasta antiga desconhecida continua adotada).
+    for exigir_confirmado in (True, False):
+        for sufixo, nome, candidatas, conflito, confirmado in avaliados:
+            if conflito or (exigir_confirmado and not confirmado):
+                continue
+            for pasta in candidatas:
+                _PASTAS_RESERVADAS[_chave_pasta(pasta)] = album_id
+            return os.path.join(base_path, nome), sufixo
+    # Três homônimos com o mesmo ID de sufixo ocupados por outros álbuns:
+    # não adivinha nem mistura -- devolve o último candidato e o fluxo
+    # normal avisa que o destino já existe sem sobrescrever.
+    nome = _com_sufixo_homonimo(folder_name, f" [{album_id}] (3)")
+    return os.path.join(base_path, nome), f" [{album_id}] (3)"
+
+
 def _renomear_pasta_seguro(origem: str, destino: str) -> str:
     """Renomeia a pasta sem sobrescrever destino; devolve o caminho final.
 
@@ -1339,6 +1587,7 @@ class Download:
         # folder_format tenha mudado desde então (senão criaria outra pasta e
         # baixaria o álbum inteiro de novo).
         _pasta_forcada = getattr(self, "force_album_dir", None)
+        _nome_renderizado = os.path.basename(target_dirn)
         if _pasta_forcada:
             target_dirn = _pasta_forcada
 
@@ -1359,6 +1608,38 @@ class Download:
             working_dirn = target_dirn
             incomplete_dirn = target_dirn
             inprogress_dirn = target_dirn
+
+        # Álbuns homônimos (mesmo título e 1º artista, IDs diferentes)
+        # calculam a mesma pasta: se a pasta existente é de OUTRO álbum
+        # (sentinela/tag), este ganha destino estável com sufixo de ID,
+        # preservado também na correção de pasta da finalização. O
+        # `retry` (pasta forçada) já sabe onde o álbum está: não mexe.
+        _sufixo_homonimo = ""
+        if _pasta_forcada and not _eh_raiz:
+            # `retry` de homônimo: a pasta forçada já traz o sufixo de
+            # ID; preservá-lo na renderização final, senão a pasta
+            # concluída tenta voltar ao nome do outro álbum e fica
+            # marcada [IN PROGRESS].
+            _sufixo_homonimo = _sufixo_da_pasta_forcada(
+                folder_name, album_meta.get("id") or self.item_id, _nome_renderizado
+            )
+        if not _eh_raiz and not _pasta_forcada:
+            target_dirn, _sufixo_homonimo = _resolver_destino_album(
+                base_path,
+                folder_name,
+                album_meta.get("id") or self.item_id,
+                exigir_identidade=bool(getattr(self, "booklet_only", False)),
+            )
+            if _sufixo_homonimo:
+                base_path, folder_name = os.path.split(target_dirn)
+                incomplete_dirn = os.path.join(base_path, f"[INCOMPLETE] {folder_name}")
+                inprogress_dirn = os.path.join(
+                    base_path, f"[IN PROGRESS] {folder_name}"
+                )
+                ui.warn(
+                    "Já existe uma pasta com esse nome de outro álbum; "
+                    f"este vai para '{folder_name}' para não misturar."
+                )
 
         if is_standard_album and not _eh_raiz:
             working_dirn = inprogress_dirn
@@ -1566,6 +1847,16 @@ class Download:
 
             if getattr(self, "booklet_only", False):
                 ui.skip("Flag --booklet-only ativa. Pulando faixas de audio.")
+                if getattr(self.settings, "write_sentinel", True):
+                    # Pasta sem áudio precisa de identidade persistente,
+                    # senão um homônimo posterior pode reaproveitá-la.
+                    _registrar_identidade_pasta(
+                        working_dirn,
+                        album_meta.get("id") or self.item_id,
+                        album_title,
+                        artist_name,
+                        track_count,
+                    )
                 if is_standard_album and working_dirn == inprogress_dirn:
                     try:
                         os.rename(working_dirn, incomplete_dirn)
@@ -1879,6 +2170,15 @@ class Download:
                         os.path.dirname(_pasta_forcada),
                         os.path.basename(_renderizado),
                     )
+                if _sufixo_homonimo:
+                    # O sufixo de homônimo sobrevive à correção pela
+                    # qualidade real: sem ele a pasta final voltaria a
+                    # colidir com a do outro álbum.
+                    _base_render, _nome_render = os.path.split(_renderizado)
+                    _renderizado = os.path.join(
+                        _base_render,
+                        _com_sufixo_homonimo(_nome_render, _sufixo_homonimo),
+                    )
                 if is_standard_album and not _completo:
                     _destino_final = os.path.join(
                         os.path.dirname(_renderizado),
@@ -1891,6 +2191,11 @@ class Download:
                     # Destino corrigido ocupado: mantém o marcador
                     # [INCOMPLETE] no nome provisório, sem sobrescrever.
                     final_dirn = _renomear_pasta_seguro(working_dirn, incomplete_dirn)
+                elif final_dirn == working_dirn and is_standard_album and _completo:
+                    # Correção de qualidade bloqueada (destino ocupado):
+                    # finaliza no destino calculado sem o marcador de
+                    # trabalho, em vez de deixar [IN PROGRESS] p/ trás.
+                    final_dirn = _renomear_pasta_seguro(working_dirn, target_dirn)
             elif is_standard_album and working_dirn == inprogress_dirn:
                 final_dirn = target_dirn if _completo else incomplete_dirn
                 final_dirn = _renomear_pasta_seguro(working_dirn, final_dirn)
@@ -2319,6 +2624,7 @@ class Download:
         bit_depth: object | None = None
         sampling_rate: str | int | float | None = None
         dirn: str | None = None
+        _sufixo_homonimo_faixa = ""
         url = ""
         release_date = ""
         # Qualidade real da faixa: stream entregue (cabeçalho/pasta
@@ -2481,6 +2787,28 @@ class Download:
                     raise ValueError(
                         "Não foi possivel determinar a pasta de destino da faixa."
                     )
+                # Faixa avulsa/lote (não playlist normal): a pasta é a do
+                # álbum dela, então álbum homônimo de outro ID não pode
+                # ser adotado -- destino com sufixo de ID, como no álbum.
+                if not (
+                    getattr(self, "is_playlist", False)
+                    and not getattr(self, "playlist_as_albums", False)
+                ):
+                    _base_pasta, _nome_pasta = os.path.split(dirn)
+                    if _nome_pasta and os.path.normpath(dirn) != os.path.normpath(
+                        str(self.path)
+                    ):
+                        dirn, _sufixo_homonimo_faixa = _resolver_destino_album(
+                            _base_pasta,
+                            _nome_pasta,
+                            (track_meta.get("album") or {}).get("id"),
+                        )
+                        if _sufixo_homonimo_faixa:
+                            ui.warn(
+                                "Já existe uma pasta com esse nome de outro "
+                                f"álbum; esta faixa vai para "
+                                f"'{os.path.basename(dirn)}' para não misturar."
+                            )
                 if not os.path.exists(dirn) and not getattr(self, "is_playlist", False):
                     # Pasta legada [FLAC 24] é a mesma pasta: adotar
                     # em vez de criar [FLAC 24/96] e baixar de novo.
@@ -2739,6 +3067,14 @@ class Download:
                             self.path,
                             legacy_charmap=legacy_flag,
                         )
+                        if _dirn_real and _sufixo_homonimo_faixa:
+                            _base_real, _nome_real = os.path.split(_dirn_real)
+                            _dirn_real = os.path.join(
+                                _base_real,
+                                _com_sufixo_homonimo(
+                                    _nome_real, _sufixo_homonimo_faixa
+                                ),
+                            )
                         if _dirn_real and os.path.abspath(
                             _dirn_real
                         ) != os.path.abspath(dirn):

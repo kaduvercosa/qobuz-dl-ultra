@@ -6,8 +6,12 @@
 # arquivo guardamos o BLOCO DE METADADOS original, byte a byte:
 #
 #   - FLAC: os blocos de metadados (STREAMINFO, VORBIS_COMMENT, PICTURE...),
-#     tudo entre "fLaC" e o primeiro quadro de áudio;
-#   - MP3 : o cabeçalho ID3v2 inteiro (quadros de texto e capa).
+#     tudo entre "fLaC" e o primeiro quadro de áudio; FLAC precedido de um
+#     prefixo ID3 guarda o prefixo JUNTO com os blocos (senão a restauração
+#     devolveria só o ID3 e perderia os comentários Vorbis alterados);
+#   - MP3 : o cabeçalho ID3v2 inteiro (quadros de texto e capa); MP3 sem
+#     ID3v2 (só ID3v1 no fim, ou nenhum) guarda o cabeçalho VAZIO, para a
+#     restauração remover o ID3v2 que uma gravação tenha criado.
 #
 # O ÁUDIO em si nunca é copiado. Como o registro trabalha direto nos bytes do
 # contêiner (Python puro, sem mutagen), a restauração é exata e não depende de
@@ -53,55 +57,134 @@ _CHUNK = 1024 * 1024
 class Head:
     """Estado cru dos metadados de um arquivo, num instante."""
 
-    kind: str  # "flac" | "mp3"
+    kind: str  # "flac" | "flac-id3" (prefixo ID3 + blocos) | "mp3"
     data: bytes  # do início do arquivo até o fim dos metadados
     mtime_ns: int
     atime_ns: int
+    # Rodapé ID3v1 do MP3 (128 bytes começando com "TAG"), b"" se o MP3
+    # não tiver, ou None quando não se aplica/não se sabe (FLAC -- onde
+    # "TAG" a 128 bytes do fim pode ser áudio -- e snapshot antigo sem o
+    # campo). O mutagen regrava esse rodapé ao salvar (v1=1 é o padrão),
+    # então ele faz parte do snapshot: sem ele, desfazer/reverter remove
+    # o ID3v2 criado mas perde as tags ID3v1 originais.
+    rodape: Optional[bytes] = None
 
     @property
     def digest(self) -> str:
         return hashlib.sha256(self.data).hexdigest()
+
+    def mesmo_estado(self, outro: "Head") -> bool:
+        """Cabeçalho E rodapé ID3v1 iguais (o estado completo guardado).
+
+        Rodapé desconhecido (None de um lado) não prova diferença:
+        compara só o cabeçalho, como nos diários antigos.
+        """
+        return self.digest == outro.digest and (
+            self.rodape is None or outro.rodape is None or self.rodape == outro.rodape
+        )
+
+
+def _ler_rodape_id3v1(handle: Any, tamanho: int) -> bytes:
+    """Os 128 bytes do ID3v1 no fim do arquivo, ou b"" se não houver."""
+    if tamanho < 128:
+        return b""
+    handle.seek(tamanho - 128)
+    rodape = handle.read(128)
+    return rodape if len(rodape) == 128 and rodape[:3] == b"TAG" else b""
 
 
 def _syncsafe(raw: bytes) -> int:
     return (raw[0] << 21) | (raw[1] << 14) | (raw[2] << 7) | raw[3]
 
 
+def _ler_blocos_flac(handle: Any, ja_lidos: int) -> Optional[bytes]:
+    """Blocos de metadados do FLAC a partir do ``fLaC`` já conferido.
+
+    O cursor deve estar logo depois do ``fLaC``; ``ja_lidos`` é o tamanho
+    do que vem antes dele (prefixo ID3, se houver), para o teto de tamanho.
+    Devolve ``fLaC`` + blocos, ou None se truncado/absurdo.
+    """
+    parts = [b"fLaC"]
+    total = ja_lidos + 4
+    while True:
+        header = handle.read(4)
+        if len(header) < 4:
+            return None
+        length = int.from_bytes(header[1:4], "big")
+        total += 4 + length
+        if total > MAX_HEAD_BYTES:
+            return None
+        body = handle.read(length)
+        if len(body) < length:
+            return None
+        parts += [header, body]
+        if header[0] & 0x80:
+            break
+    return b"".join(parts)
+
+
 def read_head(path: str) -> Optional[Head]:
-    """Lê o bloco de metadados cru de um FLAC ou MP3; None se não reconhecer."""
+    """Lê o bloco de metadados cru de um FLAC ou MP3; None se não reconhecer.
+
+    Dois formatos reais que o snapshot precisa cobrir, senão uma gravação
+    rejeitada/desfeita não volta atrás:
+
+    - MP3 sem ID3v2 no início (só ID3v1 no fim do arquivo, ou nenhum):
+      o cabeçalho é VAZIO (``data == b""``). O mutagen lê o ID3v1 e, ao
+      gravar, cria um ID3v2 novo no início; restaurar o vazio remove esse
+      ID3v2 e preserva o áudio byte a byte. O rodapé ID3v1 vai no
+      snapshot (``rodape``) porque o mutagen o regrava ao salvar: sem
+      ele, a restauração perderia as tags ID3v1 originais.
+    - FLAC precedido de prefixo ID3: o cabeçalho é o prefixo MAIS os
+      blocos de metadados do FLAC (``kind == "flac-id3"``), porque é nos
+      comentários Vorbis que a gravação mexe, não no prefixo.
+    """
     try:
         stat = os.stat(path)
         with open(path, "rb") as handle:
             start = handle.read(10)
             if start[:4] == b"fLaC":
                 handle.seek(4)
-                parts = [b"fLaC"]
-                total = 4
-                while True:
-                    header = handle.read(4)
-                    if len(header) < 4:
-                        return None
-                    length = int.from_bytes(header[1:4], "big")
-                    total += 4 + length
-                    if total > MAX_HEAD_BYTES:
-                        return None
-                    body = handle.read(length)
-                    if len(body) < length:
-                        return None
-                    parts += [header, body]
-                    if header[0] & 0x80:
-                        break
-                return Head("flac", b"".join(parts), stat.st_mtime_ns, stat.st_atime_ns)
+                data = _ler_blocos_flac(handle, 0)
+                if data is None:
+                    return None
+                return Head("flac", data, stat.st_mtime_ns, stat.st_atime_ns)
             if start[:3] == b"ID3" and len(start) == 10:
                 size = _syncsafe(start[6:10])
                 total = 10 + size + (10 if start[5] & 0x10 else 0)
                 if total > MAX_HEAD_BYTES:
                     return None
                 handle.seek(0)
-                data = handle.read(total)
-                if len(data) < total:
+                prefixo = handle.read(total)
+                if len(prefixo) < total:
                     return None
-                return Head("mp3", data, stat.st_mtime_ns, stat.st_atime_ns)
+                # FLAC com prefixo ID3: o que segue o prefixo é o FLAC.
+                if handle.read(4) == b"fLaC":
+                    blocos = _ler_blocos_flac(handle, total)
+                    if blocos is None:
+                        return None
+                    return Head(
+                        "flac-id3",
+                        prefixo + blocos,
+                        stat.st_mtime_ns,
+                        stat.st_atime_ns,
+                    )
+                return Head(
+                    "mp3",
+                    prefixo,
+                    stat.st_mtime_ns,
+                    stat.st_atime_ns,
+                    _ler_rodape_id3v1(handle, stat.st_size),
+                )
+            if path.lower().endswith(".mp3"):
+                # Sem ID3v2 no início: cabeçalho vazio (ver docstring).
+                return Head(
+                    "mp3",
+                    b"",
+                    stat.st_mtime_ns,
+                    stat.st_atime_ns,
+                    _ler_rodape_id3v1(handle, stat.st_size),
+                )
     except OSError as exc:
         logger.debug("Falha ao ler metadados crus de %s: %s", path, exc)
     return None
@@ -219,6 +302,9 @@ class Journal:
                     "path": os.path.abspath(path),
                     "kind": head.kind,
                     "head": _b64(head.data),
+                    **(
+                        {"rodape": _b64(head.rodape)} if head.rodape is not None else {}
+                    ),
                     "mtime_ns": head.mtime_ns,
                     "atime_ns": head.atime_ns,
                 }
@@ -233,8 +319,8 @@ class Journal:
             return False
         changed = False
         current = read_head(path)
-        if current is None or current.digest != pre.digest:
-            self._commit(os.path.abspath(path), pre, current.digest if current else "")
+        if current is None or not current.mesmo_estado(pre):
+            self._commit(os.path.abspath(path), pre, current)
             changed = True
         self._clear_pending()
         return changed
@@ -256,9 +342,9 @@ class Journal:
         if pre is None:
             return False
         current = read_head(path)
-        if current is not None and current.digest == pre.digest:
+        if current is not None and current.mesmo_estado(pre):
             return False
-        self._commit(os.path.abspath(path), pre, current.digest if current else "")
+        self._commit(os.path.abspath(path), pre, current)
         return True
 
     def _clear_pending(self) -> None:
@@ -268,7 +354,7 @@ class Journal:
             # Limpeza best-effort: o arquivo pode já ter sumido.
             pass
 
-    def _commit(self, path: str, pre: Head, after_digest: str) -> None:
+    def _commit(self, path: str, pre: Head, after: Optional[Head]) -> None:
         before: dict[str, Any]
         if pre.kind == "flac":
             blocks = []
@@ -285,7 +371,16 @@ class Journal:
             "kind": pre.kind,
             "before": before,
             "before_hash": pre.digest,
-            "after_hash": after_digest,
+            "after_hash": after.digest if after else "",
+            # Rodapé só entra quando conhecido (MP3): campo ausente =
+            # preservar a cauda do arquivo ao desfazer (FLAC e diário
+            # antigo), nunca truncar 128 bytes de áudio.
+            **({"rodape": _b64(pre.rodape)} if pre.rodape is not None else {}),
+            **(
+                {"after_rodape": _b64(after.rodape)}
+                if after is not None and after.rodape is not None
+                else {}
+            ),
             "mtime_ns": pre.mtime_ns,
             "atime_ns": pre.atime_ns,
         }
@@ -365,11 +460,16 @@ def _recover_pending(run_dir: str) -> bool:
             _unb64(data["head"]),
             int(data.get("mtime_ns", 0)),
             int(data.get("atime_ns", 0)),
+            # FLAC não tem ID3v1: campo presente (diário de versão
+            # intermediária) é ignorado, nunca vira instrução de truncar.
+            _unb64(data["rodape"])
+            if data.get("rodape") is not None and data.get("kind") == "mp3"
+            else None,
         )
         journal = Journal(run_dir)
         current = read_head(data["path"])
-        if current is not None and current.digest != pre.digest:
-            journal._commit(data["path"], pre, current.digest)
+        if current is not None and not current.mesmo_estado(pre):
+            journal._commit(data["path"], pre, current)
             return True
     except (OSError, ValueError, KeyError) as exc:
         logger.debug("Não foi possível recuperar o pending de %s: %s", run_dir, exc)
@@ -400,18 +500,37 @@ def _rebuild_head(entry: dict, blobs_dir: str) -> bytes:
     return blob(before["blob"])
 
 
-def _write_with_new_head(path: str, new_head: bytes, old_head_len: int) -> None:
+def _write_with_new_head(
+    path: str,
+    new_head: bytes,
+    old_head_len: int,
+    rodape: Optional[bytes] = None,
+) -> None:
+    """Troca o cabeçalho preservando o áudio; ``rodape`` restaura o ID3v1.
+
+    Com ``rodape`` (bytes, pode ser vazio): o rodapé ID3v1 atual sai e o
+    guardado entra no fim -- é o que desfaz a regravação do rodapé que o
+    mutagen faz ao salvar (v1=1). Sem ``rodape`` (None), o restante do
+    arquivo é copiado como está (entradas antigas do diário).
+    """
     folder = os.path.dirname(path) or "."
     fd, tmp = tempfile.mkstemp(dir=folder, prefix=".~undo_")
     try:
         with os.fdopen(fd, "wb") as out, open(path, "rb") as src:
             out.write(new_head)
             src.seek(old_head_len)
-            while True:
-                chunk = src.read(_CHUNK)
-                if not chunk:
-                    break
-                out.write(chunk)
+            if rodape is None:
+                while True:
+                    chunk = src.read(_CHUNK)
+                    if not chunk:
+                        break
+                    out.write(chunk)
+            else:
+                resto = src.read()
+                if len(resto) >= 128 and resto[-128:-125] == b"TAG":
+                    resto = resto[:-128]
+                out.write(resto)
+                out.write(rodape)
         shutil.copymode(path, tmp)
         replace_atomic(tmp, path)
     except BaseException:
@@ -492,25 +611,52 @@ def undo_run(
                 result["missing"] += 1
                 report("missing", path)
                 continue
-            if current.digest != entry["after_hash"] and not force:
+            # Rodapé só vale p/ MP3: em FLAC/flac-id3 o campo (mesmo
+            # presente num diário intermediário) é ignorado -- comparar
+            # b"" com o None lido marcaria o arquivo como alterado e a
+            # reescrita poderia truncar áudio começando com "TAG".
+            _eh_mp3 = entry.get("kind") == "mp3"
+            rodape_antes = (
+                _unb64(entry["rodape"])
+                if _eh_mp3 and entry.get("rodape") is not None
+                else None
+            )
+            rodape_depois = (
+                _unb64(entry["after_rodape"])
+                if _eh_mp3 and entry.get("after_rodape") is not None
+                else None
+            )
+            if (
+                current.digest != entry["after_hash"]
+                or (rodape_depois is not None and current.rodape != rodape_depois)
+            ) and not force:
                 result["changed_since"] += 1
                 report("changed_since", path)
                 continue
-            if current.digest == entry["before_hash"]:
+            if current.digest == entry["before_hash"] and (
+                rodape_antes is None or current.rodape == rodape_antes
+            ):
                 continue  # já está como antes
             if dry_run:
                 result["would_restore"] += 1
                 report("would_restore", path)
                 continue
             _write_with_new_head(
-                path, _rebuild_head(entry, blobs_dir), len(current.data)
+                path,
+                _rebuild_head(entry, blobs_dir),
+                len(current.data),
+                rodape_antes,
             )
             try:
                 os.utime(path, ns=(entry["atime_ns"], entry["mtime_ns"]))
             except OSError:
                 logger.debug("Não restaurou as datas de %s", path, exc_info=True)
             restored = read_head(path)
-            if restored is None or restored.digest != entry["before_hash"]:
+            if (
+                restored is None
+                or restored.digest != entry["before_hash"]
+                or (rodape_antes is not None and restored.rodape != rodape_antes)
+            ):
                 result["verify_failed"] += 1
                 report("verify_failed", path)
             else:

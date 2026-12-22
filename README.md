@@ -468,7 +468,7 @@ python3 -m tests.manual.ver_pausas_qobuz LINK --so-pausas   # só as pausas
 python3 -m tests.manual.ver_pausas_qobuz LINK --min 2       # testa outro mínimo (2 s), só nesta execução
 ```
 
-**Tradução automática (opt-in).** Desligada por padrão: ligue com `lyrics_auto_translation = true`, `--lyrics-auto-translation` ou no assistente (`Tradução automática: [ Não ] Sim`). Usa o Google Tradutor web não oficial — as linhas da letra são enviadas ao Google — e só entra quando nenhuma fonte traz tradução humana (incl. LrcRed); o COMMENT marca `tradução automática`. O efeito depende do ultra-core novo; com o publicado 0.9.2 nada é enviado.
+**Tradução automática (opt-in).** Desligada por padrão: ligue com `lyrics_auto_translation = true`, `--lyrics-auto-translation` ou no assistente (`Tradução automática: [ Não ] Sim`). Usa o Google Tradutor web não oficial — as linhas da letra são enviadas ao Google — e só entra quando nenhuma fonte traz tradução humana (incl. LrcRed); o COMMENT marca `tradução automática`. O efeito depende do ultra-core novo; com o publicado 0.9.2 nada é enviado e nada quebra -- a faixa do núcleo (`ultra-core>=0.9.1,<0.10`) não sobe o piso de propósito: recurso que depende de núcleo novo degrada sem erro até ele publicar, e o resto do programa funciona igual.
 
 **Corrigir pausas já gravadas.** O `lyrics` normal não mexe numa letra do Qobuz que já está no arquivo. Para refazer só as pausas de uma biblioteca antiga, use:
 
@@ -606,7 +606,7 @@ Você pode personalizar profundamente seu `config.ini` ou usar as flags CLI `-ff
 
 > O nome da pasta e o nome do arquivo usam conjuntos **diferentes** de variáveis (por exemplo, `{label}` só existe na pasta). A lista separada por formato, com receitas, está em [`docs/TEMPLATES.md`](docs/TEMPLATES.md).
 >
-> Na **pasta**, `{album_artist}` e `{artist}` mostram só o **1º artista principal** (ex.: `Album/Artista A - Disco (2026) [FLAC 24/96]/`, mesmo num disco de Artista A com Artista B); compilação continua `Various Artists` e nome com vírgula (Tyler, The Creator) fica intacto. Tags, créditos, relatório e nome do arquivo continuam com todos os artistas. Pasta que já existe não renomeia sozinha: `qobuz-dl organize --dry-run` mostra antes o que mudaria.
+> Na **pasta**, `{album_artist}` e `{artist}` mostram só o **1º artista principal** (ex.: `Album/Artista A - Disco (2026) [FLAC 24/96]/`, mesmo num disco de Artista A com Artista B); compilação continua `Various Artists` e nome com vírgula (Tyler, The Creator) fica intacto. Tags, créditos, relatório e nome do arquivo continuam com todos os artistas. Pasta que já existe não renomeia sozinha: `qobuz-dl organize --dry-run` mostra antes o que mudaria. Se dois álbuns homônimos (mesmo título e 1º artista, IDs diferentes) calcularem a mesma pasta, o segundo não mistura com o primeiro: ele vai para uma pasta com o ID dele no nome (ex.: `Ao Vivo [123] [FLAC 24/96]/`), conferindo a identidade da pasta existente pela sentinela ou pela tag do álbum.
 
 #### 📝 Tabela de Referência de Variáveis Completas
 
