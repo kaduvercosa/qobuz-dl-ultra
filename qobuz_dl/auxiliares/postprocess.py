@@ -10,6 +10,7 @@ Atribuições propagam p/ o módulo do núcleo (mocks em testes).
 
 from __future__ import annotations
 
+import errno as errno
 import sys as _sys
 import types as _types
 from typing import Any
@@ -267,4 +268,3 @@ class _ModuloShim(_types.ModuleType):
 
 
 _sys.modules[__name__].__class__ = _ModuloShim
-errno=__import__('errno')

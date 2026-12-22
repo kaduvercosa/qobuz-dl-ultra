@@ -14,6 +14,7 @@ futura, quando os imports apontarem direto para ``ultra_core``.
 from __future__ import annotations
 
 import logging
+import os
 import sys as _sys
 import types as _types
 from typing import Any
@@ -83,7 +84,7 @@ from ultra_core.biblioteca.sentinela import (
     validate_folder as validate_folder,
 )
 from ultra_core.biblioteca.sentinela import (
-    write_sentinel as write_sentinel,
+    write_sentinel as _write_sentinel_nucleo,
 )
 
 # Log no nome histórico do módulo (filtros/caplog existentes).
@@ -125,3 +126,15 @@ __all__ = [
     "validate_folder",
     "write_sentinel",
 ]
+
+
+def write_sentinel(folder: str | os.PathLike, payload: dict) -> bool:
+    """Grava a sentinela só em pasta existente (best-effort).
+
+    O ``atomic_write_json`` do ultra-core 0.9.3 cria as pastas pai; sem
+    esta guarda, gravar numa pasta inexistente criaria uma pasta vazia só
+    com a sentinela, marcando um álbum como baixado sem nenhuma música.
+    """
+    if not os.path.isdir(folder):
+        return False
+    return _write_sentinel_nucleo(folder, payload)
