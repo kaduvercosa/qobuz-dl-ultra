@@ -17,6 +17,7 @@ RUN useradd --create-home --shell /usr/sbin/nologin qobuz
 WORKDIR /tmp/source
 COPY pyproject.toml README.md MANIFEST.in setup.py ./
 COPY qobuz_dl ./qobuz_dl
+COPY docker/iniciar.py /setup/iniciar.py
 
 # Instala o projeto direto do pyproject.toml -- ele é a ÚNICA fonte de
 # verdade das dependências (ver tests/unit/test_dependencias.py).
@@ -37,4 +38,4 @@ WORKDIR /home/qobuz
 
 # Declara o comando base (o usuário só passa os argumentos, tipo 'dl'
 # ou '--sync-db').
-ENTRYPOINT ["python", "-m", "qobuz_dl"]
+ENTRYPOINT ["python", "/setup/iniciar.py"]

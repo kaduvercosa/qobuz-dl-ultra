@@ -36,7 +36,25 @@ os.environ["NO_COLOR"] = "1"
 # `tmp_path` dentro do container do app, e isso faria caminhos de teste serem
 # tratados como caminhos de biblioteca do usuário. Os testes iOS definem um
 # HOME de sandbox próprio.
-os.environ["HOME"] = "/tmp/qobuz-dl-ultra-test-home"
+_HOME_TESTE = str(_TMP / "home")
+os.environ["HOME"] = _HOME_TESTE
+# No Windows, expanduser("~") lê USERPROFILE/HOMEDRIVE+HOMEPATH, não HOME.
+os.environ["USERPROFILE"] = _HOME_TESTE
+_expanduser_real = os.path.expanduser
+
+
+def _expanduser_com_home(caminho):
+    texto = os.fspath(caminho)
+    if isinstance(texto, bytes):
+        return _expanduser_real(caminho)
+    home = os.environ.get("HOME", "")
+    if home and (texto == "~" or texto.startswith(("~/", "~\\"))):
+        resto = texto[1:].lstrip("/\\")
+        return os.path.join(home, resto) if resto else home
+    return _expanduser_real(caminho)
+
+
+os.path.expanduser = _expanduser_com_home
 os.environ.pop("QOBUZ_DL_IOS_HOME", None)
 # A checagem de versao no PyPI e' ao vivo (sem cache): nos testes fica desligada
 # para nao tocar a rede nem mudar a tela inicial. Os testes dela religam.
@@ -350,6 +368,35 @@ def _vigia_de_travamento(request):
         faulthandler.cancel_dump_traceback_later()
 
 
+def pytest_runtest_logreport(report):
+    """No GitHub Actions, cada falha vira anotação com o nome do teste.
+
+    O log do job nem sempre é legível fora da aba Actions (e o resumo do
+    workflow só traz o fim do log); a anotação deixa o nome exato do
+    teste que falhou visível na página da execução, em qualquer SO.
+    """
+    if not report.failed or os.environ.get("GITHUB_ACTIONS") != "true":
+        return
+    detalhe = ""
+    if report.longrepr is not None:
+        linhas = str(report.longrepr).strip().splitlines()
+        if linhas:
+            detalhe = " -- " + linhas[-1][:300]
+    mensagem = f"{report.nodeid}{detalhe}"
+    mensagem = mensagem.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+    print(f"::error title=Teste falhou::{mensagem}", flush=True)
+    # O workflow redireciona a saída do pytest para um log, então o
+    # ::error acima não vira anotação: o nome também vai para o step
+    # summary, que a página da execução mostra sem precisar do log.
+    resumo = os.environ.get("GITHUB_STEP_SUMMARY")
+    if resumo:
+        try:
+            with open(resumo, "a", encoding="utf-8") as arquivo:
+                arquivo.write(f"- ❌ `{report.nodeid}`{detalhe}\n")
+        except OSError:
+            pass
+
+
 def pytest_unconfigure(config):
     global _ARQ_TRAVAMENTO
     if _ARQ_TRAVAMENTO is not None:
@@ -445,3 +492,22 @@ def pytest_collection_modifyitems(config, items):
         for marca in sorted(marcas):
             if item.get_closest_marker(marca) is None:
                 item.add_marker(getattr(pytest.mark, marca))
+
+
+def pytest_terminal_summary(terminalreporter, exitstatus, config):
+    """No GitHub Actions, cada falha vira annotation pública do job.
+
+    O log completo exige login; sem isto, quem lê o CI de fora só vê
+    "3 errors" e não sabe quais testes falharam no Windows/macOS.
+    """
+    if os.environ.get("GITHUB_ACTIONS") != "true":
+        return
+    for relatorio in terminalreporter.stats.get(
+        "failed", []
+    ) + terminalreporter.stats.get("error", []):
+        detalhe = str(getattr(relatorio, "longrepr", ""))[-1500:]
+        mensagem = f"{relatorio.nodeid}\n{detalhe}"
+        mensagem = (
+            mensagem.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+        )
+        terminalreporter.write_line(f"::error title=pytest::{mensagem}")

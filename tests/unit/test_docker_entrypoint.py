@@ -38,7 +38,8 @@ def _read_config(path: Path) -> configparser.ConfigParser:
     return config
 
 
-def test_consertar_aceita_token_no_credentials_json(tmp_path):
+def test_consertar_aceita_token_no_credentials_json(tmp_path, monkeypatch):
+    monkeypatch.setenv("QOBUZ_DL_DOCKER_COMPOSE", "1")
     config_file = tmp_path / "config.ini"
     _write_config(config_file)
     credentials_file = tmp_path / "credentials.json"
@@ -58,7 +59,10 @@ def test_consertar_aceita_token_no_credentials_json(tmp_path):
     )
 
 
-def test_consertar_mantem_compatibilidade_com_token_legado_no_ini(tmp_path):
+def test_consertar_mantem_compatibilidade_com_token_legado_no_ini(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setenv("QOBUZ_DL_DOCKER_COMPOSE", "1")
     config_file = tmp_path / "config.ini"
     _write_config(config_file, auth_token="token-legado")
 
@@ -75,3 +79,17 @@ def test_consertar_retorna_sem_token_sem_credenciais_validas(tmp_path):
     (tmp_path / "credentials.json").write_text("{}", encoding="utf-8")
 
     assert iniciar.consertar(str(config_file)) == "sem_token"
+
+
+def test_dockerfile_inclui_e_usa_o_entrypoint():
+    dockerfile = (SCRIPT.parents[1] / "Dockerfile").read_text(encoding="utf-8")
+    assert "COPY docker/iniciar.py /setup/iniciar.py" in dockerfile
+    assert 'ENTRYPOINT ["python", "/setup/iniciar.py"]' in dockerfile
+
+
+def test_imagem_direta_preserva_volume_personalizado(tmp_path, monkeypatch):
+    monkeypatch.delenv("QOBUZ_DL_DOCKER_COMPOSE", raising=False)
+    config_file = tmp_path / "config.ini"
+    _write_config(config_file, auth_token="token-legado")
+    assert iniciar.consertar(str(config_file)) == "ok"
+    assert _read_config(config_file).get("qobuz", "directory") == "/old/location"

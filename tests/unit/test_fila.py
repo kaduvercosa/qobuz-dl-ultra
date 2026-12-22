@@ -55,6 +55,15 @@ def test_adicionar_mantem_a_ordem_e_informa_a_posicao() -> None:
         assert [i.link for i in f.pendentes()] == [ALBUM, FAIXA, PLAYLIST]
 
 
+def test_arquivo_alheio_na_pasta_nao_bloqueia_a_fila() -> None:
+    with _tmp() as d:
+        with open(os.path.join(d, "2\u00b2-notas.txt"), "w", encoding="utf-8") as fh:
+            fh.write("notas")
+        f = fila.Fila(d)
+        assert f.adicionar(ALBUM).resultado == "novo"
+        assert [i.link for i in f.pendentes()] == [ALBUM]
+
+
 def test_adicionar_recusa_repetido_mesmo_com_outro_formato_de_link() -> None:
     with _tmp() as d:
         f = fila.Fila(d)

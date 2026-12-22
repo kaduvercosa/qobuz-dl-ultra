@@ -222,7 +222,9 @@ def test_plataforma_variantes():
     with plat.sinais_encerramento(lambda s: None, sinais=[]):
         pass
     assert plat.truncar_componente_bytes("curto.flac") == "curto.flac"
-    assert plat.ajustar_caminho_total("/tmp/base", "a/b.flac") == "/tmp/base/a/b.flac"
+    assert plat.ajustar_caminho_total("/tmp/base", "a/b.flac") == os.path.join(
+        "/tmp/base", "a", "b.flac"
+    )
     assert plat.pasta_downloads_padrao(
         env={}, sistema="darwin", casa="/Users/u"
     ).endswith("Downloads")
@@ -232,9 +234,18 @@ def test_plataforma_cobertura_extra(tmp_path):
     import signal as _signal
 
     recebidos = []
-    with plat.sinais_encerramento(recebidos.append, sinais=[_signal.SIGTERM]):
-        os.kill(os.getpid(), _signal.SIGTERM)
-    assert recebidos == [_signal.SIGTERM]
+    if os.name == "nt":
+        # No Windows não há sinal de verdade: os.kill(pid, SIGTERM) chama
+        # TerminateProcess e mata o pytest com exit 15 (visto no CI
+        # windows-latest). Só o registro do handler é exercitado aqui;
+        # o disparo real fica para POSIX (Linux/macOS/a-Shell).
+        with plat.sinais_encerramento(recebidos.append, sinais=[_signal.SIGTERM]):
+            pass
+        assert recebidos == []
+    else:
+        with plat.sinais_encerramento(recebidos.append, sinais=[_signal.SIGTERM]):
+            os.kill(os.getpid(), _signal.SIGTERM)
+        assert recebidos == [_signal.SIGTERM]
     # abrir_pasta com runner falso
     assert plat.abrir_pasta(
         str(tmp_path),

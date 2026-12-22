@@ -35,6 +35,8 @@ import zlib
 from dataclasses import dataclass
 from typing import Any, Callable, Optional
 
+from qobuz_dl.downloads.fileio import replace_atomic
+
 logger = logging.getLogger(__name__)
 
 JOURNAL_DIRNAME = "tags_undo"
@@ -140,7 +142,7 @@ def _atomic_write_text(path: str, text: str) -> None:
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
             handle.write(text)
-        os.replace(tmp, path)
+        replace_atomic(tmp, path)
     except BaseException:
         try:
             os.remove(tmp)
@@ -411,7 +413,7 @@ def _write_with_new_head(path: str, new_head: bytes, old_head_len: int) -> None:
                     break
                 out.write(chunk)
         shutil.copymode(path, tmp)
-        os.replace(tmp, path)
+        replace_atomic(tmp, path)
     except BaseException:
         try:
             os.remove(tmp)

@@ -137,8 +137,8 @@ def test_flags_legadas_continuam_funcionando():
 
 def test_pasta_da_biblioteca_usa_o_argumento_ou_o_padrao(monkeypatch):
     _home_fora_do_ios(monkeypatch)
-    assert cli._pasta_da_biblioteca("/a/b", "/x") == "/a/b"
-    assert cli._pasta_da_biblioteca(None, "/x") == "/x"
+    assert cli._pasta_da_biblioteca("/a/b", "/x") == os.path.abspath("/a/b")
+    assert cli._pasta_da_biblioteca(None, "/x") == os.path.abspath("/x")
 
 
 def test_pasta_da_biblioteca_padrao_relativa_vira_absoluta(monkeypatch, tmp_path):
@@ -172,14 +172,15 @@ def test_pasta_da_biblioteca_caminho_digitado_nao_e_remapeado_no_ios(
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.delenv("QOBUZ_DL_IOS_HOME", raising=False)
     assert cli._pasta_da_biblioteca("/externa/Musica", "Qobuz Downloads") == (
-        "/externa/Musica"
+        os.path.abspath("/externa/Musica")
     )
 
 
 def test_pasta_da_biblioteca_avisa_so_quando_usa_a_pasta_padrao(monkeypatch, capsys):
     _home_fora_do_ios(monkeypatch)
     cli._pasta_da_biblioteca(None, "/x", avisar=True)
-    assert "pasta padrão do config.ini (/x)" in capsys.readouterr().out
+    esperado = os.path.abspath("/x")
+    assert f"pasta padrão do config.ini ({esperado})" in capsys.readouterr().out
     cli._pasta_da_biblioteca("/y", "/x", avisar=True)
     assert capsys.readouterr().out == ""
     cli._pasta_da_biblioteca(None, "/x")

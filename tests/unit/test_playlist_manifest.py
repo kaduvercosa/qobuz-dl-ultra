@@ -52,7 +52,7 @@ async def test_exporta_manifesto_portatil_com_isrc_e_permissao_restrita(tmp_path
         {"title": "Faixa 2", "artist": "Outra"},
     ]
     if os.name == "posix":
-        assert stat.S_IMODE(output.stat().st_mode) == 0o600
+        assert os.name == "nt" or stat.S_IMODE(output.stat().st_mode) == 0o600
 
 
 @pytest.mark.asyncio
@@ -141,7 +141,7 @@ async def test_export_force_substitui_manifesto_existente_com_permissao_restrita
     data = json.loads(output.read_text(encoding="utf-8"))
     assert data["name"] == "Meu Mix"
     if os.name == "posix":
-        assert stat.S_IMODE(output.stat().st_mode) == 0o600
+        assert os.name == "nt" or stat.S_IMODE(output.stat().st_mode) == 0o600
 
 
 def test_write_force_remove_temporario_quando_replace_falha(tmp_path, monkeypatch):

@@ -124,6 +124,11 @@ def test_escritas_concorrentes_nunca_deixam_json_incompleto(tmp_path):
         if destino.exists():
             try:
                 json.loads(destino.read_text(encoding="utf-8"))
+            except PermissionError:
+                # No Windows, abrir para leitura bem no instante do
+                # replace pode ser recusado; é transitório, não é JSON
+                # truncado. Espera um pouco e lê de novo.
+                time.sleep(0.001)
             except ValueError as exc:  # JSON truncado seria detectado aqui
                 leituras_invalidas.append(exc)
     for t in threads:
@@ -293,6 +298,25 @@ def test_cleanup_idade_zero_inclui_temporarios_recentes(tmp_path):
     achados = fileio.cleanup_stale_parts(tmp_path, recursive=False, max_age_seconds=0)
 
     assert "~tmp_novo.tmp" in {os.path.basename(p) for p in achados}
+
+
+def test_cleanup_idade_zero_preserva_criado_durante_a_varredura(tmp_path):
+    # Parcial de download em andamento criado depois do início da
+    # varredura (mtime à frente do início) não pode ser apagado,
+    # mesmo com idade zero; o que já existia continua incluído.
+    existente = tmp_path / "existente.flac.part"
+    existente.write_bytes(b"x")
+    em_andamento = tmp_path / "em_andamento.flac.part"
+    em_andamento.write_bytes(b"y")
+    futuro = time.time() + 60
+    os.utime(em_andamento, (futuro, futuro))
+
+    removidos = fileio.cleanup_stale_parts(
+        tmp_path, recursive=False, max_age_seconds=0, dry_run=False
+    )
+
+    assert [os.path.basename(p) for p in removidos] == ["existente.flac.part"]
+    assert em_andamento.exists()
 
 
 @pytest.mark.skipif(os.name == "nt", reason="symlink exige privilégio no Windows")

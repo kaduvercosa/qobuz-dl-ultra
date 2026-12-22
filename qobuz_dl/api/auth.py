@@ -44,6 +44,7 @@ from dataclasses import asdict, dataclass, field, replace
 from typing import Any, Callable, Mapping, Optional
 
 from qobuz_dl.configuracao import perfil
+from qobuz_dl.downloads.fileio import replace_atomic
 
 logger = logging.getLogger(__name__)
 
@@ -179,7 +180,7 @@ def _gravar_arquivo_0600(path: str, texto: str) -> None:
             fh.write(texto)
             fh.flush()
             os.fsync(fh.fileno())
-        os.replace(tmp, path)
+        replace_atomic(tmp, path)
         if os.name == "posix":
             os.chmod(path, 0o600)
     except BaseException:

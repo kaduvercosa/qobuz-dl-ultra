@@ -14,6 +14,7 @@ import configparser
 import importlib
 import os
 import re
+import sys
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -45,6 +46,83 @@ class DirectoryNotUsable(ValueError):
     curta pro usuário, sem precisar de mais um bloco except."""
 
 
+def _sem_prefixo_windows(texto: str) -> str:
+    """Remove ``\\\\?\\`` de exibição/comparação, preservando UNC.
+
+    O prefixo estendido é detalhe de chamada ao Win32, não identidade da
+    pasta: gravá-lo no config ou devolvê-lo aos chamadores quebra igualdade,
+    ``commonpath`` e mensagens. ``\\\\?\\UNC\\servidor\\share`` volta à
+    forma UNC comum ``\\\\servidor\\share``.
+    """
+    if texto.startswith("\\\\?\\UNC\\"):
+        return "\\\\" + texto[8:]
+    if texto.startswith("\\\\?\\"):
+        return texto[4:]
+    return texto
+
+
+def eh_absoluto_ou_com_raiz(texto: str | os.PathLike[str]) -> bool:
+    """True se o caminho é absoluto ou já nasce na raiz (nunca relativo).
+
+    No Windows com Python 3.13+, ``ntpath.isabs("/Musica")`` e
+    ``ntpath.isabs("\\Musica")`` são False: falta o drive, então o caminho
+    é relativo ao drive atual -- mas NÃO é relativo à pasta atual nem ao
+    container do iOS. Tratar ``/externa/Musica`` como relativo fazia o
+    resolvedor remapear a pasta digitada para ``Documents/Musica`` quando
+    o HOME parecia o sandbox do a-Shell (falha do CI Windows/py3.13; no
+    3.10 o ``isabs`` ainda devolvia True). Quem decide "é relativo?" usa
+    esta função, não ``os.path.isabs`` direto.
+    """
+    limpo = _sem_prefixo_windows(os.fspath(texto).strip())
+    if os.path.isabs(limpo) or limpo.startswith("/"):
+        return True
+    # "\\pasta" só é raiz no Windows. No POSIX/a-Shell, barra invertida
+    # e letra de drive ("C:/Musica" vindo de um config do Windows) são
+    # nomes relativos comuns: tratá-los como absolutos fazia o
+    # resolvedor pular o redirecionamento para Documents/<nome>.
+    return os.name == "nt" and limpo.startswith("\\")
+
+
+def caminho_para_acesso_windows(texto: str) -> str:
+    """Forma estendida só na fronteira de disco, para caminho longo existente.
+
+    Identidade/exibição/config usam a forma comum; ``os.path.isdir``/scan de
+    uma biblioteca já existente acima de 260 caracteres precisa do prefixo
+    quando o Windows não tem long paths habilitado. UNC vira
+    ``\\\\?\\UNC\\servidor\\share``.
+    """
+    limpo = _sem_prefixo_windows(texto)
+    if os.name != "nt" or len(limpo) < 240:
+        return limpo
+    if limpo.startswith("\\\\"):
+        return "\\\\?\\UNC\\" + limpo[2:]
+    if len(limpo) >= 3 and limpo[1] == ":" and limpo[2] in "\\/":
+        return "\\\\?\\" + limpo.replace("/", "\\")
+    return limpo
+
+
+def _juntar(base: str, resto: str) -> str:
+    """Junta subpastas digitadas com ``/`` ou ``\\`` usando o separador do SO.
+
+    ``os.path.join(base, "Musica/Qobuz")`` no Windows devolve separadores
+    mistos (``C:\\...\\Musica/Qobuz``), que quebram igualdade com o caminho
+    montado por ``Path`` e a exibição. Quebrar o resto nos dois separadores
+    e juntar parte a parte normaliza sem tocar em nomes com espaços.
+    """
+    partes = [p for p in resto.replace("\\", "/").split("/") if p not in ("", ".")]
+    return os.path.join(base, *partes) if partes else base
+
+
+def _expandir_til(texto: str) -> str:
+    """Expande ``~`` pelo HOME do processo, inclusive no Windows/a-Shell."""
+    if texto == "~" or texto.startswith(("~/", "~\\")):
+        home = os.environ.get("HOME", "").strip()
+        if home:
+            resto = texto[1:].lstrip("/\\")
+            return _juntar(home, resto) if resto else home
+    return os.path.expanduser(texto)
+
+
 # --------------------------------------------------------------------------
 # Atalho `icloud:` -- a pasta do iCloud do a-Shell sem digitar o caminho inteiro
 # --------------------------------------------------------------------------
@@ -58,7 +136,13 @@ _ATALHO_ICLOUD = re.compile(
 
 
 def _candidatos_icloud() -> list[str]:
-    """Onde o iCloud do a-Shell costuma estar (iOS/iPadOS e, na ordem, macOS)."""
+    """Onde o iCloud do a-Shell costuma estar (iOS/iPadOS e, na ordem, macOS).
+
+    Fora de plataforma Apple não há candidato: no Windows/Linux, só a
+    variável ``QOBUZ_DL_ICLOUD`` pode apontar uma pasta sincronizada.
+    """
+    if str(sys.platform) not in {"darwin", "ios"}:
+        return []
     return [
         os.path.join(
             "/private/var/mobile/Library/Mobile Documents",
@@ -88,11 +172,15 @@ def pasta_icloud() -> str:
     """
     env = os.environ.get(ENV_ICLOUD, "").strip()
     if env:
-        env = os.path.expanduser(env)
+        env = _expandir_til(_sem_prefixo_windows(env))
         if os.path.isdir(env):
             return env
         raise DirectoryNotUsable(f"{ENV_ICLOUD} aponta para '{env}', que não existe.")
-    marca = os.path.expanduser("~iCloud")
+    marca = (
+        os.path.expanduser("~iCloud")
+        if sys.platform in {"darwin", "ios"}
+        else "~iCloud"
+    )
     if marca != "~iCloud" and os.path.isdir(marca):
         return marca
     for candidato in _candidatos_icloud():
@@ -115,10 +203,10 @@ def expandir(raw: str | os.PathLike[str]) -> str:
     texto = os.fspath(raw).strip()
     achou = _ATALHO_ICLOUD.match(texto)
     if achou:
-        resto = achou.group(1).strip().replace("\\", "/")
+        resto = achou.group(1).strip()
         base = pasta_icloud()
-        return os.path.join(base, resto) if resto else base
-    return os.path.expanduser(texto)
+        return _juntar(base, resto) if resto else base
+    return _expandir_til(_sem_prefixo_windows(texto))
 
 
 def expandir_se_possivel(raw: str | os.PathLike[str]) -> str:
@@ -151,7 +239,7 @@ def _home_ios(home: str | None = None) -> str:
     """Raiz do container do app, ou ``""`` fora do sandbox do iOS."""
     if home is None:
         home = os.environ.get("HOME", "") or os.path.expanduser("~")
-    home = os.path.expanduser(str(home or ""))
+    home = _expandir_til(_sem_prefixo_windows(str(home or "")))
     return home if _MARCA_CONTAINER_IOS in home.replace("\\", "/") else ""
 
 
@@ -175,21 +263,22 @@ def corrigir_caminho_ios(
         resto = texto[1:].lstrip("/\\").replace("\\", "/")
         if resto == "Documents" or resto.startswith("Documents/"):
             resto = resto[len("Documents") :].lstrip("/")
-        return os.path.join(documentos, resto) if resto else documentos
+        return _juntar(documentos, resto) if resto else documentos
     try:
         expandido = expandir(texto)
     except DirectoryNotUsable:
         return texto
-    if not container or not os.path.isabs(expandido):
+    if not container or not eh_absoluto_ou_com_raiz(expandido):
         return expandido
     documentos = os.path.join(container, "Documents")
-    alvo = os.path.abspath(expandido)
+    alvo = os.path.abspath(_sem_prefixo_windows(expandido))
+    container_abs = os.path.abspath(_sem_prefixo_windows(container))
     try:
-        dentro = os.path.commonpath((alvo, os.path.abspath(container)))
+        dentro = os.path.commonpath((alvo, container_abs))
     except ValueError:
         dentro = ""
-    if dentro == os.path.abspath(container):
-        resto = os.path.relpath(alvo, os.path.abspath(container))
+    if os.path.normcase(dentro) == os.path.normcase(container_abs):
+        resto = os.path.relpath(alvo, container_abs)
         if resto == ".":
             return documentos
         if resto == "Documents" or resto.startswith("Documents" + os.sep):
@@ -240,11 +329,15 @@ def caminho_portatil_container_antigo(
     if not container:
         return None
     bruto = os.fspath(caminho).strip() if caminho is not None else ""
-    if not os.path.isabs(bruto):
+    if not eh_absoluto_ou_com_raiz(bruto):
         return None
-    normalizado = os.path.normpath(bruto)
+    normalizado = os.path.normpath(_sem_prefixo_windows(bruto))
     documentos = os.path.normpath(os.path.join(container, "Documents"))
-    if normalizado == documentos or normalizado.startswith(documentos + os.sep):
+    if os.path.normcase(normalizado) == os.path.normcase(
+        documentos
+    ) or os.path.normcase(normalizado).startswith(
+        os.path.normcase(documentos) + os.sep
+    ):
         return None
     marcador = f"/{_MARCA_CONTAINER_IOS}/"
     texto = normalizado.replace("\\", "/")
@@ -393,6 +486,57 @@ def autocorrigir_container_antigo(
     return correcoes
 
 
+def eh_raiz_pasta(texto: str | os.PathLike[str]) -> bool:
+    """True se ``texto`` é só a raiz, em qualquer SO.
+
+    No Windows, ``/`` e ``\\`` são relativos ao drive atual:
+    ``ntpath.isabs("/")`` é False (Python 3.13) e ``abspath("/")`` vira a
+    pasta atual com drive, então a checagem antiga por ``isabs`` deixava a
+    raiz passar como pasta de downloads. Raiz de drive (``C:\\``,
+    ``C:/``, ``C:``) e raiz de share UNC (``\\\\servidor\\share``)
+    também são raiz, não pasta de música.
+    """
+    limpo = _sem_prefixo_windows(os.fspath(texto).strip())
+    if not limpo:
+        return False
+    if set(limpo) <= {"/", "\\"}:
+        return True
+    if re.fullmatch(r"[A-Za-z]:[\\/]*", limpo):
+        return True
+    # Formas equivalentes à raiz ("/.", "/var/..", "D:/.", share com
+    # "/.") também são raiz: normaliza "." e ".." só no texto, sem
+    # tocar o disco, e confere se não sobra componente nenhum.
+    normalizado = limpo.replace("\\", "/")
+    resto = None
+    drive = re.match(r"^[A-Za-z]:(/.*)$", normalizado)
+    # "//Volumes/Musica" no POSIX é só "/Volumes/Musica" com barra
+    # dobrada, não share: UNC só com duas barras invertidas ou no
+    # Windows.
+    unc = (
+        re.match(r"^//[^/]+/[^/]+(/.*)?$", normalizado)
+        if limpo.startswith("\\\\") or os.name == "nt"
+        else None
+    )
+    if drive:
+        resto = drive.group(1)
+    elif unc:
+        resto = unc.group(1) or "/"
+    elif normalizado.startswith("/"):
+        resto = normalizado
+    if resto is None:
+        return False
+    pilha: list[str] = []
+    for parte in resto.split("/"):
+        if parte in ("", "."):
+            continue
+        if parte == "..":
+            if pilha:
+                pilha.pop()
+            continue
+        pilha.append(parte)
+    return not pilha
+
+
 def validar_directory(raw: str | os.PathLike[str] | None) -> str:
     """Recusa ``directory`` vazio ou a raiz, com erro claro.
 
@@ -406,10 +550,8 @@ def validar_directory(raw: str | os.PathLike[str] | None) -> str:
             "a pasta de downloads (directory) está vazia no config.ini; "
             "informe uma pasta, por exemplo directory = Qobuz Downloads."
         )
-    expandido = os.path.expanduser(texto)
-    if os.path.isabs(expandido) and os.path.dirname(
-        os.path.abspath(expandido)
-    ) == os.path.abspath(expandido):
+    expandido = _expandir_til(_sem_prefixo_windows(texto))
+    if eh_raiz_pasta(expandido):
         raise DirectoryNotUsable(
             f"'{texto}' é a raiz do aparelho, não uma pasta de downloads; "
             "informe uma pasta dentro dela, por exemplo "
@@ -476,11 +618,15 @@ def resolve_library_directory(
     # corrige para Documents antes de decidir se o caminho é relativo.
     target = corrigir_caminho_ios(target, home=home)
 
-    was_relative = not os.path.isabs(target)
+    if eh_raiz_pasta(target):
+        # "/" e "\\" no Windows são a raiz do drive atual, não a pasta
+        # atual: abspath resolve o drive sem anexar o cwd.
+        return _sem_prefixo_windows(os.path.abspath(target))
+    was_relative = not eh_absoluto_ou_com_raiz(target)
     if was_relative and ios_home:
         target = os.path.join(ios_home, target)
 
-    if was_relative and "Containers/Data/Application" in home:
+    if was_relative and "Containers/Data/Application" in home.replace("\\", "/"):
         # Compatibility with the historical lyrics behavior: relative paths
         # outside the app's Documents directory are mapped by basename.
         docs_dir = os.path.join(home, "Documents")
@@ -497,11 +643,13 @@ def resolve_library_directory(
         target = os.path.abspath(target)
 
     if windows:
-        target = os.path.abspath(target)
-        if not target.startswith("\\\\?\\"):
-            target = "\\\\?\\" + target
+        # Não devolver o prefixo estendido \\?\: ele é só para a chamada
+        # Win32 em caminho longo. Como identidade da pasta ele quebra
+        # comparações, config e exibição; o orçamento de caminho já mantém
+        # os nomes dentro do limite comum do Windows.
+        target = os.path.abspath(_sem_prefixo_windows(target))
 
-    return target
+    return _sem_prefixo_windows(target)
 
 
 def caminho_externo_usavel(target: str | os.PathLike[str]) -> bool:
@@ -515,8 +663,8 @@ def caminho_externo_usavel(target: str | os.PathLike[str]) -> bool:
     exemplo, o do container antigo do app, que muda a cada reinstalação) e todo
     caminho relativo devolvem False e seguem a regra antiga de ``Documents``.
     """
-    texto = os.path.expanduser(os.fspath(target).strip())
-    if not texto or not os.path.isabs(texto):
+    texto = _expandir_til(_sem_prefixo_windows(os.fspath(target).strip()))
+    if not texto or eh_raiz_pasta(texto) or not eh_absoluto_ou_com_raiz(texto):
         return False
     pasta = os.path.abspath(texto)
     if os.path.dirname(pasta) == pasta:

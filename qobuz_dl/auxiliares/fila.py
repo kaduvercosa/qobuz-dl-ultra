@@ -43,6 +43,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import configparser
+import functools
 import json
 import logging
 import os
@@ -85,6 +86,25 @@ _TIPOS = {
     "playlist": "Playlist",
     "label": "Gravadora",
 }
+
+
+def _com_retry_windows(operacao: Callable[[], Any]) -> Any:
+    """Repete rename/replace/remove sob WinError 5/32/33 (arquivo em uso).
+
+    No Windows, outro comando lendo a fila segura o arquivo e a renomeação
+    falha na hora; no POSIX/iOS a primeira tentativa já decide.
+    """
+    for tentativa in range(50):
+        try:
+            return operacao()
+        except OSError as exc:
+            if (
+                os.name != "nt"
+                or getattr(exc, "winerror", None) not in {5, 32, 33}
+                or tentativa == 49
+            ):
+                raise
+            time.sleep(min(0.01 * (tentativa + 1), 0.1))
 
 
 class FilaOcupada(RuntimeError):
@@ -410,16 +430,18 @@ class Fila:
     def gravar_andamento(self, titulo: str, nome: str = "") -> None:
         try:
             self._garantir()
-            temporario = os.path.join(
-                self.dir, f".tmp-andamento-{uuid.uuid4().hex[:6]}"
-            )
+            temporario = os.path.join(self.dir, f".tmp-andamento-{uuid.uuid4().hex}")
             with open(temporario, "w", encoding="utf-8") as arquivo:
                 json.dump(
                     {"titulo": titulo, "nome": nome, "ts": time.time()},
                     arquivo,
                     ensure_ascii=False,
                 )
-            os.replace(temporario, os.path.join(self.dir, ARQUIVO_ANDAMENTO))
+            _com_retry_windows(
+                lambda: os.replace(
+                    temporario, os.path.join(self.dir, ARQUIVO_ANDAMENTO)
+                )
+            )
         except OSError:
             pass  # é só informação: sem ela o download segue igual
 
@@ -441,7 +463,9 @@ class Fila:
 
     def limpar_andamento(self) -> None:
         try:
-            os.remove(os.path.join(self.dir, ARQUIVO_ANDAMENTO))
+            _com_retry_windows(
+                lambda: os.remove(os.path.join(self.dir, ARQUIVO_ANDAMENTO))
+            )
         except OSError:
             pass  # já não existia
 
@@ -465,10 +489,12 @@ class Fila:
             self._garantir()
             dados = self.nomes()
             dados[chave] = nome
-            temporario = os.path.join(self.dir, f".tmp-nomes-{uuid.uuid4().hex[:6]}")
+            temporario = os.path.join(self.dir, f".tmp-nomes-{uuid.uuid4().hex}")
             with open(temporario, "w", encoding="utf-8") as arquivo:
                 json.dump(dados, arquivo, ensure_ascii=False)
-            os.replace(temporario, os.path.join(self.dir, ARQUIVO_NOMES))
+            _com_retry_windows(
+                lambda: os.replace(temporario, os.path.join(self.dir, ARQUIVO_NOMES))
+            )
         except OSError:
             pass  # o nome é só enfeite: sem cache, a próxima consulta refaz
 
@@ -495,6 +521,28 @@ class Fila:
                 return achado
         return nome_do_slug(link)
 
+    def _base_nova(self) -> str:
+        """Nome ordenável estritamente depois dos que já estão na fila.
+
+        ``time.time_ns()`` no Windows tem resolução de ~15 ms: dois links
+        adicionados em seguida empatam no instante e o UUID desempatava ao
+        acaso, embaralhando a ordem. Olhar os arquivos existentes e ficar
+        um passo acima do maior instante garante a ordem de chegada.
+        """
+        maior = 0
+        try:
+            nomes = os.listdir(self.dir)
+        except OSError:
+            nomes = []
+        for nome in nomes:
+            prefixo, _, _ = nome.partition("-")
+            # Só o formato que o gerador usa: arquivo alheio na pasta
+            # (ex.: "2²-notas.txt") não pode derrubar a adição.
+            if len(prefixo) == 20 and prefixo.isascii() and prefixo.isdecimal():
+                maior = max(maior, int(prefixo))
+        instante = max(time.time_ns(), maior + 1)
+        return f"{instante:020d}-{uuid.uuid4().hex}"
+
     def contar_pendentes(self) -> int:
         try:
             return sum(1 for n in os.listdir(self.dir) if n.endswith(SUFIXO_PENDENTE))
@@ -516,11 +564,15 @@ class Fila:
             if chave_do_link(item.link) == chave:
                 return Adicao(link, "andamento", 0, rodando)
         self._garantir()
-        base = f"{time.time_ns():020d}-{uuid.uuid4().hex[:6]}"
+        base = self._base_nova()
         temporario = os.path.join(self.dir, f".tmp-{base}")
         with open(temporario, "w", encoding="utf-8") as arquivo:
             arquivo.write(link + "\n")
-        os.replace(temporario, os.path.join(self.dir, base + SUFIXO_PENDENTE))
+        _com_retry_windows(
+            lambda: os.replace(
+                temporario, os.path.join(self.dir, base + SUFIXO_PENDENTE)
+            )
+        )
         return Adicao(link, "novo", len(pendentes) + 1, rodando)
 
     # -- quem consome ------------------------------------------------------
@@ -529,7 +581,7 @@ class Fila:
         for item in self.pendentes():
             destino = item.caminho[: -len(SUFIXO_PENDENTE)] + SUFIXO_ANDAMENTO
             try:
-                os.rename(item.caminho, destino)
+                _com_retry_windows(functools.partial(os.rename, item.caminho, destino))
             except OSError:
                 continue  # outro consumidor foi mais rápido
             item.caminho, item.estado = destino, "andamento"
@@ -540,13 +592,13 @@ class Fila:
     def _mover(self, item: Item, sufixo_novo: str, estado: str) -> None:
         raiz, _ = os.path.splitext(item.caminho)
         destino = raiz + sufixo_novo
-        os.replace(item.caminho, destino)
+        _com_retry_windows(lambda: os.replace(item.caminho, destino))
         item.caminho, item.estado = destino, estado
         item.nome = os.path.basename(destino)
 
     def concluir(self, item: Item) -> None:
         try:
-            os.remove(item.caminho)
+            _com_retry_windows(lambda: os.remove(item.caminho))
         except OSError:
             pass  # o arquivo já sumiu (outro Atalho limpou): nada a concluir
 
@@ -570,13 +622,17 @@ class Fila:
         """Link dado na linha de comando que falhou: `repetir` também o traz."""
         try:
             self._garantir()
-            base = f"{time.time_ns():020d}-{uuid.uuid4().hex[:6]}"
+            base = self._base_nova()
             temporario = os.path.join(self.dir, f".tmp-{base}")
             with open(temporario, "w", encoding="utf-8") as arquivo:
                 arquivo.write(str(link).strip() + "\n")
                 if motivo:
                     arquivo.write(" ".join(motivo.split())[:200] + "\n")
-            os.replace(temporario, os.path.join(self.dir, base + SUFIXO_FALHOU))
+            _com_retry_windows(
+                lambda: os.replace(
+                    temporario, os.path.join(self.dir, base + SUFIXO_FALHOU)
+                )
+            )
         except OSError as exc:
             logger.debug("fila: não consegui guardar o link que falhou (%s)", exc)
 
@@ -609,7 +665,7 @@ class Fila:
         for itens in grupos:
             for item in itens:
                 try:
-                    os.remove(item.caminho)
+                    _com_retry_windows(functools.partial(os.remove, item.caminho))
                     total += 1
                 except OSError:
                     pass  # já apagado por outro Atalho: segue para o próximo
@@ -623,14 +679,16 @@ class Fila:
     def marcar_ativo(self) -> None:
         try:
             self._garantir()
-            with open(self._caminho_ativo, "w", encoding="utf-8") as arquivo:
+            temporario = os.path.join(self.dir, f".tmp-ativo-{uuid.uuid4().hex}")
+            with open(temporario, "w", encoding="utf-8") as arquivo:
                 arquivo.write(f"{self._relogio():.0f}\n")
+            _com_retry_windows(lambda: os.replace(temporario, self._caminho_ativo))
         except OSError as exc:
             logger.debug("fila: não consegui renovar a marca (%s)", exc)
 
     def limpar_ativo(self) -> None:
         try:
-            os.remove(self._caminho_ativo)
+            _com_retry_windows(lambda: os.remove(self._caminho_ativo))
         except OSError:
             pass  # a marca já não existe: nada a limpar
 

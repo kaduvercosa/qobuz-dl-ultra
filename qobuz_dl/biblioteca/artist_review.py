@@ -33,6 +33,7 @@ from qobuz_dl.artist_checklist import (
     run_checklist,
 )
 from qobuz_dl.color import GRAY, HIGHLIGHT, RESET, SUCCESS, WARNING
+from qobuz_dl.downloads.fileio import replace_atomic
 from qobuz_dl.library_db import LibraryDB
 from qobuz_dl.ui.links import link_clicavel
 
@@ -658,7 +659,7 @@ class _SelectionStore:
             tmp = f"{self.path}.tmp"
             with open(tmp, "w", encoding="utf-8") as handle:
                 json.dump({"selected": list(ids)}, handle)
-            os.replace(tmp, self.path)
+            replace_atomic(tmp, self.path)
         except OSError as exc:
             logger.debug("Não foi possível salvar as marcações: %s", exc)
 

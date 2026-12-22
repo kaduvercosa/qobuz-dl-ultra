@@ -145,7 +145,7 @@ def test_push_com_flag_leva_so_o_login_do_qobuz(pastas):
     assert "user_auth_token = TOKEN" in texto and "email = eu@x.com" in texto
     for fora in ("ntfy", "webhook", "directory", "max_workers", "default_quality"):
         assert fora not in texto
-    assert (os.stat(alvo).st_mode & 0o777) == 0o600
+    assert os.name == "nt" or (os.stat(alvo).st_mode & 0o777) == 0o600
 
 
 def test_pull_com_flag_traz_o_login_e_mantem_o_resto(pastas, tmp_path):

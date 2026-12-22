@@ -19,7 +19,9 @@ import pytest
 from qobuz_dl import doctor, paths
 from qobuz_dl.paths import (
     DirectoryNotUsable,
+    caminho_externo_usavel,
     corrigir_caminho_ios,
+    eh_absoluto_ou_com_raiz,
     ensure_directory_ready,
     resolve_library_directory,
     validar_directory,
@@ -103,6 +105,64 @@ def test_resolve_library_dir_corrige_til_preservando_subpastas(ios):
     assert resolve_library_dir("~/Musica/Q") == str(docs / "Musica" / "Q")
 
 
+def test_caminho_com_raiz_sem_drive_nao_e_relativo(monkeypatch):
+    # Windows/py3.13: ntpath.isabs("/Musica") é False (falta o drive),
+    # mas o caminho nasce na raiz do drive atual, não na pasta atual.
+    assert eh_absoluto_ou_com_raiz("/externa/Musica")
+    assert not eh_absoluto_ou_com_raiz("Musica/Qobuz")
+    assert not eh_absoluto_ou_com_raiz("")
+    if os.name != "nt":
+        # No POSIX/a-Shell, drive e barra invertida são nomes
+        # relativos: config do Windows não pode pular Documents.
+        assert not eh_absoluto_ou_com_raiz("C:/Musica")
+        assert not eh_absoluto_ou_com_raiz("\\externa\\Musica")
+    monkeypatch.setattr(os, "name", "nt")
+    assert eh_absoluto_ou_com_raiz("\\externa\\Musica")
+
+
+@pytest.mark.skipif(os.name == "nt", reason="no Windows C:/ é absoluto")
+def test_config_windows_no_ios_resolve_para_documents(ios):
+    _home, docs = ios
+    assert resolve_library_directory("C:/Musica") == str(docs / "Musica")
+
+
+def _isabs_windows_py313(monkeypatch):
+    """Simula o ntpath.isabs do Python 3.13 em qualquer SO do CI."""
+    real = os.path.isabs
+
+    def falso(caminho):
+        texto = os.fspath(caminho)
+        if texto.startswith(("/", "\\")) and not texto.startswith(("//", "\\\\")):
+            return False
+        return real(caminho)
+
+    monkeypatch.setattr(os.path, "isabs", falso)
+
+
+def test_raiz_sem_drive_nao_remapeia_para_documents(ios, monkeypatch):
+    # Regressão do CI Windows/py3.13: "/externa/Musica" digitado virava
+    # Documents/Musica porque o isabs novo o chamava de relativo.
+    home, _docs = ios
+    _isabs_windows_py313(monkeypatch)
+    assert resolve_library_directory(
+        "/externa/Musica", home=str(home), windows=True
+    ) == os.path.abspath("/externa/Musica")
+
+
+def test_container_antigo_sem_drive_e_externa_com_isabs_py313(
+    ios, tmp_path, monkeypatch
+):
+    _home, docs = ios
+    _isabs_windows_py313(monkeypatch)
+    antigo = (
+        "/qobuz-test-sandbox/Containers/Data/Application/UUID-ANTIGO/Documents/Musica"
+    )
+    assert corrigir_caminho_ios(antigo) == str(docs / "Musica")
+    externa = tmp_path / "externa"
+    externa.mkdir()
+    assert caminho_externo_usavel(str(externa))
+
+
 def test_ensure_directory_ready_cria_dentro_de_documents(ios):
     home, docs = ios
     assert ensure_directory_ready("~/Nova") == docs / "Nova"
@@ -110,7 +170,25 @@ def test_ensure_directory_ready_cria_dentro_de_documents(ios):
     assert not (home / "Nova").exists()
 
 
-@pytest.mark.parametrize("invalido", ["", "   ", "/", os.sep])
+@pytest.mark.parametrize(
+    "invalido",
+    [
+        "",
+        "   ",
+        "/",
+        "\\",
+        os.sep,
+        "C:\\",
+        "C:/",
+        "\\\\srv\\share",
+        "/.",
+        "/..",
+        "/var/..",
+        "D:/.",
+        "D:/x/..",
+        "\\\\srv\\share\\.",
+    ],
+)
 def test_vazio_e_raiz_sao_recusados(invalido):
     with pytest.raises(DirectoryNotUsable):
         validar_directory(invalido)
@@ -145,6 +223,14 @@ def test_leitura_do_config_corrige_til(ios, monkeypatch):
     monkeypatch.setattr(cli, "IOS_HOME", None)
     cfg = cli._load_cli_config(_config("~/Musica/Q"), time.perf_counter())
     assert cfg.default_folder == str(docs / "Musica" / "Q")
+
+
+@pytest.mark.skipif(os.name == "nt", reason="no Windows // é UNC")
+def test_barra_dobrada_posix_nao_e_share():
+    # macOS/Linux: "//Volumes/Musica" é a mesma pasta que
+    # "/Volumes/Musica", não a raiz de um compartilhamento.
+    assert validar_directory("//Volumes/Musica") == "//Volumes/Musica"
+    assert validar_directory("//tmp/Musica") == "//tmp/Musica"
 
 
 @pytest.mark.parametrize("invalido", ["", "/"])

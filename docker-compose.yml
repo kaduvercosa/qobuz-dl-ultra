@@ -57,6 +57,7 @@ services:
     environment:
       # Sem chaveiro no container: o login fica em credentials.json (permissão 600).
       PYTHON_KEYRING_BACKEND: keyring.backends.fail.Keyring
+      QOBUZ_DL_DOCKER_COMPOSE: "1"
     volumes:
       # Monte a PASTA de config, não o config.ini: o programa grava o arquivo
       # de forma atômica e precisa poder escrever na pasta.

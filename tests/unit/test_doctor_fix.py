@@ -27,7 +27,7 @@ def test_corrige_permissao_do_config(tmp_path):
     ini = _ini(tmp_path, 0o644)
     fixes = doctor.apply_fixes(config_file=ini, directory=None)
     assert [(f.name, f.ok) for f in fixes] == [("Permissão do config", True)]
-    assert _modo(ini) == 0o600
+    assert os.name == "nt" or _modo(ini) == 0o600
 
 
 @posix

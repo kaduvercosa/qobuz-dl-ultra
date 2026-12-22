@@ -6,6 +6,7 @@
 # Ponto de entrada tipico: Download(...).download_id_by_type(...).
 # ============================================================================
 import asyncio
+import contextlib
 import errno
 import logging
 import os
@@ -62,7 +63,7 @@ from qobuz_dl.configuracao.constants import (
 )
 from qobuz_dl.configuracao.settings import QobuzDLSettings, download_parts_efetivo
 from qobuz_dl.downloads.executors import heavy_executor, lyrics_executor, rodar
-from qobuz_dl.downloads.fileio import replace_atomic
+from qobuz_dl.downloads.fileio import remove_com_retry, replace_atomic
 from qobuz_dl.downloads.pipeline import (
     build_slots,
     current_handoff,
@@ -3271,7 +3272,7 @@ class Download:
                 )
                 if ok is False:
                     try:
-                        os.replace(final_file, f"{final_file}.corrupt")
+                        replace_atomic(final_file, f"{final_file}.corrupt")
                     except OSError as e:
                         logger.error(
                             "Arquivo existente falhou na integridade e não pôde ser "
@@ -3938,8 +3939,14 @@ class Download:
                 logger.debug(f"Falha de integridade em {final_file}: {verify_message}")
                 corrupt_path = f"{final_file}.corrupt"
                 remaining_path = corrupt_path
+                # O probe de qualidade roda em thread e pode estar com o
+                # arquivo aberto: no Windows o replace falharia com
+                # WinError 32 e o .corrupt nunca nasceria. Cancelar não
+                # fecha o arquivo da thread; espera ela terminar de ler.
+                with contextlib.suppress(Exception):
+                    await _probe_task
                 try:
-                    os.replace(final_file, corrupt_path)
+                    replace_atomic(final_file, corrupt_path)
                     ui.warn(
                         f"Arquivo inválido preservado para diagnóstico como "
                         f"{os.path.basename(corrupt_path)}"
@@ -3952,7 +3959,7 @@ class Download:
                         e,
                     )
                     try:
-                        os.remove(final_file)
+                        remove_com_retry(final_file)
                         remaining_path = ""
                     except OSError as remove_error:
                         remaining_path = final_file
@@ -3968,7 +3975,6 @@ class Download:
                     caminho=remaining_path or None,
                     erro=verify_message,
                 )
-                _probe_task.cancel()
                 return False
             if ok is None:
                 ui.warn(f"Integridade do áudio não verificada: {verify_message}")

@@ -20,7 +20,7 @@ def test_gravacao_segura_de_config_tem_permissao_restrita(tmp_path):
     assert saved.read(target)
     assert saved.get("qobuz", "quality") == "27"
     if os.name == "posix":
-        assert target.stat().st_mode & 0o777 == 0o600
+        assert os.name == "nt" or target.stat().st_mode & 0o777 == 0o600
     assert not list(target.parent.glob(".config.*"))
 
 
