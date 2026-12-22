@@ -1,12 +1,11 @@
 # Cross-platform: Windows, macOS, Linux, iOS/a-Shell e Termux
 
 Adoção da fatia cross-platform do núcleo (`ultra_core.plataforma`,
-PR #34 do ultra-core, mergeado sem publicar). Como o núcleo publicado
-(0.9.2, dentro do pin `ultra-core>=0.9.1,<0.10`) ainda não traz o
-módulo, `qobuz_dl/auxiliares/plataforma.py` é uma **ponte de
-compatibilidade**: delega ao núcleo quando ele tem as primitivas e usa
-reserva local equivalente enquanto não tem. Quando o núcleo publicar,
-a reserva sai sem mudar chamador. Nada aqui publica/tag/release.
+PR #34 do ultra-core). O pin continua `ultra-core>=0.9.1,<0.10`,
+sem subir o piso: `qobuz_dl/auxiliares/plataforma.py` é uma **ponte
+de compatibilidade** que delega ao núcleo quando ele tem as
+primitivas e usa reserva local equivalente com um núcleo anterior à
+fatia, sem mudar chamador.
 
 ## O que vale em todo sistema
 
@@ -75,7 +74,7 @@ para colar estão em `docs/ci-colavel/` (e na cópia entregue ao dono):
 
 | Arquivo | Destino | O que muda |
 | :--- | :--- | :--- |
-| `tests.yml` | `.github/workflows/tests.yml` | + Windows 3.10/3.13, + macOS 3.10 (mantém Ubuntu 3.10–3.15 e macOS 3.13); ffmpeg via choco; `PYTHONUTF8=1`; `-ra --tb=short` |
+| `tests.yml` | `.github/workflows/tests.yml` | Ubuntu 3.10–3.15 + Windows 3.10/3.13 em PR/push; macOS 3.10/3.13 só semanal/manual; ffmpeg via choco; `PYTHONUTF8=1`; `-ra --tb=short` |
 | `arm64-semanal.yml` | `.github/workflows/arm64-semanal.yml` (novo) | Testes semanais em `ubuntu-24.04-arm` / Python 3.13 |
 | `canary.yaml` | `.github/workflows/canary.yaml` | Falha abre/reusa issue automática; e-mail vira `continue-on-error` |
 
@@ -91,7 +90,11 @@ separador de caminho; as correções entraram no PR #84 (mergeado em
 2026-12-22, CI Windows/macOS verde) junto com as correções de caminho
 do Windows resumidas abaixo, e a normalização de `get_track_url` em
 todos os caminhos entrou no PR #83 (mergeado no mesmo dia). A matriz
-ativa é Ubuntu Python 3.10–3.15, macOS 3.10/3.13 e Windows 3.10/3.13.
+ativa em PR/push é Ubuntu Python 3.10–3.15 e Windows 3.10/3.13;
+macOS 3.10/3.13 roda só no schedule semanal e no
+`workflow_dispatch` manual (decisão de 2026-12-22: a fila macOS
+arm64 escassa cancelava job sem runner em ~15 min; em PR/push os
+jobs macOS são pulados).
 `arm64-semanal.yml` e o `canary.yaml` melhorado (issue automática +
 e-mail `continue-on-error`) continuam **aguardando colagem manual** do
 dono em `.github/workflows/`; enquanto não colar, não há CI arm64 nem
@@ -106,7 +109,7 @@ alerta por issue para afirmar. O estado de cada modelo está em
 - Substituição/renomeação/remoção atômicas repetem sob WinError 5/32/33 (leitor, antivírus ou outro comando segurando o arquivo), incluindo fila, journals, config e credenciais.
 - A imagem Docker inclui `/setup/iniciar.py` e o usa como entrypoint; o compose monta o mesmo caminho.
 
-## Extras opcionais e ponte de utilidades (na master, sem publicar)
+## Extras opcionais e ponte de utilidades (a partir da 2.7.10)
 
 - `cryptography` e `keyring` são extras opcionais (`crypto` e
   `keyring`, os dois no `all`), igual ao tidal-dl-ultra: sem `crypto`
@@ -118,5 +121,5 @@ alerta por issue para afirmar. O estado de cada modelo está em
   instalar nada a mais.
 - aiolimiter/filelock/wcwidth chegam pela ponte
   `qobuz_dl/auxiliares/utilidades.py`: primitiva do ultra-core quando
-  ele publicar a fatia, pacote avulso quando instalado, ou reserva
+  presente, pacote avulso quando instalado, ou reserva
   local equivalente -- sem apertar o pin do núcleo.

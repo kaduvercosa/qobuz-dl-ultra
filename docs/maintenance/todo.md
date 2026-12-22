@@ -18,11 +18,11 @@
 - [ ] Colar `docs/ci-colavel/canary.yaml` em `.github/workflows/canary.yaml` e `docs/ci-colavel/arm64-semanal.yml` em `.github/workflows/arm64-semanal.yml`, conferindo um run verde de cada pelo botão manual (estado em `docs/ci-colavel/README.md`).
 - [ ] Rodar Actions → Publicar wiki → Run workflow (branch `wiki-publicacao-temp` atualizada, 17 páginas) e conferir a wiki ao vivo.
 - [ ] Validação em aparelho/conta real: toque em link segmentado no iPhone/a-Shell, Windows/macOS/Termux reais e conta Qobuz real.
-- [ ] Publicação da master (bump de versão é decisão do dono; núcleo primeiro, release com corpo vazio esperando o changelog automático).
+- [ ] Publicação da 2.7.10 (bump preparado em 2026-12-22): tag/release/PyPI só depois do ultra-core 0.9.3 no PyPI, release com corpo vazio esperando o changelog automático.
 
 ## Concluído recentemente
 
-- [x] Cross-platform mergeado (PR #82) + CI Windows/macOS verde e correções de caminho do Windows (PR #84) + normalização de `get_track_url` em todos os caminhos (PR #83), mergeados em 2026-12-22 sem publicar; matriz ativa Ubuntu 3.10–3.15, macOS/Windows 3.10/3.13. Thread devin do PR #76 resolvida com evidência em 2026-12-22.
+- [x] Cross-platform mergeado (PR #82) + CI Windows/macOS verde e correções de caminho do Windows (PR #84) + normalização de `get_track_url` em todos os caminhos (PR #83), mergeados em 2026-12-22 e reunidos na 2.7.10; matriz em PR/push Ubuntu 3.10–3.15 + Windows 3.10/3.13, macOS 3.10/3.13 só semanal/manual. Thread devin do PR #76 resolvida com evidência em 2026-12-22.
 
 - [x] **JUnit XML na matriz inteira do CI:** colado pelo dono em `.github/workflows/tests.yml` em 2026-12-20 (commit `8cbc3be`): `--junitxml` em todos os jobs, artefato `junit-<os>-py<versão>` por job e `codecov/codecov-action@v7` com `report_type: test_results` no lugar da deprecated `test-results-action`.
 - [x] Labels do Dependabot resolvidas em 2026-12-20: `dependencies`/`github-actions`/`python` não existem no repositório e a ferramenta não cria label, então as referências saíram do `dependabot.yml`; se as labels forem criadas na interface do GitHub, dá para voltar a listá-las. Piso/meta de cobertura subiram para **84%** em 2026-12-20 (`pyproject.toml`, `tests.yml` e `codecov.yml` juntos; medido 84,75%).

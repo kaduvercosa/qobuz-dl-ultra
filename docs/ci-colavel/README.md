@@ -12,7 +12,7 @@ Estado conferido em 2026-12-22 contra a `master` (`d495d4b`, PRs
 
 | Modelo aqui | Destino | Estado |
 | :--- | :--- | :--- |
-| `tests.yml` | `.github/workflows/tests.yml` | **Já colado e ativo**: modelo idêntico ao workflow ativo (Ubuntu Python 3.10–3.15, macOS 3.10/3.13, Windows 3.10/3.13; resumo robusto; `pip-audit` ignorando só a CVE-2026-137940 do Pillow). Nada a colar. |
+| `tests.yml` | `.github/workflows/tests.yml` | **Já colado e ativo**: modelo idêntico ao workflow ativo (Ubuntu Python 3.10–3.15 + Windows 3.10/3.13 em PR/push; macOS 3.10/3.13 só semanal/manual; resumo robusto; `pip-audit` ignorando só a CVE-2026-137940 do Pillow). Nada a colar. |
 | `canary.yaml` | `.github/workflows/canary.yaml` | **Aguardando colagem**: difere do ativo só por abrir/reusar issue automática na falha (`issues: write`) e pelo e-mail com `continue-on-error`. |
 | `arm64-semanal.yml` | `.github/workflows/arm64-semanal.yml` (novo) | **Aguardando colagem**: testes semanais em `ubuntu-24.04-arm` / Python 3.13. Enquanto não colar, não há CI arm64 ativo. |
 
