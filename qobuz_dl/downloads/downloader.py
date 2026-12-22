@@ -641,18 +641,19 @@ def _registrar_identidade_pasta(
 
     Sem ela, a pasta do ``--booklet-only`` fica sem identificação e um
     download posterior de álbum homônimo pode reaproveitá-la. As faixas
-    entram como não baixadas: é identidade, não conclusão. Só grava em
-    pasta sem áudio e sem sentinela válida: encarte de álbum já baixado
-    NÃO pode substituir o registro rico das faixas.
+    entram como não baixadas: é identidade, não conclusão. Nunca
+    substitui sentinela existente (registro rico de álbum já baixado) e
+    não grava se o áudio já se identifica pela tag; pasta antiga com
+    áudio SEM identidade ganha a sentinela do encarte, senão um
+    homônimo posterior a adotaria e marcaria faixa alheia como baixada.
     """
     try:
         from qobuz_dl import sentinel as _sentinel
 
-        if _sentinel.read_sentinel(pasta):
+        if os.path.exists(os.path.join(pasta, _sentinel.SENTINEL_FILENAME)):
             return
-        for _raiz, _dirs, arquivos in os.walk(pasta):
-            if any(nome.lower().endswith((".flac", ".mp3")) for nome in arquivos):
-                return
+        if _identidade_album_da_pasta(pasta) is not None:
+            return
 
         _sentinel.write_sentinel(
             pasta,

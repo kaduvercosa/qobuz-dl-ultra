@@ -460,7 +460,11 @@ def _recover_pending(run_dir: str) -> bool:
             _unb64(data["head"]),
             int(data.get("mtime_ns", 0)),
             int(data.get("atime_ns", 0)),
-            _unb64(data["rodape"]) if data.get("rodape") is not None else None,
+            # FLAC não tem ID3v1: campo presente (diário de versão
+            # intermediária) é ignorado, nunca vira instrução de truncar.
+            _unb64(data["rodape"])
+            if data.get("rodape") is not None and data.get("kind") == "mp3"
+            else None,
         )
         journal = Journal(run_dir)
         current = read_head(data["path"])
@@ -607,12 +611,19 @@ def undo_run(
                 result["missing"] += 1
                 report("missing", path)
                 continue
+            # Rodapé só vale p/ MP3: em FLAC/flac-id3 o campo (mesmo
+            # presente num diário intermediário) é ignorado -- comparar
+            # b"" com o None lido marcaria o arquivo como alterado e a
+            # reescrita poderia truncar áudio começando com "TAG".
+            _eh_mp3 = entry.get("kind") == "mp3"
             rodape_antes = (
-                _unb64(entry["rodape"]) if entry.get("rodape") is not None else None
+                _unb64(entry["rodape"])
+                if _eh_mp3 and entry.get("rodape") is not None
+                else None
             )
             rodape_depois = (
                 _unb64(entry["after_rodape"])
-                if entry.get("after_rodape") is not None
+                if _eh_mp3 and entry.get("after_rodape") is not None
                 else None
             )
             if (

@@ -415,3 +415,25 @@ class TestRodapeId3v1:
         # Arquivo intacto: nada a registrar, nada a apagar.
         assert tj.undo_run(base)["restored"] == 0
         assert (tmp_path / "a.mp3").read_bytes() == AUDIO + id3v1
+
+    def test_undo_flac_com_rodape_vazio_no_diario_restaura(
+        self, tmp_path, base, journal
+    ):
+        """Diário intermediário com rodape:"" em FLAC não trava o undo."""
+        import json as _json
+
+        audio = b"TAG" + bytes(125)
+        original = _flac_bytes(audio=audio)
+        caminho = _write(tmp_path / "a.flac", original)
+        assert journal.begin(caminho) is True
+        _write(tmp_path / "a.flac", _flac_bytes(comment=b"ARTIST=Depois", audio=audio))
+        assert journal.finish(caminho) is True
+        linhas = open(journal.journal_path, encoding="utf-8").read().splitlines()
+        entrada = _json.loads(linhas[-1])
+        entrada["rodape"] = ""
+        entrada["after_rodape"] = ""
+        with open(journal.journal_path, "w", encoding="utf-8") as handle:
+            handle.write(_json.dumps(entrada) + "\n")
+        resultado = tj.undo_run(base)
+        assert resultado["restored"] == 1 and resultado["changed_since"] == 0
+        assert (tmp_path / "a.flac").read_bytes() == original

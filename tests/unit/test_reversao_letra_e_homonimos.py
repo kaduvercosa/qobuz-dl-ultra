@@ -434,3 +434,19 @@ def test_sufixo_forcada_ignora_id_do_formato():
 
     assert _sufixo_da_pasta_forcada("Ao Vivo [222]", "222", "Ao Vivo [222]") == ""
     assert _sufixo_da_pasta_forcada("Ao Vivo [222]", "222", "Ao Vivo") == " [222]"
+
+
+def test_booklet_identifica_pasta_antiga_sem_identidade(tmp_path):
+    from qobuz_dl.downloads.downloader import _registrar_identidade_pasta
+
+    pasta = tmp_path / "Ao Vivo"
+    pasta.mkdir()
+    (pasta / "01. Introducao.flac").write_bytes(b"audio sem tag de id")
+    _registrar_identidade_pasta(str(pasta), "111", "Ao Vivo", "Artista A", 10)
+    assert _identidade_album_da_pasta(str(pasta)) == "111"
+    # Outra execução (sem reserva em memória): homônimo não adota.
+    from qobuz_dl.downloads import downloader as _dl
+
+    _dl._PASTAS_RESERVADAS.clear()
+    destino, sufixo = _resolver_destino_album(str(tmp_path), "Ao Vivo", "222")
+    assert (destino, sufixo) == (str(tmp_path / "Ao Vivo [222]"), " [222]")
