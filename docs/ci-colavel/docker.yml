@@ -1,0 +1,108 @@
+name: Build and Publish Docker Image
+
+on:
+  push:
+    branches: [ "master", "main" ]
+    # Só reconstrói/publica "latest" (e só re-roda o gate de testes)
+    # quando algo que entra na imagem muda; push só de docs/testes/
+    # wiki não baixa nada. Release não é afetada por paths.
+    paths:
+      - "qobuz_dl/**"
+      - "docker/**"
+      - "Dockerfile"
+      - "pyproject.toml"
+      - "README.md"
+      - "MANIFEST.in"
+      - "setup.py"
+      - "LICENSE"
+      - ".github/workflows/docker.yml"
+      - ".github/workflows/tests.yml"
+  # Antes só reconstruía em push pra main/master -- a imagem "latest"
+  # podia ficar dias sem bater com nenhuma release de verdade (só com o
+  # commit mais recente de dev). Agora também publica em toda release,
+  # com uma tag de versão própria (ver "Extract metadata" abaixo), além
+  # de continuar atualizando "latest" a cada push pra main/master.
+  release:
+    types: [published]
+
+# Push novo na mesma branch cancela o build "latest" substituído;
+# release (tag própria) nunca cancela.
+concurrency:
+  group: docker-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'push' }}
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_NAME: ${{ github.repository }}
+
+jobs:
+  # Mesmo gate de qualidade do pypi.yml -- nunca publicar uma imagem sem
+  # a suíte de testes passar primeiro.
+  testes:
+    uses: ./.github/workflows/tests.yml
+
+  build-and-push-image:
+    needs: testes
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      # Mesmo portão do pypi.yml: em release, a tag tem de ser o
+      # __version__ do código, senão a imagem sai com tag de versão
+      # que não é a do programa dentro dela. Em push (latest) não há
+      # tag de versão para conferir.
+      - name: Confere tag x __version__ (só em release)
+        if: github.event_name == 'release'
+        shell: bash
+        run: |
+          TAG="${GITHUB_REF_NAME#v}"
+          CODIGO=$(python3 -c "import re,pathlib; print(re.search(r'^__version__ = \"([^\"]+)\"', pathlib.Path('qobuz_dl/__init__.py').read_text(), re.M).group(1))")
+          echo "Release: $TAG | __version__ no código: $CODIGO"
+          if [ "$TAG" != "$CODIGO" ]; then
+            echo "::error::tag da release ($TAG) diferente do __version__ ($CODIGO); imagem não publicada."
+            exit 1
+          fi
+
+      - name: Log in to the Container registry
+        uses: docker/login-action@v4
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Extract metadata (tags, labels) for Docker
+        id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          # "latest" só quando o gatilho for push pra main/master;
+          # a tag de versão (nome literal da tag git, ex.: "2.6.0" ou
+          # "v2.5.4" -- este repo não segue semver estrito, então usamos
+          # o valor cru em vez de tentar casar um padrão) só quando o
+          # gatilho for uma release publicada -- pra imagem sempre ter
+          # um jeito de apontar pra uma versão exata, não só a mais
+          # recente.
+          tags: |
+            type=raw,value=latest,enable=${{ github.event_name == 'push' }}
+            type=raw,value=${{ github.ref_name }},enable=${{ github.event_name == 'release' }}
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Build and push Docker image
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=min

@@ -1,0 +1,85 @@
+name: Publish to PyPI
+
+on:
+  release:
+    types: [published]
+  # Botão manual para publicar sem precisar criar uma release no GitHub.
+  workflow_dispatch:
+    inputs:
+      manual_version:
+        description: 'Versão a publicar no PyPI -- tem de ser igual ao __version__ do código (ex.: 2.7.8.2); obrigatório, sem default de propósito (ver nota abaixo)'
+        required: true
+        # ANTES: default: '2.5.2' -- um valor fixo que ficava desatualizado
+        # a cada release e nunca era atualizado junto. Sem perceber, dar
+        # play no dispatch manual sem preencher o campo publicaria essa
+        # versão antiga de novo no PyPI. Removido: agora o campo fica
+        # vazio até alguém preencher de propósito.
+
+jobs:
+  # Roda a MESMA suíte de tests.yml antes de publicar -- sem isso, uma
+  # release com testes quebrados ainda subia pro PyPI normalmente, já que
+  # `release: published` não tinha nenhuma relação com o resultado do CI.
+  testes:
+    uses: ./.github/workflows/tests.yml
+
+  pypi-publish:
+    name: Build and publish to PyPI
+    needs: testes
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    permissions:
+      id-token: write
+      contents: read
+
+    steps:
+    - name: Checkout do código
+      uses: actions/checkout@v7
+      with:
+        persist-credentials: false
+
+    - name: Setup Python 3.12
+      uses: actions/setup-python@v7
+      with:
+        python-version: '3.12'
+        cache: 'pip'
+        cache-dependency-path: pyproject.toml
+
+    - name: Extrai a versão
+      id: extract_version
+      env:
+        EVENTO: ${{ github.event_name }}
+        VERSAO_MANUAL: ${{ github.event.inputs.manual_version }}
+      run: |
+        if [ "$EVENTO" = "workflow_dispatch" ]; then
+          VERSION="$VERSAO_MANUAL"
+        else
+          VERSION=${GITHUB_REF_NAME#v}
+        fi
+        echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+        echo "Versão da release: $VERSION"
+
+    # Portão da release: a tag (ou a versão digitada no dispatch manual)
+    # tem de ser exatamente o __version__ do código. Sem isto, uma tag
+    # errada publicava no PyPI a versão do __init__.py com nome de
+    # release diferente -- e o dispatch manual ainda sobrescrevia o
+    # __init__.py com a versão digitada, publicando código que nunca
+    # existiu no repositório com aquele número. Divergiu, falha aqui,
+    # antes do build: corrija a tag ou faça o bump e tente de novo.
+    - name: Confere tag x __version__
+      run: |
+        CODIGO=$(python3 -c "import re,pathlib; print(re.search(r'^__version__ = \"([^\"]+)\"', pathlib.Path('qobuz_dl/__init__.py').read_text(), re.M).group(1))")
+        echo "Release: $VERSION | __version__ no código: $CODIGO"
+        if [ "$VERSION" != "$CODIGO" ]; then
+          echo "::error::tag/versão da release ($VERSION) diferente do __version__ ($CODIGO); nada foi publicado."
+          exit 1
+        fi
+
+    - name: Instala as ferramentas de build
+      run: python -m pip install build
+
+    - name: Compila o pacote
+      run: python -m build
+
+    - name: Publica no PyPI
+      uses: pypa/gh-action-pypi-publish@release/v1
