@@ -36,7 +36,21 @@ def library_db_path(config_path: Optional[str] = None) -> str:
         from qobuz_dl.utils import get_config_paths
 
         config_path = get_config_paths()["config_path"]
-    return os.path.join(config_path, "library.db")
+    # normpath: config gravado com "/" no Windows não pode gerar separador misto.
+    return os.path.normpath(os.path.join(config_path, "library.db"))
+
+
+def _relativo(caminho: str, raiz: str) -> str:
+    """Relativo seguro: prefixo estendido/drive diferente não derruba.
+
+    A varredura pode devolver caminhos na forma de acesso do Windows
+    (prefixo estendido) e a raiz exibida vai sem prefixo; ``relpath``
+    entre as duas formas levanta ``ValueError``.
+    """
+    try:
+        return os.path.relpath(caminho, raiz)
+    except ValueError:
+        return caminho
 
 
 def _label(a: dict) -> str:
@@ -298,8 +312,8 @@ async def _library_review(
         library_cleanup.pastas_vazias, root_acesso, frozenset(stale)
     )
     extras: dict[str, Any] = {
-        "temporarios_abandonados": [os.path.relpath(p, root_acesso) for p in stale],
-        "pastas_vazias": [os.path.relpath(p, root_acesso) for p in empty],
+        "temporarios_abandonados": [_relativo(p, root_acesso) for p in stale],
+        "pastas_vazias": [_relativo(p, root_acesso) for p in empty],
     }
 
     if getattr(args, "duplicates", False):
@@ -307,7 +321,7 @@ async def _library_review(
 
         groups = await find_duplicate_tracks(root_acesso)
         extras["duplicatas"] = [
-            [os.path.relpath(path, root_acesso) for path in paths]
+            [_relativo(path, root_acesso) for path in paths]
             for paths in groups.values()
         ]
 
@@ -367,7 +381,7 @@ async def _library_review(
         "problemas": dict(summary["per_issue"]),
         "faixas": [
             {
-                "arquivo": os.path.relpath(record["path"], root),
+                "arquivo": _relativo(record["path"], root),
                 "artista": record["artist"],
                 "album": record["album"],
                 "titulo": record["title"],

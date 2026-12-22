@@ -435,6 +435,8 @@ class TestFsyncDir:
     def test_erro_no_fsync_e_ignorado_e_o_descritor_e_fechado(
         self, tmp_path, monkeypatch
     ):
+        if os.name == "nt":
+            pytest.skip("no Windows fsync_dir é no-op (não abre diretório)")
         fechados = []
 
         def fsync_falha(fd):

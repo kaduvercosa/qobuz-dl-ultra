@@ -22,11 +22,12 @@ pytestmark = pytest.mark.unit
 # resolve_library_dir
 # ---------------------------------------------------------------------------
 class TestResolveLibraryDir:
-    def test_expande_til(self, monkeypatch):
-        monkeypatch.setenv("HOME", "/home/fulano")
-        assert retro_tags.resolve_library_dir("~/Musica") == os.path.join(
-            "/home/fulano", "Musica"
-        )
+    def test_expande_til(self, monkeypatch, tmp_path):
+        # HOME de verdade (com drive no Windows): "/home/fulano" viraria
+        # caminho enraizado sem drive e o abspath do Windows poria o drive
+        # atual na frente, que não é o que o teste quer medir.
+        monkeypatch.setenv("HOME", str(tmp_path))
+        assert retro_tags.resolve_library_dir("~/Musica") == str(tmp_path / "Musica")
 
     def test_caminho_normal_nao_muda(self, monkeypatch, tmp_path):
         monkeypatch.setenv("HOME", "/home/fulano")

@@ -223,6 +223,7 @@ def test_listar_audio_pula_a_pasta_de_duplicatas(tmp_path):
 
     achados = ident.listar_audio(str(tmp_path))
 
-    assert [
-        p.replace(str(tmp_path), "").replace(os.sep, "/") for p in achados
-    ] == ["/a.flac", "/sub/c.MP3"]
+    assert [p.replace(str(tmp_path), "").replace(os.sep, "/") for p in achados] == [
+        "/a.flac",
+        "/sub/c.MP3",
+    ]

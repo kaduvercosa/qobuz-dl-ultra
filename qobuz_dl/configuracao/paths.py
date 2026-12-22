@@ -79,13 +79,25 @@ def caminho_para_acesso_windows(texto: str) -> str:
     return limpo
 
 
+def _juntar(base: str, resto: str) -> str:
+    """Junta subpastas digitadas com ``/`` ou ``\\`` usando o separador do SO.
+
+    ``os.path.join(base, "Musica/Qobuz")`` no Windows devolve separadores
+    mistos (``C:\\...\\Musica/Qobuz``), que quebram igualdade com o caminho
+    montado por ``Path`` e a exibição. Quebrar o resto nos dois separadores
+    e juntar parte a parte normaliza sem tocar em nomes com espaços.
+    """
+    partes = [p for p in resto.replace("\\", "/").split("/") if p not in ("", ".")]
+    return os.path.join(base, *partes) if partes else base
+
+
 def _expandir_til(texto: str) -> str:
     """Expande ``~`` pelo HOME do processo, inclusive no Windows/a-Shell."""
     if texto == "~" or texto.startswith(("~/", "~\\")):
         home = os.environ.get("HOME", "").strip()
         if home:
             resto = texto[1:].lstrip("/\\")
-            return os.path.join(home, resto) if resto else home
+            return _juntar(home, resto) if resto else home
     return os.path.expanduser(texto)
 
 
@@ -169,9 +181,9 @@ def expandir(raw: str | os.PathLike[str]) -> str:
     texto = os.fspath(raw).strip()
     achou = _ATALHO_ICLOUD.match(texto)
     if achou:
-        resto = achou.group(1).strip().replace("\\", "/")
+        resto = achou.group(1).strip()
         base = pasta_icloud()
-        return os.path.join(base, resto) if resto else base
+        return _juntar(base, resto) if resto else base
     return _expandir_til(_sem_prefixo_windows(texto))
 
 
@@ -229,7 +241,7 @@ def corrigir_caminho_ios(
         resto = texto[1:].lstrip("/\\").replace("\\", "/")
         if resto == "Documents" or resto.startswith("Documents/"):
             resto = resto[len("Documents") :].lstrip("/")
-        return os.path.join(documentos, resto) if resto else documentos
+        return _juntar(documentos, resto) if resto else documentos
     try:
         expandido = expandir(texto)
     except DirectoryNotUsable:

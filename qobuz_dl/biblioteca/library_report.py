@@ -340,6 +340,21 @@ def summarize(records: list) -> dict:
 # --------------------------------------------------------------------------
 # Saída
 # --------------------------------------------------------------------------
+def _relativo(pasta: str, raiz: str) -> str:
+    """Pasta relativa à raiz; entre drives do Windows, devolve como veio.
+
+    ``os.path.relpath`` levanta ``ValueError`` quando pasta e raiz estão em
+    drives/montagens diferentes (``D:\\`` x ``C:\\``): o relatório não pode
+    morrer por isso, mostra o caminho inteiro.
+    """
+    if not raiz:
+        return pasta
+    try:
+        return os.path.relpath(pasta, raiz)
+    except ValueError:
+        return pasta
+
+
 def _issue_labels(codes: list) -> str:
     return "; ".join(ISSUES[code][0] for code in codes)
 
@@ -353,7 +368,7 @@ def to_csv(records: list, root: str = "") -> str:
         if not record["issues"]:
             continue
         cover = record["cover"] or ("", "")
-        folder = os.path.relpath(record["folder"], root) if root else record["folder"]
+        folder = _relativo(record["folder"], root)
         writer.writerow(
             [
                 folder,
@@ -469,7 +484,7 @@ def to_html(records: list, root: str = "", extras: Optional[dict] = None) -> str
             " — ".join(part for part in (row["artist"], row["album"]) if part)
             or "(sem tags)"
         )
-        folder = os.path.relpath(row["folder"], root) if root else row["folder"]
+        folder = _relativo(row["folder"], root)
         key = f"{name} {folder}".lower()
         state = "ok" if not row["with_issues"] else "bad"
         parts.append(f"<details data-album='{_esc(key)}'><summary>")
