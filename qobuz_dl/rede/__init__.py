@@ -5,7 +5,7 @@
 #     vira as variáveis
 #     padrão HTTP_PROXY/HTTPS_PROXY/ALL_PROXY, que o httpx (e o urllib) já
 #     respeitam em todo cliente criado depois. Assim nenhum ponto do código
-#     precisa conhecer o proxy. `socks5://` exige o extra `httpx[socks]`.
+#     precisa conhecer o proxy. `socks5://` já vem no `httpx[http2,socks]` do núcleo.
 #   - LIMITE DE BANDA (`--limit-rate 2M`, `limit_rate` no config.ini, variável
 #     QOBUZ_DL_LIMIT_RATE): um balde único para TODOS os downloads em
 #     paralelo (o limite é do programa, não de cada faixa). Os laços de

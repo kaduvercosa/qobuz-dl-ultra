@@ -28,8 +28,17 @@ from datetime import datetime
 from typing import Any, Optional
 
 import httpx
-import keyring
 import send2trash
+
+# keyring é extra opcional (igual ao tidal-dl-ultra): sem ele o login
+# mora no credentials.json 0600, com aviso do CredentialStore.
+keyring: Any = None
+try:
+    import keyring as _keyring
+
+    keyring = _keyring
+except ImportError:
+    pass  # extra `keyring` ausente: arquivo 0600 assume
 
 from qobuz_dl import rede, ui
 

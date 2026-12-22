@@ -28,6 +28,8 @@ CABECALHO = """\
 #
 # Contem SOMENTE o nucleo. As features opcionais sao extras:
 #   pip install "qobuz-dl-ultra[all]"          # tudo
+#   pip install "qobuz-dl-ultra[crypto]"       # cryptography (segmentado cifrado)
+#   pip install "qobuz-dl-ultra[keyring]"      # cofre de senhas do sistema
 #   pip install "qobuz-dl-ultra[speed]"        # rapidfuzz + brotli
 #   pip install "qobuz-dl-ultra[covers]"       # Pillow
 #   pip install "qobuz-dl-ultra[watch]"        # watchdog (--watch)

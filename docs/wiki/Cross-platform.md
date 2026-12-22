@@ -105,3 +105,18 @@ alerta por issue para afirmar. O estado de cada modelo está em
 - Fora de iOS/macOS, candidatos iCloud do a-Shell não são fingidos: no Windows/Linux, `icloud:` só resolve com `QOBUZ_DL_ICLOUD` apontando para uma pasta existente.
 - Substituição/renomeação/remoção atômicas repetem sob WinError 5/32/33 (leitor, antivírus ou outro comando segurando o arquivo), incluindo fila, journals, config e credenciais.
 - A imagem Docker inclui `/setup/iniciar.py` e o usa como entrypoint; o compose monta o mesmo caminho.
+
+## Extras opcionais e ponte de utilidades (na master, sem publicar)
+
+- `cryptography` e `keyring` são extras opcionais (`crypto` e
+  `keyring`, os dois no `all`), igual ao tidal-dl-ultra: sem `crypto`
+  o resto baixa normal e só a sessão/download segmentado cifrado pede
+  `pip install "qobuz-dl-ultra[crypto]"`; sem `keyring` o login fica
+  em `credentials.json` 0600, com aviso. No a-Shell o cryptography já
+  vem instalado e é usado como está (sem piso de versão).
+- O núcleo traz `httpx[http2,socks]`: proxy `socks5://` funciona sem
+  instalar nada a mais.
+- aiolimiter/filelock/wcwidth chegam pela ponte
+  `qobuz_dl/auxiliares/utilidades.py`: primitiva do ultra-core quando
+  ele publicar a fatia, pacote avulso quando instalado, ou reserva
+  local equivalente -- sem apertar o pin do núcleo.

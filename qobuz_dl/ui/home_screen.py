@@ -43,9 +43,12 @@ from ultra_core.ui.paineis import (
     render_home as _render_home_nucleo,
 )
 from ultra_core.ui.terminal import BOX_RULE, TerminalUI
-from ultra_core.ui.texto import largura_celulas, quebrar_linhas
+from ultra_core.ui.texto import quebrar_linhas
 
 from qobuz_dl import ui
+
+# Largura pela ponte de utilidades (núcleo > wcwidth > reserva local).
+from qobuz_dl.auxiliares.utilidades import largura_texto as largura_celulas
 
 PROG = "qobuz-dl"
 LARGURA_MAX = 110

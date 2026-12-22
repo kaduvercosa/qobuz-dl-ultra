@@ -49,7 +49,11 @@ from typing import Any
 from ultra_core.ui.apresentacao import Apresentacao
 from ultra_core.ui.cor import NEGRITO, RESET
 from ultra_core.ui.terminal import BOX_MIN, ESTILOS_CAIXA, TerminalUI
-from ultra_core.ui.texto import largura_celulas, quebrar_linhas, truncar
+from ultra_core.ui.texto import quebrar_linhas, truncar
+
+# Largura pela ponte de utilidades (núcleo > wcwidth > reserva local),
+# com a medida atual do núcleo mandando para o desenho não mudar.
+from qobuz_dl.auxiliares.utilidades import largura_texto as largura_celulas
 
 __all__ = [
     "eh_url",

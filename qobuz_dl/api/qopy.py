@@ -53,6 +53,8 @@ except ImportError:
     # _CRYPTO_AVAILABLE False; quem precisa de HKDF/AES checa isso antes.
     pass
 
+# AsyncLimiter vem da ponte de utilidades (núcleo > aiolimiter do extra
+# `enhanced` > reserva local): o limite da API vale sempre.
 from qobuz_dl import ui
 from qobuz_dl.api.namespaces import (
     CatalogNamespace,
@@ -60,6 +62,7 @@ from qobuz_dl.api.namespaces import (
     PlaylistsNamespace,
     StreamingNamespace,
 )
+from qobuz_dl.auxiliares.utilidades import criar_limitador
 from qobuz_dl.color import GREEN, OFF, RED, RESET
 from qobuz_dl.color import INFO as CYAN
 from qobuz_dl.color import WARNING as YELLOW
@@ -77,14 +80,6 @@ from qobuz_dl.metadata_cache import (
     default_cache_path,
 )
 
-AsyncLimiter: Any = None
-try:
-    from aiolimiter import AsyncLimiter as _AsyncLimiter
-
-    AsyncLimiter = _AsyncLimiter
-except ImportError:  # pragma: no cover - exercised on minimal installations
-    pass
-
 Bundle: Any = None
 try:
     from qobuz_dl.bundle import Bundle as _Bundle
@@ -93,6 +88,9 @@ try:
 except ImportError:
     # Dependência opcional ausente.
     pass
+
+# Any: os testes desligam o limitador com AsyncLimiter = None.
+AsyncLimiter: Any = criar_limitador
 
 logger = logging.getLogger("qobuz_dl.qopy")
 
@@ -662,7 +660,9 @@ class Client:
         """Derive session key from Qobuz API response."""
         if not _CRYPTO_AVAILABLE:
             raise RuntimeError(
-                "cryptography nao esta disponivel. HKDF requer extensoes nativas."
+                "cryptography não está disponível (extra opcional): a sessão "
+                "segmentada precisa dele. Instale com: "
+                'pip install "qobuz-dl-ultra[crypto]"'
             )
         salt, info = self.session_infos.split(".")
         hkdf = HKDF(
@@ -677,7 +677,9 @@ class Client:
         """Unwrap encrypted track key."""
         if not _CRYPTO_AVAILABLE:
             raise RuntimeError(
-                "cryptography nao esta disponivel. AES-CBC requer extensoes nativas."
+                "cryptography não está disponível (extra opcional): abrir a "
+                "chave da faixa segmentada precisa dele. Instale com: "
+                'pip install "qobuz-dl-ultra[crypto]"'
             )
         _, wrapped, iv = key_token.split(".")
         decryptor = Cipher(
@@ -689,7 +691,7 @@ class Client:
 
     @asynccontextmanager
     async def _api_rate_slot(self) -> Any:
-        """Reserve one API slot when the optional limiter is installed."""
+        """Reserva uma vaga da API no limitador da ponte de utilidades."""
         if AsyncLimiter is None or not isinstance(self, Client):
             yield
             return
