@@ -105,7 +105,7 @@ Notas:
 - O comando `tags` **não depende do Pillow** para comparar capas (lê as dimensões do próprio JPEG/PNG); o Pillow só entra para recompactar uma capa acima de 16 MB.
 - O `enhanced` é opcional: o layout de terminal continua usando o renderer próprio, responsivo e compatível com a-Shell.
 - `ffmpeg`/`ffprobe` (verificação de integridade) e `fpcalc` não vêm pelo pip: são programas do sistema.
-- No **a-Shell**, não instale os extras de recursos: use o que já vem instalado (só o `requirements-dev.txt`, se for rodar os testes). Rode `qobuz-dl doctor` para ver o que está disponível.
+- No **a-Shell**, não instale os extras de recursos: use o que já vem instalado (só o `requirements-dev.txt`, se for rodar os testes). Pela [documentação oficial do a-Shell](https://github.com/holzschu/a-shell), o `pip` de lá só instala pacote Python puro e a escrita é só em `~/Documents`, `~/Library` e `~/tmp` — por isso o programa não pede dependência nova com extensão C e resolve as pastas para dentro de `~/Documents`. Rode `qobuz-dl doctor` para ver o que está disponível.
 
 *Execute o programa usando:* `python -m qobuz_dl`
 
