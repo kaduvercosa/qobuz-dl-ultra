@@ -467,3 +467,66 @@ class TestApiDaPonte:
         outro = tmp_path / "a.ogg"
         outro.write_bytes(b"x")
         assert metadata.aplicar_link_tags_do_comentario(str(outro)) is False
+
+
+class TestAchadosDevinPr97:
+    def test_nota_com_link_nao_ocupa_slot_do_link_oficial(self):
+        antigo = (
+            "Faixa Qobuz: https://open.qobuz.com/track/1\n"
+            "Faixa bônus: https://example.org/bonus"
+        )
+        novo = comentario.forcar_ordem_canonica_comentario(antigo)
+        assert "Faixa Qobuz: https://open.qobuz.com/track/1" in novo
+        assert novo.endswith("Faixa bônus: https://example.org/bonus")
+
+    def test_nota_apos_cover_legado_sobrevive_a_troca_de_capa(self, tmp_path):
+        origem = _mp3_minimo(tmp_path / "a.mp3")
+        audio = id3.ID3(origem)
+        audio.add(
+            id3.COMM(
+                encoding=3,
+                lang="eng",
+                desc="",
+                text=[
+                    "Fonte: Qobuz | Cover: 10 KiB (Req: org, Org: YES)"
+                    " | Minha nota pessoal"
+                ],
+            )
+        )
+        audio.save(origem)
+        capa = tmp_path / "capa.jpg"
+        capa.write_bytes(
+            b"\xff\xd8\xff\xe0\x00\x10JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00"
+            b"\xff\xdb\x00C\x00" + bytes(64) + b"\xff\xd9"
+        )
+        assert metadata.replace_cover_only(
+            origem,
+            str(capa),
+            cover_source="Apple/iTunes",
+            settings=QobuzDLSettings(),
+        )
+        texto = id3.ID3(origem).getall("COMM")[0].text[0]
+        assert "Minha nota pessoal" in texto
+        assert "Cover:" not in texto
+
+    def test_cabecalho_legado_sem_rotulos_continua_separado(self):
+        from qobuz_dl.auxiliares import inspect_data
+
+        legado = "Qobuz | 24b/96kHz | Estéreo | Trk ID: 1"
+        antes = inspect_data.destrinchar_comentario(legado)
+        normalizado = comentario.forcar_ordem_canonica_comentario(legado)
+        depois = inspect_data.destrinchar_comentario(normalizado)
+        assert ("Fonte", "Qobuz") in antes and ("Fonte", "Qobuz") in depois
+        # Na forma regravada os canais moram no valor da Qualidade
+        # (02), como no COMMENT moderno -- nunca como nota (08).
+        assert ("Qualidade", "24b/96kHz / Estéreo") in depois
+        assert ("Trk ID", "1") in depois
+        assert not any(rotulo == "Nota" for rotulo, _valor in depois)
+        assert comentario.forcar_ordem_canonica_comentario(normalizado) == normalizado
+
+    def test_link_legado_anterior_vence_canonico_posterior(self):
+        urls = link_tags.urls_do_comentario(
+            "Track Qobuz: https://open.qobuz.com/track/1\n"
+            "Faixa Qobuz: https://open.qobuz.com/track/2"
+        )
+        assert urls["QOBUZ_APP_TRACK_URL"].endswith("/track/1")

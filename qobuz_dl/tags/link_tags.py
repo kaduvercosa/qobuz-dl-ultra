@@ -114,9 +114,12 @@ def urls_do_comentario(comentario: Any) -> dict[str, str]:
     reconhece -- sem deixar link de outro serviço (``Faixa Tidal:``)
     alimentar a tag do Qobuz. Primeira ocorrência de cada slot vence.
     """
-    urls = dict(_links_nucleo.urls_do_comentario(comentario, VOCABULARIO))
     if _comentario.USANDO_NUCLEO:
-        return urls
+        return dict(_links_nucleo.urls_do_comentario(comentario, VOCABULARIO))
+    # Reserva: percorre em ordem e a PRIMEIRA ocorrência de cada slot
+    # vence -- consultar o núcleo publicado antes daria prioridade ao
+    # rótulo canônico posterior sobre um legado anterior no mesmo slot.
+    urls: dict[str, str] = {}
     for linha in _comentario.analisar_comentario(comentario):
         campo = _CAMPOS_POR_SLOT.get(linha.slot)
         if not campo or campo in urls:

@@ -331,10 +331,11 @@ _ROTULOS_LINK_PELADOS = {
 def _classificar_rotulo(rotulo: str, valor: str = "") -> tuple[str, str]:
     """(slot, serviço detectado); ``notas`` se desconhecido.
 
-    Nota com rótulo parecido ("Faixa bônus: versão ao vivo") não é
-    link: slot de link exige valor URL ou serviço conhecido no
-    sufixo; "Máx. no volume: alto" idem (serviço conhecido ou valor
-    com cara de qualidade). Sem isso a nota sumia na deduplicação.
+    Nota com rótulo parecido ("Faixa bônus: https://...") não é
+    link: slot de link exige serviço conhecido no sufixo -- URL no
+    valor não basta, senão a nota ocupava o slot do link oficial e
+    sumia na deduplicação. "Máx. no volume: alto" idem (serviço
+    conhecido ou valor com cara de qualidade).
     """
     normalizado = _normalizar_rotulo(rotulo)
     if not normalizado or normalizado in ("http", "https"):
@@ -355,10 +356,7 @@ def _classificar_rotulo(rotulo: str, valor: str = "") -> tuple[str, str]:
                 )
                 if not (servico_conhecido or qualidade):
                     return "notas", ""
-            elif not (
-                servico_conhecido
-                or str(valor).strip().startswith(("http://", "https://"))
-            ):
+            elif not servico_conhecido:
                 return "notas", ""
             return slot, sufixo
     pelado = _ROTULOS_LINK_PELADOS.get(normalizado)
@@ -382,6 +380,15 @@ _RE_NOTA_APOS_LINK = re.compile(
 )
 _RE_NOTA_APOS_CAMPO = re.compile(
     r"^([^:/|]{1,48}?):\s+([^|]+?)\s+\|\s+(.+)$", re.DOTALL
+)
+# Descrição de capa fechada + nota: legado "Cover: 10 KiB (Req: org,
+# Org: YES) | nota" e moderno "Capa embutida: 1 MiB | Original |
+# Solicitada: org | nota" -- os pipes internos da descrição ficam.
+_RE_NOTA_APOS_CAPA = re.compile(
+    r"^((?:Cover:\s+[^|]+?\(Req:[^)]*\))"
+    r"|(?:Capa embutida:\s+[^|]+?\|\s*(?:Original|Redimensionada)"
+    r"\s*\|\s*Solicitada:\s*[^|]+?))\s+\|\s+(.+)$",
+    re.DOTALL,
 )
 
 
@@ -417,7 +424,38 @@ def _segmentos_de_valor(texto: str) -> list[str]:
     segmentos: list[str] = []
     for trecho in trechos:
         segmentos.extend(_partir_nota_apos_campo(trecho.strip()))
-    return [segmento for segmento in segmentos if segmento]
+    # Cabeçalho legado sem rótulos ("Qobuz | 24b/96kHz | Estéreo")
+    # chega como um trecho só: vira os campos canônicos que ele é
+    # (01 Fonte, 02 Qualidade com canais), senão a normalização o
+    # jogava inteiro para as notas (08) e o inspect deixava de
+    # separar fonte/qualidade/canais depois da regravação.
+    expandidos: list[str] = []
+    for segmento in segmentos:
+        expandidos.extend(_partir_cabecalho_legado(segmento))
+    return [segmento for segmento in expandidos if segmento]
+
+
+_RE_QUALIDADE_LEGADA = re.compile(r"^\d+b/[\d.,]+kHz$")
+_CANAIS_LEGADOS = {"mono", "estereo", "4.0", "5.1", "7.1"}
+
+
+def _partir_cabecalho_legado(segmento: str) -> list[str]:
+    partes = [parte.strip() for parte in segmento.split(" | ") if parte.strip()]
+    if len(partes) < 2 or ":" in partes[0]:
+        return [segmento]
+    if _normalizar_rotulo(partes[0]) not in _SERVICOS_CONHECIDOS:
+        return [segmento]
+    if not all(
+        _RE_QUALIDADE_LEGADA.match(parte)
+        or _normalizar_rotulo(parte) in _CANAIS_LEGADOS
+        for parte in partes[1:]
+    ):
+        return [segmento]
+    servico = _SERVICOS_CONHECIDOS[_normalizar_rotulo(partes[0])]
+    return [
+        f"Fonte: {servico}",
+        f"Qualidade: {' / '.join(partes[1:])}",
+    ]
 
 
 def _partir_nota_apos_campo(trecho: str) -> list[str]:
@@ -446,6 +484,9 @@ def _partir_nota_apos_campo(trecho: str) -> list[str]:
         ):
             return [f"{rotulo}: {url}", *_segmentos_de_valor(resto)]
         return [trecho]
+    capa = _RE_NOTA_APOS_CAPA.match(trecho)
+    if capa:
+        return [capa.group(1).strip(), *_segmentos_de_valor(capa.group(2).strip())]
     casamento = _RE_NOTA_APOS_CAMPO.match(trecho)
     if not casamento:
         return [trecho]
