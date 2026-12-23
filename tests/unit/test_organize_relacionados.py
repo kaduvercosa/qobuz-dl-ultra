@@ -699,8 +699,53 @@ def test_faixa_symlink_fica_e_nao_vira_copia(tmp_path, monkeypatch):
     assert os.path.realpath(pasta / "velha2.flac") == os.path.realpath(referencia)
     assert (pasta / "cover.jpg").is_file()  # álbum parcial: capa fica
     assert resultado["skipped_tracks"] == 1
+    assert resultado["errors"] == 0  # preservar link é aviso, não falha
     assert any("link simbólico" in a["reason"] for a in resultado["avisos"])
 
     desfeito = organizer.undo_run(str(tmp_path / "config"), "last")
     assert desfeito["restored"] >= 1
     assert os.path.islink(pasta / "velha2.flac")
+
+
+def test_album_aninhado_so_com_link_mantem_a_capa(tmp_path, monkeypatch):
+    # devin PR #95 rodada 3: álbum aninhado só de links sumia do índice
+    # de pastas com áudio e a capa dele ia para o álbum externo.
+    _metadata(monkeypatch)
+    raiz, pasta = _biblioteca(tmp_path)
+    referencia = tmp_path / "referencia.flac"
+    referencia.write_bytes(b"audio de referencia")
+    scans = pasta / "Scans"
+    scans.mkdir()
+    try:
+        os.symlink(referencia, scans / "01.flac")
+    except (OSError, NotImplementedError):
+        pytest.skip("sem symlink neste sistema")
+    (scans / "cover.jpg").write_bytes(b"capa do aninhado")
+
+    resultado = _organizar(raiz, tmp_path)
+    destino = _destino(resultado)
+    assert os.path.isfile(os.path.join(destino, "01 - Um.flac"))
+    assert (scans / "cover.jpg").read_bytes() == b"capa do aninhado"
+    assert os.path.islink(scans / "01.flac")
+    assert not os.path.exists(os.path.join(destino, "Scans"))
+
+
+@pytest.mark.parametrize("relativo", [True, False])
+def test_link_para_faixa_que_moveria_bloqueia_album(tmp_path, monkeypatch, relativo):
+    # devin PR #95 rodada 3: mover a faixa referenciada quebraria o
+    # link preservado; o álbum bloqueia e nada se move.
+    _metadata(monkeypatch)
+    raiz, pasta = _biblioteca(tmp_path)
+    alvo = "velha1.flac" if relativo else str(pasta / "velha1.flac")
+    try:
+        os.symlink(alvo, pasta / "atalho.flac")
+    except (OSError, NotImplementedError):
+        pytest.skip("sem symlink neste sistema")
+
+    resultado = _organizar(raiz, tmp_path)
+    assert resultado["moved"] == 0
+    assert resultado["errors"] >= 1
+    assert (pasta / "velha1.flac").is_file()
+    assert (pasta / "velha2.flac").is_file()
+    assert os.path.islink(pasta / "atalho.flac")
+    assert any("não quebrar o link" in e["reason"] for e in resultado["error_details"])

@@ -795,10 +795,13 @@ def _plan_moves(
     # não o link). Fica no lugar, com aviso, antes de ler tags; as
     # demais faixas do álbum seguem e os relacionados do álbum ficam
     # (álbum parcial), mantendo a pasta.
+    audio_original = audio
+    links_audio: list[str] = []
     audio_real: list[str] = []
     for _fonte in audio:
         fontes_por_raiz.setdefault(key(_album_root(_fonte)), []).append(_fonte)
         if os.path.islink(_fonte):
+            links_audio.append(_fonte)
             motivo = (
                 "faixa é link simbólico; ficou no lugar (nunca é movida nem apagada)"
             )
@@ -815,6 +818,9 @@ def _plan_moves(
                 "source_dir": os.path.dirname(_fonte),
                 "status": "skipped",
                 "reason": motivo,
+                # Pulada por política, não por erro: aviso basta, o
+                # comando não sai com código de falha (devin PR #95).
+                "sem_erro": True,
             }
         else:
             audio_real.append(_fonte)
@@ -950,7 +956,7 @@ def _plan_moves(
     }
     # Pastas (e ancestrais) que contêm áudio: detecta álbum aninhado.
     pastas_com_audio: set[str] = set()
-    for source in audio:
+    for source in audio_original:
         pasta = os.path.dirname(source)
         while True:
             pastas_com_audio.add(key(pasta))
@@ -1136,6 +1142,26 @@ def _plan_moves(
                 )
                 planned_sources.add(key(asset))
 
+    # Link preservado apontando para faixa que seria movida quebraria
+    # com a mudança: bloqueia o álbum da faixa referenciada, sem tocar
+    # no link (devin PR #95). Relativo e absoluto caem no realpath.
+    faixas_por_origem = {
+        key(item["source"]): item for item in planned if item["tipo"] == "faixa"
+    }
+    for link in links_audio:
+        referenciada = faixas_por_origem.get(key(os.path.realpath(link)))
+        if referenciada is None:
+            continue
+        blocked_roots.add(referenciada["_root"])
+        errors.append(
+            {
+                "source": link,
+                "reason": "link simbólico aponta para faixa que seria "
+                f"movida ({os.path.basename(referenciada['source'])}); "
+                "álbum bloqueado para não quebrar o link",
+            }
+        )
+
     # Conflitos: dois arquivos para o mesmo destino (caixa-insensível, p/
     # Windows/APFS), destino ocupado por quem não está no plano, ou a
     # mesma origem planejada duas vezes. Bloqueia o álbum inteiro.
@@ -1194,7 +1220,11 @@ def _plan_moves(
             )
     known = {key(error["source"]) for error in errors}
     for record in audit.values():
-        if record["status"] == "skipped" and key(record["source"]) not in known:
+        if (
+            record["status"] == "skipped"
+            and not record.get("sem_erro")
+            and key(record["source"]) not in known
+        ):
             errors.append(
                 {
                     "source": record["source"],
