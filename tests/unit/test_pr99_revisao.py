@@ -465,8 +465,11 @@ def test_plataforma_reserva_local_sem_nucleo(tmp_path, monkeypatch):
     assert plat.detectar_dispositivo({}, "freebsd", "/home/u") == "outro"
     assert plat.rotulo_dispositivo("windows") == "Windows"
     assert plat.rotulo_dispositivo("desconhecido") == "este dispositivo"
+    # Separador é o do SO que roda o teste (join), não o do sistema alvo.
     assert (
-        plat.pasta_downloads_padrao(env={}, sistema="ios", casa="/home/u")
+        plat.pasta_downloads_padrao(env={}, sistema="ios", casa="/home/u").replace(
+            "\\", "/"
+        )
         == "/home/u/Documents"
     )
     assert plat.pasta_downloads_padrao(
@@ -485,7 +488,9 @@ def test_plataforma_reserva_local_sem_nucleo(tmp_path, monkeypatch):
     assert plat.resolver_colisao(str(tmp_path / "a.flac")).endswith("a (2).flac")
     assert plat.ajustar_caminho_total("/base", ".", sistema="linux") == "/base"
     assert (
-        plat.ajustar_caminho_total("/base", "Artista/Disco.flac", sistema="linux")
+        plat.ajustar_caminho_total(
+            "/base", "Artista/Disco.flac", sistema="linux"
+        ).replace("\\", "/")
         == "/base/Artista/Disco.flac"
     )
     longo = plat.ajustar_caminho_total(
@@ -495,7 +500,8 @@ def test_plataforma_reserva_local_sem_nucleo(tmp_path, monkeypatch):
     with pytest.raises(ValueError):
         plat.ajustar_caminho_total("C:\\" + "x" * 300, "a.flac", sistema="win32")
     assert (
-        plat.ajustar_nome_faixa("/pasta", "a.flac", sistema="linux") == "/pasta/a.flac"
+        plat.ajustar_nome_faixa("/pasta", "a.flac", sistema="linux").replace("\\", "/")
+        == "/pasta/a.flac"
     )
     nome_longo = plat.ajustar_nome_faixa(
         r"C:\Users\Eduardo\Music",
@@ -742,3 +748,98 @@ def test_sessao_m4a_grava_e_le_tags_capa_e_letra(tmp_path):
     assert leitura.tags["COMPILATION"] == ["1"]
     assert leitura.capa
     assert leitura.letra_texto and "ola" in leitura.letra_texto
+
+
+def test_sessao_mp3_link_tags_ano_vazio_e_capa(tmp_path):
+    """Reserva local MP3: WXXX derivado do COMMENT, YEAR vazio tira o
+    TDRC de ano puro e a capa entra no mesmo save."""
+    from ultra_core.tags import OpcoesTags
+
+    from qobuz_dl.tags.link_tags import VOCABULARIO
+    from qobuz_dl.tags.sessao_arquivo import SessaoArquivo
+
+    caminho = tmp_path / "a.mp3"
+    caminho.write_bytes((b"\xff\xfb\x90\x00" + b"\x00" * 413) * 20)
+    sessao = SessaoArquivo(str(caminho), VOCABULARIO, preferir_local=True)
+    sessao.gravar(
+        {
+            "TITLE": "Faixa",
+            "DATE": "2020",
+            "COMMENT": "Faixa Qobuz: https://open.qobuz.com/track/123",
+        },
+        opcoes=OpcoesTags(aplicar_link_tags=True),
+    )
+    leitura = SessaoArquivo(str(caminho), VOCABULARIO, preferir_local=True).leitura()
+    assert leitura.tags["TITLE"] == ["Faixa"]
+
+    sessao = SessaoArquivo(str(caminho), VOCABULARIO, preferir_local=True)
+    sessao.gravar(
+        {"YEAR": ""},
+        capa=b"\xff\xd8\xff\xe0capa",
+        opcoes=OpcoesTags(aplicar_link_tags=True),
+    )
+    cabecalho = id3.ID3(str(caminho))
+    assert "TDRC" not in cabecalho
+    assert cabecalho.getall("APIC")
+    wxxx = cabecalho.getall("WXXX")
+    assert any(frame.url == "https://open.qobuz.com/track/123" for frame in wxxx)
+
+
+def test_sessao_m4a_opcoes_remocao_ano_e_freeform(tmp_path):
+    """Reserva local M4A: remover_chaves, YEAR vira DATE, advisory e
+    chave customizada freeform; sem preservar, desconhecida some."""
+    import shutil
+
+    from ultra_core.tags import OpcoesTags
+
+    from qobuz_dl.tags.link_tags import VOCABULARIO
+    from qobuz_dl.tags.sessao_arquivo import SessaoArquivo
+
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        pytest.skip("ffmpeg indisponível")
+    caminho = tmp_path / "a.m4a"
+    subprocess.run(
+        [
+            ffmpeg,
+            "-nostdin",
+            "-v",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:duration=0.2",
+            "-c:a",
+            "aac",
+            str(caminho),
+        ],
+        check=True,
+    )
+    sessao = SessaoArquivo(str(caminho), VOCABULARIO, preferir_local=True)
+    sessao.gravar(
+        {
+            "TITLE": "Faixa",
+            "GENRE": "Rock",
+            "YEAR": "2020",
+            "ITUNESADVISORY": "1",
+            "MINHA_CHAVE": "valor",
+            "COMMENT": "Faixa Qobuz: https://open.qobuz.com/track/123",
+        },
+        opcoes=OpcoesTags(aplicar_link_tags=True),
+    )
+    leitura = SessaoArquivo(str(caminho), VOCABULARIO, preferir_local=True).leitura()
+    assert leitura.tags["DATE"] == ["2020"]
+    assert leitura.tags["GENRE"] == ["Rock"]
+
+    sessao = SessaoArquivo(str(caminho), VOCABULARIO, preferir_local=True)
+    sessao.gravar(
+        {"TITLE": "Outra"},
+        opcoes=OpcoesTags(
+            preservar_desconhecidas=False,
+            remover_chaves=frozenset({"GENRE"}),
+            aplicar_link_tags=True,
+        ),
+    )
+    leitura = SessaoArquivo(str(caminho), VOCABULARIO, preferir_local=True).leitura()
+    assert leitura.tags["TITLE"] == ["Outra"]
+    assert "GENRE" not in leitura.tags
