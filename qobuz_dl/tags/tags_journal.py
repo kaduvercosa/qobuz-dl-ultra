@@ -196,6 +196,41 @@ def read_head(path: str) -> Optional[Head]:
     return None
 
 
+def _identidade_audio(path: str, head: Head) -> Optional[str]:
+    """Identidade do ÁUDIO que editar tags não muda (None = não deu).
+
+    FLAC: o MD5 do áudio no STREAMINFO (quando gravado). Sem ele (e no
+    MP3): hash da primeira amostra do payload depois do cabeçalho --
+    trocar as tags muda o cabeçalho, não esses bytes. Serve para o
+    pending não promover o backup quando outro arquivo ocupa o mesmo
+    caminho depois de uma interrupção: sem conferir, o desfazer
+    escreveria o cabeçalho da faixa antiga no substituto.
+    """
+    if head.kind in ("flac", "flac-id3"):
+        dados = head.data
+        pos = dados.find(b"fLaC")
+        if pos >= 0:
+            for kind, body in _split_flac_blocks(dados[pos:]):
+                if kind == 0 and len(body) >= 34:
+                    md5 = body[-16:]
+                    if md5 != bytes(16):
+                        return "flac-md5:" + md5.hex()
+                    break
+    try:
+        with open(path, "rb") as handle:
+            handle.seek(len(head.data))
+            amostra = handle.read(65536 + 128)
+    except OSError:
+        return None
+    if len(amostra) <= 65536 and len(amostra) >= 128 and amostra[-128:-125] == b"TAG":
+        # Arquivo curto: a amostra alcança o rodapé ID3v1, que o
+        # mutagen regrava ao salvar -- ele não é identidade do áudio.
+        amostra = amostra[:-128]
+    if not amostra:
+        return None
+    return "amostra:" + hashlib.sha256(amostra[:65536]).hexdigest()
+
+
 def _split_flac_blocks(data: bytes) -> list:
     """[(tipo, corpo), ...] a partir do bloco de metadados cru de um FLAC."""
     blocks, pos = [], 4
@@ -369,6 +404,11 @@ class Journal:
                     ),
                     "mtime_ns": head.mtime_ns,
                     "atime_ns": head.atime_ns,
+                    **(
+                        {"audio_id": identidade}
+                        if (identidade := _identidade_audio(path, head))
+                        else {}
+                    ),
                 }
             ),
         )
@@ -547,6 +587,25 @@ def _recover_pending(run_dir: str) -> bool:
                 # Arquivo sumiu/ilegível: sem como conferir, o backup
                 # fica (desfazer relata o arquivo ausente pelo diário
                 # quando ele existir lá).
+                continue
+            # Legado sem audio_id: só o FLAC se identifica pelo
+            # próprio cabeçalho guardado (MD5 no STREAMINFO).
+            esperado = data.get("audio_id") or (
+                _identidade_audio(data["path"], pre)
+                if pre.kind in ("flac", "flac-id3")
+                else None
+            )
+            atual = _identidade_audio(data["path"], current)
+            if esperado and atual and esperado != atual:
+                # Outro áudio ocupa o caminho: promover o backup
+                # escreveria o cabeçalho da faixa antiga nele. O
+                # pending fica guardado e sinalizado no log.
+                logger.warning(
+                    "Backup pendente de %s não recuperado: o arquivo no "
+                    "caminho é outro áudio; backup mantido em %s",
+                    data["path"],
+                    pending_path,
+                )
                 continue
             if not current.mesmo_estado(pre):
                 journal._commit(data["path"], pre, current)

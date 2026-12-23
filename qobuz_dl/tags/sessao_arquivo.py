@@ -970,9 +970,19 @@ class SessaoArquivo:
             _aplicar_m4a(self._audio, novas, capa, opcoes, vocabulario, explicitas)
         else:
             assert self._id3 is not None
+            versao_existente = self._id3.version[1]
             self._versao_id3 = _aplicar_id3(
                 self._id3, novas, capa, opcoes, vocabulario, explicitas
             )
+            if (
+                opcoes.id3_v2_version is None
+                and versao_existente == 4
+                and self.tinha_cabecalho_id3
+            ):
+                # Arquivo já em v2.4 não rebaixa para v2.3 só porque
+                # os valores novos são únicos (normalização offline).
+                # Versão explícita nas opções continua mandando.
+                self._versao_id3 = 4
 
     def aplicar_letra(
         self, letra: LetraEmbutida | Mapping[str, Any] | str | None

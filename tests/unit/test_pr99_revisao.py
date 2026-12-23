@@ -843,3 +843,69 @@ def test_sessao_m4a_opcoes_remocao_ano_e_freeform(tmp_path):
     leitura = SessaoArquivo(str(caminho), VOCABULARIO, preferir_local=True).leitura()
     assert leitura.tags["TITLE"] == ["Outra"]
     assert "GENRE" not in leitura.tags
+
+
+def test_pending_nao_promove_backup_em_arquivo_substituto(tmp_path):
+    """Faixa some, outra ocupa o caminho: o backup não é aplicado nela."""
+    base = tmp_path / "cfg"
+    base.mkdir()
+    journal = tags_journal.Journal.create(str(base), mode="both", root=str(tmp_path))
+    caminho = tmp_path / "a.flac"
+    caminho.write_bytes(_flac_bytes(md5=b"\x01" * 16, artista=b"Antes") + b"audio1")
+    assert journal.begin(str(caminho)) is True
+    caminho.unlink()
+    assert tags_journal.undo_run(str(base))["restored"] == 0
+    assert journal.pending_paths()
+
+    substituto = _flac_bytes(md5=b"\x02" * 16, artista=b"Outra") + b"audio2"
+    caminho.write_bytes(substituto)
+    assert tags_journal.undo_run(str(base))["restored"] == 0
+    assert caminho.read_bytes() == substituto
+    assert journal.pending_paths()
+
+
+def _flac_bytes(*, md5, artista):
+    streaminfo = (
+        struct.pack(">HH", 4096, 4096)
+        + (0).to_bytes(3, "big")
+        + (0).to_bytes(3, "big")
+        + ((44100 << 44) | (1 << 41) | (15 << 36)).to_bytes(8, "big")
+        + md5
+    )
+    comentario = struct.pack("<I", 0) + struct.pack("<I", 1)
+    texto = b"ARTIST=" + artista
+    comentario += struct.pack("<I", len(texto)) + texto
+    return tags_journal._join_flac_blocks([(0, streaminfo), (4, comentario)])
+
+
+def test_offline_preserva_id3v24_existente(tmp_path):
+    caminho = tmp_path / "a.mp3"
+    caminho.write_bytes(b"\xff\xfb\x90\x00" + b"\x00" * 413)
+    tags = id3.ID3()
+    tags.add(id3.TIT2(encoding=3, text=["Faixa"]))
+    tags.add(id3.TPE1(encoding=3, text=["Artista"]))
+    tags.save(str(caminho), v2_version=4)
+
+    asyncio.run(retro_tags._normalizar_offline(str(caminho), QobuzDLSettings()))
+
+    depois = id3.ID3(str(caminho))
+    assert depois.version[1] == 4
+    assert list(depois["TIT2"].text) == ["Faixa"]
+
+
+async def test_mp3_tags_japonesas_agrupam_como_duplicata(tmp_path):
+    quadro = (b"\xff\xfb\x90\x00" + b"\x00" * 413) * 200
+    for nome in ("a.mp3", "b.mp3"):
+        caminho = tmp_path / nome
+        caminho.write_bytes(quadro)
+        tags = id3.ID3()
+        tags.add(id3.TIT2(encoding=3, text=["戦場のメリークリスマス"]))
+        tags.add(id3.TPE1(encoding=3, text=["坂本龍一"]))
+        tags.save(str(caminho), v2_version=4)
+
+    grupos = await sync.find_duplicate_tracks(str(tmp_path))
+    assert len(grupos) == 1
+    assert sorted(next(iter(grupos.values()))) == [
+        str(tmp_path / "a.mp3"),
+        str(tmp_path / "b.mp3"),
+    ]

@@ -390,14 +390,24 @@ def _compute_fingerprint(filepath):
             return duration, f"isrc:{identidade[0]}", identidade
 
         def norm(texto):
-            """Normalize track title for comparison."""
-            return (
+            """Normalize track title for comparison.
+
+            Título/artista só com caracteres não-ASCII (japonês, por
+            exemplo) não pode virar vazio: vazio é o sinal de "sem
+            tags" que pula o arquivo, e as cópias nunca se achariam.
+            Quando o ASCII apaga tudo, vale a forma Unicode
+            normalizada (NFKC + casefold).
+            """
+            ascii_ = (
                 unicodedata.normalize("NFKD", str(texto))
                 .encode("ASCII", "ignore")
                 .decode("utf-8")
                 .lower()
                 .strip()
             )
+            if ascii_:
+                return ascii_
+            return unicodedata.normalize("NFKC", str(texto)).casefold().strip()
 
         # # Último recurso: assinatura baseada em artista, álbum, título e duração normalizados.
         # Sem título E artista não há identidade: MP3 sem ID3 (a sessão
