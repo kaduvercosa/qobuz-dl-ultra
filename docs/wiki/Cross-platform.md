@@ -110,7 +110,7 @@ alerta por issue para afirmar. O estado de cada modelo está em
 - Substituição/renomeação/remoção atômicas repetem sob WinError 5/32/33 (leitor, antivírus ou outro comando segurando o arquivo), incluindo fila, journals, config e credenciais.
 - A imagem Docker inclui `/setup/iniciar.py` e o usa como entrypoint; o compose monta o mesmo caminho.
 
-## Extras opcionais e ponte de utilidades (a partir da 2.7.10)
+## Extras opcionais e ponte de utilidades (a partir da 2.7.12)
 
 - `cryptography` e `keyring` são extras opcionais (`crypto` e
   `keyring`, os dois no `all`), igual ao tidal-dl-ultra: sem `crypto`
