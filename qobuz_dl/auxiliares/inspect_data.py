@@ -26,6 +26,7 @@ import time
 from typing import Optional
 
 from qobuz_dl.library_report import ISSUES, MIN_COVER_SIDE, diagnose
+from qobuz_dl.tags import comentario as _comentario
 
 logger = logging.getLogger(__name__)
 
@@ -390,7 +391,7 @@ def _parte_comentario(parte: str) -> list:
 
 
 def destrinchar_comentario(comentario) -> list:
-    """COMMENT -> [(rótulo, valor)] na ordem, uma parte por item.
+    """COMMENT -> [(rótulo, valor)] em ordem canônica, uma parte por item.
 
     O COMMENT que o programa grava já é uma parte por linha
     (``Fonte:``, ``Qualidade:``, ``Faixa Qobuz: <URL>``...); o antigo
@@ -398,7 +399,10 @@ def destrinchar_comentario(comentario) -> list:
     (nota do usuário) vira ``Nota`` e URL solta ou no meio do texto
     vira parte própria, para a tela mostrar cada parte na sua linha
     com o rótulo em accent e cada link inteiro e clicável -- em vez
-    do bloco único que quebrava as URLs no meio da caixa.
+    do bloco único que quebrava as URLs no meio da caixa. A ordem é a
+    do registro de categorias (01-08, endereço fixo), mesmo se o
+    arquivo estiver fora de ordem; duplicatas aparecem e notas vão
+    para o fim (08), na ordem relativa delas.
     """
     if comentario is None:
         return []
@@ -422,7 +426,19 @@ def destrinchar_comentario(comentario) -> list:
     partes: list = []
     for linha in linhas:
         partes.extend(_parte_comentario(linha))
-    return partes
+    ordem = {
+        slot: indice for indice, slot in enumerate(_comentario.CHAVES_SLOTS_COMENTARIO)
+    }
+
+    def chave(parte):
+        rotulo, valor = parte
+        if rotulo == "Canais":
+            return ordem["qualidade"] + 0.5
+        slot = _comentario.chave_do_rotulo(rotulo, valor)
+        return ordem.get(slot or "notas", len(ordem))
+
+    # Ordenação estável: duplicatas e notas mantêm a ordem relativa.
+    return sorted(partes, key=chave)
 
 
 def agrupar_tags(campos: dict, tags: dict) -> list:

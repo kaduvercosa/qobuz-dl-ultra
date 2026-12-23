@@ -54,6 +54,7 @@ from ultra_core.ui.texto import quebrar_linhas, truncar
 # Largura pela ponte de utilidades (núcleo > wcwidth > reserva local),
 # com a medida atual do núcleo mandando para o desenho não mudar.
 from qobuz_dl.auxiliares.utilidades import largura_texto as largura_celulas
+from qobuz_dl.tags import comentario as _comentario
 
 __all__ = [
     "eh_url",
@@ -320,23 +321,54 @@ def painel_com_links(
     return _caixa(ap, titulo, internas)
 
 
+def _grupos_comentario(entradas: list) -> list:
+    """[(cabeçalho, [(rótulo, valor)])] por categoria 01-08.
+
+    Cabeçalho é só exibição (não mora na tag); slot vazio colapsa --
+    categoria sem parte não aparece. A ordem é a do registro, mesmo
+    se as partes chegarem fora de ordem; duplicatas ficam e notas
+    (rótulo desconhecido inclusive) vão para 08, na ordem relativa.
+    """
+    ordem = {
+        slot: indice for indice, slot in enumerate(_comentario.CHAVES_SLOTS_COMENTARIO)
+    }
+
+    def slot_de(entrada: tuple[str, str]) -> str:
+        rotulo, valor = entrada
+        if rotulo == "Canais":
+            return "qualidade"
+        return _comentario.chave_do_rotulo(rotulo, valor) or "notas"
+
+    ordenadas = sorted(entradas, key=lambda e: ordem.get(slot_de(e), len(ordem)))
+    grupos: list = []
+    for entrada in ordenadas:
+        cabecalho = _comentario.cabecalho_da_categoria(slot_de(entrada))
+        if grupos and grupos[-1][0] == cabecalho:
+            grupos[-1][1].append(entrada)
+        else:
+            grupos.append((cabecalho, [entrada]))
+    return grupos
+
+
 def painel_comentario(
     ap: Apresentacao,
     partes: Iterable[Any],
     titulo: str = "COMMENT",
 ) -> list[str]:
-    """Retângulo ``COMMENT`` destrinchado: cada parte na sua linha.
+    """Retângulo ``COMMENT`` agrupado por categoria, endereço fixo.
 
-    ``partes`` é ``[(rótulo, valor)]`` na ordem do COMMENT (ver
-    ``inspect_data.destrinchar_comentario``): parte comum vira par
-    ``Rótulo: valor`` com o rótulo em ``accent_color`` (valor longo
-    quebra com continuação alinhada, como nos demais painéis) e parte
-    cujo valor é URL vira link do desenho único -- rótulo em accent
-    numa linha própria e a URL quebrada visualmente dentro do
-    retângulo (segmentos OSC 8 com a URI inteira e o mesmo ``id``),
-    sem alargar o painel nem vazar da borda. Sem cor/TTY
-    ou com o espelho do Atalho, sai texto puro destrinchado, com cada
-    URL inteira numa linha só, pronta para copiar.
+    ``partes`` é ``[(rótulo, valor)]`` (ver
+    ``inspect_data.destrinchar_comentario``): sai agrupado pelas
+    categorias 01-08 do registro (cabeçalho só na tela, slot vazio
+    colapsa, nota em 08), parte comum vira par ``Rótulo: valor`` com
+    o rótulo em ``accent_color`` e a coluna de valores FIXA na
+    largura do registro -- não anda quando ``Máx. no Qobuz`` some.
+    Parte cujo valor é URL vira link do desenho único -- rótulo
+    legível em accent numa linha própria e a URL quebrada
+    visualmente dentro do retângulo (segmentos OSC 8 com a URI
+    inteira e o mesmo ``id``), sem alargar o painel nem vazar da
+    borda. Sem cor/TTY ou com o espelho do Atalho, sai texto puro
+    agrupado, com cada URL inteira numa linha só, pronta para copiar.
     """
     entradas = [
         (str(rotulo).strip().rstrip(":"), str(valor).strip())
@@ -345,27 +377,33 @@ def painel_comentario(
     ]
     if not entradas:
         return []
+    grupos = _grupos_comentario(entradas)
     if not _pode_clicar(ap.terminal):
         linhas = [titulo]
-        for rotulo, valor in entradas:
-            if eh_url(valor):
-                linhas.append(f"{rotulo}:")
-                linhas.append(valor)
-            else:
-                linhas.append(f"{rotulo}: {valor}")
+        for cabecalho, itens in grupos:
+            linhas.append(cabecalho)
+            for rotulo, valor in itens:
+                if eh_url(valor):
+                    linhas.append(f"{rotulo}:")
+                    linhas.append(valor)
+                else:
+                    linhas.append(f"{rotulo}: {valor}")
         return linhas
     interno = ap.largura - 4
-    pares = [
-        ap._par((rotulo, valor)) for rotulo, valor in entradas if not eh_url(valor)
-    ]
-    largura_rotulo = ap._largura_rotulo(pares, interno, "") if pares else 0
+    # Coluna fixa do registro (17 no Qobuz): a maior largura de rótulo
+    # técnico, sem depender do que este arquivo tem.
+    largura_rotulo = _comentario.largura_rotulo_comentario("Qobuz")
     internas: list[str] = []
-    for rotulo, valor in entradas:
-        if eh_url(valor):
-            internas.extend(_linhas_rotulo(ap, rotulo, interno))
-            internas.extend(_linhas_url(ap, valor))
-        else:
-            internas.extend(
-                ap._linhas_par(ap._par((rotulo, valor)), interno, "", largura_rotulo)
-            )
+    for cabecalho, itens in grupos:
+        internas.extend(_linhas_rotulo(ap, cabecalho, interno))
+        for rotulo, valor in itens:
+            if eh_url(valor):
+                internas.extend(_linhas_rotulo(ap, rotulo, interno))
+                internas.extend(_linhas_url(ap, valor))
+            else:
+                internas.extend(
+                    ap._linhas_par(
+                        ap._par((rotulo, valor)), interno, "", largura_rotulo
+                    )
+                )
     return _caixa(ap, titulo, internas)

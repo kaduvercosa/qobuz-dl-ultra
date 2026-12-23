@@ -978,9 +978,12 @@ class TestFormatTagDiff:
         depois = {"COMMENT": ["Fonte: Qobuz\nTipo: Single"]}
         linhas = self._diff(antes, depois)
         assert any("~ COMMENT:" in ln for ln in linhas)
-        assert any("- Tipo: Album" in ln for ln in linhas)
-        assert any("- Capa: Apple/iTunes" in ln for ln in linhas)
-        assert any("+ Tipo: Single" in ln for ln in linhas)
+        # coluna de rótulo fixa do registro (17), agrupado por categoria
+        assert any("- Tipo             : Album" in ln for ln in linhas)
+        assert any("- Capa             : Apple/iTunes" in ln for ln in linhas)
+        assert any("+ Tipo             : Single" in ln for ln in linhas)
+        assert any("03 FAIXA" in ln for ln in linhas)
+        assert any("06 CAPA" in ln for ln in linhas)
         assert not any("Fonte: Qobuz" in ln for ln in linhas)
 
     def test_multivalor_mostra_o_que_saiu_e_o_que_entrou(self):
@@ -1009,10 +1012,10 @@ class TestFormatTagDiff:
 
 
 class TestDiffSemMudancaDeVerdade:
-    """Regressão: o `tags` dizia que o COMMENT foi atualizado, mas o texto era o
-    mesmo. Acontecia quando só a ORDEM das linhas mudava (o COMMENT é remontado
-    sempre na mesma ordem), com espaço no fim da linha, ou com linhas longas
-    cortadas no mesmo ponto."""
+    """COMMENT no diff do `tags`: espaço no fim da linha não é alteração
+    e linhas longas cortadas no mesmo ponto não parecem iguais. Mas
+    reordenar para a ordem canônica CONTA: o `tags` retroativo força o
+    endereço fixo (categorias 01-08) mesmo sem valor novo."""
 
     ANTES = {
         "COMMENT": [
@@ -1027,10 +1030,16 @@ class TestDiffSemMudancaDeVerdade:
         ]
     }
 
-    def test_so_reordenar_as_linhas_do_comentario_nao_e_alteracao(self):
-        assert retro_tags.changed_tag_keys(self.ANTES, self.DEPOIS) == []
-        assert retro_tags.count_changed_tags(self.ANTES, self.DEPOIS) == 0
-        assert retro_tags.format_tag_diff(self.ANTES, self.DEPOIS) == []
+    def test_so_reordenar_para_a_ordem_canonica_e_alteracao(self):
+        # Força canônica do `tags`: fora de ordem -> canônico conta,
+        # mesmo sem valor novo; o diff diz isso numa linha só.
+        assert retro_tags.changed_tag_keys(self.ANTES, self.DEPOIS) == ["COMMENT"]
+        assert retro_tags.count_changed_tags(self.ANTES, self.DEPOIS) == 1
+        linhas = retro_tags.format_tag_diff(self.ANTES, self.DEPOIS)
+        assert any("ordem canônica aplicada" in ln for ln in linhas)
+        # Já canônico dos dois lados: nada muda (2ª execução).
+        assert retro_tags.changed_tag_keys(self.DEPOIS, self.DEPOIS) == []
+        assert retro_tags.format_tag_diff(self.DEPOIS, self.DEPOIS) == []
 
     def test_espaco_no_fim_da_linha_do_comentario_nao_e_alteracao(self):
         antes = {"COMMENT": ["A\nB "]}
@@ -1038,10 +1047,11 @@ class TestDiffSemMudancaDeVerdade:
         assert retro_tags.changed_tag_keys(antes, depois) == []
         assert retro_tags.format_tag_diff(antes, depois) == []
 
-    def test_comentario_mp3_de_uma_linha_tambem_ignora_a_ordem(self):
+    def test_comentario_mp3_de_uma_linha_tambem_forca_a_ordem(self):
         antes = {"COMM::eng": ["Fonte: Qobuz | Capa: Qobuz | Trk ID: 1"]}
         depois = {"COMM::eng": ["Fonte: Qobuz | Trk ID: 1 | Capa: Qobuz"]}
-        assert retro_tags.changed_tag_keys(antes, depois) == []
+        assert retro_tags.changed_tag_keys(antes, depois) == ["COMM::eng"]
+        assert retro_tags.changed_tag_keys(depois, depois) == []
 
     def test_mudanca_real_no_comentario_mostra_so_o_que_mudou(self):
         depois = {"COMMENT": [self.DEPOIS["COMMENT"][0].replace("track/1", "track/2")]}
@@ -1049,7 +1059,8 @@ class TestDiffSemMudancaDeVerdade:
         assert retro_tags.changed_tag_keys(self.ANTES, depois) == ["COMMENT"]
         assert sum("- Faixa Qobuz" in ln for ln in linhas) == 1
         assert sum("+ Faixa Qobuz" in ln for ln in linhas) == 1
-        # as linhas que só trocaram de lugar não aparecem
+        # agrupado por categoria; o que só trocou de lugar não aparece
+        assert any("04 LINKS DO SERVIÇO" in ln for ln in linhas)
         assert not any("Letra:" in ln or "Fonte:" in ln for ln in linhas)
 
     def test_ordem_continua_importando_nas_outras_tags(self):
@@ -1079,11 +1090,11 @@ class TestDiffSemMudancaDeVerdade:
 
 
 class TestSoFormatoNoLaco:
-    def test_so_reordenar_conta_como_ja_correto_e_nao_mostra_diff(
-        self, amb, monkeypatch
-    ):
-        antes = {"COMMENT": ["A\nB\nC"]}
-        depois = {"COMMENT": ["C\nA\nB"]}
+    def test_so_formato_conta_como_ja_correto_e_nao_mostra_diff(self, amb, monkeypatch):
+        # Espaço no fim da linha não é alteração (reordenar para a
+        # ordem canônica é -- ver TestDiffSemMudancaDeVerdade).
+        antes = {"COMMENT": ["Fonte: Qobuz \nTrk ID: 1"]}
+        depois = {"COMMENT": ["Fonte: Qobuz\nTrk ID: 1"]}
         estados = iter([{"text": antes, "art": []}, {"text": depois, "art": []}])
         monkeypatch.setattr(retro_tags, "snapshot_tags", lambda _p: next(estados))
         amb.apple = (None, None, "sem candidato")
@@ -1091,7 +1102,7 @@ class TestSoFormatoNoLaco:
         stats = _rodar(amb)
         emit = amb.de("emit")
         assert stats["updated"] == 0 and stats["unchanged"] == 1
-        assert any("já estavam corretas (só a ordem" in t for t in emit)
+        assert any("já estavam corretas (só o formato" in t for t in emit)
         assert not any(t.startswith("   Tags   alteradas") for t in emit)
         assert not any("~ COMMENT" in t for t in emit)
 

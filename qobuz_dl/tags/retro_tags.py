@@ -15,6 +15,10 @@
 #   - so capas       : preserva as tags de metadados; atualiza links Qobuz/Apple
 #                      no COMMENT e troca a imagem quando necessário.
 # Para cada arquivo, o log mostra o diff exato das tags alteradas.
+# O COMMENT tem endereço fixo (categorias 01-08, ver
+# `qobuz_dl.tags.comentario`): o `tags` retroativo FORÇA a ordem
+# canônica mesmo quando só reordena -- reordenar conta como alteração
+# aplicada e a segunda execução não muda nada.
 # ============================================================================
 
 import asyncio
@@ -42,6 +46,7 @@ from qobuz_dl.color import WARNING as YELLOW
 from qobuz_dl.downloads.executors import escrita_executor, rodar, scan_executor
 from qobuz_dl.http_download import make_client
 from qobuz_dl.rede.concurrency import falha_de_item_nao_eh_fatal
+from qobuz_dl.tags import comentario as _comentario
 
 
 async def _aguardar_executor(loop, func, *args):
@@ -296,19 +301,67 @@ def _linhas_da_tag(key, value) -> list:
     return _tag_lines(value)
 
 
+def _texto_do_comentario(value) -> str:
+    """COMMENT como texto único (lista Vorbis ou COMM), sem reordenar."""
+    return "\n".join(_tag_lines(value))
+
+
 def _tags_diferem(key, antes, depois) -> bool:
     """True se o valor da tag mudou DE VERDADE.
 
-    O COMMENT é remontado sempre na mesma ordem a cada retag. Por isso, nele a
-    ordem das linhas e espaços nas pontas não contam: reordenar as mesmas linhas
-    não é uma atualização. Nas outras tags a ordem importa (o 1º artista é o
-    principal) e o texto é comparado como está.
+    No COMMENT a comparação é por slot do registro (categorias
+    01-08): valor de slot que trocou conta, e o `tags` retroativo
+    força a ordem canônica -- COMMENT fora de ordem, duplicado ou
+    com nota no meio que sai canonicalizado conta como alteração
+    mesmo sem valor novo (decisão do endereço fixo; a segunda
+    execução não muda nada). Espaço nas pontas e rótulo legado já
+    no endereço certo com o mesmo valor não contam. Nas outras tags
+    a ordem importa (o 1º artista é o principal).
     """
     if _chave_de_comentario(key):
-        return sorted(_linhas_do_comentario(antes)) != sorted(
-            _linhas_do_comentario(depois)
+        texto_antes = _texto_do_comentario(antes)
+        texto_depois = _texto_do_comentario(depois)
+        if _comentario.comparar_comentarios(texto_antes, texto_depois):
+            return True
+        # Só canonicalização (mesmos valores, endereço arrumado):
+        # conta quando o antes precisava e o depois já está canônico
+        # no formato dele (multilinha ou " | " do MP3 antigo).
+        return (
+            _comentario.precisa_canonicalizar_comentario(texto_antes)
+            and not _comentario.precisa_canonicalizar_comentario(texto_depois)
+            and _comentario.comentarios_equivalentes(texto_antes, texto_depois)
         )
     return _tag_lines(antes) != _tag_lines(depois)
+
+
+def _diff_comentario(antes, depois):
+    """(grupos, só_reordenou): diff do COMMENT por slot, agrupado.
+
+    ``grupos`` = [(cabeçalho, [(sinal, linha, outras)])] só com os
+    slots que mudaram, coluna de rótulo fixa; cabeçalho de categoria
+    é só exibição. ``só_reordenou`` marca a força canônica sem valor
+    novo, para a tela dizer isso em vez de mostrar linhas iguais.
+    """
+    texto_antes = _texto_do_comentario(antes)
+    texto_depois = _texto_do_comentario(depois)
+    diferencas = _comentario.comparar_comentarios(texto_antes, texto_depois)
+    largura = _comentario.largura_rotulo_comentario("Qobuz")
+    grupos: list = []
+    for diferenca in diferencas:
+        cabecalho = _comentario.cabecalho_da_categoria(diferenca.slot)
+        rotulo = _comentario.rotulo_do_slot(diferenca.slot)
+        linha_antiga = f"{rotulo:<{largura}}: {diferenca.antigo}"
+        linha_nova = f"{rotulo:<{largura}}: {diferenca.novo}"
+        linhas = []
+        if diferenca.antigo:
+            linhas.append(("-", linha_antiga, [linha_nova]))
+        if diferenca.novo:
+            linhas.append(("+", linha_nova, [linha_antiga]))
+        if grupos and grupos[-1][0] == cabecalho:
+            grupos[-1][1].extend(linhas)
+        else:
+            grupos.append((cabecalho, linhas))
+    return grupos, not diferencas
 
 
 def _sem_ordem(antigas: list, novas: list):
@@ -352,8 +405,9 @@ def format_tag_diff(
         in_before, in_after = key in before_text, key in after_text
         old = _linhas_da_tag(key, before_text[key]) if in_before else []
         new = _linhas_da_tag(key, after_text[key]) if in_after else []
-        # Mesma regra de `changed_tag_keys`: o que não mudou de verdade (no
-        # COMMENT, só a ordem das linhas ou espaços nas pontas) não aparece.
+        # Mesma regra de `changed_tag_keys`: o que não mudou de verdade
+        # não aparece; no COMMENT, canonicalizar a ordem conta (força
+        # canônica do `tags`), espaço nas pontas não.
         if (
             in_before
             and in_after
@@ -370,20 +424,30 @@ def format_tag_diff(
                 f"{GREEN}~ {key}:{OFF} {_short_vs(old[0], new, max_value)!r}"
                 f" → {_short_vs(new[0], old, max_value)!r}"
             )
+        elif _chave_de_comentario(key):
+            out.append(f"{GREEN}~ {key}:{OFF}")
+            grupos, so_reordenou = _diff_comentario(before_text[key], after_text[key])
+            if so_reordenou:
+                out.append(
+                    f"    {GREEN}~ ordem canônica aplicada "
+                    f"(categorias 01–08, endereço fixo){OFF}"
+                )
+            for cabecalho, linhas in grupos:
+                out.append(f"    {MUTED}{cabecalho}{OFF}")
+                for sinal, linha, outras in linhas:
+                    cor = YELLOW if sinal == "-" else GREEN
+                    out.append(
+                        f"    {cor}{sinal} {_short_vs(linha, outras, max_value)}{OFF}"
+                    )
         else:
             out.append(f"{GREEN}~ {key}:{OFF}")
-            if _chave_de_comentario(key):
-                saiu, entrou = _sem_ordem(old, new)
-                blocos = [("-", YELLOW, saiu, entrou), ("+", GREEN, entrou, saiu)]
-            else:
-                saiu, entrou = [], []
-                matcher = difflib.SequenceMatcher(None, old, new, autojunk=False)
-                blocos = []
-                for op, a0, a1, b0, b1 in matcher.get_opcodes():
-                    if op in ("replace", "delete"):
-                        blocos.append(("-", YELLOW, old[a0:a1], new[b0:b1]))
-                    if op in ("replace", "insert"):
-                        blocos.append(("+", GREEN, new[b0:b1], old[a0:a1]))
+            matcher = difflib.SequenceMatcher(None, old, new, autojunk=False)
+            blocos = []
+            for op, a0, a1, b0, b1 in matcher.get_opcodes():
+                if op in ("replace", "delete"):
+                    blocos.append(("-", YELLOW, old[a0:a1], new[b0:b1]))
+                if op in ("replace", "insert"):
+                    blocos.append(("+", GREEN, new[b0:b1], old[a0:a1]))
             for sinal, cor, linhas, outras in blocos:
                 out.extend(
                     f"    {cor}{sinal} {_short_vs(linha, outras, max_value)}{OFF}"
@@ -415,18 +479,34 @@ def diff_campos(before_text, after_text, max_value: int = 100) -> list:
             continue
         old = _linhas_da_tag(key, before_text[key]) if in_before else []
         new = _linhas_da_tag(key, after_text[key]) if in_after else []
-        if in_before and in_after and len(old) + len(new) > 2:
-            if _chave_de_comentario(key):
-                old, new = _sem_ordem(old, new)
+        if in_before and in_after and _chave_de_comentario(key):
+            # Só os slots que mudaram, agrupados por categoria e com a
+            # coluna de rótulo fixa; reordenação pura vira uma linha só.
+            grupos, so_reordenou = _diff_comentario(before_text[key], after_text[key])
+            if so_reordenou:
+                old = ["fora da ordem canônica (endereço fixo)"]
+                new = ["ordem canônica aplicada (categorias 01–08)"]
             else:
-                matcher = difflib.SequenceMatcher(None, old, new, autojunk=False)
-                saiu, entrou = [], []
-                for op, a0, a1, b0, b1 in matcher.get_opcodes():
-                    if op in ("replace", "delete"):
-                        saiu.extend(old[a0:a1])
-                    if op in ("replace", "insert"):
-                        entrou.extend(new[b0:b1])
-                old, new = saiu, entrou
+                old, new = [], []
+                for cabecalho, linhas in grupos:
+                    if any(sinal == "-" for sinal, _linha, _o in linhas):
+                        old.append(cabecalho)
+                    if any(sinal == "+" for sinal, _linha, _o in linhas):
+                        new.append(cabecalho)
+                    for sinal, linha, outras in linhas:
+                        destino = old if sinal == "-" else new
+                        destino.append(_short_vs(linha, outras, max_value))
+            diffs.append(ui.DiffCampo(str(key), antigos=old, novos=new))
+            continue
+        if in_before and in_after and len(old) + len(new) > 2:
+            matcher = difflib.SequenceMatcher(None, old, new, autojunk=False)
+            saiu, entrou = [], []
+            for op, a0, a1, b0, b1 in matcher.get_opcodes():
+                if op in ("replace", "delete"):
+                    saiu.extend(old[a0:a1])
+                if op in ("replace", "insert"):
+                    entrou.extend(new[b0:b1])
+            old, new = saiu, entrou
         diffs.append(
             ui.DiffCampo(
                 str(key),
@@ -882,8 +962,9 @@ def count_changed_tags(before_text, after_text) -> int:
 def changed_tag_keys(before_text, after_text) -> list:
     """Chaves de tags cujo valor mudou (nova, removida ou alterada), em ordem.
 
-    Mudança só de formato (no COMMENT: ordem das linhas e espaços nas pontas;
-    em qualquer tag: lista x texto com quebras de linha) não conta.
+    No COMMENT, canonicalizar a ordem conta (o `tags` força o endereço
+    fixo mesmo sem valor novo); espaço nas pontas e lista x texto com
+    quebras de linha não contam.
     """
     before_text = before_text if isinstance(before_text, dict) else {}
     after_text = after_text if isinstance(after_text, dict) else {}
@@ -1142,14 +1223,16 @@ def _dicionario_offline(antes, settings):
     Campo multivalorado com um valor só vai como texto: quem decide quebrar
     é `_tags_para_nucleo`/`_valores_multi` (multi-tags ligado), como no
     download; desligado, o texto único fica. Vários valores já gravados
-    ficam como lista.
+    ficam como lista. O COMMENT sai na ordem canônica do endereço fixo
+    (categorias 01-08), preservando valores e notas: offline também
+    força a ordem, e a segunda execução não muda nada.
     """
     from ultra_core.tags import CAMPOS_MULTI_VALOR_PADRAO
 
     # Toggle `no_*_tag` ligado: a chave sai do dicionário E do arquivo
     # (remover_chaves em `_normalizar_offline`), como no download/retag.
     removidas = set(metadata._chaves_removidas_por_toggle(settings))
-    bruto = {}
+    bruto: dict[str, Any] = {}
     for chave, valores in antes.items():
         if (
             chave not in _CAMPOS_NORMALIZADOS_OFFLINE
@@ -1157,7 +1240,11 @@ def _dicionario_offline(antes, settings):
             or chave in removidas
         ):
             continue
-        if chave in CAMPOS_MULTI_VALOR_PADRAO and len(valores) == 1:
+        if chave == "COMMENT":
+            bruto[chave] = _comentario.forcar_ordem_canonica_comentario(
+                "\n".join(str(valor) for valor in valores)
+            )
+        elif chave in CAMPOS_MULTI_VALOR_PADRAO and len(valores) == 1:
             bruto[chave] = valores[0]
         elif len(valores) == 1:
             bruto[chave] = valores[0]
@@ -1336,9 +1423,10 @@ async def _normalizar_offline(
     """Normalização local (sem rede) de um arquivo; devolve o desfecho.
 
     Espelha o caminho offline do tidal: lê as tags, regrava os campos
-    conhecidos pelo núcleo (número/total, link tags do COMMENT e
-    multivalorado conforme `--multi-tags`), preservando capa e vocabulário
-    alheio. Na simulação grava numa cópia temporária e compara.
+    conhecidos pelo núcleo (número/total, link tags do COMMENT final e
+    multivalorado conforme `--multi-tags`), força a ordem canônica do
+    COMMENT e preserva capa e vocabulário alheio. Na simulação grava
+    numa cópia temporária e compara.
     """
     from ultra_core.tags import gravar_tags, ler_tags
 
@@ -1380,6 +1468,14 @@ async def _normalizar_offline(
                         remover_chaves=metadata._chaves_removidas_por_toggle(settings),
                     ),
                     vocabulario=link_tags.VOCABULARIO,
+                ),
+            )
+            # Tags de link derivadas do COMMENT final, legado inclusive
+            # (a extração do núcleo publicado não lê "Track Qobuz:").
+            await _aguardar_executor(
+                loop,
+                functools.partial(
+                    metadata.aplicar_link_tags_do_comentario, work_path, settings
                 ),
             )
         finally:
@@ -2145,10 +2241,9 @@ async def retag_directory(
             after_text = after.get("text", after)
             # No modo "so capas" as tags nao sao tocadas: a unica diferenca
             # possivel no COMMENT e a origem/tamanho da capa nova.
-            # Só conta mudança de VERDADE (`changed_tag_keys`): o COMMENT é
-            # remontado em ordem fixa, e reordenar as mesmas linhas ou mudar
-            # espaços nas pontas não é atualizar nada (antes a tela dizia
-            # "alteradas" e mostrava duas linhas idênticas).
+            # Só conta mudança de VERDADE (`changed_tag_keys`): no COMMENT,
+            # valor de slot novo e a canonicalização forçada do endereço
+            # fixo contam; espaço nas pontas não.
             changed_keys = (
                 [] if covers_only else changed_tag_keys(before_text, after_text)
             )
@@ -2191,7 +2286,7 @@ async def retag_directory(
                     else "alteradas"
                 )
             elif only_format:
-                tags_text = "já estavam corretas (só a ordem das linhas foi ajustada)"
+                tags_text = "já estavam corretas (só o formato foi ajustado)"
             else:
                 tags_text = "já estavam corretas"
             if tags_only:

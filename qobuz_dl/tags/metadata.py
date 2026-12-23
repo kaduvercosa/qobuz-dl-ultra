@@ -12,6 +12,11 @@
 # # (mime detectado dos bytes, encolhimento >16MB no FLAC, falha limpando a capa),
 # # vendor="" e padding 8192 do FLAC, e os caminhos que precisam saber se algo
 # # mudou sem salvar à toa (`replace_cover_only`/`update_service_links_only`).
+# # O COMMENT tem endereço fixo por categoria/slot (01 ORIGEM ... 08 NOTAS,
+# # cabeçalho só no painel, slot vazio colapsa, nota sempre no fim): quem
+# # monta/mescla é a ponte `qobuz_dl.tags.comentario` (núcleo novo quando
+# # presente, reserva local com o publicado 0.9.4) -- aqui só se entregam
+# # os valores dos slots que esta execução realmente trouxe.
 # # ============================================================================
 import contextlib
 import io
@@ -44,6 +49,7 @@ from qobuz_dl.auxiliares.utils import (
 )
 from qobuz_dl.configuracao.settings import QobuzDLSettings
 from qobuz_dl.letras import lyrics_comment
+from qobuz_dl.tags import comentario as _comentario
 from qobuz_dl.tags import link_tags
 
 logger = logging.getLogger(__name__)
@@ -771,13 +777,26 @@ def _linhas_links_qobuz(
 
 
 def _linhas_links_servicos_existentes(comentario: Any) -> list[str]:
-    """Extrai links Qobuz/Apple existentes sem os consultar ou reescrever."""
+    """Extrai links Qobuz/Apple existentes sem os consultar ou reescrever.
+
+    Pelo slot do registro (04/05), legado inclusive (``Track Qobuz:``,
+    ``Álbum na Apple Music:``), com o texto como estava no arquivo.
+    """
     linhas: list[str] = []
-    for parte in lyrics_comment.split_segments(comentario):
-        linha = parte.strip()
-        if linha.startswith((*link_tags.PREFIXOS_QOBUZ, *apple_links.PREFIXOS)):
-            if linha not in linhas:
-                linhas.append(linha)
+    for linha in _comentario.analisar_comentario(comentario):
+        if (
+            linha.slot
+            in (
+                "faixa_servico",
+                "album_servico",
+                "artista_servico",
+                "faixa_apple",
+                "album_apple",
+            )
+            and linha.valor
+            and linha.texto not in linhas
+        ):
+            linhas.append(linha.texto)
     return linhas
 
 
@@ -871,40 +890,157 @@ def _cover_comment_line(source: Optional[str]) -> str:
     return f"Capa: {source or COVER_SOURCE_UNKNOWN}"
 
 
-# Linhas/trechos do COMMENT que descrevem a capa embutida. No FLAC cada item é
-# uma linha ("Capa embutida: ..." / "Capa: ..."); no MP3 o comentário é uma
-# linha única separada por " | " ("Cover: ..." / "Capa: ...").
-_FLAC_COVER_COMMENT_PREFIXES = ("Capa embutida:", "Capa:")
-_MP3_COVER_COMMENT_PREFIXES = ("Cover:", "Capa:")
+def _slots_de_linhas(linhas: Any) -> dict[str, str]:
+    """Linhas prontas ("Faixa Qobuz: https://...") -> {slot: valor}."""
+    valores: dict[str, str] = {}
+    for linha in _comentario.analisar_comentario(list(linhas or [])):
+        if linha.tecnica and linha.valor:
+            valores.setdefault(linha.slot, linha.valor)
+    return valores
+
+
+def _valores_links_apple(
+    qobuz_album: Any, qobuz_item: Any, comentario_atual: Any
+) -> dict[str, str]:
+    """{slot: URL} Apple desta execução (registro + preservado do arquivo).
+
+    Falha na montagem devolve ``{}``: sem valor novo, o mesclar mantém
+    os slots Apple que o arquivo já tinha (vazio nunca apaga).
+    """
+    return _slots_de_linhas(
+        _linhas_links_apple(qobuz_album, qobuz_item, comentario_atual)
+    )
+
+
+def _valores_capa(size_text: str, req_size: Any, fonte_capa: str) -> dict[str, str]:
+    """Slots 06.1/06.2 da capa nova, no mesmo formato FLAC e MP3.
+
+    O MP3 não grava mais o ``Cover:`` legado do ``--covers-only``:
+    capa nova sai sempre ``Capa embutida:`` + ``Capa:`` (rótulo único);
+    o ``Cover:`` antigo continua sendo lido pelo slot 06.1.
+    """
+    cover_kind = "Original" if req_size == "org" else "Redimensionada"
+    return {
+        "capa_embutida": f"{size_text} | {cover_kind} | Solicitada: {req_size}",
+        "capa": fonte_capa,
+    }
+
+
+# Trechos do formato antigo do MP3 ("Qobuz | 24b/96kHz | Estéreo |
+# Trk ID: 1"): gerenciados também, mas só contam como tal num comentário
+# que tem alguma linha técnica de verdade (senão "Estéreo" sozinho
+# poderia ser nota do usuário). No caminho completo eles saem (a
+# qualidade/canais novos entram nos slots 02); nos parciais ficam.
+_TRECHOS_COMMENT_ANTIGO = frozenset(
+    {"Qobuz", "Mono", "Estéreo", "4.0", "5.1", "7.1", "Original", "Redimensionada"}
+)
+_RE_QUALIDADE_ANTIGA = re.compile(r"^\d+b/[\d.,]+kHz$")
+
+
+def _eh_fragmento_legado(texto: str) -> bool:
+    """Fragmento gerenciado do MP3 antigo, inclusive composto.
+
+    "Qobuz | 24b/96kHz | Estéreo" chega como um trecho só (o corte
+    legado só parte diante de rótulo técnico): é fragmento quando
+    todas as partes por ``" | "`` são gerenciadas.
+    """
+    partes = [parte.strip() for parte in str(texto).split(" | ") if parte.strip()]
+    return bool(partes) and all(
+        parte in _TRECHOS_COMMENT_ANTIGO
+        or _RE_QUALIDADE_ANTIGA.match(parte)
+        or parte.startswith("Solicitada:")
+        for parte in partes
+    )
+
+
+def _filtrar_comentario_antigo(
+    comentario: Any, remover: Any = (), completo: bool = False
+) -> str:
+    """COMMENT antigo pronto para mesclar: sem os slots a remover.
+
+    ``remover`` é só para slot que esta execução sabe que ficou vazio
+    (ex.: ``Máx. no Qobuz`` quando o arquivo já está no máximo, ou
+    ``Hi-res:`` do MP3 quando o probe deu certo) -- o mesclar, por
+    contrato, nunca apaga com vazio. ``completo`` (download/retag)
+    também tira os fragmentos gerenciados do formato antigo.
+    """
+    linhas = _comentario.analisar_comentario(comentario)
+    tem_tecnica = any(linha.tecnica for linha in linhas)
+    remover_set = set(remover or ())
+    mantidas: list[str] = []
+    for linha in linhas:
+        if linha.slot in remover_set:
+            continue
+        if (
+            completo
+            and tem_tecnica
+            and not linha.tecnica
+            and _eh_fragmento_legado(linha.texto)
+        ):
+            continue
+        mantidas.append(linha.texto)
+    return "\n".join(mantidas)
+
+
+def _montar_comentario_final(
+    comentario_atual: Any,
+    valores: dict[str, str],
+    remover: Any = (),
+    completo: bool = False,
+) -> str:
+    """COMMENT final pelo registro: troca no slot, mantém o resto.
+
+    Valor igual ao que já está no slot não entra como explícito: a
+    linha antiga fica com o texto dela (legado preservado até a parte
+    ser reescrita por outro motivo). Slot sem valor novo mantém o
+    antigo -- capa, letra, links e nota (08) inclusive.
+    """
+    base = _filtrar_comentario_antigo(
+        comentario_atual, remover=remover, completo=completo
+    )
+    diferentes = {
+        slot: valor
+        for slot, valor in (valores or {}).items()
+        if valor and _comentario.valor_do_slot_comentario(base, slot) != valor
+    }
+    return _comentario.mesclar_comentario(base, diferentes, servico="Qobuz")
+
+
+def _separador_mp3(comentario_atual: Any, comentario_novo: str) -> str:
+    """Separador ao regravar o COMM: formato do arquivo, nota em 08 à parte.
+
+    Com nota do usuário sai uma linha por item mesmo no formato
+    antigo: ``Letra: X | minha nota`` seria relido como valor da
+    letra e a nota sumiria na troca seguinte.
+    """
+    tem_nota = any(
+        not linha.tecnica for linha in _comentario.analisar_comentario(comentario_novo)
+    )
+    if tem_nota:
+        return "\n"
+    return lyrics_comment.separator_of(
+        comentario_atual if isinstance(comentario_atual, str) else ""
+    )
+
+
+# Linhas de capa do COMMENT são os slots 06.1/06.2 do registro
+# ("Capa embutida:"/"Capa:"; o "Cover:" legado do MP3 é o 06.1).
+def _linhas_de_capa(comentario: Any) -> list:
+    linhas: list = []
+    for linha in _comentario.analisar_comentario(comentario):
+        if linha.slot in ("capa_embutida", "capa") and linha.texto not in linhas:
+            linhas.append(linha.texto)
+    return linhas
 
 
 def _extract_flac_cover_comment_lines(values: Any) -> list:
     """Linhas de capa de um COMMENT Vorbis (str ou lista de str)."""
-    if not values:
-        return []
-    if isinstance(values, str):
-        values = [values]
-    lines = []
-    for value in values:
-        for line in str(value).splitlines():
-            line = line.strip()
-            if line.startswith(_FLAC_COVER_COMMENT_PREFIXES) and line not in lines:
-                lines.append(line)
-    return lines
+    return _linhas_de_capa(values)
 
 
 def _extract_mp3_cover_comment_segments(text: Any) -> list:
-    """Trechos de capa de um COMM ID3 (linha única separada por ' | ')."""
-    if not text:
-        return []
-    if not isinstance(text, str):
-        text = "\n".join(str(part) for part in text)
-    segments = []
-    for segment in lyrics_comment.split_segments(text):
-        segment = segment.strip()
-        if segment.startswith(_MP3_COVER_COMMENT_PREFIXES) and segment not in segments:
-            segments.append(segment)
-    return segments
+    """Trechos de capa de um COMM ID3 (novo ou legado por ' | ')."""
+    return _linhas_de_capa(text)
 
 
 def _id3_comment_frame(audio: Any) -> Any:
@@ -931,77 +1067,34 @@ def _id3_comment_text(audio: Any) -> str:
     return ""
 
 
-# Linhas do COMMENT que ESTE programa monta (e remonta a cada gravação).
-# Qualquer outra linha é do usuário e sobrevive ao retag: remontar o
-# COMMENT do zero apagava nota pessoal, observação de audição etc.
-_PREFIXOS_COMMENT_GERENCIADOS = (
-    "Fonte:",
-    "Qualidade:",
-    "Máx. no Qobuz:",
-    "Hi-res:",
-    "Duração:",
-    "Tipo:",
-    "Lançamento:",
-    "Trk ID:",
-    "Capa embutida:",
-    "Capa:",
-    "Cover:",
-    "Letra:",
-    # Continuação da linha "Capa embutida: ... | Redimensionada |
-    # Solicitada: 600" quando o MP3 separa os trechos por " | ".
-    "Solicitada:",
-    *link_tags.PREFIXOS_QOBUZ,
-    *apple_links.PREFIXOS,
-)
-# Trechos do formato antigo do MP3 ("Qobuz | 24b/96kHz | Estéreo |
-# Trk ID: 1"): gerenciados também, mas só contam como tal num comentário
-# que tem alguma linha gerenciada de verdade (senão "Estéreo" sozinho
-# poderia ser nota do usuário).
-_TRECHOS_COMMENT_ANTIGO = frozenset(
-    {"Qobuz", "Mono", "Estéreo", "4.0", "5.1", "7.1", "Original", "Redimensionada"}
-)
-_RE_QUALIDADE_ANTIGA = re.compile(r"^\d+b/[\d.,]+kHz$")
-
-
 def _linhas_customizadas_comment(partes: Any) -> list[str]:
-    """Linhas/trechos do COMMENT que não são do programa (do usuário).
+    """Linhas do usuário (categoria 08), na ordem relativa dele.
 
-    `partes` já vem dividido conforme o formato: linhas no FLAC,
-    `lyrics_comment.split_segments` no MP3. A ordem original entre as
-    linhas do usuário é mantida; duplicata exata entra uma vez só.
+    Linha técnica (slot 01--07, legado inclusive) não é nota; os
+    fragmentos gerenciados do formato antigo só saem quando há linha
+    técnica de verdade no mesmo COMMENT.
     """
-    limpas = [str(parte).strip() for parte in partes if str(parte).strip()]
-    tem_gerenciada = any(
-        parte.startswith(_PREFIXOS_COMMENT_GERENCIADOS) for parte in limpas
-    )
+    linhas = _comentario.analisar_comentario(list(partes or []))
+    tem_tecnica = any(linha.tecnica for linha in linhas)
     customizadas: list[str] = []
-    for parte in limpas:
-        if parte.startswith(_PREFIXOS_COMMENT_GERENCIADOS):
+    for linha in linhas:
+        if linha.tecnica:
             continue
-        if tem_gerenciada and (
-            parte in _TRECHOS_COMMENT_ANTIGO or _RE_QUALIDADE_ANTIGA.match(parte)
-        ):
+        if tem_tecnica and _eh_fragmento_legado(linha.texto):
             continue
-        if parte not in customizadas:
-            customizadas.append(parte)
+        if linha.texto not in customizadas:
+            customizadas.append(linha.texto)
     return customizadas
 
 
 def _customizadas_flac(audio: Any) -> list[str]:
     """Linhas do usuário num COMMENT Vorbis (str ou lista de str)."""
-    valores = audio.get("COMMENT") or []
-    if isinstance(valores, str):
-        valores = [valores]
-    return _linhas_customizadas_comment(
-        linha for valor in valores for linha in str(valor).splitlines()
-    )
+    return _linhas_customizadas_comment(audio.get("COMMENT") or [])
 
 
 def _customizadas_mp3(audio: Any) -> list[str]:
     """Trechos do usuário num COMM ID3 (formato novo ou antigo)."""
-    return _linhas_customizadas_comment(
-        lyrics_comment.split_segments(_id3_comment_text(audio))
-    )
+    return _linhas_customizadas_comment(_id3_comment_text(audio))
 
 
 # # Embute a capa no FLAC; se necessário, usa uma cópia recompactada sem alterar cover.jpg.
@@ -1448,9 +1541,9 @@ def tag_flac(
 ) -> None:
     """Apply tags to FLAC file.
 
-    preserve_cover_info: quando a capa NÃO é regravada (em_image=False), mantém
-    no COMMENT as linhas "Capa embutida:"/"Capa:" já existentes. Sem isso, um
-    retag que preserva a capa apagava a origem registrada no comentário.
+    preserve_cover_info: compatibilidade -- sem capa nova os slots de
+    capa (06) já existentes são sempre mantidos (sem valor novo, mantém
+    o antigo; vazio nunca apaga), igual a letra, links e nota.
     """
     audio = FLAC(filename)
     if settings is None:
@@ -1560,73 +1653,71 @@ def tag_flac(
         _quality = "qualidade desconhecida"
         _same = False
 
-    comment_lines = [
-        "Fonte: Qobuz",
-        _linha_qualidade or f"Qualidade: {_quality} / {_channels}",
-    ]
+    # Valores dos slots que esta execução trouxe; o resto do COMMENT
+    # (capa sem capa nova, letra, links sem ID novo, nota em 08) fica
+    # no endereço dele pelo mesclar da ponte. Slot vazio colapsa:
+    # duração/lançamento/Trk ID desconhecidos não viram "?" -- sem
+    # valor novo vale o antigo, e sem antigo o slot simplesmente some.
+    valores_comment: dict[str, str] = {
+        "fonte": "Qobuz",
+        "qualidade": (
+            _linha_qualidade.split(": ", 1)[1]
+            if _linha_qualidade
+            else f"{_quality} / {_channels}"
+        ),
+        "hi_res": "Sim" if qobuz_item.get("hires_streamable") else "Não",
+        "tipo": str(_rtype).capitalize(),
+    }
+    remover_slots: list[str] = []
     if not _same and _bit is not None and _rate is not None:
-        comment_lines.append(f"Máx. no Qobuz: {_bit}-bit / {_khz_label(_rate)} kHz")
-    comment_lines.extend(
-        [
-            f"Hi-res: {'Sim' if qobuz_item.get('hires_streamable') else 'Não'}",
-            f"Duração: {_duration}",
-            f"Tipo: {_rtype.capitalize()}",
-            f"Lançamento: {_rel_date}",
-            f"Trk ID: {_trk_id}",
-            *(
+        valores_comment["maximo_servico"] = f"{_bit}-bit / {_khz_label(_rate)} kHz"
+    elif _same and _bit is not None and _rate is not None:
+        # Já está no máximo do catálogo: o slot 02.2 fica vazio
+        # (colapsa), inclusive removendo um "Máx." antigo que mentiria.
+        remover_slots.append("maximo_servico")
+    if _dur_s:
+        valores_comment["duracao"] = _duration
+    if _rel_date != "?":
+        valores_comment["lancamento"] = _rel_date
+    if str(_trk_id).strip() not in ("", "?"):
+        valores_comment["trk_id"] = str(_trk_id)
+    if include_service_links:
+        valores_comment.update(
+            _slots_de_linhas(
                 _linhas_links_qobuz(
                     _trk_id,
                     qobuz_album.get("id"),
                     _id_do_artista(qobuz_album, qobuz_item),
                 )
-                if include_service_links
-                else []
-            ),
-            *(
-                _linhas_links_apple(qobuz_album, qobuz_item, audio.get("COMMENT"))
-                if include_service_links
-                else []
-            ),
-        ]
-    )
-
+            )
+        )
+        valores_comment.update(
+            _valores_links_apple(qobuz_album, qobuz_item, audio.get("COMMENT"))
+        )
     if em_image:
         cover_path = _get_cover_path(root_dir, override=embed_cover_path)
         if cover_path:
             img_size_bytes = os.path.getsize(cover_path)
             req_size = getattr(settings, "embedded_art_size", "unknown")
-            cover_kind = "Original" if req_size == "org" else "Redimensionada"
-            comment_lines.append(
-                "Capa embutida: "
-                f"{humanize.naturalsize(img_size_bytes, binary=True)}"
-                f" | {cover_kind}"
-                f" | Solicitada: {req_size}"
-            )
             # Capa nova embutida: tag e linha acompanham sempre -- a fonte
             # informada ou "Desconhecida". Fonte antiga mentindo sobre a
             # capa nova (ou linha sumindo sem critério) é o bug que isto
             # evita. Sem capa para embutir, nada se afirma.
             fonte_capa = cover_source or COVER_SOURCE_UNKNOWN
             _set_cover_source(tags, fonte_capa)
-            comment_lines.append(_cover_comment_line(fonte_capa))
-    elif preserve_cover_info:
-        for line in _extract_flac_cover_comment_lines(audio.get("COMMENT")):
-            if line not in comment_lines:
-                comment_lines.append(line)
-    # A origem da letra ("Letra: Qobuz (...)") e' gravada pelo motor de letras,
-    # nao por este modulo: sempre preservada ao reescrever o COMMENT.
-    for line in lyrics_comment.extract_flac_lines(audio.get("COMMENT")):
-        if line not in comment_lines:
-            comment_lines.append(line)
-    if not include_service_links:
-        for line in _linhas_links_servicos_existentes(audio.get("COMMENT")):
-            if line not in comment_lines:
-                comment_lines.append(line)
-    # Linhas do usuário (nota pessoal etc.) sobrevivem à remontagem.
-    for line in _customizadas_flac(audio):
-        if line not in comment_lines:
-            comment_lines.append(line)
-    tags["COMMENT"] = "\n".join(comment_lines)
+            valores_comment.update(
+                _valores_capa(
+                    humanize.naturalsize(img_size_bytes, binary=True),
+                    req_size,
+                    fonte_capa,
+                )
+            )
+    tags["COMMENT"] = _montar_comentario_final(
+        audio.get("COMMENT"),
+        valores_comment,
+        remover=remover_slots,
+        completo=True,
+    )
 
     # # Escrita final no núcleo compartilhado: campos (com multi-value de
     # # verdade quando a lista exata tem mais de um valor), tags de link
@@ -1654,6 +1745,10 @@ def tag_flac(
         audio_final = FLAC(trabalho)
         if em_image:
             _embed_flac_img(root_dir, audio_final, cover_override=embed_cover_path)
+        # Tags de link derivadas do COMMENT final, depois de ordenar:
+        # com o núcleo publicado a extração dele não reconhece link
+        # legado preservado ("Track Qobuz:"), então a ponte completa.
+        _aplicar_links_flac(audio_final, tags["COMMENT"], settings)
         if audio_final.tags is not None:
             cast(VCFLACDict, audio_final.tags).vendor = ""
         audio_final.save(padding=lambda info: 8192)
@@ -1742,89 +1837,78 @@ def tag_mp3(
 
     _trk_id = qobuz_item.get("id", "?")
 
-    # Comentário técnico: uma linha por item, igual ao FLAC.
+    # Comentário técnico por slot, igual ao FLAC (endereço fixo).
     # Probe falhou: qualidade desconhecida (preservando a linha real
-    # já gravada), nunca o máximo do catálogo como entregue.
+    # já gravada), nunca o máximo do catálogo como entregue; o
+    # "Hi-res:" do MP3 só entra nesse caso -- com probe certo o slot
+    # 02.3 colapsa (inclusive removendo um antigo).
+    existing_comment = _id3_comment_text(audio)
     _mp3_kbps = _mp3_real_bitrate_kbps(filename)
-    _linha_maximo = (
-        [f"Máx. no Qobuz: {_bit}-bit / {_khz_label(_rate)} kHz"]
-        if _bit is not None and _rate is not None
-        else []
-    )
+    valores_comment: dict[str, str] = {
+        "fonte": "Qobuz",
+        "tipo": str(_rtype).capitalize(),
+    }
+    remover_slots: list[str] = []
     if _mp3_kbps:
-        _quality_lines = [
-            f"Qualidade: MP3 {_mp3_kbps} kbps / {_channels}",
-            *_linha_maximo,
-        ]
+        valores_comment["qualidade"] = f"MP3 {_mp3_kbps} kbps / {_channels}"
+        remover_slots.append("hi_res")
     else:
         _linha_antiga = _linha_qualidade_existente(
-            lyrics_comment.split_segments(_id3_comment_text(audio))
+            lyrics_comment.split_segments(existing_comment)
         )
-        _quality_lines = [
-            _linha_antiga or f"Qualidade: MP3 · qualidade desconhecida / {_channels}",
-            *_linha_maximo,
-            f"Hi-res: {_hires}",
-        ]
-    comment_lines = [
-        "Fonte: Qobuz",
-        *_quality_lines,
-        f"Duração: {_duration}",
-        f"Tipo: {str(_rtype).capitalize()}",
-        f"Lançamento: {_rel_date}",
-        f"Trk ID: {_trk_id}",
-        *(
-            _linhas_links_qobuz(
-                _trk_id,
-                qobuz_album.get("id"),
-                _id_do_artista(qobuz_album, qobuz_item),
+        valores_comment["qualidade"] = (
+            _linha_antiga.split(": ", 1)[1]
+            if _linha_antiga
+            else f"MP3 · qualidade desconhecida / {_channels}"
+        )
+        valores_comment["hi_res"] = _hires
+    if _bit is not None and _rate is not None:
+        valores_comment["maximo_servico"] = f"{_bit}-bit / {_khz_label(_rate)} kHz"
+    if _dur_s:
+        valores_comment["duracao"] = _duration
+    if _rel_date != "?":
+        valores_comment["lancamento"] = _rel_date
+    if str(_trk_id).strip() not in ("", "?"):
+        valores_comment["trk_id"] = str(_trk_id)
+    if include_service_links:
+        valores_comment.update(
+            _slots_de_linhas(
+                _linhas_links_qobuz(
+                    _trk_id,
+                    qobuz_album.get("id"),
+                    _id_do_artista(qobuz_album, qobuz_item),
+                )
             )
-            if include_service_links
-            else []
-        ),
-        *(
-            _linhas_links_apple(qobuz_album, qobuz_item, _id3_comment_text(audio))
-            if include_service_links
-            else []
-        ),
-    ]
-
-    existing_comment = _id3_comment_text(audio)
+        )
+        valores_comment.update(
+            _valores_links_apple(qobuz_album, qobuz_item, existing_comment)
+        )
     if em_image:
         cover_path = _get_cover_path(root_dir, override=embed_cover_path)
         if cover_path:
             img_size_bytes = os.path.getsize(cover_path)
             req_size = getattr(settings, "embedded_art_size", "unknown")
-            cover_kind = "Original" if req_size == "org" else "Redimensionada"
-            comment_lines.append(
-                "Capa embutida: "
-                f"{humanize.naturalsize(img_size_bytes, binary=True)}"
-                f" | {cover_kind}"
-                f" | Solicitada: {req_size}"
-            )
             # Capa nova embutida: TXXX COVER_SOURCE e linha acompanham
             # sempre -- a fonte informada ou "Desconhecida" (igual ao FLAC;
             # antes o MP3 trocava a capa e a tag continuava com a fonte
             # antiga, e sem fonte a linha sumia).
             fonte_capa = cover_source or COVER_SOURCE_UNKNOWN
             _set_cover_source(tags, fonte_capa)
-            comment_lines.append(_cover_comment_line(fonte_capa))
-    elif preserve_cover_info:
-        comment_lines.extend(_extract_mp3_cover_comment_segments(existing_comment))
-    # A origem da letra é gravada pelo motor de letras e deve sobreviver
-    # a qualquer retag, com ou sem capa nova.
-    for line in lyrics_comment.extract_mp3_segments(existing_comment):
-        if line not in comment_lines:
-            comment_lines.append(line)
-    if not include_service_links:
-        for line in _linhas_links_servicos_existentes(existing_comment):
-            if line not in comment_lines:
-                comment_lines.append(line)
-    # Linhas do usuário (nota pessoal etc.) sobrevivem à remontagem.
-    for line in _customizadas_mp3(audio):
-        if line not in comment_lines:
-            comment_lines.append(line)
-
-    tags["COMMENT"] = "\n".join(comment_lines)
+            valores_comment.update(
+                _valores_capa(
+                    humanize.naturalsize(img_size_bytes, binary=True),
+                    req_size,
+                    fonte_capa,
+                )
+            )
+    # Sem capa nova, letra nova ou link novo, os slots 05/06/07 e a
+    # nota (08) que o arquivo já tinha ficam onde estavam.
+    tags["COMMENT"] = _montar_comentario_final(
+        existing_comment,
+        valores_comment,
+        remover=remover_slots,
+        completo=True,
+    )
 
     # # Escrita final no núcleo compartilhado. O dicionário é filtrado pelo
     # # ID3_LEGEND (chave fora dele não vira frame, como sempre foi) e os IDs
@@ -1916,9 +2000,45 @@ def tag_mp3(
             audio_final = id3.ID3(trabalho)
             _embed_id3_img(root_dir, audio_final, cover_override=embed_cover_path)
             audio_final.save(trabalho, v2_version=versao_id3)
+        # Tags de link derivadas do COMMENT final (legado inclusive):
+        # só salva de novo se a ponte achou link que o núcleo publicado
+        # não reconheceu ("Track Qobuz:" preservado, por exemplo).
+        audio_links = id3.ID3(trabalho)
+        if _aplicar_links_id3(audio_links, tags["COMMENT"], settings):
+            audio_links.save(trabalho, v2_version=versao_id3)
         # Origem == destino quando o arquivo e' retagueado no lugar (retro_tags).
         if os.path.abspath(trabalho) != os.path.abspath(final_name):
             os.rename(trabalho, final_name)
+
+
+def aplicar_link_tags_do_comentario(filename: Any, settings: Any = None) -> bool:
+    """Deriva as tags de link do COMMENT que já está no arquivo.
+
+    Para caminhos que gravam pelo núcleo publicado (offline): a
+    extração dele não reconhece link legado preservado, então a ponte
+    completa a partir do COMMENT final. Devolve True se salvou algo.
+    """
+    extension = os.path.splitext(str(filename))[1].lower()
+    if extension == ".flac":
+        try:
+            audio = FLAC(filename)
+        except Exception:
+            return False
+        if _aplicar_links_flac(audio, audio.get("COMMENT"), settings):
+            audio.save(padding=lambda info: 8192)
+            return True
+        return False
+    if extension == ".mp3":
+        try:
+            audio_id3 = id3.ID3(filename)
+        except Exception:
+            return False
+        if _aplicar_links_id3(audio_id3, _id3_comment_text(audio_id3), settings):
+            version = audio_id3.version[1]
+            audio_id3.save(filename, v2_version=version if version in (3, 4) else 4)
+            return True
+        return False
+    return False
 
 
 def replace_cover_only(
@@ -1931,9 +2051,11 @@ def replace_cover_only(
 ) -> bool:
     """Troca SOMENTE a imagem embutida (modo `tags --covers-only`).
 
-    Não regrava tags de metadados. Só acompanha a capa: origem/tamanho e,
-    quando disponíveis, os links Apple Music capturados pela mesma busca.
-    O restante do comentário e das tags fica intacto. Devolve True se gravou.
+    Não regrava tags de metadados. Só acompanha a capa: os slots
+    06.1/06.2 trocam no lugar e, quando disponíveis, os links Apple
+    (05) capturados pela mesma busca entram nos slots deles. O
+    restante do COMMENT fica nos endereços dele (nota em 08, letra
+    em 07). Devolve True se gravou.
     """
     if not cover_path or not os.path.isfile(cover_path):
         return False
@@ -1942,6 +2064,18 @@ def replace_cover_only(
     size_text = humanize.naturalsize(os.path.getsize(cover_path), binary=True)
     root_dir = os.path.dirname(os.path.abspath(filename))
     extension = os.path.splitext(filename)[1].lower()
+    # A capa trocou: COVER_SOURCE e linha acompanham sempre -- a fonte
+    # informada ou "Desconhecida", nunca a fonte antiga mentindo sobre
+    # a capa nova (nem no MP3, que antes não atualizava a tag).
+    fonte_capa = cover_source or COVER_SOURCE_UNKNOWN
+
+    def valores(comentario_atual: Any) -> dict[str, str]:
+        resultado = _valores_capa(size_text, req_size, fonte_capa)
+        if qobuz_album and qobuz_item:
+            resultado.update(
+                _valores_links_apple(qobuz_album, qobuz_item, comentario_atual)
+            )
+        return resultado
 
     if extension == ".mp3":
         try:
@@ -1959,37 +2093,16 @@ def replace_cover_only(
                 audio.add(frame)
             return False
 
-        is_org = "YES" if req_size == "org" else "NO"
         comentario_atual = _id3_comment_text(audio)
-        segments = [
-            part
-            for part in lyrics_comment.split_segments(comentario_atual)
-            if part.strip() and not part.strip().startswith(_MP3_COVER_COMMENT_PREFIXES)
-        ]
-        segments.append(f"Cover: {size_text} (Req: {req_size}, Org: {is_org})")
-        # A capa trocou: TXXX COVER_SOURCE e linha acompanham sempre -- a
-        # fonte informada ou "Desconhecida". Antes o MP3 nunca atualizava a
-        # tag (continuava a fonte antiga) e, sem fonte, a linha sumia.
-        fonte_capa = cover_source or COVER_SOURCE_UNKNOWN
-        segments.append(_cover_comment_line(fonte_capa))
+        # Sem "Cover:" novo: capa nova sai "Capa embutida:" (06.1),
+        # igual ao FLAC; o legado continua lido pelo slot.
+        novo = _montar_comentario_final(comentario_atual, valores(comentario_atual))
+        new_comment = _separador_mp3(comentario_atual, novo).join(novo.splitlines())
         audio.pop(f"TXXX:{COVER_SOURCE_TAG}", None)
         for frame in list(audio.getall("TXXX")):
             if frame.desc.upper() == COVER_SOURCE_TAG:
                 del audio[frame.HashKey]
         audio.add(id3.TXXX(encoding=3, desc=COVER_SOURCE_TAG, text=[fonte_capa]))
-        apple_lines = (
-            apple_links.linhas_para(
-                (qobuz_album or {}).get("id"), qobuz_item, comentario_atual
-            )
-            if qobuz_album and qobuz_item
-            else apple_links.extrair_linhas(comentario_atual)
-        )
-        segments = [
-            part for part in segments if not part.startswith(apple_links.PREFIXOS)
-        ]
-        segments.extend(apple_lines)
-        new_comment = lyrics_comment.separator_of(comentario_atual).join(segments)
-
         comm_frame = _id3_comment_frame(audio)
         if comm_frame is not None:
             comm_frame.text = [new_comment]
@@ -2012,33 +2125,11 @@ def replace_cover_only(
             flac_audio.add_picture(picture)
         return False
 
-    cover_kind = "Original" if req_size == "org" else "Redimensionada"
-    lines = []
-    current_comment = flac_audio.get("COMMENT") or []
-    if isinstance(current_comment, str):
-        current_comment = [current_comment]
-    comentario_atual = "\n".join(str(value) for value in current_comment)
-    for value in current_comment:
-        for line in str(value).splitlines():
-            if line.strip() and not line.strip().startswith(
-                _FLAC_COVER_COMMENT_PREFIXES + apple_links.PREFIXOS
-            ):
-                lines.append(line)
-    apple_lines = (
-        apple_links.linhas_para(
-            (qobuz_album or {}).get("id"), qobuz_item, comentario_atual
-        )
-        if qobuz_album and qobuz_item
-        else apple_links.extrair_linhas(comentario_atual)
-    )
-    lines.extend(apple_lines)
-    lines.append(f"Capa embutida: {size_text} | {cover_kind} | Solicitada: {req_size}")
-    # Mesma regra do MP3: capa nova => tag e linha com a fonte informada
-    # ou "Desconhecida", nunca a fonte antiga mentindo sobre a capa nova.
-    fonte_capa = cover_source or COVER_SOURCE_UNKNOWN
-    lines.append(_cover_comment_line(fonte_capa))
+    comentario_flac: Any = flac_audio.get("COMMENT") or []
     flac_audio[COVER_SOURCE_TAG] = fonte_capa
-    flac_audio["COMMENT"] = "\n".join(lines)
+    flac_audio["COMMENT"] = _montar_comentario_final(
+        comentario_flac, valores(comentario_flac)
+    )
     _aplicar_links_flac(flac_audio, flac_audio["COMMENT"], settings)
     flac_audio.save(padding=lambda info: 8192)
     return True
@@ -2050,44 +2141,35 @@ def update_service_links_only(
     """Atualiza somente links Qobuz/Apple no COMMENT, preservando o restante.
 
     Usado por ``tags --covers-only`` mesmo quando a capa atual é mantida.
-    Links Qobuz são montados pelos IDs já presentes nos metadados; links Apple
-    vêm da mesma busca de capa (sem uma segunda consulta) ou são preservados.
-    As tags de link (`link_tags`) acompanham o COMMENT, inclusive quando ele não
-    muda mas o arquivo ainda não tinha as tags.
+    Links Qobuz (04) são montados pelos IDs já presentes nos metadados;
+    links Apple (05) vêm da mesma busca de capa (sem uma segunda
+    consulta) ou são preservados. Cada link troca no slot dele; link
+    sem ID válido agora mantém a linha antiga (vazio nunca apaga).
+    Só reordenar não regrava neste caminho parcial: sem valor novo de
+    link, o COMMENT fica como está (quem força a ordem canônica é o
+    ``tags`` retroativo completo). As tags de link acompanham o
+    COMMENT final, inclusive quando ele não muda mas o arquivo ainda
+    não tinha as tags.
     """
     if not filename or not os.path.isfile(filename):
         return False
     extension = os.path.splitext(filename)[1].lower()
     album_id = (qobuz_album or {}).get("id")
     track_id = (qobuz_item or {}).get("id")
-    novas_qobuz = _linhas_links_qobuz(
-        track_id, album_id, _id_do_artista(qobuz_album, qobuz_item)
-    )
 
-    def atualizar(comentario: str) -> str:
-        partes = lyrics_comment.split_segments(comentario)
-        outras = [
-            parte
-            for parte in partes
-            if not parte.strip().startswith(
-                (*link_tags.PREFIXOS_QOBUZ, *apple_links.PREFIXOS)
+    def atualizar(comentario: Any) -> str:
+        valores = _slots_de_linhas(
+            _linhas_links_qobuz(
+                track_id, album_id, _id_do_artista(qobuz_album, qobuz_item)
             )
-        ]
-        antigas_apple = apple_links.extrair_linhas(comentario)
-        novas_apple = apple_links.linhas_para(album_id, qobuz_item, comentario)
-        # Link sem ID válido agora (ou arquivo sem esse ID) mantém a linha antiga
-        # em vez de apagá-la.
-        qobuz_final = list(novas_qobuz)
-        for prefixo in link_tags.PREFIXOS_QOBUZ:
-            if not any(linha.startswith(prefixo) for linha in qobuz_final):
-                qobuz_final.extend(
-                    parte.strip()
-                    for parte in partes
-                    if parte.strip().startswith(prefixo)
-                )
-        return lyrics_comment.separator_of(comentario).join(
-            outras + qobuz_final + apple_links.mesclar(novas_apple, antigas_apple)
         )
+        valores.update(_valores_links_apple(qobuz_album, qobuz_item, comentario))
+        novo = _montar_comentario_final(comentario, valores)
+        # Reordenação pura não é alteração aqui: devolve o texto como
+        # estava (as tags de link ainda podem precisar completar).
+        if _comentario.comentarios_equivalentes(comentario, novo):
+            return _texto_como_estava(comentario)
+        return novo
 
     if extension == ".mp3":
         try:
@@ -2099,6 +2181,8 @@ def update_service_links_only(
         frame = _id3_comment_frame(audio)
         comentario = _id3_comment_text(audio)
         novo = atualizar(comentario)
+        if novo != comentario:
+            novo = _separador_mp3(comentario, novo).join(novo.splitlines())
         links_mudaram = _aplicar_links_id3(audio, novo, settings)
         if novo == comentario and not links_mudaram:
             return False
@@ -2113,10 +2197,12 @@ def update_service_links_only(
 
     if extension == ".flac":
         flac_audio = FLAC(filename)
-        valores = flac_audio.get("COMMENT") or []
-        if isinstance(valores, str):
-            valores = [valores]
-        comentario = "\n".join(str(v) for v in valores)
+        valores_atuais = flac_audio.get("COMMENT") or []
+        comentario = (
+            valores_atuais
+            if isinstance(valores_atuais, str)
+            else "\n".join(str(v) for v in valores_atuais)
+        )
         novo = atualizar(comentario)
         links_mudaram = _aplicar_links_flac(flac_audio, novo, settings)
         if novo == comentario and not links_mudaram:
@@ -2126,6 +2212,13 @@ def update_service_links_only(
         flac_audio.save(padding=lambda info: 8192)
         return True
     return False
+
+
+def _texto_como_estava(comentario: Any) -> str:
+    """COMMENT como texto único, sem reordenar nem reescrever nada."""
+    if isinstance(comentario, str):
+        return comentario
+    return "\n".join(str(valor) for valor in comentario or [])
 
 
 # Compatibilidade com chamadas antigas e testes existentes.
