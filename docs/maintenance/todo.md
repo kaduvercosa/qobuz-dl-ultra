@@ -18,9 +18,11 @@
 - [ ] Colar `docs/ci-colavel/tests.yml` por cima de `.github/workflows/tests.yml` (ffmpeg só no Ubuntu/Python 3.12; conferir run com passo de ffmpeg só nesse job), `docs/ci-colavel/canary.yaml` em `.github/workflows/canary.yaml` e `docs/ci-colavel/arm64-semanal.yml` em `.github/workflows/arm64-semanal.yml`, conferindo um run verde de cada pelo botão manual (estado em `docs/ci-colavel/README.md`).
 - [ ] Rodar Actions → Publicar wiki → Run workflow (branch `wiki-publicacao-temp` atualizada, 17 páginas) e conferir a wiki ao vivo.
 - [ ] Validação em aparelho/conta real: toque em link segmentado no iPhone/a-Shell, Windows/macOS/Termux reais e conta Qobuz real.
-- [ ] Publicação da 2.7.10 (bump preparado em 2026-12-22): tag/release/PyPI só depois do ultra-core 0.9.3 no PyPI, release com corpo vazio esperando o changelog automático.
+- [ ] Conferir o PyPI da 2.7.12: a tag e a release `v2.7.12` já foram criadas em 2026-12-22 a partir do commit `4450998`; as tags `v2.7.10` e `v2.7.11` estão queimadas (imutáveis, sem release) e não devem ser recriadas. Se o PyPI ainda não mostrar a 2.7.12, investigar o workflow de publicação da release, sem criar tag nova.
 
 ## Concluído recentemente
+
+- [x] Sincronização da 2.7.12 em 2026-12-22: `__version__`, seção `[2.7.12]` do CHANGELOG e cabeçalho do `SKILL.md` alinhados depois de a 2.7.11 falhar nos testes de sincronia de versão; documentação que ainda dizia 2.7.10 (README, funcionalidades, wiki em staging, SKILL.md e este arquivo) corrigida para 2.7.12, pin `ultra-core>=0.9.1,<0.10` mantido sem subir o piso.
 
 - [x] Pendências finais da 2.7.10 em 2026-12-22: devin-ai do PR #89 (reversão do retroativo cobre MP3 só com ID3v1 e FLAC com prefixo ID3, trava pelo caminho do `.lrc` compartilhado FLAC+MP3, sem snapshot verificável não grava) e do PR #90 (álbuns homônimos ganham destino com sufixo de ID após conferir sentinela/tag da pasta existente), CHANGELOG fechado na 2.7.10 (tradução automática e artista principal dentro da seção datada, *Não lançado* vazio) e pin `ultra-core>=0.9.1,<0.10` mantido sem subir o piso, com a degradação documentada. Sem tag/release/PyPI.
 
