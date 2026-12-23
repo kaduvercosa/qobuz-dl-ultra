@@ -19,6 +19,20 @@ renomeação só de caixa. Ativo de subpasta de disco segue as faixas;
 subpasta com faixas de vários discos é ambígua e o ativo fica, com
 aviso. Entre volumes, link de diário legado é recriado como link.
 Mesmo desenho do tidal-dl-ultra (PRs #137/#139).
+
+Desempenho (2026-12-23): o journal é append-only -- ``journal.json``
+guarda o cabeçalho e o plano uma única vez e cada transição de estado
+é uma linha anexada a ``state.jsonl`` (com ``flush``+``fsync``), em vez
+de reescrever o journal inteiro a cada movimento (quadrático: 95-97%
+do tempo em biblioteca grande). A leitura funde cabeçalho + linhas de
+estado, tolera a última linha truncada por kill/crash e continua
+lendo journal antigo (só ``journal.json``, sem ``state.jsonl``),
+inclusive para anexar o undo nele. O planejamento também não relista
+a raiz por faixa (cache da pasta do álbum), não reabre o arquivo para
+o probe de qualidade (reaproveita o ``audio.info`` do parse de tags),
+indexa os relacionados por stem uma vez por pasta e evita
+walks/syscalls repetidos -- sem enfraquecer anti-sobrescrita, symlink,
+desconhecido, pasta vazia, dry-run, journal nem undo.
 """
 
 from __future__ import annotations
@@ -34,6 +48,7 @@ import unicodedata
 import uuid
 from collections import Counter
 from pathlib import Path
+from string import Formatter as _Formatter
 from typing import Any
 
 from mutagen.flac import FLAC
@@ -54,9 +69,9 @@ from qobuz_dl.download_utils import (
     process_folder_format_with_subdirs,
 )
 from qobuz_dl.qualidade_real import (
+    QualidadeReal,
     agregar_qualidades,
     qualidade_de_registro,
-    qualidade_do_arquivo,
     valores_template_agregado,
     valores_template_faixa,
 )
@@ -292,6 +307,35 @@ def _artistas_da_tag(tags: dict, *keys: str, protegidos: Any = ()) -> list[str]:
     return []
 
 
+def _qualidade_do_audio(audio: Any, extension: str) -> QualidadeReal | None:
+    """Probe de qualidade a partir do ``audio.info`` já parseado.
+
+    Mesmo resultado do ``sondar_qualidade`` do núcleo para FLAC/MP3
+    (FLAC: bits/taxa do STREAMINFO; MP3: só o bitrate, sem bits/taxa
+    do PCM de origem), sem reabrir o arquivo: o parse de tags já leu
+    o cabeçalho. Sem ``info`` devolve ``None`` e quem chama cai para
+    a qualidade gravada nas tags, como antes.
+    """
+    info = getattr(audio, "info", None)
+    if info is None:
+        return None
+    if extension == ".mp3":
+        bitrate = getattr(info, "bitrate", None)
+        kbps = (
+            round(bitrate / 1000)
+            if isinstance(bitrate, (int, float)) and bitrate > 0
+            else None
+        )
+        return QualidadeReal(
+            formato="MP3", bitrate_kbps=kbps if kbps and kbps > 0 else None
+        )
+    return QualidadeReal(
+        formato="FLAC",
+        bits=getattr(info, "bits_per_sample", None),
+        taxa_hz=getattr(info, "sample_rate", None),
+    )
+
+
 def metadata_for_file(path: str, artists_with_comma: Any = ()) -> dict[str, Any]:
     """Reconstroi, tanto quanto possível, os placeholders a partir das tags locais.
 
@@ -349,12 +393,27 @@ def metadata_for_file(path: str, artists_with_comma: Any = ()) -> dict[str, Any]
     album_id = _first(tags, "QOBUZALBUMID", "QOBUZ ALBUM ID", "ALBUM_ID")
     track_id = _first(tags, "QOBUZTRACKID", "QOBUZ TRACK ID", "TRACK_ID")
     barcode = _first(tags, "BARCODE", "UPC", "QOBUZUPC")
-    # Qualidade real do arquivo (probe); quality_tag com bits E taxa
-    # ([FLAC 24/96]). No plano de movimentos, a pasta usa o agregado
-    # da pasta de origem -- álbum misto não se divide por qualidade.
-    _qualidade_arquivo = qualidade_do_arquivo(path) or qualidade_de_registro(
-        file_format, bit_depth_text, sampling_rate
-    )
+    # Qualidade real do arquivo (probe do audio.info já parseado, sem
+    # reabrir); quality_tag com bits E taxa ([FLAC 24/96]). No plano de
+    # movimentos, a pasta usa o agregado da pasta de origem -- álbum
+    # misto não se divide por qualidade.
+    _qualidade_arquivo = _qualidade_do_audio(audio, extension)
+    if _qualidade_arquivo is None or (
+        _qualidade_arquivo.bits is None
+        and _qualidade_arquivo.taxa_hz is None
+        and _qualidade_arquivo.bitrate_kbps is None
+    ):
+        # Sem probe (info ausente) ou probe sem número (cabeçalho sem
+        # bits/taxa/bitrate): vale a qualidade gravada nas tags, se
+        # ela trouxer número; senão fica o probe (só o formato).
+        _das_tags = qualidade_de_registro(file_format, bit_depth_text, sampling_rate)
+        if (
+            _das_tags.bits is not None
+            or _das_tags.taxa_hz is not None
+            or _das_tags.bitrate_kbps is not None
+            or _qualidade_arquivo is None
+        ):
+            _qualidade_arquivo = _das_tags
     _valores_q = valores_template_faixa(_qualidade_arquivo)
     quality_tag = _valores_q["quality_tag"] or sufixo_qualidade(
         file_format, bit_depth_text
@@ -418,17 +477,49 @@ def _limit_path(value: str, limit: int = 180) -> str:
 
 
 def _audio_files(root: str, include_playlists: bool) -> list[str]:
-    found = []
-    for current, dirs, files in os.walk(root):
-        dirs[:] = sorted(d for d in dirs if not d.startswith(".qobuz-organize"))
-        relative = os.path.relpath(current, root)
-        first = relative.split(os.sep, 1)[0] if relative != "." else ""
-        if not include_playlists and first.casefold() == "playlist":
-            dirs[:] = []
+    """Inventário de áudio numa passagem só com ``os.scandir``.
+
+    Mesmo resultado do ``os.walk`` anterior (ordenado, sem descer em
+    ``.qobuz-organize*`` nem em ``playlist/`` sem ``include_playlists``,
+    symlink de pasta não é descido), sem ``relpath``/``abspath`` por
+    pasta/arquivo: a raiz já vem absoluta e cada caminho nasce dela.
+    Pasta ilegível é pulada, como no ``os.walk`` sem ``onerror``.
+    """
+    found: list[str] = []
+    # (pasta, é a raiz?) -- a exclusão de playlist vale só no 1º nível.
+    pilha: list[tuple[str, bool]] = [(root, True)]
+    while pilha:
+        current, eh_raiz = pilha.pop()
+        try:
+            with os.scandir(current) as entradas:
+                lista = list(entradas)
+        except OSError:
             continue
-        for name in files:
-            if name.lower().endswith(AUDIO_EXTENSIONS):
-                found.append(os.path.abspath(os.path.join(current, name)))
+        subpastas: list[str] = []
+        for entrada in lista:
+            nome = entrada.name
+            try:
+                eh_pasta = entrada.is_dir(follow_symlinks=False)
+            except OSError:
+                eh_pasta = False
+            if eh_pasta:
+                if nome.startswith(".qobuz-organize"):
+                    continue
+                if eh_raiz and not include_playlists and nome.casefold() == "playlist":
+                    continue
+                subpastas.append(entrada.path)
+            elif nome.lower().endswith(AUDIO_EXTENSIONS):
+                # Link para pasta com nome de áudio: o os.walk punha em
+                # dirs (sem descer), nunca em files -- continua fora.
+                if entrada.is_symlink():
+                    try:
+                        if entrada.is_dir():
+                            continue
+                    except OSError:
+                        pass
+                found.append(entrada.path)
+        # Ordem de visita não importa: o resultado sai ordenado.
+        pilha.extend((pasta, False) for pasta in subpastas)
     return sorted(found)
 
 
@@ -443,6 +534,8 @@ def _formatted_destinations(
     multiple_disc_prefix: str,
     multiple_disc_one_dir: bool,
     attrs_pasta: dict[str, Any] | None = None,
+    album_dir: str | None = None,
+    root_real: str | None = None,
 ) -> str:
     # Garante erro claro antes de mover qualquer arquivo se o formato contém
     # um placeholder desconhecido. Pasta usa o agregado do álbum;
@@ -452,8 +545,15 @@ def _formatted_destinations(
     track_format.format(**attrs)
     if multiple_disc_one_dir and _number(str(attrs.get("disc_count", ""))) > 1:
         multiple_disc_track_format.format(**attrs)
-    root_dir = process_folder_format_with_subdirs(
-        folder_format, pasta_attrs, root, legacy_charmap=legacy_charmap
+    # ``album_dir`` vem do cache por álbum do planejamento: sem ele,
+    # cada faixa relistava a raiz da biblioteca dentro do
+    # process_folder_format_with_subdirs (conferência de colisão).
+    root_dir = (
+        album_dir
+        if album_dir is not None
+        else process_folder_format_with_subdirs(
+            folder_format, pasta_attrs, root, legacy_charmap=legacy_charmap
+        )
     )
     track_stem_source = (
         multiple_disc_track_format
@@ -481,7 +581,8 @@ def _formatted_destinations(
     destination = os.path.abspath(
         os.path.join(root_dir, track_stem + Path(source).suffix)
     )
-    root_real = os.path.realpath(root)
+    if root_real is None:
+        root_real = os.path.realpath(root)
     destination_real = os.path.realpath(destination)
     try:
         common = os.path.normcase(os.path.commonpath((root_real, destination_real)))
@@ -501,44 +602,83 @@ def _album_root(source: str) -> str:
     return folder
 
 
+def _indice_relacionados(
+    pasta: str,
+) -> dict[str, list[tuple[str, str, bool]]]:
+    """Índice stem dobrado -> [(nome, sufixo original, é arquivo comum)].
+
+    Montado uma vez por pasta (``os.scandir``, tipo vindo da entrada):
+    antes cada faixa varria a pasta inteira testando os 10 sufixos
+    contra cada nome. Cada nome entra em TODAS as interpretações
+    válidas dele -- ``Faixa.missing.txt`` é sidecar de ``Faixa.flac``
+    (sufixo ``.missing.txt``, o mais longo primeiro na consulta) e
+    também de ``Faixa.missing.flac`` (sufixo ``.txt``), como na
+    varredura antiga, que só casava o sufixo se o stem restante fosse
+    o da faixa; duas faixas reivindicando o mesmo arquivo continuam
+    caindo na detecção de origem duplicada do plano. A chave é o stem
+    em ``casefold`` e o sufixo guardado é o pedaço original do nome
+    (com a caixa dele), cortado pelo final: casefold pode mudar o
+    comprimento (ß/ﬀ), então cortar pelo tamanho do stem erraria o
+    resto. Capa reservada do álbum nunca entra (ex.: ``Cover.flac``
+    não ganha ``cover.jpg`` de faixa). Symlink/pasta com nome de
+    sidecar entra marcado como não-comum: quem chama avisa que ficou,
+    como antes.
+    """
+    sufixos = SIDECAR_SUFFIXES + _CAPA_FAIXA_EXTENSOES
+    indice: dict[str, list[tuple[str, str, bool]]] = {}
+    try:
+        with os.scandir(pasta) as entradas:
+            lista = sorted(entradas, key=lambda entrada: entrada.name)
+    except OSError:
+        return indice
+    for entrada in lista:
+        nome = entrada.name
+        dobrado = nome.casefold()
+        if dobrado in _CAPAS_ALBUM_RESERVADAS:
+            continue  # capa do álbum, não da faixa (ex.: ``Cover.flac``)
+        casamentos = [
+            sufixo
+            for sufixo in sufixos
+            if len(nome) > len(sufixo) and dobrado.endswith(sufixo)
+        ]
+        if not casamentos:
+            continue
+        try:
+            # Arquivo comum sem seguir link: symlink (válido ou
+            # quebrado) e pasta ficam, como na varredura antiga
+            # (``islink`` ou não-``isfile``). Uma vez por entrada,
+            # mesmo com duas interpretações do nome.
+            comum = entrada.is_file(follow_symlinks=False)
+        except OSError:
+            comum = False
+        for sufixo in casamentos:
+            stem = nome[: len(nome) - len(sufixo)]
+            resto = nome[len(nome) - len(sufixo) :]
+            indice.setdefault(stem.casefold(), []).append((nome, resto, comum))
+    return indice
+
+
 def _relacionados_da_faixa(
-    source: str, destination: str, listagens: dict[str, list[str]]
+    source: str,
+    destination: str,
+    indices: dict[str, dict[str, list[tuple[str, str, bool]]]],
 ) -> tuple[list[tuple[str, str]], list[str]]:
     """Sidecars do mesmo stem (caixa-insensível) e os que ficam (symlink).
 
-    Devolve ``([(origem, destino)], [origens que ficam])``. O sufixo
+    Devolve ``([(origem, destino)], [origens que ficam])``, na ordem
+    alfabética dos nomes (a mesma da varredura antiga). O sufixo
     original (com a caixa dele) é preservado no destino.
     """
     pasta = os.path.dirname(source)
     stem = os.path.splitext(os.path.basename(source))[0]
     dest_stem = os.path.splitext(destination)[0]
-    sufixos = SIDECAR_SUFFIXES + _CAPA_FAIXA_EXTENSOES
-    if pasta not in listagens:
-        try:
-            listagens[pasta] = sorted(os.listdir(pasta))
-        except OSError:
-            listagens[pasta] = []
+    if pasta not in indices:
+        indices[pasta] = _indice_relacionados(pasta)
     encontrados: list[tuple[str, str]] = []
     ficam: list[str] = []
-    for nome in listagens[pasta]:
-        if nome.casefold() in _CAPAS_ALBUM_RESERVADAS:
-            continue  # capa do álbum, não da faixa (ex.: ``Cover.flac``)
-        # Sufixo pelo final: casefold pode mudar o comprimento (ß/ﬀ),
-        # então cortar pelo tamanho do stem erraria o resto.
-        resto = next(
-            (
-                nome[len(nome) - len(sufixo) :]
-                for sufixo in sufixos
-                if len(nome) > len(sufixo)
-                and nome.casefold().endswith(sufixo)
-                and nome[: len(nome) - len(sufixo)].casefold() == stem.casefold()
-            ),
-            None,
-        )
-        if resto is None:
-            continue
+    for nome, resto, comum in indices[pasta].get(stem.casefold(), []):
         origem = os.path.join(pasta, nome)
-        if os.path.islink(origem) or not os.path.isfile(origem):
+        if not comum:
             ficam.append(origem)
             continue
         destino = dest_stem + resto
@@ -588,6 +728,19 @@ def _pastas_vazias_previstas(
         return [], []
 
     fontes_aviso = {os.path.normcase(os.path.abspath(a["source"])) for a in avisos}
+    # Listagem de cada pasta uma vez só (candidatas e sobras repetem
+    # as mesmas pastas em biblioteca grande).
+    _listagens: dict[str, list[str] | None] = {}
+
+    def listar(pasta: str) -> list[str] | None:
+        if pasta not in _listagens:
+            try:
+                _listagens[pasta] = os.listdir(pasta)
+            except OSError:
+                _listagens[pasta] = None
+        return _listagens[pasta]
+
+    _sobra_memo: dict[str, bool] = {}
     # Pastas de álbum que mudam parcialmente: o que ficar nelas é sobra.
     raizes_album = {
         os.path.normcase(_album_root(item["source"]))
@@ -599,12 +752,22 @@ def _pastas_vazias_previstas(
         chave = os.path.normcase(os.path.abspath(caminho))
         if chave in fontes_aviso or chave in mantidas:
             return True
+        # Memo só no nível inicial: as candidatas são processadas de
+        # baixo para cima, então uma sobra já decidida não muda quando
+        # uma pasta mais rasa entra em ``mantidas`` depois.
+        if profundidade == 0 and chave in _sobra_memo:
+            return _sobra_memo[chave]
+        resultado = _eh_sobra(caminho, mantidas, profundidade)
+        if profundidade == 0:
+            _sobra_memo[chave] = resultado
+        return resultado
+
+    def _eh_sobra(caminho: str, mantidas: set[str], profundidade: int) -> bool:
         if os.path.islink(caminho) or _eh_lixo_so(os.path.basename(caminho)):
             return True
         if os.path.isdir(caminho):
-            try:
-                entradas = os.listdir(caminho)
-            except OSError:
+            entradas = listar(caminho)
+            if entradas is None:
                 return True
             if not entradas:
                 return True  # vazia pré-existente alheia
@@ -654,10 +817,10 @@ def _pastas_vazias_previstas(
             )
             mantidas_chaves.add(os.path.normcase(pasta))
             continue
-        try:
-            atuais = {nome: os.path.join(pasta, nome) for nome in os.listdir(pasta)}
-        except OSError:
+        nomes_atuais = listar(pasta)
+        if nomes_atuais is None:
             continue
+        atuais = {nome: os.path.join(pasta, nome) for nome in nomes_atuais}
         sobra = dict(atuais)
         for nome in saidas.get(pasta, ()):
             sobra.pop(nome, None)
@@ -743,18 +906,25 @@ def _remover_pastas_vazias(
 
 
 def _pastas_criadas_previstas(root: str, moves: list[dict[str, str]]) -> list[str]:
-    """Pastas de destino que ainda não existem (p/ journal e undo)."""
+    """Pastas de destino que ainda não existem (p/ journal e undo).
+
+    ``isdir`` uma vez por pasta distinta: álbum inteiro compartilha
+    os ancestrais do destino.
+    """
     root_abs = os.path.abspath(root)
     criadas: set[str] = set()
+    existe: dict[str, bool] = {}
     for item in moves:
         pasta = os.path.dirname(item["destination"])
-        while pasta != root_abs:
+        while pasta != root_abs and pasta not in criadas:
             try:
                 if os.path.commonpath((root_abs, pasta)) != root_abs:
                     break
             except ValueError:
                 break
-            if os.path.isdir(pasta):
+            if pasta not in existe:
+                existe[pasta] = os.path.isdir(pasta)
+            if existe[pasta]:
                 break
             criadas.add(pasta)
             pasta = os.path.dirname(pasta)
@@ -811,7 +981,32 @@ def _plan_moves(
     blocked_roots: set[str] = set()
     album_dirs: dict[str, set[str]] = {}
     album_root_paths: dict[str, str] = {}
-    listagens: dict[str, list[str]] = {}
+    # Índice de relacionados por pasta (stem dobrado), montado 1x/pasta.
+    indices_relacionados: dict[str, dict[str, list[tuple[str, str, bool]]]] = {}
+    # Cache da pasta de destino do álbum: o process_folder_format_
+    # with_subdirs relista a raiz da biblioteca a cada chamada
+    # (conferência de colisão do 1º nível) e era chamado 2x/faixa.
+    # A chave é a pasta de origem + só os campos que o folder_format
+    # realmente usa -- faixa do mesmo álbum com título/número
+    # diferentes reaproveita, álbum com destino diferente (campos
+    # diferentes) não mistura.
+    pasta_destino_cache: dict[tuple[Any, ...], str] = {}
+
+    def _campos_do_template(template: str) -> set[str]:
+        campos: set[str] = set()
+        for _literal, campo, spec, _conv in _Formatter().parse(template):
+            if campo:
+                campos.add(campo.split(".")[0].split("[")[0])
+            if spec:
+                # Placeholder aninhado na especificação ({artist:{width}}).
+                campos |= _campos_do_template(spec)
+        return campos
+
+    try:
+        campos_pasta = tuple(sorted(_campos_do_template(folder_format)))
+    except ValueError:
+        campos_pasta = ()
+    root_real = os.path.realpath(root)
     # Origens indexadas pela chave do álbum (devin PR #95: sem revarrer
     # a biblioteca inteira para cada álbum ao decidir se ele sai inteiro)
     # e destino de cada subpasta de disco, p/ os ativos dela seguirem as
@@ -830,8 +1025,15 @@ def _plan_moves(
     audio_original = audio
     links_audio: list[str] = []
     audio_real: list[str] = []
+    # Chave da pasta do álbum por fonte, calculada uma vez (antes
+    # _album_root+abspath repetiam em cada passada).
+    raiz_por_fonte: dict[str, str] = {}
     for _fonte in audio:
-        fontes_por_raiz.setdefault(key(_album_root(_fonte)), []).append(_fonte)
+        _raiz = _album_root(_fonte)
+        _raiz_chave = key(_raiz)
+        raiz_por_fonte[_fonte] = _raiz_chave
+        album_root_paths.setdefault(_raiz_chave, _raiz)
+        fontes_por_raiz.setdefault(_raiz_chave, []).append(_fonte)
         if os.path.islink(_fonte):
             links_audio.append(_fonte)
             motivo = (
@@ -841,7 +1043,7 @@ def _plan_moves(
                 {
                     "source": _fonte,
                     "reason": motivo,
-                    "_root": key(_album_root(_fonte)),
+                    "_root": _raiz_chave,
                 }
             )
             audit[key(_fonte)] = {
@@ -872,7 +1074,7 @@ def _plan_moves(
             # aqui só falta o agregado desta faixa.
             continue
         _attrs_por_fonte[key(_fonte)] = _attrs
-        _pasta_chave = key(_album_root(_fonte))
+        _pasta_chave = raiz_por_fonte[_fonte]
         _qualidades_por_pasta.setdefault(_pasta_chave, []).append(
             _attrs.get("_qualidade_real")
         )
@@ -882,10 +1084,9 @@ def _plan_moves(
     }
 
     for source in audio:
-        source_dir = os.path.abspath(os.path.dirname(source))
+        source_dir = os.path.dirname(source)
         source_key = key(source)
-        root_key = key(_album_root(source))
-        album_root_paths.setdefault(root_key, _album_root(source))
+        root_key = raiz_por_fonte[source]
         try:
             attrs = _attrs_por_fonte.get(source_key) or metadata_for_file(
                 source, artists_with_comma
@@ -906,6 +1107,20 @@ def _plan_moves(
                 raise ValueError(
                     "tags TITLE/ALBUM ausentes; não é seguro calcular o destino"
                 )
+            # Valida placeholder desconhecido antes do cache, com o
+            # mesmo erro de antes (o process_folder sozinho só avisaria
+            # e usaria o texto literal).
+            folder_format.format(**attrs_pasta)
+            _chave_pasta = (
+                root_key,
+                tuple((campo, repr(attrs_pasta.get(campo))) for campo in campos_pasta),
+            )
+            album_dir = pasta_destino_cache.get(_chave_pasta)
+            if album_dir is None:
+                album_dir = process_folder_format_with_subdirs(
+                    folder_format, attrs_pasta, root, legacy_charmap=legacy_charmap
+                )
+                pasta_destino_cache[_chave_pasta] = album_dir
             destination = _formatted_destinations(
                 root,
                 source,
@@ -917,9 +1132,8 @@ def _plan_moves(
                 multiple_disc_prefix,
                 multiple_disc_one_dir,
                 attrs_pasta=attrs_pasta,
-            )
-            album_dir = process_folder_format_with_subdirs(
-                folder_format, attrs_pasta, root, legacy_charmap=legacy_charmap
+                album_dir=album_dir,
+                root_real=root_real,
             )
             album_dirs.setdefault(root_key, set()).add(key(album_dir))
             if is_disc_folder(os.path.basename(source_dir)):
@@ -947,7 +1161,9 @@ def _plan_moves(
                         "_album_dir": album_dir,
                     }
                 )
-                sidecars, ficam = _relacionados_da_faixa(source, destination, listagens)
+                sidecars, ficam = _relacionados_da_faixa(
+                    source, destination, indices_relacionados
+                )
                 for sidecar, sidecar_destino in sidecars:
                     planned.append(
                         {
@@ -986,12 +1202,21 @@ def _plan_moves(
     faixas_planejadas = {
         key(item["source"]) for item in planned if item["tipo"] == "faixa"
     }
-    # Pastas (e ancestrais) que contêm áudio: detecta álbum aninhado.
+    # Pastas (e ancestrais até a raiz) que contêm áudio: detecta
+    # álbum aninhado. Acima da raiz nunca é consultado; pastas já
+    # registradas encerram a subida (álbum inteiro compartilha os
+    # ancestrais).
     pastas_com_audio: set[str] = set()
+    _raiz_chave = key(root)
     for source in audio_original:
         pasta = os.path.dirname(source)
         while True:
-            pastas_com_audio.add(key(pasta))
+            _chave = key(pasta)
+            if _chave in pastas_com_audio:
+                break
+            pastas_com_audio.add(_chave)
+            if _chave == _raiz_chave:
+                break
             pai = os.path.dirname(pasta)
             if pai == pasta:
                 break
@@ -1165,10 +1390,8 @@ def _plan_moves(
                     continue
                 try:
                     within_root = key(
-                        os.path.commonpath(
-                            (os.path.realpath(root), os.path.realpath(destination))
-                        )
-                    ) == key(os.path.realpath(root))
+                        os.path.commonpath((root_real, os.path.realpath(destination)))
+                    ) == key(root_real)
                 except ValueError:
                     within_root = False
                 if not within_root:
@@ -1196,10 +1419,12 @@ def _plan_moves(
     # com a mudança: bloqueia o álbum da faixa referenciada, sem tocar
     # no link (devin PR #95). Relativo, absoluto e biblioteca acessada
     # por link caem no realpath dos dois lados.
+    _faixas_planejadas = [item for item in planned if item["tipo"] == "faixa"]
+    _real_por_faixa = {
+        id(item): os.path.realpath(item["source"]) for item in _faixas_planejadas
+    }
     faixas_por_origem = {
-        key(os.path.realpath(item["source"])): item
-        for item in planned
-        if item["tipo"] == "faixa"
+        key(_real_por_faixa[id(item)]): item for item in _faixas_planejadas
     }
 
     # Índice por grafia dobrada: só candidatos com o mesmo caminho a
@@ -1211,11 +1436,8 @@ def _plan_moves(
         return unicodedata.normalize("NFC", key(caminho)).casefold()
 
     faixas_por_grafia: dict[str, list[dict[str, str]]] = {}
-    for item in planned:
-        if item["tipo"] == "faixa":
-            faixas_por_grafia.setdefault(
-                grafia(os.path.realpath(item["source"])), []
-            ).append(item)
+    for item in _faixas_planejadas:
+        faixas_por_grafia.setdefault(grafia(_real_por_faixa[id(item)]), []).append(item)
     for link in links_audio:
         alvo = os.path.realpath(link)
         referenciada = faixas_por_origem.get(key(alvo))
@@ -1227,7 +1449,7 @@ def _plan_moves(
             # pasta/nome é outra entrada e continua válido se esta
             # mover (devin tidal PR #139).
             for item in faixas_por_grafia.get(grafia(alvo), []):
-                origem = os.path.realpath(item["source"])
+                origem = _real_por_faixa[id(item)]
                 if grafia(os.path.dirname(origem)) != grafia(os.path.dirname(alvo)):
                     continue
                 if grafia(os.path.basename(origem)) != grafia(os.path.basename(alvo)):
@@ -1315,7 +1537,7 @@ def _plan_moves(
     ]
     for record in audit.values():
         if (
-            key(_album_root(record["source"])) in blocked_roots
+            raiz_por_fonte.get(record["source"]) in blocked_roots
             and record["status"] != "skipped"
         ):
             record["status"] = "skipped"
@@ -1604,10 +1826,170 @@ def _journal_file(run_dir: str) -> str:
     return os.path.join(run_dir, "journal.json")
 
 
-def _save_journal(run_dir: str | None, journal: dict[str, Any]) -> None:
-    if run_dir is None:
-        return
-    _atomic_json(_journal_file(run_dir), journal)
+def _state_file(run_dir: str) -> str:
+    return os.path.join(run_dir, "state.jsonl")
+
+
+# Journal append-only (2026-12-23): ``journal.json`` é o cabeçalho +
+# plano, gravado uma única vez (atômico) antes do primeiro movimento;
+# cada transição posterior é UMA linha JSON anexada a ``state.jsonl``
+# com flush+fsync -- custo constante por movimento, em vez de
+# reescrever o journal inteiro (O(M²), 95-97% do tempo medido).
+# Formato das linhas:
+#   {"i": <índice do movimento>, "state": "staged"|"done"}
+#   {"i": <índice>, "undo_state": "undo_staged"|"undone",
+#    "undo_temp": "<caminho>"}        (undo_temp só no undo_staged)
+#   {"status": "concluida"|"desfeita"|"undo_parcial"|...,
+#    "pastas_removidas": [...], "pastas_mantidas": [...]}
+# A leitura funde cabeçalho + linhas na ordem. Journal antigo (só
+# ``journal.json``, estados embutidos nos movimentos) lê igual e o
+# undo nele anexa ``state.jsonl`` do mesmo jeito. Kill/crash no meio
+# de um append deixa no máximo a última linha truncada: ela é
+# ignorada na leitura e o estado vale o da linha anterior completa
+# (o arquivo em si é localizado pelo ``_current_location``, que
+# confere onde ele realmente está -- nunca só pelo estado gravado).
+
+
+class _JournalAppendOnly:
+    """Escritor append-only do journal de uma execução.
+
+    ``run_dir=None`` (``--no-undo``) vira no-op. O cabeçalho é
+    gravado na construção; cada método anexa uma linha e faz
+    flush+fsync antes de devolver, para a transição estar durável
+    antes do próximo movimento.
+    """
+
+    def __init__(self, run_dir: str | None, journal: dict[str, Any]) -> None:
+        self._run_dir = run_dir
+        self._handle: Any = None
+        self._precisa_quebra = False
+        if run_dir is None:
+            return
+        _atomic_json(_journal_file(run_dir), journal)
+        self._handle = open(_state_file(run_dir), "a", encoding="utf-8")
+
+    @classmethod
+    def existente(cls, run_dir: str | None) -> "_JournalAppendOnly":
+        """Escritor para journal já gravado (undo/reversão): só anexa.
+
+        Se a última linha ficou truncada por kill/crash (sem ``\n``
+        no fim), o primeiro registro novo ganha uma quebra antes --
+        senão ele cola no fragmento, a leitura descarta a linha
+        inteira e o ``undo_temp`` gravado se perde (devin PR #98).
+        """
+        escritor = cls.__new__(cls)
+        escritor._run_dir = run_dir
+        escritor._handle = None
+        escritor._precisa_quebra = False
+        if run_dir is None:
+            return escritor
+        caminho = _state_file(run_dir)
+        try:
+            with open(caminho, "rb") as atual:
+                atual.seek(0, os.SEEK_END)
+                if atual.tell() > 0:
+                    atual.seek(-1, os.SEEK_END)
+                    escritor._precisa_quebra = atual.read(1) != b"\n"
+        except OSError:
+            pass  # ainda não existe (journal antigo): append cria
+        escritor._handle = open(caminho, "a", encoding="utf-8")
+        return escritor
+
+    def _anexar(self, registro: dict[str, Any]) -> None:
+        if self._handle is None:
+            return
+        if self._precisa_quebra:
+            self._handle.write("\n")
+            self._precisa_quebra = False
+        self._handle.write(json.dumps(registro, ensure_ascii=False) + "\n")
+        self._handle.flush()
+        try:
+            os.fsync(self._handle.fileno())
+        except OSError:
+            # FS sem fsync (exótico): o flush já entregou a linha ao
+            # SO; não derrubar a organização por isso.
+            logger.debug("fsync indisponível no journal", exc_info=True)
+
+    def movimento(self, indice: int, entry: dict[str, Any]) -> None:
+        """Transição de estado de um movimento (só os campos que mudam)."""
+        registro: dict[str, Any] = {"i": indice}
+        for campo in ("state", "undo_state", "undo_temp"):
+            if campo in entry:
+                registro[campo] = entry[campo]
+        self._anexar(registro)
+
+    def cabecalho(self, journal: dict[str, Any]) -> None:
+        """Status final e pastas removidas/mantidas da execução."""
+        registro: dict[str, Any] = {"status": journal.get("status")}
+        for campo in ("pastas_removidas", "pastas_mantidas"):
+            if campo in journal:
+                registro[campo] = journal[campo]
+        self._anexar(registro)
+
+    def fechar(self) -> None:
+        if self._handle is not None:
+            try:
+                self._handle.close()
+            finally:
+                self._handle = None
+
+    def __enter__(self) -> "_JournalAppendOnly":
+        return self
+
+    def __exit__(self, *exc: Any) -> None:
+        self.fechar()
+
+
+def _ler_journal(run_dir: str) -> dict[str, Any]:
+    """Cabeçalho + ``state.jsonl`` fundidos; antigo sem state lê igual.
+
+    Linha truncada/corrompida (kill no meio do append) é ignorada --
+    vale o estado da última linha completa. Levanta ``OSError``/
+    ``ValueError`` se o cabeçalho não lê, como antes.
+    """
+    with open(_journal_file(run_dir), encoding="utf-8") as handle:
+        journal = json.load(handle)
+    if not isinstance(journal, dict):
+        raise ValueError("journal não é um objeto JSON")
+    moves = journal.get("moves")
+    if not isinstance(moves, list):
+        moves = []
+        journal["moves"] = moves
+    try:
+        # Binário: kill no meio do append pode cortar um caractere
+        # UTF-8 multibyte (ex.: caminho com "Música"); em modo texto a
+        # iteração lançaria UnicodeDecodeError e a execução inteira
+        # sumiria do --undo-list. Decodifica linha a linha, no mesmo
+        # tratamento de erro do parse (devin PR #98).
+        estado = open(_state_file(run_dir), "rb")
+    except OSError:
+        return journal  # journal antigo, sem state.jsonl
+    with estado:
+        for linha_bytes in estado:
+            linha_bytes = linha_bytes.strip()
+            if not linha_bytes:
+                continue
+            try:
+                registro = json.loads(linha_bytes.decode("utf-8"))
+            except ValueError:
+                # Última linha truncada por kill/crash (ou lixo):
+                # ignora e segue -- as completas já foram aplicadas.
+                logger.debug("Linha de estado ilegível em %s", run_dir)
+                continue
+            if not isinstance(registro, dict):
+                continue
+            indice = registro.get("i")
+            if isinstance(indice, int) and 0 <= indice < len(moves):
+                entry = moves[indice]
+                if isinstance(entry, dict):
+                    for campo in ("state", "undo_state", "undo_temp"):
+                        if campo in registro:
+                            entry[campo] = registro[campo]
+                continue
+            for campo in ("status", "pastas_removidas", "pastas_mantidas"):
+                if campo in registro:
+                    journal[campo] = registro[campo]
+    return journal
 
 
 def list_runs(base_dir: str) -> list[dict[str, Any]]:
@@ -1620,8 +2002,7 @@ def list_runs(base_dir: str) -> list[dict[str, Any]]:
         if not os.path.isdir(run_dir):
             continue
         try:
-            with open(_journal_file(run_dir), encoding="utf-8") as handle:
-                data = json.load(handle)
+            data = _ler_journal(run_dir)
             entries = data.get("moves", [])
             result.append(
                 {
@@ -1636,12 +2017,20 @@ def list_runs(base_dir: str) -> list[dict[str, Any]]:
     return result
 
 
-def _move_no_replace(source: str, destination: str) -> None:
+def _move_no_replace(
+    source: str, destination: str, pastas_prontas: set[str] | None = None
+) -> None:
     # lexists: symlink quebrado no destino está ocupado, nunca é trocado.
     if os.path.lexists(destination):
         raise FileExistsError(destination)
     pasta_destino = os.path.dirname(destination)
-    os.makedirs(pasta_destino, exist_ok=True)
+    # makedirs uma vez por pasta distinta na execução (álbum inteiro
+    # compartilha o destino); a conferência anti-sobrescrita acima é
+    # por item e continua sempre.
+    if pastas_prontas is None or pasta_destino not in pastas_prontas:
+        os.makedirs(pasta_destino, exist_ok=True)
+        if pastas_prontas is not None:
+            pastas_prontas.add(pasta_destino)
     try:
         os.rename(source, destination)
         return
@@ -1736,12 +2125,40 @@ def _current_location(entry: dict[str, Any]) -> str | None:
 
 
 def _rollback_moves(
-    run_dir: str | None, journal: dict[str, Any], *, dry_run: bool = False
+    run_dir: str | None,
+    journal: dict[str, Any],
+    *,
+    dry_run: bool = False,
+    escritor: _JournalAppendOnly | None = None,
 ) -> dict[str, int]:
+    """Desfaz os movimentos; cada transição é 1 linha append-only.
+
+    Sem ``escritor`` (undo de journal gravado, inclusive antigo sem
+    ``state.jsonl``), abre o append aqui e fecha no fim. Com
+    ``escritor`` (reversão dentro do organize), reaproveita o aberto.
+    Dry-run não cria nem anexa nada.
+    """
     moves = journal.get("moves", [])
     counts: Counter[str] = Counter()
-    active: list[tuple[dict[str, Any], str]] = []
-    for entry in moves:
+    proprio = escritor is None and not dry_run
+    if proprio:
+        escritor = _JournalAppendOnly.existente(run_dir)
+    try:
+        return _rollback_moves_inner(journal, counts, dry_run, escritor)
+    finally:
+        if proprio and escritor is not None:
+            escritor.fechar()
+
+
+def _rollback_moves_inner(
+    journal: dict[str, Any],
+    counts: Counter[str],
+    dry_run: bool,
+    escritor: _JournalAppendOnly | None,
+) -> dict[str, int]:
+    moves = journal.get("moves", [])
+    active: list[tuple[int, dict[str, Any], str]] = []
+    for indice, entry in enumerate(moves):
         if entry.get("undo_state") == "undone":
             continue
         current = _current_location(entry)
@@ -1752,22 +2169,23 @@ def _rollback_moves(
         if os.path.abspath(current) == os.path.abspath(source):
             if not dry_run:
                 entry["undo_state"] = "undone"
-                _save_journal(run_dir, journal)
+                if escritor is not None:
+                    escritor.movimento(indice, entry)
             counts["already_original"] += 1
         else:
-            active.append((entry, current))
+            active.append((indice, entry, current))
 
     current_paths = {
-        os.path.normcase(os.path.abspath(current)) for _, current in active
+        os.path.normcase(os.path.abspath(current)) for _, _, current in active
     }
-    safe: list[tuple[dict[str, Any], str]] = []
-    for entry, current in active:
+    safe: list[tuple[int, dict[str, Any], str]] = []
+    for indice, entry, current in active:
         source = entry["source"]
         source_key = os.path.normcase(os.path.abspath(source))
         if os.path.lexists(source) and source_key not in current_paths:
             counts["conflict"] += 1
             continue
-        safe.append((entry, current))
+        safe.append((indice, entry, current))
     if dry_run:
         counts["would_restore"] = len(safe)
         counts["pastas_recriadas_seriam"] = len(journal.get("pastas_removidas") or [])
@@ -1776,19 +2194,23 @@ def _rollback_moves(
         )
         return dict(counts)
 
+    pastas_prontas: set[str] = set()
     # Primeira fase: liberar todos os caminhos originais (inclusive em ciclos).
-    for entry, current in safe:
+    for indice, entry, current in safe:
         if entry.get("undo_state") != "undo_staged":
             folder = os.path.dirname(entry["source"])
-            os.makedirs(folder, exist_ok=True)
+            if folder not in pastas_prontas:
+                os.makedirs(folder, exist_ok=True)
+                pastas_prontas.add(folder)
             undo_temp_path = os.path.join(folder, f".~qobuz-undo-{uuid.uuid4().hex}")
-            _move_no_replace(current, undo_temp_path)
+            _move_no_replace(current, undo_temp_path, pastas_prontas)
             entry["undo_temp"] = undo_temp_path
             entry["undo_state"] = "undo_staged"
-            _save_journal(run_dir, journal)
+            if escritor is not None:
+                escritor.movimento(indice, entry)
 
     # Segunda fase: restaurar cada item à localização original.
-    for entry, _current in safe:
+    for indice, entry, _current in safe:
         if entry.get("undo_state") != "undo_staged":
             continue
         undo_temp = entry.get("undo_temp")
@@ -1797,9 +2219,10 @@ def _rollback_moves(
             counts["missing"] += 1
             continue
         try:
-            _move_no_replace(undo_temp, source)
+            _move_no_replace(undo_temp, source, pastas_prontas)
             entry["undo_state"] = "undone"
-            _save_journal(run_dir, journal)
+            if escritor is not None:
+                escritor.movimento(indice, entry)
             counts["restored"] += 1
         except OSError as exc:
             logger.warning("Não foi possível restaurar %s: %s", source, exc)
@@ -1834,7 +2257,8 @@ def _rollback_moves(
         if all(m.get("undo_state") == "undone" for m in moves)
         else "undo_parcial"
     )
-    _save_journal(run_dir, journal)
+    if escritor is not None:
+        escritor.cabecalho(journal)
     return dict(counts)
 
 
@@ -1851,8 +2275,7 @@ def undo_run(
         return None
     run_dir = os.path.join(base_dir, JOURNAL_DIRNAME, selected)
     try:
-        with open(_journal_file(run_dir), encoding="utf-8") as handle:
-            journal = json.load(handle)
+        journal = _ler_journal(run_dir)
     except (OSError, ValueError):
         return None
     counts = _rollback_moves(run_dir, journal, dry_run=dry_run)
@@ -1966,46 +2389,48 @@ def organize_directory(
         "pastas_removidas": [],
         "pastas_mantidas": plano["pastas_mantidas"],
     }
-    if run_dir:
-        _save_journal(run_dir, journal)
-
     moved = 0
-    try:
-        # Encena todas as origens em temporários antes de ocupar os destinos;
-        # isso torna seguros ciclos de renomeação sem sobrescrever nada.
-        for entry in entries:
-            _move_no_replace(entry["source"], entry["temp"])
-            entry["state"] = "staged"
-            if run_dir:
-                _save_journal(run_dir, journal)
-        for entry in entries:
-            _move_no_replace(entry["temp"], entry["destination"])
-            entry["state"] = "done"
-            moved += 1
-            if run_dir:
-                _save_journal(run_dir, journal)
-        # Só as esvaziadas por esta execução, revalidando na hora: sobrou
-        # qualquer coisa (desconhecido/lixo de SO incluído), fica e é dito.
-        removidas, mantidas_agora = _remover_pastas_vazias(
-            root, plano["pastas_seriam_removidas"]
-        )
-        mantidas = {str(item["pasta"]): item for item in plano["pastas_mantidas"]}
-        for item in mantidas_agora:
-            mantidas[str(item["pasta"])] = item
-        report["pastas_vazias_removidas"] = removidas
-        report["pastas_mantidas"] = list(mantidas.values())
-        journal["pastas_removidas"] = removidas
-        journal["pastas_mantidas"] = report["pastas_mantidas"]
-        journal["status"] = "concluida"
-        if run_dir:
-            _save_journal(run_dir, journal)
-    except BaseException:
-        # Sem journal, ainda tentamos reverter as movimentações concluídas.
-        temp_journal = journal if run_dir else {**journal, "status": "interrompida"}
-        for entry in entries:
-            entry["undo_state"] = None
-        _rollback_moves(run_dir, temp_journal)
-        raise
+    pastas_prontas: set[str] = set()
+    # Cabeçalho+plano uma vez; cada transição, uma linha append-only
+    # com fsync (custo constante, não O(M²) reescrevendo o journal).
+    with _JournalAppendOnly(run_dir, journal) as escritor:
+        try:
+            # Encena todas as origens em temporários antes de ocupar os
+            # destinos; isso torna seguros ciclos de renomeação sem
+            # sobrescrever nada.
+            for indice, entry in enumerate(entries):
+                _move_no_replace(entry["source"], entry["temp"], pastas_prontas)
+                entry["state"] = "staged"
+                escritor.movimento(indice, entry)
+            for indice, entry in enumerate(entries):
+                _move_no_replace(entry["temp"], entry["destination"], pastas_prontas)
+                entry["state"] = "done"
+                moved += 1
+                escritor.movimento(indice, entry)
+            # Só as esvaziadas por esta execução, revalidando na hora:
+            # sobrou qualquer coisa (desconhecido/lixo de SO incluído),
+            # fica e é dito.
+            removidas, mantidas_agora = _remover_pastas_vazias(
+                root, plano["pastas_seriam_removidas"]
+            )
+            mantidas = {str(item["pasta"]): item for item in plano["pastas_mantidas"]}
+            for item in mantidas_agora:
+                mantidas[str(item["pasta"])] = item
+            report["pastas_vazias_removidas"] = removidas
+            report["pastas_mantidas"] = list(mantidas.values())
+            journal["pastas_removidas"] = removidas
+            journal["pastas_mantidas"] = report["pastas_mantidas"]
+            journal["status"] = "concluida"
+            escritor.cabecalho(journal)
+        except BaseException:
+            # Sem journal, ainda tentamos reverter as movimentações
+            # concluídas; com journal, a reversão anexa no mesmo
+            # state.jsonl pelo escritor já aberto.
+            temp_journal = journal if run_dir else {**journal, "status": "interrompida"}
+            for entry in entries:
+                entry["undo_state"] = None
+            _rollback_moves(run_dir, temp_journal, escritor=escritor)
+            raise
 
     if run_dir:
         base = os.path.join(journal_base, JOURNAL_DIRNAME)

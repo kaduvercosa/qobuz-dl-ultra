@@ -158,12 +158,13 @@ def test_relacionados_faixa_album_e_pasta_vazia_com_undo(tmp_path, monkeypatch):
     assert segunda["pastas_vazias_removidas"] == []
     assert os.path.isdir(destino)
 
-    journal = json.loads(
-        (
-            tmp_path / "config" / "organize_undo" / resultado["run_id"] / "journal.json"
-        ).read_text(encoding="utf-8")
+    # Journal append-only: cabeçalho + state.jsonl fundidos na leitura.
+    journal = organizer._ler_journal(
+        str(tmp_path / "config" / "organize_undo" / resultado["run_id"])
     )
     assert len(journal["pastas_removidas"]) == 3
+    assert journal["status"] == "concluida"
+    assert all(m["state"] == "done" for m in journal["moves"])
     assert destino in journal["pastas_criadas"]
     assert {m["tipo"] for m in journal["moves"]} == {
         "faixa",
@@ -413,10 +414,11 @@ def test_undo_journal_antigo_sem_pastas_nao_apaga_destino(tmp_path, monkeypatch)
     raiz, pasta = _biblioteca(tmp_path)
     resultado = _organizar(raiz, tmp_path)
     destino = _destino(resultado)
-    journal_path = (
-        tmp_path / "config" / "organize_undo" / resultado["run_id"] / "journal.json"
-    )
-    journal = json.loads(journal_path.read_text(encoding="utf-8"))
+    run_dir = tmp_path / "config" / "organize_undo" / resultado["run_id"]
+    journal_path = run_dir / "journal.json"
+    # Journal antigo de verdade: estados embutidos nos movimentos,
+    # sem state.jsonl e sem os campos de pastas.
+    journal = organizer._ler_journal(str(run_dir))
     for campo in (
         "pastas_criadas",
         "pastas_removidas",
@@ -425,6 +427,7 @@ def test_undo_journal_antigo_sem_pastas_nao_apaga_destino(tmp_path, monkeypatch)
     ):
         journal.pop(campo, None)
     journal_path.write_text(json.dumps(journal), encoding="utf-8")
+    (run_dir / "state.jsonl").unlink()
 
     desfeito = organizer.undo_run(str(tmp_path / "config"), "last")
     assert desfeito["restored"] == resultado["moved"]
