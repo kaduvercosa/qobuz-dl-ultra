@@ -696,7 +696,7 @@ def test_faixa_symlink_fica_e_nao_vira_copia(tmp_path, monkeypatch):
     destino = _destino(resultado)
     assert os.path.isfile(os.path.join(destino, "01 - Um.flac"))
     assert os.path.islink(pasta / "velha2.flac")  # continua link, no lugar
-    assert os.readlink(pasta / "velha2.flac") == str(referencia)
+    assert os.path.realpath(pasta / "velha2.flac") == os.path.realpath(referencia)
     assert (pasta / "cover.jpg").is_file()  # álbum parcial: capa fica
     assert resultado["skipped_tracks"] == 1
     assert any("link simbólico" in a["reason"] for a in resultado["avisos"])
