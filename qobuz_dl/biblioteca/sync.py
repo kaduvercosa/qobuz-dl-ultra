@@ -398,16 +398,19 @@ def _compute_fingerprint(filepath):
             Quando o ASCII apaga tudo, vale a forma Unicode
             normalizada (NFKC + casefold).
             """
+            decomposto = unicodedata.normalize("NFKD", str(texto))
             ascii_ = (
-                unicodedata.normalize("NFKD", str(texto))
-                .encode("ASCII", "ignore")
-                .decode("utf-8")
-                .lower()
-                .strip()
+                decomposto.encode("ASCII", "ignore").decode("utf-8").lower().strip()
             )
-            if ascii_:
-                return ascii_
-            return unicodedata.normalize("NFKC", str(texto)).casefold().strip()
+            # Letras sem decomposição ASCII (japonês, cirílico...)
+            # entram sempre, mesmo com pontuação/ASCII ao lado:
+            # "春!" e "夏!" não podem virar os dois só "!". Acento
+            # latino decompõe em letra ASCII + marca combinante, que
+            # não é alfanumérica -- "Café" e "Cafe" seguem iguais.
+            extras = "".join(
+                c for c in decomposto.casefold() if ord(c) > 127 and c.isalnum()
+            )
+            return ascii_ + extras
 
         # # Último recurso: assinatura baseada em artista, álbum, título e duração normalizados.
         # Sem título E artista não há identidade: MP3 sem ID3 (a sessão

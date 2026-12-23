@@ -909,3 +909,51 @@ async def test_mp3_tags_japonesas_agrupam_como_duplicata(tmp_path):
         str(tmp_path / "a.mp3"),
         str(tmp_path / "b.mp3"),
     ]
+
+
+async def test_mp3_titulos_japoneses_distintos_nao_agrupam(tmp_path):
+    quadro = (b"\xff\xfb\x90\x00" + b"\x00" * 413) * 200
+    for nome, titulo in (("a.mp3", "春!"), ("b.mp3", "夏!")):
+        caminho = tmp_path / nome
+        caminho.write_bytes(quadro)
+        tags = id3.ID3()
+        tags.add(id3.TIT2(encoding=3, text=[titulo]))
+        tags.add(id3.TPE1(encoding=3, text=["坂本龍一"]))
+        tags.save(str(caminho), v2_version=4)
+
+    assert await sync.find_duplicate_tracks(str(tmp_path)) == {}
+
+
+def test_identidade_mp3_curto_ignora_rodape_id3v1(tmp_path):
+    caminho = tmp_path / "a.mp3"
+    audio = b"\xff\xfb\x90\x00" + b"\x00" * 65511
+    rodape = b"TAG" + b"Antes".ljust(125, b"\x00")
+    caminho.write_bytes(audio + rodape)
+    head = tags_journal.read_head(str(caminho))
+    antes = tags_journal._identidade_audio(str(caminho), head)
+
+    caminho.write_bytes(audio + b"TAG" + b"Depois".ljust(125, b"\x00"))
+    head = tags_journal.read_head(str(caminho))
+    assert tags_journal._identidade_audio(str(caminho), head) == antes
+
+
+def test_pending_legado_flac_sem_checksum_restaura(tmp_path):
+    base = tmp_path / "cfg"
+    base.mkdir()
+    journal = tags_journal.Journal.create(str(base), mode="both", root=str(tmp_path))
+    caminho = tmp_path / "a.flac"
+    original = _flac_bytes(md5=bytes(16), artista=b"Antes") + b"audio"
+    caminho.write_bytes(original)
+    assert journal.begin(str(caminho)) is True
+    # Pending antigo, sem audio_id, e gravação que mudou o tamanho
+    # do cabeçalho antes da interrupção.
+    pendente = journal.pending_paths()[0]
+    dados = json.loads(open(pendente, encoding="utf-8").read())
+    dados.pop("audio_id", None)
+    open(pendente, "w", encoding="utf-8").write(json.dumps(dados))
+    caminho.write_bytes(
+        _flac_bytes(md5=bytes(16), artista=b"Depois com nome bem mais longo") + b"audio"
+    )
+
+    assert tags_journal.undo_run(str(base))["restored"] == 1
+    assert caminho.read_bytes() == original

@@ -206,29 +206,40 @@ def _identidade_audio(path: str, head: Head) -> Optional[str]:
     caminho depois de uma interrupção: sem conferir, o desfazer
     escreveria o cabeçalho da faixa antiga no substituto.
     """
-    if head.kind in ("flac", "flac-id3"):
-        dados = head.data
-        pos = dados.find(b"fLaC")
-        if pos >= 0:
-            for kind, body in _split_flac_blocks(dados[pos:]):
-                if kind == 0 and len(body) >= 34:
-                    md5 = body[-16:]
-                    if md5 != bytes(16):
-                        return "flac-md5:" + md5.hex()
-                    break
+    checksum = _checksum_flac(head)
+    if checksum:
+        return checksum
     try:
         with open(path, "rb") as handle:
+            # Só bytes de áudio: o rodapé ID3v1 (que o mutagen
+            # regrava ao salvar) fica fora mesmo quando o áudio tem
+            # pouco menos que a amostra.
+            tamanho_audio = (
+                os.fstat(handle.fileno()).st_size
+                - len(head.data)
+                - len(head.rodape or b"")
+            )
             handle.seek(len(head.data))
-            amostra = handle.read(65536 + 128)
+            amostra = handle.read(max(0, min(65536, tamanho_audio)))
     except OSError:
         return None
-    if len(amostra) <= 65536 and len(amostra) >= 128 and amostra[-128:-125] == b"TAG":
-        # Arquivo curto: a amostra alcança o rodapé ID3v1, que o
-        # mutagen regrava ao salvar -- ele não é identidade do áudio.
-        amostra = amostra[:-128]
     if not amostra:
         return None
-    return "amostra:" + hashlib.sha256(amostra[:65536]).hexdigest()
+    return "amostra:" + hashlib.sha256(amostra).hexdigest()
+
+
+def _checksum_flac(head: Head) -> Optional[str]:
+    """MD5 do áudio no STREAMINFO do cabeçalho guardado, se houver."""
+    if head.kind not in ("flac", "flac-id3"):
+        return None
+    pos = head.data.find(b"fLaC")
+    if pos < 0:
+        return None
+    for kind, body in _split_flac_blocks(head.data[pos:]):
+        if kind == 0 and len(body) >= 34:
+            md5 = body[-16:]
+            return "flac-md5:" + md5.hex() if md5 != bytes(16) else None
+    return None
 
 
 def _split_flac_blocks(data: bytes) -> list:
@@ -588,13 +599,11 @@ def _recover_pending(run_dir: str) -> bool:
                 # fica (desfazer relata o arquivo ausente pelo diário
                 # quando ele existir lá).
                 continue
-            # Legado sem audio_id: só o FLAC se identifica pelo
-            # próprio cabeçalho guardado (MD5 no STREAMINFO).
-            esperado = data.get("audio_id") or (
-                _identidade_audio(data["path"], pre)
-                if pre.kind in ("flac", "flac-id3")
-                else None
-            )
+            # Sem audio_id, só o checksum do cabeçalho guardado
+            # identifica o áudio antigo; amostrar o arquivo atual
+            # com o tamanho do cabeçalho antigo compararia bytes de
+            # posições diferentes quando a gravação mudou o tamanho.
+            esperado = data.get("audio_id") or _checksum_flac(pre)
             atual = _identidade_audio(data["path"], current)
             if esperado and atual and esperado != atual:
                 # Outro áudio ocupa o caminho: promover o backup
