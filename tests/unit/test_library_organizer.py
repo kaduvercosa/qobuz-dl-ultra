@@ -303,7 +303,9 @@ def test_dry_run_lista_movimentos_sem_tocar_nos_arquivos(tmp_path, monkeypatch):
     assert source.with_suffix(".lrc").exists()
     assert not (tmp_path / "config").exists()
     texto = " ".join(" ".join(output).split())
-    assert "Faixas : 1" in texto and "Arquivos acompanhantes: 1" in texto
+    assert "Faixas : 1" in texto and "Relacionados da faixa : 1" in texto
+    assert "Pastas vazias que seriam removidas" in texto
+    assert len(result["pastas_vazias_seriam_removidas"]) == 1
     assert any(
         "pasta antiga" in line and "Artista/Meu álbum" in line for line in output
     )
@@ -348,9 +350,9 @@ def test_nao_acrescenta_marcador_explicito_ausente_do_nome_original(
 def test_arquivos_ocultos_e_assets_da_pasta_acompanham_o_album(tmp_path, monkeypatch):
     root = tmp_path / "music"
     source = _preparar(root)
-    report = source.parent / ".qobuz-report.json"
+    report = source.parent / ".report.json"
     report.write_text('{"album": "Meu álbum"}\n', encoding="utf-8")
-    cover = source.parent / "art" / "cover.jpg"
+    cover = source.parent / "Scans" / "cover.jpg"
     cover.parent.mkdir()
     cover.write_bytes(b"cover")
     monkeypatch.setattr(organizer, "metadata_for_file", lambda _path, *_a: _attrs())
@@ -381,10 +383,8 @@ def test_arquivos_ocultos_e_assets_da_pasta_acompanham_o_album(tmp_path, monkeyp
     result = _organizar(root, tmp_path / "config")
     destination = root / "Artista" / "Meu álbum"
     assert result["moved"] == 4
-    assert (
-        (destination / ".qobuz-report.json").read_text(encoding="utf-8").startswith("{")
-    )
-    assert (destination / "art" / "cover.jpg").read_bytes() == b"cover"
+    assert (destination / ".report.json").read_text(encoding="utf-8").startswith("{")
+    assert (destination / "Scans" / "cover.jpg").read_bytes() == b"cover"
 
     undone = organizer.undo_run(str(tmp_path / "config"), result["run_id"])
     assert undone["restored"] == 4
