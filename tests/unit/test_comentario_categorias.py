@@ -564,6 +564,15 @@ class TestAchadosDevinPr97:
         antigo = "Tipo: Álbum\nFavorita da coletânea | Tipo: trilha sonora"
         assert comentario.forcar_ordem_canonica_comentario(antigo) == antigo
 
+    def test_link_legado_com_tabulacoes_e_nota_em_outra_linha(self):
+        antigo = "Qobuz\t|\tFaixa Qobuz: https://open.qobuz.com/track/1\nMinha nota"
+        urls = link_tags.urls_do_comentario(antigo)
+        assert urls["QOBUZ_APP_TRACK_URL"].endswith("/track/1")
+        cabecalho = "Qobuz\t|\t24b/96kHz\t|\tEstéreo\t|\tTrk ID: 1"
+        novo = comentario.forcar_ordem_canonica_comentario(cabecalho)
+        assert "Fonte: Qobuz" in novo
+        assert "Qualidade: 24b/96kHz / Estéreo" in novo
+
     def test_nota_apos_letra_sem_espaco_sobrevive_a_troca(self):
         novo = comentario.mesclar_comentario(
             "Letra:Qobuz (sync) | Minha nota", {"letra": "Qobuz (plain)"}

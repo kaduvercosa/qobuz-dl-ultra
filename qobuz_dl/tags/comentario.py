@@ -415,7 +415,7 @@ def _linha_tecnica_legada(linha: str) -> bool:
     é partida no ``" | "``: o trecho após a barra é parte da nota,
     não duplicata de slot a descartar.
     """
-    primeiro = linha.split(" | ", 1)[0].strip()
+    primeiro = re.split(r"\s+\|\s+", linha, maxsplit=1)[0].strip()
     if _normalizar_rotulo(primeiro) in _SERVICOS_CONHECIDOS:
         return True
     casamento = _RE_LINHA_ROTULADA.match(primeiro)
@@ -479,7 +479,9 @@ _CANAIS_LEGADOS = {"mono", "estereo", "4.0", "5.1", "7.1"}
 
 
 def _partir_cabecalho_legado(segmento: str) -> list[str]:
-    partes = [parte.strip() for parte in segmento.split(" | ") if parte.strip()]
+    partes = [
+        parte.strip() for parte in re.split(r"\s+\|\s+", segmento) if parte.strip()
+    ]
     if len(partes) < 2 or ":" in partes[0]:
         return [segmento]
     if _normalizar_rotulo(partes[0]) not in _SERVICOS_CONHECIDOS:
