@@ -793,3 +793,158 @@ def test_renomeacao_so_de_caixa_nao_bloqueia_atalho(tmp_path, monkeypatch):
     assert resultado["errors"] == 0
     assert (pasta / "01 - Faixa.flac").is_file()
     assert os.path.islink(pasta / "favorita.flac")
+
+
+# --- Paridade reversa com os achados devin do tidal PR #139 (2026-12-23) ---
+
+
+def test_entre_volumes_link_legado_continua_link(tmp_path, monkeypatch):
+    # devin tidal PR #139: diário antigo (antes de faixa link ficar) no
+    # undo entre volumes — copy2 seguiria o link e restauraria cópia
+    # comum; link quebrado nem restaurava.
+    import errno
+
+    referencia = tmp_path / "referencia.flac"
+    referencia.write_bytes(b"audio de referencia")
+
+    def rename_exdev(src, dst):
+        raise OSError(errno.EXDEV, "outro volume")
+
+    monkeypatch.setattr(organizer.os, "rename", rename_exdev)
+    for nome, alvo in (
+        ("valido.flac", str(referencia)),
+        ("quebrado.flac", "/sumiu/faixa.flac"),
+    ):
+        origem = tmp_path / "origem" / nome
+        origem.parent.mkdir(exist_ok=True)
+        try:
+            os.symlink(alvo, origem)
+        except (OSError, NotImplementedError):
+            pytest.skip("sem symlink neste sistema")
+        destino = tmp_path / "outro-volume" / nome
+        organizer._move_no_replace(str(origem), str(destino))
+        assert os.path.islink(destino)
+        # Windows pode devolver o alvo com prefixo de caminho estendido.
+        lido = os.readlink(destino).removeprefix("\\\\?\\")
+        assert os.path.normpath(lido) == os.path.normpath(alvo)
+        assert not os.path.lexists(origem)
+    assert referencia.read_bytes() == b"audio de referencia"
+
+
+def test_link_alvo_com_grafia_diferente_bloqueia(tmp_path, monkeypatch):
+    # devin tidal PR #139: no APFS que ignora caixa o alvo do link pode
+    # ter grafia diferente da faixa; a identidade da entrada confirma o
+    # bloqueio sem casefold indiscriminado. samefile é dublado para
+    # simular o volume insensível neste sistema.
+    _metadata(monkeypatch)
+    raiz, pasta = _biblioteca(tmp_path)
+    try:
+        os.symlink("VELHA1.flac", pasta / "atalho.flac")
+    except (OSError, NotImplementedError):
+        pytest.skip("sem symlink neste sistema")
+    samefile_real = os.path.samefile
+
+    def samefile_apfs(a, b):
+        if {os.path.basename(a), os.path.basename(b)} == {"atalho.flac", "velha1.flac"}:
+            return True
+        return samefile_real(a, b)
+
+    monkeypatch.setattr(os.path, "samefile", samefile_apfs)
+    resultado = _organizar(raiz, tmp_path)
+    assert resultado["moved"] == 0
+    assert (pasta / "velha1.flac").is_file()
+    assert os.path.islink(pasta / "atalho.flac")
+    assert any("não quebrar o link" in e["reason"] for e in resultado["error_details"])
+
+
+def test_ativo_disco_ambiguo_fica_com_aviso(tmp_path, monkeypatch):
+    # devin tidal PR #139: subpasta com faixas de vários discos — a
+    # última faixa decidia o CD da capa pela ordem dos nomes.
+    _metadata(
+        monkeypatch,
+        {
+            "a.flac": _attrs("Um", "01", disc="01", disc_count="2"),
+            "z.flac": _attrs("Dois", "01", disc="02", disc_count="2"),
+        },
+    )
+    raiz = tmp_path / "musica"
+    pasta = raiz / "album-velho"
+    (pasta / "Disc 1").mkdir(parents=True)
+    (pasta / "Disc 1" / "a.flac").write_bytes(b"audio dummy")
+    (pasta / "Disc 1" / "z.flac").write_bytes(b"audio dummy")
+    (pasta / "Disc 1" / "cover.jpg").write_bytes(b"x")
+
+    resultado = _organizar(raiz, tmp_path)
+    assert resultado["errors"] == 0
+    album = raiz / "Artista" / "Meu álbum"
+    assert (album / "CD 01" / "01 - Um.flac").is_file()
+    assert (album / "CD 02" / "01 - Dois.flac").is_file()
+    assert (pasta / "Disc 1" / "cover.jpg").is_file()  # ambíguo: fica
+    assert not (album / "CD 01" / "cover.jpg").exists()
+    assert not (album / "CD 02" / "cover.jpg").exists()
+    assert any("vários discos" in a["reason"] for a in resultado["avisos"])
+
+
+def test_hardlink_de_faixa_organizada_nao_bloqueia_outro_album(tmp_path, monkeypatch):
+    # devin tidal PR #139: samefile compara o arquivo, não a entrada —
+    # atalho para faixa já organizada não bloqueia o hardlink dela em
+    # outro álbum, que continua válido pelo nome que fica.
+    _metadata(
+        monkeypatch,
+        {
+            "01 - Um.flac": _attrs("Um", "01"),
+            "original.flac": _attrs("Um", "01"),
+        },
+    )
+    raiz = tmp_path / "musica"
+    pasta_a = raiz / "Artista" / "Meu álbum"
+    pasta_a.mkdir(parents=True)
+    (pasta_a / "01 - Um.flac").write_bytes(b"audio dummy")
+    pasta_b = raiz / "album-velho"
+    pasta_b.mkdir(parents=True)
+    try:
+        os.link(pasta_a / "01 - Um.flac", pasta_b / "original.flac")
+        os.symlink(pasta_a / "01 - Um.flac", pasta_a / "atalho.flac")
+    except (OSError, NotImplementedError):
+        pytest.skip("sem hardlink/symlink neste sistema")
+
+    resultado = _organizar(raiz, tmp_path)
+    # O hardlink tem as mesmas tags: o destino dele é o arquivo já
+    # organizado, então bloqueia por destino ocupado — nunca pela regra
+    # do link, que aponta para a entrada que fica.
+    assert resultado["moved"] == 0
+    assert not any(
+        "não quebrar o link" in e["reason"] for e in resultado["error_details"]
+    )
+    assert any("destino já existe" in e["reason"] for e in resultado["error_details"])
+    assert (pasta_a / "01 - Um.flac").is_file()
+    assert os.path.islink(pasta_a / "atalho.flac")
+
+
+def test_link_alvo_unicode_decomposto_bloqueia(tmp_path, monkeypatch):
+    # devin tidal PR #139: no APFS, acento composto e decomposto são a
+    # mesma entrada; o índice normaliza NFC antes de confirmar a
+    # identidade. samefile é dublado para simular o volume insensível
+    # neste sistema.
+    import unicodedata
+
+    _metadata(monkeypatch, {"Café.flac": _attrs("Um", "01")})
+    raiz, pasta = _biblioteca(tmp_path)
+    (pasta / "velha1.flac").rename(pasta / "Café.flac")
+    alvo_nfd = unicodedata.normalize("NFD", "Café.flac")
+    try:
+        os.symlink(alvo_nfd, pasta / "atalho.flac")
+    except (OSError, NotImplementedError):
+        pytest.skip("sem symlink neste sistema")
+    samefile_real = os.path.samefile
+
+    def samefile_apfs(a, b):
+        if {os.path.basename(a), os.path.basename(b)} == {"atalho.flac", "Café.flac"}:
+            return True
+        return samefile_real(a, b)
+
+    monkeypatch.setattr(os.path, "samefile", samefile_apfs)
+    resultado = _organizar(raiz, tmp_path)
+    assert resultado["moved"] == 0
+    assert (pasta / "Café.flac").is_file()
+    assert any("não quebrar o link" in e["reason"] for e in resultado["error_details"])
