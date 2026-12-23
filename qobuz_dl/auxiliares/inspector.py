@@ -557,7 +557,9 @@ def _checar_genuinidade(
     try:
         return _calcular_genuinidade(caminho, sample_rate, duracao_s)
     except Exception as exc:  # noqa: BLE001 -- heurística opcional degrada
-        logger.debug("análise espectral falhou", exc_info=True)
+        # Sem exc_info: em `inspect --json --verbose` o handler de log
+        # escreve no stdout e o traceback quebraria o JSON (devin #100).
+        logger.debug("análise espectral falhou: %s", exc)
         return {
             "disponivel": False,
             "motivo": (

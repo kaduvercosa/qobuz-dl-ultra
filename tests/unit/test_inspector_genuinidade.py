@@ -140,3 +140,14 @@ class TestNumpyIncompativel:
 
         assert detalhes_saida is detalhes
         assert genuinidade["disponivel"] is False
+
+    def test_log_sem_traceback_para_nao_quebrar_json_verboso(self, monkeypatch, caplog):
+        # devin #100: exc_info no log de debug sairia no stdout em
+        # `inspect --json --verbose`, antes do JSON.
+        import logging
+
+        _numpy_que_explode(monkeypatch, "frombuffer")
+        with caplog.at_level(logging.DEBUG):
+            resultado = inspector._checar_genuinidade("faixa.flac", 44100, 200)
+        assert resultado["disponivel"] is False
+        assert all(r.exc_info is None for r in caplog.records)
