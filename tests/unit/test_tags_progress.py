@@ -154,17 +154,25 @@ class TestProgress:
         final.enable_skip()
         assert final.is_done(a) and final.is_done(b)
 
-    def test_salva_a_cada_n_arquivos(self, base, monkeypatch):
+    def test_marca_vai_pro_diario_na_hora_sem_reescrever_snapshot(self, base):
         pasta, config = base
-        monkeypatch.setattr(tags_progress, "SAVE_EVERY", 2)
         a, b = _arq(pasta, "a.flac"), _arq(pasta, "b.flac")
         p = Progress.open(config, str(pasta), "both")
         p.start(keep_done=False)
         p.mark(a)
-        p.mark(b)  # atinge N: grava sem precisar de finish()
+        p.mark(b)
+        # Append-only: snapshot ainda não existe, mas a releitura já vê tudo
+        # (é o que o --resume usa depois de uma queda).
+        assert not os.path.exists(p.state_path)
+        retomada = Progress.open(config, str(pasta), "both")
+        retomada.enable_skip()
+        assert retomada.interrupted
+        assert retomada.is_done(a) and retomada.is_done(b)
+        # finish compacta: snapshot nasce e o diário esvazia.
+        p.finish()
         dados = json.load(open(p.state_path, encoding="utf-8"))
-        arquivos = dados["roots"][p.root]["both"]["files"]
-        assert sorted(arquivos) == ["a.flac", "b.flac"]
+        assert sorted(dados["files"]) == ["a.flac", "b.flac"]
+        assert not os.path.exists(p.log_path)
 
     def test_arquivo_de_estado_corrompido_e_ignorado(self, base):
         pasta, config = base

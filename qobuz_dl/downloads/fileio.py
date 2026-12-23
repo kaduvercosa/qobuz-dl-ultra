@@ -281,7 +281,11 @@ def append_line(
 
     Pensado para arquivos .jsonl: como a linha inteira vai numa só chamada de
     sistema, duas instâncias gravando ao mesmo tempo não misturam o conteúdo
-    no meio de uma linha. A quebra de linha final é adicionada aqui.
+    no meio de uma linha. A quebra de linha final é adicionada aqui. Se o
+    arquivo termina sem quebra (linha rasgada por uma queda no meio do
+    append anterior), uma quebra isola o fragmento ANTES, sob a mesma
+    trava: sem isso o registro novo grudava no fragmento e o leitor
+    descartava os dois juntos.
     """
     path = os.fspath(path)
     directory = os.path.dirname(os.path.abspath(path))
@@ -297,7 +301,7 @@ def append_line(
 
 def _append_line_sem_trava(path: str, data: bytes, *, fsync: bool) -> None:
     fd = -1
-    flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, "O_BINARY", 0)
+    flags = os.O_RDWR | os.O_APPEND | os.O_CREAT | getattr(os, "O_BINARY", 0)
     for attempt in range(50):
         try:
             fd = os.open(path, flags, 0o666)
@@ -307,6 +311,12 @@ def _append_line_sem_trava(path: str, data: bytes, *, fsync: bool) -> None:
                 raise
             time.sleep(min(0.01 * (attempt + 1), 0.1))
     try:
+        # Cauda rasgada: isola o fragmento no mesmo write da linha nova.
+        tamanho = os.lseek(fd, 0, os.SEEK_END)
+        if tamanho > 0:
+            os.lseek(fd, tamanho - 1, os.SEEK_SET)
+            if os.read(fd, 1) != b"\n":
+                data = b"\n" + data
         view = memoryview(data)
         while view:
             try:

@@ -18,7 +18,6 @@
 # # presente, reserva local com o publicado 0.9.4) -- aqui só se entregam
 # # os valores dos slots que esta execução realmente trouxe.
 # # ============================================================================
-import contextlib
 import io
 import logging
 import os
@@ -37,11 +36,11 @@ from ultra_core.tags import (
     OpcoesTags,
     dimensoes_imagem,
     dividir_multi,
-    gravar_tags,
     imagem_quadrada,
 )
 
 from qobuz_dl.apple import links as apple_links
+from qobuz_dl.auxiliares.plataforma import mtime_assinatura_confiavel
 from qobuz_dl.auxiliares.utils import (
     classify_release_type,
     encontrar_binario,
@@ -51,6 +50,12 @@ from qobuz_dl.configuracao.settings import QobuzDLSettings
 from qobuz_dl.letras import lyrics_comment
 from qobuz_dl.tags import comentario as _comentario
 from qobuz_dl.tags import link_tags
+from qobuz_dl.tags.sessao_arquivo import (
+    SessaoArquivo,
+    assinatura_arquivo,
+    guardar_leitura_cache,
+    leitura_cacheada_ou_none,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -1127,6 +1132,14 @@ def _image_dimensions(image_data: Any) -> Any:
 
 
 _COVER_COMPARE = threading.local()
+# Dimensões da capa candidata por assinatura (mtime+tamanho+inode):
+# a mesma capa do álbum é comparada faixa a faixa sem reler o arquivo
+# nem reabrir a imagem a cada vez. Assinatura recente não vale (mtime
+# grosseiro do Windows/FAT repete o carimbo numa regravação rápida da
+# candidata, mesmo tamanho): relê até o mtime envelhecer -- ver
+# ``mtime_assinatura_confiavel``.
+_DIMS_CANDIDATA: dict[tuple[str, Any], Any] = {}
+_DIMS_TRAVA = threading.Lock()
 _SQUARE_TOLERANCE = 0.03  # 3% de diferença entre largura e altura ainda é "quadrada"
 
 
@@ -1160,15 +1173,39 @@ def should_replace_embedded_cover(filename: Any, candidate_path: Any) -> Any:
         return False
 
     try:
-        with open(candidate_path, "rb") as cover_file:
-            candidate_dimensions = _image_dimensions(cover_file.read())
+        assinatura = assinatura_arquivo(candidate_path)
+        chave_dims = (os.path.abspath(str(candidate_path)), assinatura)
+        # False = ainda não lido (miss ou assinatura recente demais).
+        candidate_dimensions: Any = False
+        if assinatura is not None and mtime_assinatura_confiavel(assinatura[0]):
+            with _DIMS_TRAVA:
+                candidate_dimensions = _DIMS_CANDIDATA.get(chave_dims, False)
+        if candidate_dimensions is False:
+            with open(candidate_path, "rb") as cover_file:
+                candidate_dimensions = _image_dimensions(cover_file.read())
+            if assinatura is not None:
+                with _DIMS_TRAVA:
+                    if len(_DIMS_CANDIDATA) > 64:
+                        _DIMS_CANDIDATA.clear()
+                    _DIMS_CANDIDATA[chave_dims] = candidate_dimensions
         if not candidate_dimensions:
             _COVER_COMPARE.reason = "unreadable"
             return False
 
         extension = os.path.splitext(filename)[1].lower()
         existing_images = []
-        if extension == ".mp3":
+        # Capas atuais da leitura cacheada (pré-varredura do `tags`
+        # já parseou a faixa): sem reabrir o arquivo por faixa. Sem
+        # leitura (arquivo ilegível/formato fora da ponte), vale o
+        # caminho direto de sempre.
+        leitura = (
+            leitura_cacheada_ou_none(filename, link_tags.VOCABULARIO)
+            if extension in (".flac", ".mp3", ".m4a")
+            else None
+        )
+        if leitura is not None:
+            existing_images = [capa for capa in leitura.capas if capa]
+        elif extension == ".mp3":
             try:
                 existing_tags = id3.ID3(filename)
                 existing_images = [
@@ -1328,7 +1365,16 @@ def _flac_real_quality(audio: Any) -> tuple[Optional[int], Optional[float]]:
 
 
 def _mp3_real_bitrate_kbps(filename: Any) -> Optional[int]:
-    """Bitrate real do MP3 no disco, em kbps."""
+    """Bitrate real do MP3 no disco, em kbps.
+
+    Da leitura cacheada quando ela existe (a sessão do ``tag_mp3``
+    semeia a cache com o parse que já fez): sem abrir o MP3 de novo
+    só para o bitrate.
+    """
+    leitura = leitura_cacheada_ou_none(filename, link_tags.VOCABULARIO)
+    if leitura is not None:
+        qualidade = leitura.qualidade
+        return qualidade.bitrate_kbps if qualidade is not None else None
     try:
         from mutagen.mp3 import MP3
 
@@ -1495,35 +1541,6 @@ def _opcoes_tags(
     )
 
 
-@contextlib.contextmanager
-def _caminho_para_nucleo(filename: Any, extensao: str) -> Any:
-    """Caminho com a extensão do formato, para o núcleo reconhecer o arquivo.
-
-    O download entrega o arquivo como `~tmp_XX.tmp` (só vira `.flac`/`.mp3`
-    no nome final) e o `gravar_tags` do núcleo decide o formato pela
-    extensão. Sem a extensão certa, renomeia para `filename + extensao`
-    durante a escrita; em erro, volta ao nome original (o chamador trata a
-    falha com o arquivo temporário de sempre). Com a extensão certa
-    (retro_tags), não mexe em nada.
-    """
-    caminho = str(filename)
-    if os.path.splitext(caminho)[1].lower() == extensao:
-        yield caminho
-        return
-    trabalho = f"{caminho}{extensao}"
-    contador = 1
-    while os.path.exists(trabalho):
-        trabalho = f"{caminho}.{contador}{extensao}"
-        contador += 1
-    os.rename(caminho, trabalho)
-    try:
-        yield trabalho
-    except BaseException:
-        if os.path.exists(trabalho) and not os.path.exists(caminho):
-            os.rename(trabalho, caminho)
-        raise
-
-
 def tag_flac(
     filename: Any,
     root_dir: Any,
@@ -1538,14 +1555,25 @@ def tag_flac(
     cover_source: Optional[str] = None,
     preserve_cover_info: bool = False,
     include_service_links: bool = True,
+    resultado_out: Any = None,
 ) -> None:
     """Apply tags to FLAC file.
 
     preserve_cover_info: compatibilidade -- sem capa nova os slots de
     capa (06) já existentes são sempre mantidos (sem valor novo, mantém
     o antigo; vazio nunca apaga), igual a letra, links e nota.
+
+    Um parse e um save só (sessão local da ponte): probe de qualidade,
+    COMMENT atual, tags, capa, links legados, vendor="" e padding
+    8192 acontecem no mesmo objeto aberto -- sem o segundo save
+    completo que vendor/padding exigiam. ``resultado_out`` (dict
+    opcional) recebe ``qualidade`` real e ``snapshot`` pós-gravação
+    do mesmo objeto, para o chamador não sondar/relêr de novo.
     """
-    audio = FLAC(filename)
+    sessao = SessaoArquivo(
+        filename, link_tags.VOCABULARIO, preferir_local=True, formato="flac"
+    )
+    audio = sessao.audio
     if settings is None:
         settings = QobuzDLSettings()
 
@@ -1719,42 +1747,46 @@ def tag_flac(
         completo=True,
     )
 
-    # # Escrita final no núcleo compartilhado: campos (com multi-value de
+    # # Escrita final na sessão aberta: campos (com multi-value de
     # # verdade quando a lista exata tem mais de um valor), tags de link
-    # # derivadas do COMMENT recém-montado e remoção dos resíduos de encoder.
-    # # O que já estava no arquivo e não está no dicionário é preservado.
-    with _caminho_para_nucleo(filename, ".flac") as trabalho:
-        gravar_tags(
-            trabalho,
-            _tags_para_nucleo(tags, multi_out, settings),
-            opcoes=_opcoes_tags(
-                settings,
-                remover_chaves=(
-                    "ENCODER",
-                    "ENCODED-BY",
-                    "ENCODED_BY",
-                    *_chaves_removidas_por_toggle(settings),
-                ),
+    # # derivadas do COMMENT recém-montado e remoção dos resíduos de
+    # # encoder -- mesma semântica do gravar_tags do núcleo, aplicada
+    # # no objeto já parseado. O que já estava no arquivo e não está
+    # # no dicionário é preservado.
+    sessao.aplicar_tags(
+        _tags_para_nucleo(tags, multi_out, settings),
+        opcoes=_opcoes_tags(
+            settings,
+            remover_chaves=(
+                "ENCODER",
+                "ENCODED-BY",
+                "ENCODED_BY",
+                *_chaves_removidas_por_toggle(settings),
             ),
-            vocabulario=link_tags.VOCABULARIO,
-        )
-
-        # # Passe final local, só com o que o núcleo não reproduz sem parâmetro
-        # # novo: capa embutida (mime detectado dos bytes, encolhimento acima de
-        # # 16MB, falha limpando as pictures), vendor="" e padding de 8192.
-        audio_final = FLAC(trabalho)
-        if em_image:
-            _embed_flac_img(root_dir, audio_final, cover_override=embed_cover_path)
-        # Tags de link derivadas do COMMENT final, depois de ordenar:
-        # com o núcleo publicado a extração dele não reconhece link
-        # legado preservado ("Track Qobuz:"), então a ponte completa.
-        _aplicar_links_flac(audio_final, tags["COMMENT"], settings)
-        if audio_final.tags is not None:
-            cast(VCFLACDict, audio_final.tags).vendor = ""
-        audio_final.save(padding=lambda info: 8192)
-        # Origem == destino quando o arquivo e' retagueado no lugar (retro_tags).
-        if os.path.abspath(trabalho) != os.path.abspath(final_name):
-            os.rename(trabalho, final_name)
+        ),
+        vocabulario=link_tags.VOCABULARIO,
+    )
+    # # No mesmo objeto: capa embutida (mime detectado dos bytes,
+    # # encolhimento acima de 16MB, falha limpando as pictures),
+    # # links legados que a extração do núcleo publicado não
+    # # reconhece ("Track Qobuz:"), vendor="" e padding de 8192 --
+    # # um save só, sem reabrir nem regravar o arquivo inteiro de novo.
+    if em_image:
+        _embed_flac_img(root_dir, audio, cover_override=embed_cover_path)
+    _aplicar_links_flac(audio, tags["COMMENT"], settings)
+    if audio.tags is not None:
+        cast(VCFLACDict, audio.tags).vendor = ""
+    sessao.salvar(padding=lambda info: 8192)
+    if resultado_out is not None:
+        leitura_final = sessao.leitura()
+        resultado_out["qualidade"] = leitura_final.qualidade
+        resultado_out["snapshot"] = {
+            "text": leitura_final.snapshot_texto or {},
+            "art": list(leitura_final.arte),
+        }
+    # Origem == destino quando o arquivo e' retagueado no lugar (retro_tags).
+    if os.path.abspath(str(filename)) != os.path.abspath(str(final_name)):
+        os.rename(filename, final_name)
 
 
 # # Aplica frames ID3, comentário técnico, capa e salva o MP3 final.
@@ -1772,14 +1804,27 @@ def tag_mp3(
     cover_source: Optional[str] = None,
     preserve_cover_info: bool = False,
     include_service_links: bool = True,
+    resultado_out: Any = None,
 ) -> None:
-    """Apply tags to MP3 file (preserve_cover_info: ver tag_flac)."""
+    """Apply tags to MP3 file (preserve_cover_info: ver tag_flac).
+
+    Um parse e um save só (sessão local da ponte): o objeto completo
+    dá bitrate real e frames ID3 juntos, e tags+capa+links legados
+    gravam de uma vez. ``resultado_out`` recebe ``qualidade`` real e
+    ``snapshot`` pós-gravação do mesmo objeto.
+    """
     if settings is None:
         settings = QobuzDLSettings()
+    sessao = SessaoArquivo(
+        filename, link_tags.VOCABULARIO, preferir_local=True, formato="mp3"
+    )
+    audio = sessao.audio
+    # Semeia a cache com este parse: o probe de bitrate abaixo (e
+    # qualquer consumidor seguinte) reaproveita sem reabrir o MP3.
     try:
-        audio = id3.ID3(filename)
-    except ID3NoHeaderError:
-        audio = id3.ID3()
+        guardar_leitura_cache(sessao.leitura(), link_tags.VOCABULARIO)
+    except Exception:
+        pass  # arquivo sem áudio nem ID3: probe devolve None, como antes
 
     if istrack:
         qobuz_item = d
@@ -1960,14 +2005,11 @@ def tag_mp3(
     # # mudar a compatibilidade padrão com players antigos. TENC/TSSE saem
     # # via remover_chaves (ENCODER é o TENC; TSSE é o próprio frame).
     versao_id3 = 4 if getattr(settings, "multi_value_tags", False) else 3
-    # Save único quando seguro: capa legível JPEG/PNG vai junto no
-    # gravar_tags do núcleo (ele detecta o mime dos bytes e substitui o
-    # APIC), em vez de salvar tags, reabrir, embutir e salvar de novo —
-    # cada save reescreve o arquivo inteiro. Se a leitura falhar ou o
-    # formato não for JPEG/PNG, vale o passe local antigo (que limpa o
-    # APIC antigo ao tentar embutir). No FLAC o segundo save continua:
-    # vendor="" e padding de 8192 são comportamento dele e o núcleo não
-    # os reproduz sem parâmetro novo.
+    # Save único: capa legível JPEG/PNG vai junto na aplicação das
+    # tags (mime detectado dos bytes, APIC substituído); se a leitura
+    # falhar ou o formato não for JPEG/PNG, embute no mesmo objeto
+    # aberto (que limpa o APIC antigo ao tentar) -- sem salvar,
+    # reabrir e salvar de novo.
     capa_bytes: bytes | None = None
     if em_image:
         _capa_path = _get_cover_path(root_dir, override=embed_cover_path)
@@ -1979,36 +2021,37 @@ def tag_mp3(
                     capa_bytes = _dados
             except OSError:
                 capa_bytes = None
-    with _caminho_para_nucleo(filename, ".mp3") as trabalho:
-        gravar_tags(
-            trabalho,
-            tags_nucleo,
-            capa=capa_bytes,
-            opcoes=_opcoes_tags(
-                settings,
-                remover_chaves=(
-                    "ENCODER",
-                    "TSSE",
-                    *_chaves_removidas_por_toggle(settings),
-                ),
-                id3_v2_version=versao_id3,
+    sessao.aplicar_tags(
+        tags_nucleo,
+        capa=capa_bytes,
+        opcoes=_opcoes_tags(
+            settings,
+            remover_chaves=(
+                "ENCODER",
+                "TSSE",
+                *_chaves_removidas_por_toggle(settings),
             ),
-            vocabulario=link_tags.VOCABULARIO,
-        )
-
-        if em_image and capa_bytes is None:
-            audio_final = id3.ID3(trabalho)
-            _embed_id3_img(root_dir, audio_final, cover_override=embed_cover_path)
-            audio_final.save(trabalho, v2_version=versao_id3)
-        # Tags de link derivadas do COMMENT final (legado inclusive):
-        # só salva de novo se a ponte achou link que o núcleo publicado
-        # não reconheceu ("Track Qobuz:" preservado, por exemplo).
-        audio_links = id3.ID3(trabalho)
-        if _aplicar_links_id3(audio_links, tags["COMMENT"], settings):
-            audio_links.save(trabalho, v2_version=versao_id3)
-        # Origem == destino quando o arquivo e' retagueado no lugar (retro_tags).
-        if os.path.abspath(trabalho) != os.path.abspath(final_name):
-            os.rename(trabalho, final_name)
+            id3_v2_version=versao_id3,
+        ),
+        vocabulario=link_tags.VOCABULARIO,
+    )
+    if em_image and capa_bytes is None:
+        _embed_id3_img(root_dir, audio, cover_override=embed_cover_path)
+    # Tags de link derivadas do COMMENT final (legado inclusive) no
+    # mesmo objeto: link que a extração do núcleo publicado não
+    # reconhece ("Track Qobuz:" preservado) entra sem segundo save.
+    _aplicar_links_id3(audio, tags["COMMENT"], settings)
+    sessao.salvar(v2_version=versao_id3)
+    if resultado_out is not None:
+        leitura_final = sessao.leitura()
+        resultado_out["qualidade"] = leitura_final.qualidade
+        resultado_out["snapshot"] = {
+            "text": leitura_final.snapshot_texto or {},
+            "art": list(leitura_final.arte),
+        }
+    # Origem == destino quando o arquivo e' retagueado no lugar (retro_tags).
+    if os.path.abspath(str(filename)) != os.path.abspath(str(final_name)):
+        os.rename(filename, final_name)
 
 
 def aplicar_link_tags_do_comentario(filename: Any, settings: Any = None) -> bool:
@@ -2017,25 +2060,28 @@ def aplicar_link_tags_do_comentario(filename: Any, settings: Any = None) -> bool
     Para caminhos que gravam pelo núcleo publicado (offline): a
     extração dele não reconhece link legado preservado, então a ponte
     completa a partir do COMMENT final. Devolve True se salvou algo.
+    Um parse só (sessão local); save só se algum link mudou.
     """
     extension = os.path.splitext(str(filename))[1].lower()
     if extension == ".flac":
         try:
-            audio = FLAC(filename)
+            sessao = SessaoArquivo(filename, link_tags.VOCABULARIO, preferir_local=True)
         except Exception:
             return False
+        audio = sessao.audio
         if _aplicar_links_flac(audio, audio.get("COMMENT"), settings):
-            audio.save(padding=lambda info: 8192)
+            sessao.salvar(padding=lambda info: 8192)
             return True
         return False
     if extension == ".mp3":
         try:
-            audio_id3 = id3.ID3(filename)
+            sessao = SessaoArquivo(filename, link_tags.VOCABULARIO, preferir_local=True)
         except Exception:
             return False
+        audio_id3 = sessao.audio
         if _aplicar_links_id3(audio_id3, _id3_comment_text(audio_id3), settings):
             version = audio_id3.version[1]
-            audio_id3.save(filename, v2_version=version if version in (3, 4) else 4)
+            sessao.salvar(v2_version=version if version in (3, 4) else 4)
             return True
         return False
     return False
@@ -2052,16 +2098,25 @@ def replace_cover_only(
     """Troca SOMENTE a imagem embutida (modo `tags --covers-only`).
 
     Não regrava tags de metadados. Só acompanha a capa: os slots
-    06.1/06.2 trocam no lugar e, quando disponíveis, os links Apple
-    (05) capturados pela mesma busca entram nos slots deles. O
-    restante do COMMENT fica nos endereços dele (nota em 08, letra
-    em 07). Devolve True se gravou.
+    06.1/06.2 trocam no lugar e, com álbum/item, os links Qobuz (04)
+    e Apple (05) entram nos slots deles NA MESMA sessão/save -- o
+    covers-only não abre nem salva o arquivo duas vezes (capa e
+    depois links). Sem capa nova mas com álbum/item, atualiza só os
+    links (save só se algo mudar; reordenação pura não regrava neste
+    caminho parcial). O restante do COMMENT fica nos endereços dele
+    (nota em 08, letra em 07). Devolve True se a capa trocou.
     """
-    if not cover_path or not os.path.isfile(cover_path):
+    tem_capa = bool(cover_path) and os.path.isfile(cover_path)
+    tem_links = bool(qobuz_album) and bool(qobuz_item)
+    if not tem_capa and not tem_links:
         return False
 
     req_size = getattr(settings, "embedded_art_size", "unknown")
-    size_text = humanize.naturalsize(os.path.getsize(cover_path), binary=True)
+    size_text = (
+        humanize.naturalsize(os.path.getsize(cover_path), binary=True)
+        if tem_capa
+        else ""
+    )
     root_dir = os.path.dirname(os.path.abspath(filename))
     extension = os.path.splitext(filename)[1].lower()
     # A capa trocou: COVER_SOURCE e linha acompanham sempre -- a fonte
@@ -2070,69 +2125,111 @@ def replace_cover_only(
     fonte_capa = cover_source or COVER_SOURCE_UNKNOWN
 
     def valores(comentario_atual: Any) -> dict[str, str]:
-        resultado = _valores_capa(size_text, req_size, fonte_capa)
-        if qobuz_album and qobuz_item:
-            resultado.update(
-                _valores_links_apple(qobuz_album, qobuz_item, comentario_atual)
-            )
+        resultado: dict[str, str] = {}
+        if tem_capa:
+            resultado.update(_valores_capa(size_text, req_size, fonte_capa))
+        if tem_links:
+            try:
+                resultado.update(
+                    _slots_de_linhas(
+                        _linhas_links_qobuz(
+                            qobuz_item.get("id"),
+                            qobuz_album.get("id"),
+                            _id_do_artista(qobuz_album, qobuz_item),
+                        )
+                    )
+                )
+                resultado.update(
+                    _valores_links_apple(qobuz_album, qobuz_item, comentario_atual)
+                )
+            except Exception:
+                # Links são complementares: falha neles não invalida
+                # a troca da capa (mesmo isolamento de antes, quando
+                # links eram uma segunda chamada capturada à parte).
+                logger.debug(
+                    "Falha ao montar links no covers-only de %s",
+                    filename,
+                    exc_info=True,
+                )
         return resultado
 
+    def comentario_final(comentario_atual: Any) -> str:
+        novo = _montar_comentario_final(comentario_atual, valores(comentario_atual))
+        if not tem_capa and _comentario.comentarios_equivalentes(
+            comentario_atual, novo
+        ):
+            # Só links e reordenação pura: COMMENT fica como estava.
+            return _texto_como_estava(comentario_atual)
+        return novo
+
     if extension == ".mp3":
-        try:
-            audio = id3.ID3(filename)
-            had_header = True
-        except ID3NoHeaderError:
-            audio = id3.ID3()
-            had_header = False
-
-        previous_apic = [f for k, f in audio.items() if k.startswith("APIC")]
-        _embed_id3_img(root_dir, audio, cover_override=cover_path)
-        if not [k for k in audio.keys() if k.startswith("APIC")]:
-            # Falha ao ler a nova imagem: devolve a capa que já existia.
-            for frame in previous_apic:
-                audio.add(frame)
-            return False
-
+        sessao = SessaoArquivo(filename, link_tags.VOCABULARIO, preferir_local=True)
+        audio = sessao.audio
+        capa_trocou = False
+        if tem_capa:
+            previous_apic = [f for k, f in audio.items() if k.startswith("APIC")]
+            _embed_id3_img(root_dir, audio, cover_override=cover_path)
+            if [k for k in audio.keys() if k.startswith("APIC")]:
+                capa_trocou = True
+            else:
+                # Falha ao ler a nova imagem: devolve a capa que já
+                # existia e segue só com os links, como antes.
+                for frame in previous_apic:
+                    audio.add(frame)
+                tem_capa = False
         comentario_atual = _id3_comment_text(audio)
         # Sem "Cover:" novo: capa nova sai "Capa embutida:" (06.1),
         # igual ao FLAC; o legado continua lido pelo slot.
-        novo = _montar_comentario_final(comentario_atual, valores(comentario_atual))
-        new_comment = _separador_mp3(comentario_atual, novo).join(novo.splitlines())
-        audio.pop(f"TXXX:{COVER_SOURCE_TAG}", None)
-        for frame in list(audio.getall("TXXX")):
-            if frame.desc.upper() == COVER_SOURCE_TAG:
-                del audio[frame.HashKey]
-        audio.add(id3.TXXX(encoding=3, desc=COVER_SOURCE_TAG, text=[fonte_capa]))
-        comm_frame = _id3_comment_frame(audio)
-        if comm_frame is not None:
-            comm_frame.text = [new_comment]
-        else:
-            audio.add(id3.COMM(encoding=3, lang="eng", desc="", text=[new_comment]))
-        _aplicar_links_id3(audio, new_comment, settings)
-
+        novo = comentario_final(comentario_atual)
+        if novo != comentario_atual:
+            novo = _separador_mp3(comentario_atual, novo).join(novo.splitlines())
+        if capa_trocou:
+            audio.pop(f"TXXX:{COVER_SOURCE_TAG}", None)
+            for frame in list(audio.getall("TXXX")):
+                if frame.desc.upper() == COVER_SOURCE_TAG:
+                    del audio[frame.HashKey]
+            audio.add(id3.TXXX(encoding=3, desc=COVER_SOURCE_TAG, text=[fonte_capa]))
+        links_mudaram = _aplicar_links_id3(audio, novo, settings)
+        if not capa_trocou and novo == comentario_atual and not links_mudaram:
+            return False
+        if novo != comentario_atual:
+            comm_frame = _id3_comment_frame(audio)
+            if comm_frame is not None:
+                comm_frame.text = [novo]
+            else:
+                audio.add(id3.COMM(encoding=3, lang="eng", desc="", text=[novo]))
         # Mantém a versão ID3 do arquivo: baixar de v2.4 para v2.3 mexeria nos
         # frames multivalorados.
-        version = audio.version[1] if had_header else 3
-        audio.save(filename, v2_version=version if version in (3, 4) else 4)
-        return True
+        version = audio.version[1] if sessao.tinha_cabecalho_id3 else 3
+        sessao.salvar(v2_version=version if version in (3, 4) else 4)
+        return capa_trocou
 
-    flac_audio = FLAC(filename)
-    previous_pictures = list(flac_audio.pictures)
-    _embed_flac_img(root_dir, flac_audio, cover_override=cover_path)
-    if not flac_audio.pictures:
-        # _embed_flac_img limpa as imagens antes de embutir; se falhou, restaura.
-        for picture in previous_pictures:
-            flac_audio.add_picture(picture)
-        return False
-
+    sessao = SessaoArquivo(filename, link_tags.VOCABULARIO, preferir_local=True)
+    flac_audio = sessao.audio
+    capa_trocou = False
+    if tem_capa:
+        previous_pictures = list(flac_audio.pictures)
+        _embed_flac_img(root_dir, flac_audio, cover_override=cover_path)
+        if flac_audio.pictures:
+            capa_trocou = True
+        else:
+            # _embed_flac_img limpa as imagens antes de embutir; se
+            # falhou, restaura e segue só com os links.
+            for picture in previous_pictures:
+                flac_audio.add_picture(picture)
+            tem_capa = False
     comentario_flac: Any = flac_audio.get("COMMENT") or []
-    flac_audio[COVER_SOURCE_TAG] = fonte_capa
-    flac_audio["COMMENT"] = _montar_comentario_final(
-        comentario_flac, valores(comentario_flac)
-    )
-    _aplicar_links_flac(flac_audio, flac_audio["COMMENT"], settings)
-    flac_audio.save(padding=lambda info: 8192)
-    return True
+    texto_atual = _texto_como_estava(comentario_flac)
+    novo_comentario = comentario_final(comentario_flac)
+    links_mudaram = _aplicar_links_flac(flac_audio, novo_comentario, settings)
+    if not capa_trocou and novo_comentario == texto_atual and not links_mudaram:
+        return False
+    if capa_trocou:
+        flac_audio[COVER_SOURCE_TAG] = fonte_capa
+    if novo_comentario != texto_atual:
+        flac_audio["COMMENT"] = novo_comentario
+    sessao.salvar(padding=lambda info: 8192)
+    return capa_trocou
 
 
 def update_service_links_only(
@@ -2172,12 +2269,9 @@ def update_service_links_only(
         return novo
 
     if extension == ".mp3":
-        try:
-            audio = id3.ID3(filename)
-            had_header = True
-        except ID3NoHeaderError:
-            audio = id3.ID3()
-            had_header = False
+        sessao = SessaoArquivo(filename, link_tags.VOCABULARIO, preferir_local=True)
+        audio = sessao.audio
+        had_header = sessao.tinha_cabecalho_id3
         frame = _id3_comment_frame(audio)
         comentario = _id3_comment_text(audio)
         novo = atualizar(comentario)
@@ -2192,11 +2286,12 @@ def update_service_links_only(
             else:
                 audio.add(id3.COMM(encoding=3, lang="eng", desc="", text=[novo]))
         version = audio.version[1] if had_header else 3
-        audio.save(filename, v2_version=version if version in (3, 4) else 4)
+        sessao.salvar(v2_version=version if version in (3, 4) else 4)
         return True
 
     if extension == ".flac":
-        flac_audio = FLAC(filename)
+        sessao = SessaoArquivo(filename, link_tags.VOCABULARIO, preferir_local=True)
+        flac_audio = sessao.audio
         valores_atuais = flac_audio.get("COMMENT") or []
         comentario = (
             valores_atuais
@@ -2209,7 +2304,7 @@ def update_service_links_only(
             return False
         if novo != comentario:
             flac_audio["COMMENT"] = novo
-        flac_audio.save(padding=lambda info: 8192)
+        sessao.salvar(padding=lambda info: 8192)
         return True
     return False
 

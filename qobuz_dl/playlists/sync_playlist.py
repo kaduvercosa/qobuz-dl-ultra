@@ -3,6 +3,7 @@
 # # Compara IDs, baixa faixas ausentes, remove órfãs e atualiza o arquivo .m3u.
 # # ============================================================================
 import asyncio
+import heapq
 import logging
 import os
 import re
@@ -13,7 +14,7 @@ from send2trash import send2trash
 
 from qobuz_dl import ui
 from qobuz_dl.identidade import chave_texto as _chave_texto
-from qobuz_dl.playlist_links import remove_link, valid_links
+from qobuz_dl.playlist_links import remove_links, valid_links
 from qobuz_dl.ui.links import painel_com_links
 
 logger = logging.getLogger(__name__)
@@ -129,43 +130,61 @@ def _artistas_aceitos(item):
     return {chave for chave in map(_chave_texto, nomes) if chave}
 
 
-def _artista_confere(artista_local, aceitos):
-    """O artista da tag é um dos aceitos? Entende 'A, B', 'A & B' e 'A feat. B'."""
-    if _chave_texto(artista_local) in aceitos:
-        return True
+def _chaves_artista_local(artista_local):
+    """Chaves do artista da tag: o nome inteiro e cada parte ('A, B', 'A feat. B')."""
+    chaves = {_chave_texto(artista_local)}
     partes = re.split(r"[,;/&]|\bfeat\.?|\bft\.?", str(artista_local or ""), flags=re.I)
-    return any(_chave_texto(parte) in aceitos for parte in partes)
-
-
-def _arquivo_da_faixa(item, infos, usados):
-    """Caminho do arquivo sem tag que é esta faixa, ou None.
-
-    1) ISRC igual (identifica a gravação). 2) Título E artista iguais depois de
-    normalizar: título sozinho não basta ("Intro" existe em todo álbum).
-    """
-    isrc = str(item.get("isrc") or "").strip().upper()
-    if isrc:
-        for caminho, info in infos.items():
-            if caminho not in usados and info["isrc"].strip().upper() == isrc:
-                return caminho
-    titulos, artistas = _titulos_aceitos(item), _artistas_aceitos(item)
-    for caminho, info in infos.items():
-        if caminho in usados:
-            continue
-        if _chave_texto(info["title"]) in titulos and _artista_confere(
-            info["artist"], artistas
-        ):
-            return caminho
-    return None
+    chaves.update(_chave_texto(parte) for parte in partes)
+    chaves.discard("")
+    return chaves
 
 
 def _casar_sem_tag(arquivos, pendentes):
-    """{id_remoto: caminho} dos arquivos sem tag que já são faixas pendentes."""
-    infos = {caminho: _ler_tags_basicas(caminho) for caminho in sorted(arquivos)}
+    """{id_remoto: caminho} dos arquivos sem tag que já são faixas pendentes.
+
+    Indexado: cada arquivo sem tag é normalizado UMA vez e entra nos
+    índices por ISRC e por título; cada faixa pendente consulta os índices
+    (antes era pendentes × sem-tag renormalizando título/artista a cada
+    par). A semântica é a mesma: ISRC primeiro (identifica a gravação),
+    senão título E artista; arquivo já casado não casa de novo; empate
+    resolve pela ordem dos caminhos.
+    """
+    por_isrc: dict[str, list[str]] = {}
+    por_titulo: dict[str, list[str]] = {}
+    artistas_de: dict[str, set] = {}
+    for caminho in sorted(arquivos):
+        info = _ler_tags_basicas(caminho)
+        isrc = info["isrc"].strip().upper()
+        if isrc:
+            por_isrc.setdefault(isrc, []).append(caminho)
+        titulo = _chave_texto(info["title"])
+        if titulo:
+            por_titulo.setdefault(titulo, []).append(caminho)
+        artistas_de[caminho] = _chaves_artista_local(info["artist"])
+
     usados: set[str] = set()
     casados: dict[str, str] = {}
     for tid, item in pendentes.items():
-        caminho = _arquivo_da_faixa(item, infos, usados)
+        caminho = None
+        isrc = str(item.get("isrc") or "").strip().upper()
+        if isrc:
+            for candidato in por_isrc.get(isrc, ()):
+                if candidato not in usados:
+                    caminho = candidato
+                    break
+        if caminho is None:
+            titulos, artistas = _titulos_aceitos(item), _artistas_aceitos(item)
+            # Candidatos pelos títulos aceitos (listas já ordenadas),
+            # fundidos na ordem dos caminhos, sem repetir.
+            listas = [por_titulo.get(titulo, ()) for titulo in titulos]
+            vistos: set[str] = set()
+            for candidato in heapq.merge(*listas):
+                if candidato in usados or candidato in vistos:
+                    continue
+                vistos.add(candidato)
+                if artistas_de[candidato] & artistas:
+                    caminho = candidato
+                    break
         if caminho:
             casados[tid] = caminho
             usados.add(caminho)
@@ -376,8 +395,7 @@ async def sync_playlist(qobuz_dl, url, folder, auto_confirm=False):
     )
 
     if not to_download_ids and not to_delete_ids:
-        for _tid in orphan_links:
-            remove_link(target_folder, _tid)
+        remove_links(target_folder, orphan_links)
         ui.emit("")
         ap.emitir(ap.conclusao("A pasta já está sincronizada com a playlist!"))
 
@@ -511,8 +529,7 @@ async def sync_playlist(qobuz_dl, url, folder, auto_confirm=False):
             if os.path.isfile(lrc_path) and not _remove_orphan(lrc_path):
                 deletions_ok = False
 
-        for _tid in orphan_links:
-            remove_link(target_folder, _tid)
+        remove_links(target_folder, orphan_links)
 
         await asyncio.to_thread(
             _clean_empty_dirs, target_folder, exclude_dirs={"_Playlists"}

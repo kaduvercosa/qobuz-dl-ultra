@@ -501,17 +501,20 @@ def _pasta_existente_do_album(base_path: str, folder_name: str) -> Optional[str]
     vários, não adivinha -- devolve None e o fluxo normal segue.
     """
     alvo = _sem_tag_qualidade(folder_name)
-    if not alvo or not os.path.isdir(base_path):
+    if not alvo:
+        return None
+    # Listagem cacheada da pasta do artista: a resolução do destino
+    # chama isto 4× por álbum (um sufixo de homônimo por vez) e antes
+    # relistava a pasta inteira, com um isdir por nome, a cada chamada.
+    from qobuz_dl.auxiliares.plataforma import entradas_pasta_cacheadas
+
+    entradas = entradas_pasta_cacheadas(base_path)
+    if entradas is None:
         return None
     candidatos = []
-    try:
-        nomes = os.listdir(base_path)
-    except OSError:
-        return None
-    for nome in nomes:
-        caminho = os.path.join(base_path, nome)
-        if os.path.isdir(caminho) and _sem_tag_qualidade(nome) == alvo:
-            candidatos.append(caminho)
+    for nome, eh_pasta in entradas:
+        if eh_pasta and _sem_tag_qualidade(nome) == alvo:
+            candidatos.append(os.path.join(base_path, nome))
     if len(candidatos) != 1:
         return None
     return candidatos[0]
@@ -549,8 +552,10 @@ def _album_id_da_tag(caminho_audio: str) -> Optional[str]:
     return None
 
 
-def _identidade_album_da_pasta(pasta: str) -> Optional[str]:
-    """ID do álbum ao qual ``pasta`` já pertence, ou None se não der p/ saber.
+def _identidade_e_audio_da_pasta(
+    pasta: str, *, precisa_audio: bool = False
+) -> tuple[Optional[str], bool]:
+    """``(identidade, tem_áudio)`` da pasta numa varredura só.
 
     Primeiro a sentinela ``.streamrip.json`` da pasta; sem ela, a tag
     ``QOBUZALBUMID`` do primeiro áudio que a trouxer (inclui subpastas de
@@ -558,7 +563,10 @@ def _identidade_album_da_pasta(pasta: str) -> Optional[str]:
     com um ID do Qobuz, então a pasta não é adotada por engano. Pasta sem
     sentinela nem tag de ID devolve None: identidade desconhecida não é
     prova de outro álbum (biblioteca antiga continua sendo adotada).
+    ``tem_áudio`` sai da mesma varredura (antes ``_pasta_tem_audio``
+    varria a pasta de novo quando a identidade era desconhecida).
     """
+    identidade: Optional[str] = None
     try:
         from qobuz_dl import sentinel as _sentinel
 
@@ -566,19 +574,34 @@ def _identidade_album_da_pasta(pasta: str) -> Optional[str]:
         if payload:
             fonte, album_id = _sentinel.sentinel_identity(payload)
             if album_id:
-                return str(album_id) if fonte == "qobuz" else f"{fonte}:{album_id}"
+                identidade = (
+                    str(album_id) if fonte == "qobuz" else f"{fonte}:{album_id}"
+                )
     except Exception as exc:
         logger.debug("Falha ao ler a sentinela de %s: %s", pasta, exc)
+    if identidade is not None and not precisa_audio:
+        return identidade, False
+    tem_audio = False
     try:
         for raiz, _dirs, arquivos in os.walk(pasta):
             for nome in sorted(arquivos):
-                if nome.lower().endswith((".flac", ".mp3")):
+                if not nome.lower().endswith((".flac", ".mp3")):
+                    continue
+                tem_audio = True
+                if identidade is None:
                     album_id = _album_id_da_tag(os.path.join(raiz, nome))
                     if album_id:
-                        return album_id
+                        identidade = album_id
+            if tem_audio and identidade is not None:
+                break
     except OSError as exc:
         logger.debug("Falha ao varrer %s p/ identidade do álbum: %s", pasta, exc)
-    return None
+    return identidade, tem_audio
+
+
+def _identidade_album_da_pasta(pasta: str) -> Optional[str]:
+    """ID do álbum ao qual ``pasta`` já pertence, ou None se não der p/ saber."""
+    return _identidade_e_audio_da_pasta(pasta)[0]
 
 
 def _com_sufixo_homonimo(folder_name: str, sufixo: str) -> str:
@@ -709,13 +732,6 @@ def _resolver_destino_album(
         )
 
 
-def _pasta_tem_audio(pasta: str) -> bool:
-    for _raiz, _dirs, arquivos in os.walk(pasta):
-        if any(nome.lower().endswith((".flac", ".mp3")) for nome in arquivos):
-            return True
-    return False
-
-
 def _resolver_destino_album_com_trava(
     base_path: str,
     folder_name: str,
@@ -723,6 +739,9 @@ def _resolver_destino_album_com_trava(
     exigir_identidade: bool = False,
 ) -> tuple[str, str]:
     avaliados = []
+    # A mesma pasta candidata pode reaparecer entre sufixos (legada):
+    # identidade/tem-áudio dela só se varre uma vez por resolução.
+    identidade_por_pasta: dict[str, tuple[Optional[str], bool]] = {}
     for sufixo in ("", f" [{album_id}]", f" [{album_id}] (2)", f" [{album_id}] (3)"):
         nome = _com_sufixo_homonimo(folder_name, sufixo)
         candidatas = [
@@ -741,12 +760,16 @@ def _resolver_destino_album_com_trava(
         conflito = reservado_outro
         confirmado = False
         for pasta in existentes:
-            identidade = _identidade_album_da_pasta(pasta)
+            if pasta not in identidade_por_pasta:
+                identidade_por_pasta[pasta] = _identidade_e_audio_da_pasta(
+                    pasta, precisa_audio=exigir_identidade
+                )
+            identidade, tem_audio = identidade_por_pasta[pasta]
             if identidade == album_id:
                 confirmado = True
             elif identidade is not None:
                 conflito = True
-            elif exigir_identidade and _pasta_tem_audio(pasta):
+            elif exigir_identidade and tem_audio:
                 conflito = True
         avaliados.append((sufixo, nome, candidatas, conflito, confirmado))
     # Identidade confirmada primeiro; sem nenhuma, o primeiro destino
@@ -793,6 +816,11 @@ def _renomear_pasta_seguro(origem: str, destino: str) -> str:
     try:
         os.makedirs(os.path.dirname(destino) or ".", exist_ok=True)
         os.rename(origem, destino)
+        from qobuz_dl.auxiliares.plataforma import invalidar_cache_pasta
+
+        invalidar_cache_pasta(
+            os.path.dirname(origem), os.path.dirname(destino), origem, destino
+        )
         return destino
     except OSError as e:
         ui.warn(f"Não foi possível corrigir o nome da pasta ({e})")
@@ -1113,6 +1141,7 @@ class Download:
         playlist_title: Optional[str] = None,
         playlist_id: Optional[str] = None,
         cover_cache: Any = None,
+        letras_cache: Any = None,
     ) -> None:
         """Initialize downloader with client, item ID, quality settings, and formatting options."""
         self.client = client
@@ -1155,6 +1184,14 @@ class Download:
         # dela. Sem dict do chamador, cada item tem o seu (álbum já busca
         # uma vez para todas as faixas).
         self.cover_cache: dict = cover_cache if cover_cache is not None else {}
+        # Dedup de letras do Qobuz no lote (faixa repetida entre itens
+        # da playlist/retry): (track_id, idioma) -> tarefa compartilhada,
+        # resultado negativo incluído, sem repetir rede nem mudar a
+        # ordem original/tradução. Quem chama pode passar o mesmo dict
+        # entre itens, como o cover_cache.
+        self._letras_qobuz_cache: dict = (
+            letras_cache if letras_cache is not None else {}
+        )
 
         self.settings = settings or QobuzDLSettings()
         self.download_db = download_db
@@ -2400,22 +2437,19 @@ class Download:
                     logger.debug(f"Sentinela nao gravada: {_exc}")
 
             if _completo:
+                # Agregado real no report (bits/taxa só uniforme) na mesma
+                # gravação do finalize: uma leitura/gravação só, HTML incluído.
                 await postprocess.finalize_report(
                     final_dirn,
                     completo=True,
                     qualidade_atingida=_quality_met_final,
+                    qualidade_real={
+                        "formato": _formato_agregado,
+                        "bit_depth": _agregado_real.bit_depth,
+                        "sampling_rate": _agregado_real.sampling_rate_khz,
+                        "agregado": agregado_para_dict(_agregado_real),
+                    },
                 )
-                # Agregado real no report (bits/taxa só uniforme).
-                try:
-                    await postprocess.atualizar_qualidade_report(
-                        final_dirn,
-                        formato=_formato_agregado,
-                        bit_depth=_agregado_real.bit_depth,
-                        sampling_rate=_agregado_real.sampling_rate_khz,
-                        agregado=agregado_para_dict(_agregado_real),
-                    )
-                except Exception as _exc:
-                    logger.debug(f"Qualidade do report nao atualizada: {_exc}")
                 if self.download_db:
                     postprocess.generate_index_entry(
                         self.download_db,
@@ -3216,24 +3250,21 @@ class Download:
                     qualidade_atingida=bool(quality_met) and not _fallback_faixa
                     if success
                     else None,
+                    qualidade_real={
+                        "formato": _qualidade_real_final.formato or file_format,
+                        "bit_depth": _qualidade_real_final.bits,
+                        "sampling_rate": (
+                            _qualidade_real_final.taxa_hz / 1000
+                            if _qualidade_real_final.taxa_hz
+                            else None
+                        ),
+                        "agregado": agregado_para_dict(
+                            agregar_qualidades([_qualidade_real_final])
+                        ),
+                    }
+                    if success
+                    else None,
                 )
-                if success:
-                    try:
-                        await postprocess.atualizar_qualidade_report(
-                            dirn,
-                            formato=_qualidade_real_final.formato or file_format,
-                            bit_depth=_qualidade_real_final.bits,
-                            sampling_rate=(
-                                _qualidade_real_final.taxa_hz / 1000
-                                if _qualidade_real_final.taxa_hz
-                                else None
-                            ),
-                            agregado=agregado_para_dict(
-                                agregar_qualidades([_qualidade_real_final])
-                            ),
-                        )
-                    except Exception as _exc:
-                        logger.debug(f"Qualidade do report nao atualizada: {_exc}")
             try:
                 _qualidade = rotulo_resumo(_qualidade_real_final)
                 _alvo = (
@@ -4148,6 +4179,9 @@ class Download:
         # So' passa o argumento quando há IDs confirmados: sem --musicbrainz a
         # chamada continua idêntica à de antes.
         _mb_kwargs = {"musicbrainz_ids": mb_ids} if mb_ids else {}
+        # Qualidade real e snapshot do MESMO parse das tags: o probe
+        # final abaixo só roda se ela vier desconhecida.
+        _resultado_tags: dict = {}
         try:
             await loop.run_in_executor(
                 heavy_executor(getattr(self.settings, "max_workers", 1)),
@@ -4162,6 +4196,7 @@ class Download:
                     settings=self.settings,
                     embed_cover_path=embed_cover_path,
                     cover_source=cover_source,
+                    resultado_out=_resultado_tags,
                     **_mb_kwargs,
                 ),
             )
@@ -4272,12 +4307,20 @@ class Download:
                     )
                 )
 
-        # Probe da qualidade real junto da verificação (leituras
-        # independentes do mesmo arquivo; uma escrita só, nas tags/letras,
-        # já terminou). Se a verificação reprovar, o probe é descartado.
-        _probe_task = asyncio.ensure_future(
-            rodar("scan", qualidade_do_arquivo, final_file)
-        )
+        # Qualidade real do parse das tags (a letra injetada depois
+        # não muda bits/taxa/bitrate): probe final só se desconhecida.
+        # Quando roda, vai junto da verificação; se ela reprovar, o
+        # probe é descartado.
+        _qualidade_tags = _resultado_tags.get("qualidade")
+        _probe_task: asyncio.Task
+        if isinstance(_qualidade_tags, QualidadeReal) and _qualidade_tags.conhecida:
+            _probe_task = asyncio.ensure_future(
+                asyncio.sleep(0, result=_qualidade_tags)
+            )
+        else:
+            _probe_task = asyncio.ensure_future(
+                rodar("scan", qualidade_do_arquivo, final_file)
+            )
         if (
             getattr(self.settings, "verify_after_download", False)
             and not abort_event.is_set()
@@ -4855,10 +4898,29 @@ class Download:
     async def _fetch_qobuz_lyrics_json(
         self, track_id: Any, language: Any = None
     ) -> Any:
-        """Fetch lyrics JSON from Qobuz API."""
-        return await fetch_qobuz_lyrics_json(
-            self.client, self.http_session, track_id, language
-        )
+        """Fetch lyrics JSON from Qobuz API, com dedup neste item.
+
+        Mesma faixa+idioma em voo ou já consultada (inclusive sem
+        letra) compartilha a consulta; original e tradução continuam
+        chaves distintas, na mesma ordem de sempre.
+        """
+        cache = getattr(self, "_letras_qobuz_cache", None)
+        if cache is None:
+            cache = self._letras_qobuz_cache = {}
+        chave = (str(track_id), language or None)
+        tarefa = cache.get(chave)
+        if tarefa is not None and tarefa.get_loop() is not asyncio.get_running_loop():
+            # Cache compartilhado entre execuções/loops: tarefa de outro
+            # loop não pode ser aguardada aqui; consulta de novo.
+            tarefa = None
+        if tarefa is None:
+            tarefa = asyncio.ensure_future(
+                fetch_qobuz_lyrics_json(
+                    self.client, self.http_session, track_id, language
+                )
+            )
+            cache[chave] = tarefa
+        return await asyncio.shield(tarefa)
 
     def _append_lyrics_to_booklet(self, dirn: Any, album_title: Any) -> None:
         """Append lyrics to digital booklet text file (geração no núcleo)."""

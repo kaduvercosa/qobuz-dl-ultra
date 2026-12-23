@@ -22,6 +22,8 @@ def test_cache_persiste_json_e_respeita_ttl(tmp_path):
             await conn.execute("UPDATE metadata_cache SET created_at=0")
             await conn.commit()
         assert await expired.get("x") is None
+        await cache.close()
+        await expired.close()
 
     asyncio.run(scenario())
 
@@ -31,6 +33,7 @@ def test_cache_nao_serializa_payload_invalido(tmp_path):
         cache = MetadataCache(tmp_path / "cache.sqlite3")
         await cache.set("bad", {"value": object()})
         assert await cache.get("bad") is None
+        await cache.close()
 
     asyncio.run(scenario())
 
@@ -58,6 +61,7 @@ def test_cache_clear_e_inicializacao_concorrente(tmp_path):
 
         await cache.clear()
         assert await cache.get("album-0") is None
+        await cache.close()
 
     asyncio.run(scenario())
 
@@ -76,6 +80,7 @@ def test_cache_descarta_json_corrompido_e_payload_que_nao_e_objeto(tmp_path):
             )
             await conn.commit()
         assert await cache.get("corrupt") is None
+        await cache.close()
 
     asyncio.run(scenario())
 
@@ -95,6 +100,7 @@ def test_cache_remove_a_entrada_menos_recentemente_usada(tmp_path, monkeypatch):
 
         assert await cache.get("album-0") is None
         assert await cache.get("album-32") == {"index": 32}
+        await cache.close()
 
     asyncio.run(scenario())
 

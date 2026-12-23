@@ -198,9 +198,104 @@ async def update_track_status(*args: Any, **kwargs: Any) -> Any:
     return await _nucleo.update_track_status(*args, **kwargs)
 
 
+def _aplicar_qualidade(report: dict, qualidade: dict) -> None:
+    """Qualidade REAL entregue no relatório (vazio nunca apaga valor).
+
+    Misto: bits/taxa uniformes não existem. Gravar None aqui é a
+    informação (não é apagar com vazio um valor da MESMA qualidade: o
+    valor anterior era estimativa do catálogo).
+    """
+    _nucleo._garantir_estrutura_item(report)
+    destino = report.setdefault("qualidade", {})
+    if qualidade.get("formato"):
+        destino["formato"] = qualidade["formato"]
+    destino["bit_depth"] = qualidade.get("bit_depth")
+    destino["sampling_rate"] = qualidade.get("sampling_rate")
+    if qualidade.get("agregado"):
+        report.setdefault("extra", {})["qualidade_real"] = qualidade["agregado"]
+
+
+def _carregar_para_qualidade(path: str) -> tuple[dict, Any, bool, Any]:
+    """(relatório, índice, veio_do_cache, fragmentos) pelo cache do núcleo.
+
+    Feature detection: núcleo com cache de relatórios (0.9.4) entrega o
+    objeto vivo — mutar/gravar por fora dele (como antes) deixava o cache
+    velho e a próxima faixa sobrescrevia a qualidade gravada. Sem o
+    cache, cai na leitura do disco de sempre.
+    """
+    carregar = getattr(_nucleo, "_carregar_relatorio", None)
+    if callable(carregar):
+        return carregar(path)
+    return _nucleo._load_report(path), {}, False, None
+
+
+def _guardar_cache(path: str, report: dict, indice: Any, fragmentos: Any) -> None:
+    guardar = getattr(_nucleo, "_cache_guardar", None)
+    if callable(guardar):
+        guardar(path, report, indice, fragmentos)
+
+
 async def finalize_report(*args: Any, **kwargs: Any) -> Any:
+    """Finaliza o relatório; ``qualidade_real`` entra na MESMA gravação.
+
+    Antes o downloader chamava ``finalize_report`` e depois
+    ``atualizar_qualidade_report``: duas leituras/gravações do JSON
+    inteiro (e o report.html renderizado antes da qualidade real, que
+    só entrava no JSON). Com ``qualidade_real={formato, bit_depth,
+    sampling_rate, agregado}``, a qualidade é aplicada no objeto do
+    cache do núcleo antes de finalizar, e a gravação única do
+    finalize (JSON + HTML) já a inclui. Falha ao aplicar a qualidade
+    é best-effort (loga e finaliza sem ela), como era a chamada
+    separada; falha do finalize continua propagando.
+    """
+    qualidade = kwargs.pop("qualidade_real", None)
     kwargs.setdefault("eventos", events)
+    if qualidade and args:
+        try:
+            await _preparar_qualidade(str(args[0]), qualidade)
+        except Exception as exc:  # noqa: BLE001 -- qualidade é best-effort
+            logger.debug("Qualidade do report nao preparada: %s", exc)
     return await _nucleo.finalize_report(*args, **kwargs)
+
+
+async def _preparar_qualidade(directory: str, qualidade: dict) -> None:
+    """Aplica a qualidade no relatório em cache, sem gravar (o finalize grava)."""
+    import asyncio as _asyncio
+    import os as _os
+
+    path = _os.path.join(directory, _nucleo.REPORT_FILENAME)
+    lock = await _nucleo._get_lock(path)
+    async with lock:
+        report, indice, veio_do_cache, fragmentos = await _asyncio.to_thread(
+            _carregar_para_qualidade, path
+        )
+        if not report:
+            return
+        _aplicar_qualidade(report, qualidade)
+        if not veio_do_cache:
+            # Veio do disco: entra no cache já com a qualidade, para o
+            # finalize gravar este objeto (e não reler o disco sem ela).
+            indice_fn = getattr(_nucleo, "_indice_faixas", None)
+            if callable(indice_fn):
+                indice = indice_fn(report)
+            _guardar_cache(path, report, indice, fragmentos)
+
+
+def _salvar_relatorio(
+    path: str, report: dict, veio_do_cache: bool, fragmentos: Any
+) -> dict:
+    """``_save_report`` do núcleo, com os kwargs que ele aceitar."""
+    import inspect as _inspect
+
+    parametros = _inspect.signature(_nucleo._save_report).parameters
+    kwargs: dict[str, Any] = {}
+    if "ja_organizado" in parametros:
+        kwargs["ja_organizado"] = veio_do_cache
+    if "faixas_alteradas" in parametros:
+        kwargs["faixas_alteradas"] = [] if veio_do_cache else None
+    if "fragmentos" in parametros:
+        kwargs["fragmentos"] = fragmentos if veio_do_cache else None
+    return _nucleo._save_report(path, report, **kwargs)
 
 
 async def atualizar_qualidade_report(
@@ -219,6 +314,11 @@ async def atualizar_qualidade_report(
     maior faixa) e o agregado explícito em ``extra.qualidade_real``.
     Valor vazio nunca apaga o que já estava gravado. Best-effort:
     report ausente/ilegível é ignorado.
+
+    Passa pelo cache do núcleo: gravar por fora dele deixava o cache
+    velho e a próxima atualização de faixa revertia a qualidade.
+    (No caminho do download, prefira ``finalize_report`` com
+    ``qualidade_real``: uma gravação só, HTML incluído.)
     """
     import asyncio as _asyncio
     import os as _os
@@ -226,21 +326,28 @@ async def atualizar_qualidade_report(
     path = _os.path.join(directory, _nucleo.REPORT_FILENAME)
     lock = await _nucleo._get_lock(path)
     async with lock:
-        report = await _asyncio.to_thread(_nucleo._load_report, path)
+        report, indice, veio_do_cache, fragmentos = await _asyncio.to_thread(
+            _carregar_para_qualidade, path
+        )
         if not report:
             return
-        _nucleo._garantir_estrutura_item(report)
-        qualidade = report.setdefault("qualidade", {})
-        if formato:
-            qualidade["formato"] = formato
-        # Misto: bits/taxa uniformes não existem. Gravar None aqui é
-        # a informação (não é apagar com vazio um valor da MESMA
-        # qualidade: o valor anterior era estimativa do catálogo).
-        qualidade["bit_depth"] = bit_depth
-        qualidade["sampling_rate"] = sampling_rate
-        if agregado:
-            report.setdefault("extra", {})["qualidade_real"] = agregado
-        await _asyncio.to_thread(_nucleo._save_report, path, report)
+        _aplicar_qualidade(
+            report,
+            {
+                "formato": formato,
+                "bit_depth": bit_depth,
+                "sampling_rate": sampling_rate,
+                "agregado": agregado,
+            },
+        )
+        organizado = await _asyncio.to_thread(
+            _salvar_relatorio, path, report, veio_do_cache, fragmentos
+        )
+        if not veio_do_cache:
+            indice_fn = getattr(_nucleo, "_indice_faixas", None)
+            if callable(indice_fn):
+                indice = indice_fn(organizado)
+        _guardar_cache(path, organizado, indice, fragmentos)
 
 
 async def resumable_track_ids(directory: str) -> Any:

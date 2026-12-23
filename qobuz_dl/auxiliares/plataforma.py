@@ -31,6 +31,7 @@ import signal
 import subprocess
 import sys
 import threading
+import time
 import unicodedata
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from typing import Any
@@ -67,8 +68,13 @@ __all__ = [
     "comando_notificacao",
     "detectar_dispositivo",
     "eh_windows",
+    "entradas_pasta_cacheadas",
     "estado_terminal",
     "exemplos_hooks",
+    "invalidar_cache_pasta",
+    "limpar_cache_pastas",
+    "mtime_assinatura_confiavel",
+    "nomes_pasta_cacheados",
     "notificar",
     "pasta_downloads_padrao",
     "preparar_terminal",
@@ -201,6 +207,127 @@ def chave_colisao(caminho: str) -> str:
     return "/".join(parte.casefold() for parte in texto.split("/"))
 
 
+# ---------------------------------------------------------------------------
+# Cache de listagem de pasta (raiz de downloads / pasta do artista)
+#
+# Renderizar o formato da pasta relistava a raiz a cada chamada e a
+# resolução do destino relistava a pasta do artista 4× por álbum (uma
+# por sufixo de homônimo), com um ``isdir`` por nome. A listagem fica em
+# cache por caminho, validada pela ASSINATURA da pasta (inode + mtime_ns
+# + tamanho): criar/apagar/renomear entrada muda a assinatura e a
+# próxima leitura relista. Quem cria/renomeia pasta neste processo pode
+# invalidar explicitamente (``invalidar_cache_pasta``). A assinatura é
+# conferida antes E depois do ``scandir``: se a pasta mudou no meio da
+# listagem, o resultado não entra no cache.
+#
+# Assinatura RECENTE não é confiável ("racily clean", como no git): o
+# relógio do Windows avança em tiques de ~16 ms e o FAT grava mtime com
+# granularidade de 2 s, então criar uma entrada logo depois de listar
+# pode deixar o mtime idêntico e o cache devolveria a listagem velha
+# (foi o que quebrou o CI Windows do PR #99). Enquanto o mtime da pasta
+# tiver menos de 2 s, a listagem é refeita; passado isso, qualquer
+# mudança nova carimba um mtime necessariamente diferente. Pasta de
+# downloads/artista antiga (o caso comum) continua com 1 listagem só.
+# ---------------------------------------------------------------------------
+
+_JANELA_MTIME_NS = 2_000_000_000
+
+
+def mtime_assinatura_confiavel(mtime_ns: int, agora_ns: int | None = None) -> bool:
+    """True se um mtime já é velho o bastante para validar um cache.
+
+    Mtime recente (ou no futuro, relógio torto) pode se repetir numa
+    mudança feita logo em seguida em sistema de arquivos de mtime
+    grosseiro; nesse caso quem chama relê em vez de confiar.
+    """
+    agora = time.time_ns() if agora_ns is None else agora_ns
+    return agora - mtime_ns >= _JANELA_MTIME_NS
+
+
+_CACHE_PASTAS_MAX = 128
+_cache_pastas: dict[str, tuple[tuple[int, int, int], tuple[tuple[str, bool], ...]]] = {}
+_cache_pastas_trava = threading.Lock()
+
+
+def _assinatura_pasta(pasta: str) -> tuple[int, int, int] | None:
+    try:
+        st = os.stat(pasta)
+    except OSError:
+        return None
+    return (st.st_ino, st.st_mtime_ns, st.st_size)
+
+
+def entradas_pasta_cacheadas(
+    pasta: str | os.PathLike[str],
+) -> tuple[tuple[str, bool], ...] | None:
+    """``((nome, é_pasta), ...)`` da pasta, ou None se ela não é legível.
+
+    ``é_pasta`` segue link simbólico, como ``os.path.isdir`` fazia.
+    A ordem é a do ``scandir`` (a mesma família de ordem do
+    ``os.listdir``); quem precisa de ordem estável ordena.
+    """
+    caminho = os.fspath(pasta)
+    chave = os.path.normcase(os.path.abspath(caminho))
+    assinatura = _assinatura_pasta(caminho)
+    if assinatura is None:
+        with _cache_pastas_trava:
+            _cache_pastas.pop(chave, None)
+        return None
+    with _cache_pastas_trava:
+        guardado = _cache_pastas.get(chave)
+        if (
+            guardado is not None
+            and guardado[0] == assinatura
+            and mtime_assinatura_confiavel(assinatura[1])
+        ):
+            # Recência: move para o fim (despejo do mais antigo).
+            _cache_pastas[chave] = _cache_pastas.pop(chave)
+            return guardado[1]
+    try:
+        with os.scandir(caminho) as iterador:
+            entradas = tuple((entrada.name, _eh_pasta(entrada)) for entrada in iterador)
+    except OSError:
+        return None
+    if _assinatura_pasta(caminho) == assinatura:
+        with _cache_pastas_trava:
+            _cache_pastas[chave] = (assinatura, entradas)
+            while len(_cache_pastas) > _CACHE_PASTAS_MAX:
+                _cache_pastas.pop(next(iter(_cache_pastas)))
+    return entradas
+
+
+def _eh_pasta(entrada: os.DirEntry[str]) -> bool:
+    try:
+        return entrada.is_dir(follow_symlinks=True)
+    except OSError:
+        return False
+
+
+def nomes_pasta_cacheados(
+    pasta: str | os.PathLike[str],
+) -> tuple[str, ...] | None:
+    """Só os nomes da pasta (cacheada), ou None se ela não é legível."""
+    entradas = entradas_pasta_cacheadas(pasta)
+    if entradas is None:
+        return None
+    return tuple(nome for nome, _pasta in entradas)
+
+
+def invalidar_cache_pasta(*pastas: str | os.PathLike[str]) -> None:
+    """Esquece a listagem destas pastas (criou/renomeou/apagou entrada)."""
+    with _cache_pastas_trava:
+        for pasta in pastas:
+            if pasta:
+                chave = os.path.normcase(os.path.abspath(os.fspath(pasta)))
+                _cache_pastas.pop(chave, None)
+
+
+def limpar_cache_pastas() -> None:
+    """Esvazia o cache de listagens (testes e troca de raiz)."""
+    with _cache_pastas_trava:
+        _cache_pastas.clear()
+
+
 def resolver_colisao(caminho: str, existentes: Iterable[str] | None = None) -> str:
     """Caminho livre de colisão, com `` (2)``/`` (3)`` sem apagar nada."""
     if _nucleo is not None:
@@ -208,12 +335,8 @@ def resolver_colisao(caminho: str, existentes: Iterable[str] | None = None) -> s
     destino = unicodedata.normalize("NFC", str(caminho))
     if existentes is None:
         pasta = os.path.dirname(os.path.abspath(destino))
-        try:
-            ocupados = {
-                chave_colisao(os.path.join(pasta, nome)) for nome in os.listdir(pasta)
-            }
-        except OSError:
-            ocupados = set()
+        nomes = nomes_pasta_cacheados(pasta) or ()
+        ocupados = {chave_colisao(os.path.join(pasta, nome)) for nome in nomes}
         alvo = chave_colisao(os.path.abspath(destino))
     else:
         lista = list(existentes)

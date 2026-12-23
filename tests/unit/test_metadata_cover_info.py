@@ -25,6 +25,7 @@ from mutagen.flac import FLAC
 
 from qobuz_dl import metadata
 from qobuz_dl.settings import QobuzDLSettings
+from qobuz_dl.tags import sessao_arquivo
 
 from .test_metadata_tagging import _flac_minimo, _mp3_minimo
 
@@ -253,7 +254,7 @@ class TestReplaceCoverOnlyFlac:
         fake["ARTIST"] = ["Fulano", "Ciclano"]
         fake["COMMENT"] = list(CAPA_FLAC)
         fake.pictures.append(SimpleNamespace(data=b"antiga"))
-        monkeypatch.setattr(metadata, "FLAC", lambda path: fake)
+        monkeypatch.setattr(sessao_arquivo, "FLAC", lambda path: fake)
         audio = tmp_path / "a.flac"
         audio.write_bytes(b"x")
         capa = tmp_path / ".apple-cover.jpg"
@@ -496,7 +497,7 @@ class TestUpdateAppleLinksOnly:
         fake = FakeFLAC()
         fake["TITLE"] = "Titulo Original"
         fake["COMMENT"] = "Fonte: Qobuz\\nObservacao preservada"
-        monkeypatch.setattr(metadata, "FLAC", lambda path: fake)
+        monkeypatch.setattr(sessao_arquivo, "FLAC", lambda path: fake)
         arquivo = tmp_path / "a.flac"
         arquivo.write_bytes(b"x")
         url = "https://music.apple.com/br/album/rare/1503587217"

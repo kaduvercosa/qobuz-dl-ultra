@@ -8,13 +8,14 @@ import os
 import unicodedata
 from typing import Any
 
-from mutagen import File
 from mutagen.flac import FLAC
 from mutagen.id3 import ID3
 
 from qobuz_dl import ui
-from qobuz_dl.db import handle_download_id
+from qobuz_dl.db import handle_download_id, registrar_downloads_lote_async
 from qobuz_dl.downloads.executors import rodar
+from qobuz_dl.tags import link_tags
+from qobuz_dl.tags.sessao_arquivo import SessaoArquivo, leitura_cacheada_ou_none
 
 logger = logging.getLogger(__name__)
 
@@ -39,6 +40,36 @@ def _read_local_tags(file_path):
     track_id = album_id = isrc = None
     artist_name = album_name = release_date = ""
     bit_depth = sampling_rate = None
+
+    # Um parse só (leitura cacheada da ponte): IDs, ISRC, artista,
+    # álbum, data e qualidade REAL do conteúdo juntos -- sem sondar
+    # qualidade em passes separados. Sem leitura (ilegível para a
+    # ponte), o caminho direto de sempre abaixo.
+    leitura = leitura_cacheada_ou_none(file_path, link_tags.VOCABULARIO)
+    if leitura is not None:
+        tags = leitura.tags
+
+        def _tag(*chaves):
+            for chave in chaves:
+                valores = tags.get(chave) or []
+                if valores and str(valores[0]).strip():
+                    return str(valores[0])
+            return None
+
+        qualidade = leitura.qualidade
+        return (
+            _tag("QDL_TRACK_ID", "QOBUZTRACKID"),
+            _tag("QDL_ALBUM_ID", "QOBUZALBUMID"),
+            _tag("ISRC"),
+            _tag("ALBUMARTIST", "ARTIST") or "",
+            _tag("ALBUM") or "",
+            _tag("DATE", "YEAR") or "",
+            # MP3 não tem bits por amostra: None, nunca 16 inventado.
+            qualidade.bits if qualidade is not None else None,
+            (leitura.taxa_amostragem_hz / 1000.0)
+            if leitura.taxa_amostragem_hz
+            else None,
+        )
 
     if file_path.lower().endswith(".flac"):
         audio = FLAC(file_path)
@@ -156,6 +187,10 @@ async def sync_database(directory, db_path, client):
 
     added_tracks = 0
     added_albums = set()
+    # ISRC repetido (mesma gravação em FLAC+MP3/playlist) consulta a
+    # API uma vez só, inclusive resultado negativo; o sleep de
+    # cortesia só acompanha chamada de verdade.
+    cache_isrc: dict[str, Any] = {}
 
     try:
         # Leitura das tags em janelas paralelas (pool de scan), com a
@@ -176,6 +211,9 @@ async def sync_database(directory, db_path, client):
                 _proxima_leitura = asyncio.ensure_future(
                     _ler_janela(_read_local_tags, _janelas[_indice_janela + 1])
                 )
+            # Registros da janela gravados em lote no fim dela (uma
+            # conexão/transação por janela, não por faixa+álbum).
+            _registros_janela: list[tuple[str, dict]] = []
             for file_path, _leitura in zip(_janela, _leituras):
                 track_id = None
                 album_id = None
@@ -205,8 +243,16 @@ async def sync_database(directory, db_path, client):
 
                     # # Arquivos antigos sem ID embutido são recuperados via busca por ISRC na API.
                     if not track_id and isrc:
-                        ui.step(f"ID local ausente. Buscando via API (ISRC: {isrc})...")
-                        res = await client.search_tracks(isrc, limit=1)
+                        if isrc in cache_isrc:
+                            res = cache_isrc[isrc]
+                        else:
+                            ui.step(
+                                f"ID local ausente. Buscando via API (ISRC: {isrc})..."
+                            )
+                            res = await client.search_tracks(isrc, limit=1)
+                            cache_isrc[isrc] = res
+                            # # Pequeno intervalo entre chamadas para não sobrecarregar a API durante a varredura.
+                            await asyncio.sleep(0.2)
                         if res and "tracks" in res and res["tracks"]["items"]:
                             q_track = res["tracks"]["items"][0]
                             track_id = str(q_track["id"])
@@ -226,49 +272,67 @@ async def sync_database(directory, db_path, client):
                             # local: o máximo do catálogo não é a
                             # qualidade gravada.
 
-                        # # Pequeno intervalo entre chamadas para não sobrecarregar a API durante a varredura.
-                        await asyncio.sleep(0.2)
-
                     # # Registra a faixa como já obtida, evitando que o downloader tente buscá-la de novo.
+                    comum = {
+                        "quality": quality,
+                        "file_format": file_format,
+                        "quality_met": 1,
+                        "bit_depth": str(bit_depth) if bit_depth else None,
+                        "sampling_rate": (
+                            str(sampling_rate) if sampling_rate else None
+                        ),
+                        "release_date": str(release_date),
+                        "artist": str(artist_name),
+                        "album": str(album_name),
+                    }
                     if track_id:
-                        await handle_download_id(
-                            db_path=db_path,
-                            item_id=track_id,
-                            add_id=True,
-                            media_type="track",
-                            quality=quality,
-                            file_format=file_format,
-                            quality_met=1,
-                            bit_depth=str(bit_depth) if bit_depth else None,
-                            sampling_rate=str(sampling_rate) if sampling_rate else None,
-                            release_date=str(release_date),
-                            artist=str(artist_name),
-                            album=str(album_name),
-                            saved_path=file_path,
+                        _registros_janela.append(
+                            (
+                                file_path,
+                                {
+                                    **comum,
+                                    "item_id": track_id,
+                                    "media_type": "track",
+                                    "saved_path": file_path,
+                                },
+                            )
                         )
                         added_tracks += 1
 
                     # # Evita gravar o mesmo álbum mais de uma vez ao processar várias faixas dele.
                     if album_id and album_id not in added_albums:
-                        await handle_download_id(
-                            db_path=db_path,
-                            item_id=album_id,
-                            add_id=True,
-                            media_type="album",
-                            quality=quality,
-                            file_format=file_format,
-                            quality_met=1,
-                            bit_depth=str(bit_depth) if bit_depth else None,
-                            sampling_rate=str(sampling_rate) if sampling_rate else None,
-                            release_date=str(release_date),
-                            artist=str(artist_name),
-                            album=str(album_name),
-                            saved_path=os.path.dirname(file_path),
+                        _registros_janela.append(
+                            (
+                                file_path,
+                                {
+                                    **comum,
+                                    "item_id": album_id,
+                                    "media_type": "album",
+                                    "saved_path": os.path.dirname(file_path),
+                                },
+                            )
                         )
                         added_albums.add(album_id)
 
                 except Exception as e:
                     ui.error(f"Erro ao processar {file_path}: {e}")
+
+            if _registros_janela:
+                try:
+                    await registrar_downloads_lote_async(
+                        db_path,
+                        [registro for _caminho, registro in _registros_janela],
+                    )
+                except Exception:
+                    # Lote falhou: tenta um a um (erro de um arquivo
+                    # não derruba os demais, como antes).
+                    for _caminho, registro in _registros_janela:
+                        try:
+                            await handle_download_id(
+                                db_path=db_path, add_id=True, **registro
+                            )
+                        except Exception as e:
+                            ui.error(f"Erro ao processar {_caminho}: {e}")
 
     except KeyboardInterrupt:
         ui.warn("Sincronização interrompida pelo usuário!")
@@ -288,67 +352,91 @@ def _compute_fingerprint(filepath):
     1. FLAC Native Audio MD5 (Perfeito para FLACs, ignora tags e analisa o áudio real)
     2. IDs Universais (QOBUZTRACKID ou ISRC)
     3. Metadados Expandidos (Artista + Álbum + Título + Duração)
+
+    Devolve ``(duração, fingerprint, identidade)`` num parse só:
+    ``identidade`` é ``(isrc, título, artista, duração_s)`` do mesmo
+    objeto aberto, para o ``duplicates --por-isrc`` não reler a pasta
+    inteira descartando o ISRC que já estava na mão.
     """
     try:
-        duration = 0
+        sessao = SessaoArquivo(filepath, link_tags.VOCABULARIO, preferir_local=True)
+        leitura = sessao.leitura()
+        tags = leitura.tags
 
-        if filepath.lower().endswith(".flac"):
-            audio_flac = FLAC(filepath)
-            duration = int(audio_flac.info.length)
+        def _tag(*chaves):
+            for chave in chaves:
+                valores = tags.get(chave) or []
+                if valores and str(valores[0]).strip():
+                    return str(valores[0])
+            return ""
 
-            # # MD5 nativo do FLAC identifica áudio idêntico mesmo com tags diferentes.
-            if getattr(audio_flac.info, "md5_signature", 0) != 0:
-                return duration, f"flac_audio_md5:{audio_flac.info.md5_signature}"
-
-            track_id = audio_flac.get("QOBUZTRACKID", [None])[0]
-            isrc = audio_flac.get("isrc", [None])[0]
-
-            if track_id:
-                return duration, f"qobuz_id:{track_id}"
-            if isrc:
-                return duration, f"isrc:{isrc}"
-
-        elif filepath.lower().endswith(".mp3"):
-            audio_id3 = ID3(filepath)
-
-            track_txxx = audio_id3.get("TXXX:QOBUZTRACKID")
-            if track_txxx:
-                return duration, f"qobuz_id:{track_txxx.text[0]}"
-
-            tsrc = audio_id3.get("TSRC")
-            if tsrc:
-                return duration, f"isrc:{tsrc.text[0]}"
-
-        audio = File(filepath, easy=True)
-        if audio is None:
-            return None, None
-
-        duration = int(audio.info.length) if hasattr(audio, "info") else duration
-        title = audio.get("title", [""])[0] if audio.get("title") else ""
-        artist = audio.get("artist", [""])[0] if audio.get("artist") else ""
-        album = audio.get("album", [""])[0] if audio.get("album") else ""
-
-        def norm(s):
-            """Normalize track title for comparison."""
-            return (
-                unicodedata.normalize("NFKD", str(s))
-                .encode("ASCII", "ignore")
-                .decode("utf-8")
-                .lower()
-                .strip()
+        duration = int(leitura.duracao_s or 0)
+        identidade = (
+            _tag("ISRC"),
+            _tag("TITLE"),
+            _tag("ARTIST"),
+            float(leitura.duracao_s or 0),
+        )
+        if leitura.formato == "flac":
+            md5 = getattr(
+                getattr(sessao.audio_completo, "info", None), "md5_signature", 0
             )
+            if md5:
+                return duration, f"flac_audio_md5:{md5}", identidade
+        track_id = _tag("QOBUZTRACKID")
+        if track_id:
+            return duration, f"qobuz_id:{track_id}", identidade
+        if identidade[0]:
+            return duration, f"isrc:{identidade[0]}", identidade
+
+        def norm(texto):
+            """Normalize track title for comparison.
+
+            Uma sequência só: decompõe (NFKD), tira só o diacrítico
+            latino ("Café" == "Cafe") e recompõe (NFC). Letra, marca
+            e símbolo não latinos ficam: "春!"/"夏!", "はら"/"ばら"
+            e "★" não podem colapsar nem virar vazio -- vazio é o
+            sinal de "sem tags" que pula o arquivo no agrupamento.
+            """
+            mantidos: list[str] = []
+            for caractere in unicodedata.normalize("NFKD", str(texto)):
+                if (
+                    unicodedata.combining(caractere)
+                    and mantidos
+                    and mantidos[-1].isascii()
+                ):
+                    continue  # diacrítico latino: transliteração
+                mantidos.append(caractere)
+            # casefold nos demais (sigma final grego ς == σ), mas ß/ẞ
+            # à parte: casefold apagaria a distinção alemã ß × ss
+            # ("Maße" != "Masse"); ẞ maiúsculo vira ß.
+            texto_nfc = unicodedata.normalize("NFC", "".join(mantidos))
+            return "".join(
+                c.lower() if c in "ßẞ" else c.casefold() for c in texto_nfc
+            ).strip()
 
         # # Último recurso: assinatura baseada em artista, álbum, título e duração normalizados.
-        meta_fp = f"meta_hash:{norm(artist)}|{norm(album)}|{norm(title)}|{duration}"
-        return duration, meta_fp
+        # Sem título E artista não há identidade: MP3 sem ID3 (a sessão
+        # aceita o áudio e devolve tags vazias) agruparia com qualquer
+        # outra faixa da mesma duração em segundos e o --mover tiraria
+        # uma delas sem evidência nenhuma. Sem assinatura, o arquivo é
+        # pulado no agrupamento (a identidade segue para o --por-isrc).
+        artista_norm = norm(identidade[2])
+        titulo_norm = norm(identidade[1])
+        if not artista_norm or not titulo_norm:
+            return duration, None, identidade
+        meta_fp = (
+            f"meta_hash:{artista_norm}|{norm(_tag('ALBUM'))}|{titulo_norm}|{duration}"
+        )
+        return duration, meta_fp, identidade
 
     except Exception as meta_err:
         logger.debug(f"Falha ao ler arquivo para fallback '{filepath}': {meta_err}")
-        return None, None
+        return None, None, None
 
 
 # # Agrupa arquivos pela mesma fingerprint para revelar duplicatas reais.
-async def find_duplicate_tracks(directory):
+async def find_duplicate_tracks(directory, arquivos=None, leituras_out=None):
     """
     Detecta faixas de audio DUPLICADAS usando um sistema híbrido.
     No desktop, usa a fingerprint acustica (Chromaprint/AcoustID).
@@ -360,7 +448,13 @@ async def find_duplicate_tracks(directory):
         "(híbrido: AcoustID / Metadados)..."
     )
 
-    all_files = await rodar("scan", _list_audio_files, directory)
+    # ``arquivos``: lista já varrida por quem chama (inventário único
+    # do library review/duplicates); sem ela, varre como antes.
+    all_files = (
+        list(arquivos)
+        if arquivos is not None
+        else await rodar("scan", _list_audio_files, directory)
+    )
 
     if not all_files:
         ui.warn(f"Nenhum arquivo de áudio encontrado em {directory}.")
@@ -382,7 +476,18 @@ async def find_duplicate_tracks(directory):
             if isinstance(resultado, BaseException):
                 skipped += 1
             else:
-                _duration, fp = resultado
+                _duration, fp = resultado[0], resultado[1]
+                if leituras_out is not None and len(resultado) > 2 and resultado[2]:
+                    isrc, titulo, artista, duracao_s = resultado[2]
+                    leituras_out.append(
+                        {
+                            "caminho": filepath,
+                            "isrc": isrc,
+                            "titulo": titulo,
+                            "artista": artista,
+                            "duracao_s": duracao_s,
+                        }
+                    )
                 if fp is None:
                     skipped += 1
                 else:

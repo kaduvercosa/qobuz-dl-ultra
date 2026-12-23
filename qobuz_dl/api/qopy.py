@@ -458,6 +458,10 @@ class Client:
     async def close(self) -> None:
         if self.session is not None:
             await self.session.aclose()
+        cache = getattr(self, "_metadata_cache", None)
+        fechar = getattr(cache, "close", None)
+        if callable(fechar):
+            await fechar()
 
     async def __aenter__(self) -> Any:
         return self

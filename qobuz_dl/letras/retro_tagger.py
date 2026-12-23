@@ -33,6 +33,8 @@ from qobuz_dl.lyrics_engine import (
 from qobuz_dl.provedores_letra import PROVEDORES_ROTULOS
 from qobuz_dl.resilient_http import request_async
 from qobuz_dl.settings import MAX_DOWNLOAD_WORKERS, QobuzDLSettings
+from qobuz_dl.tags import link_tags
+from qobuz_dl.tags.sessao_arquivo import leitura_cacheada_ou_none
 
 logger = logging.getLogger(__name__)
 
@@ -63,11 +65,39 @@ def _trava_do_lrc(caminho_audio: str) -> threading.Lock:
         return trava
 
 
+def _primeiro_tag(tags: Any, *chaves: str) -> str:
+    for chave in chaves:
+        valores = tags.get(chave) or []
+        if valores and str(valores[0]).strip():
+            return str(valores[0])
+    return ""
+
+
 def extract_track_id(file_path: str) -> str | None:
     """
     Extrai o ID Qobuz de tags FLAC/MP3 ou do comentario tecnico.
+
+    Da leitura cacheada quando ela parseou (a leitura inicial do
+    `lyrics`/`tags` é um parse só por faixa); sem leitura, o
+    caminho direto de sempre.
     """
     ext = os.path.splitext(file_path)[1].lower()
+    if ext in (".flac", ".mp3"):
+        leitura = leitura_cacheada_ou_none(file_path, link_tags.VOCABULARIO)
+        if leitura is not None:
+            normalizadas = {
+                str(chave).upper().replace(" ", "").replace("_", ""): valores
+                for chave, valores in leitura.tags.items()
+            }
+            for tag in ("QOBUZTRACKID", "TRACKID", "QOBUZTRACK"):
+                valores = normalizadas.get(tag) or []
+                if valores and str(valores[0]).strip():
+                    return str(valores[0]).strip()
+            for comment in leitura.tags.get("COMMENT", []):
+                m = re.search(r"Trk ID:\s*([0-9a-zA-Z]+)", str(comment), re.IGNORECASE)
+                if m:
+                    return m.group(1).strip()
+            return None
     if ext == ".flac":
         try:
             audio_flac = FLAC(file_path)
@@ -109,6 +139,17 @@ def _lyrics_lookup_hints(file_path: Any) -> Any:
     """ISRC, UPC e duração (s) do arquivo: ajudam fontes que identificam a gravação
     exata (BiniLyrics). Qualquer falha de leitura devolve só o que deu."""
     hints: dict[str, str | int] = {}
+    leitura = leitura_cacheada_ou_none(file_path, link_tags.VOCABULARIO)
+    if leitura is not None:
+        isrc = _primeiro_tag(leitura.tags, "ISRC")
+        upc = _primeiro_tag(leitura.tags, "UPC", "BARCODE")
+        if isrc.strip():
+            hints["isrc"] = isrc.strip()
+        if upc.strip():
+            hints["upc"] = upc.strip()
+        if leitura.duracao_s:
+            hints["duration"] = int(round(leitura.duracao_s))
+        return hints
     try:
         if file_path.lower().endswith(".flac"):
             audio_flac = FLAC(file_path)
@@ -174,7 +215,22 @@ def inspect_existing_lyrics(file_path: str) -> dict:
     embedded_source = None
     comment_source = None
     comment_texts: list = []
-    if ext == ".flac":
+    leitura = (
+        leitura_cacheada_ou_none(file_path, link_tags.VOCABULARIO)
+        if ext in (".flac", ".mp3")
+        else None
+    )
+    if leitura is not None:
+        embedded = leitura.letra_texto or ""
+        embedded_source = leitura.letra_fonte
+        comment_texts = list(leitura.tags.get("COMMENT") or [])
+        comment_source = lyrics_comment.source_from_comment(comment_texts)
+        lang = _primeiro_tag(leitura.tags, "LYRICS_LANG")
+        embedded_lang = lang.strip().lower() or None
+        embedded_bilingual = (
+            _primeiro_tag(leitura.tags, "LYRICS_BILINGUAL").strip() == "1"
+        )
+    elif ext == ".flac":
         try:
             audio_flac = FLAC(file_path)
             embedded = (
@@ -313,6 +369,16 @@ _QOBUZ_FALHAS: contextvars.ContextVar = contextvars.ContextVar(
     "qobuz_lyrics_falhas", default=None
 )
 
+# Dedup de rede da execução do `lyrics`: (track_id, idioma) -> tarefa
+# compartilhada com (resultado, falhas). Arquivo duplicado (FLAC+MP3
+# da mesma faixa, playlist repetida) não repete a consulta -- nem o
+# resultado negativo (sem letra) nem a falha (429/indisponível, que é
+# reaplicada a quem esperou, para adiar igual). Fora da execução
+# (None), cada chamada consulta direto, como antes.
+_QOBUZ_CACHE: contextvars.ContextVar = contextvars.ContextVar(
+    "qobuz_lyrics_cache", default=None
+)
+
 
 def _registrar_qobuz(chave: str) -> None:
     contador = _QOBUZ_FALHAS.get()
@@ -339,6 +405,42 @@ def _erro_de_rede(exc: BaseException) -> bool:
 
 
 async def fetch_qobuz_lyrics_raw(
+    client: Any, track_id: Any, language: Any = None
+) -> Any:
+    """Letra crua do Qobuz, com dedup em voo/negativo na execução.
+
+    Mesma faixa (track_id + idioma) consultada por arquivos
+    duplicados em paralelo compartilha UMA consulta; o resultado --
+    inclusive None sem letra e as falhas registradas -- vale para
+    todos. Sem cache de execução ativo, consulta direto.
+    """
+    cache = _QOBUZ_CACHE.get()
+    if cache is None:
+        return await _buscar_qobuz_lyrics_raw(client, track_id, language)
+    chave = (str(track_id), language or None)
+    tarefa = cache.get(chave)
+    if tarefa is None:
+
+        async def _consultar() -> tuple[Any, collections.Counter]:
+            falhas: collections.Counter = collections.Counter()
+            token = _QOBUZ_FALHAS.set(falhas)
+            try:
+                resultado = await _buscar_qobuz_lyrics_raw(client, track_id, language)
+            finally:
+                _QOBUZ_FALHAS.reset(token)
+            return resultado, falhas
+
+        tarefa = asyncio.ensure_future(_consultar())
+        cache[chave] = tarefa
+    resultado, falhas = await asyncio.shield(tarefa)
+    contador = _QOBUZ_FALHAS.get()
+    if contador is not None:
+        for nome, quantidade in falhas.items():
+            contador[nome] += quantidade
+    return resultado
+
+
+async def _buscar_qobuz_lyrics_raw(
     client: Any, track_id: Any, language: Any = None
 ) -> Any:
     """
@@ -431,6 +533,20 @@ def _artista_do_album(album_artist: Any, track_artist: Any) -> Any:
 def _read_basic_tags(file_path: Any, ext: Any) -> Any:
     """Lê (título, artista do álbum, álbum) do arquivo; vazio sem a tag."""
     title, artist, album = "", "", ""
+    leitura = (
+        leitura_cacheada_ou_none(file_path, link_tags.VOCABULARIO)
+        if ext in (".flac", ".mp3")
+        else None
+    )
+    if leitura is not None:
+        return (
+            _primeiro_tag(leitura.tags, "TITLE"),
+            _artista_do_album(
+                _primeiro_tag(leitura.tags, "ALBUMARTIST"),
+                _primeiro_tag(leitura.tags, "ARTIST"),
+            ),
+            _primeiro_tag(leitura.tags, "ALBUM"),
+        )
     if ext == ".flac":
         try:
             audio_flac = FLAC(file_path)
@@ -712,6 +828,16 @@ def _ler_album_e_artista(file_path: str) -> Any:
     """(álbum, artista do álbum) das tags; vazio quando não existem."""
     ext = os.path.splitext(file_path)[1].lower()
     album, artista = "", ""
+    leitura = (
+        leitura_cacheada_ou_none(file_path, link_tags.VOCABULARIO)
+        if ext in (".flac", ".mp3")
+        else None
+    )
+    if leitura is not None:
+        return (
+            _primeiro_tag(leitura.tags, "ALBUM"),
+            _primeiro_tag(leitura.tags, "ALBUMARTIST"),
+        )
     try:
         if ext == ".flac":
             audio = FLAC(file_path)
@@ -852,6 +978,9 @@ async def process_retroactive_lyrics_async(
     ap.emitir(ap.painel("LETRAS RETROATIVAS", pares=pares), _legenda_lyrics())
 
     engine = LyricsEngine(genius_token=genius_token, settings=settings)
+    # Dedup de rede desta execução (ver _QOBUZ_CACHE): tarefas das
+    # faixas herdam o contexto e compartilham o mesmo dicionário.
+    token_cache_qobuz = _QOBUZ_CACHE.set({})
 
     try:
         # Reune primeiro todos os arquivos para ordenar o processamento e calcular
@@ -1877,6 +2006,7 @@ async def process_retroactive_lyrics_async(
         return stats
 
     finally:
+        _QOBUZ_CACHE.reset(token_cache_qobuz)
         # [FIX] Fecha a engine no finally para liberar a sessao HTTP.
         engine.close()
         if progress is not None and not dry_run:

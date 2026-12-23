@@ -204,19 +204,38 @@ def _conferir_arquivo(caminho: str, track_id: str, linha: dict[str, Any]) -> str
 # Banco (síncrono, em thread; só abre se o arquivo já existe: nunca cria banco)
 # ---------------------------------------------------------------------------
 def linhas_da_faixa(db_path: str, track_id: str) -> list[dict[str, Any]]:
-    if not db_path or not os.path.isfile(db_path):
-        return []
+    return linhas_das_faixas(db_path, [track_id]).get(str(track_id), [])
+
+
+def linhas_das_faixas(db_path: str, track_ids: Any) -> dict[str, list[dict[str, Any]]]:
+    """Linhas de várias faixas numa conexão/consulta (``IN`` em blocos).
+
+    Playlist/lote conferindo faixa a faixa abria uma conexão curta
+    por faixa; quem tem a lista de IDs consulta tudo de uma vez.
+    """
+    lista = [str(i) for i in dict.fromkeys(track_ids or [])]
+    if not db_path or not lista or not os.path.isfile(db_path):
+        return {}
+    achadas: dict[str, list[dict[str, Any]]] = {i: [] for i in lista}
     conn = sqlite3.connect(db_path, timeout=10)
     try:
-        cur = conn.execute(
-            "SELECT quality, saved_path, status, bit_depth, sampling_rate, "
-            "file_format FROM downloads WHERE id=? AND media_type='track'",
-            (track_id,),
-        )
-        colunas = [c[0] for c in cur.description]
-        return [dict(zip(colunas, linha)) for linha in cur.fetchall()]
+        for inicio in range(0, len(lista), 400):
+            parte = lista[inicio : inicio + 400]
+            cur = conn.execute(
+                "SELECT id, quality, saved_path, status, bit_depth, "
+                "sampling_rate, file_format FROM downloads "
+                f"WHERE id IN ({','.join('?' * len(parte))}) "
+                "AND media_type='track'",
+                parte,
+            )
+            colunas = [c[0] for c in cur.description]
+            for linha in cur.fetchall():
+                registro = dict(zip(colunas, linha))
+                track_id = str(registro.pop("id"))
+                achadas.setdefault(track_id, []).append(registro)
     finally:
         conn.close()
+    return achadas
 
 
 def _corrigir_caminho(
@@ -458,6 +477,8 @@ async def localizar_faixa_ja_baixada(
     qualidade_pedida: Any,
     raiz_biblioteca: Any = None,
     consultar_maximo: Optional[ConsultarMaximo] = None,
+    *,
+    linhas: Optional[list] = None,
 ) -> Optional[FaixaExistente]:
     """Cópia já baixada desta faixa (por ID) em qualidade >= a pedida, ou None.
 
@@ -465,10 +486,17 @@ async def localizar_faixa_ja_baixada(
     que fica abaixo do nível pedido porque o Qobuz não tem mais que aquilo (ex.:
     pedido 24-bit/192 kHz e a faixa só existe em 24-bit/96 kHz ou em CD). Só é
     chamada para faixa achada no disco SEM registro no banco, então custa pouco.
+    `linhas` são as linhas do banco já buscadas em lote
+    (``linhas_das_faixas``) por quem tem a lista de IDs da playlist.
     """
     try:
         return await _localizar(
-            db_path, track_id, qualidade_pedida, raiz_biblioteca, consultar_maximo
+            db_path,
+            track_id,
+            qualidade_pedida,
+            raiz_biblioteca,
+            consultar_maximo,
+            linhas=linhas,
         )
     except Exception:
         logger.debug("Checagem de faixa já baixada falhou; baixando", exc_info=True)
@@ -481,6 +509,8 @@ async def _localizar(
     qualidade_pedida: Any,
     raiz_biblioteca: Any,
     consultar_maximo: Optional[ConsultarMaximo] = None,
+    *,
+    linhas: Optional[list] = None,
 ) -> Optional[FaixaExistente]:
     if not db_path or track_id in (None, ""):
         return None
@@ -489,10 +519,14 @@ async def _localizar(
     if minimo < 0 or not os.path.isfile(str(db_path)):
         return None
 
-    linhas = await asyncio.to_thread(linhas_da_faixa, str(db_path), track_id)
+    linhas_banco: list = (
+        linhas
+        if linhas is not None
+        else await asyncio.to_thread(linhas_da_faixa, str(db_path), track_id)
+    )
     candidatas = [
         linha
-        for linha in linhas
+        for linha in linhas_banco
         if _rank(linha.get("quality")) >= minimo
         and (linha.get("status") in (None, "", "downloaded"))
     ]

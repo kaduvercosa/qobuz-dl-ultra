@@ -299,6 +299,8 @@ no_credits_tag = true
 # por faixa. Tambem pode ser ativado por download com a flag --musicbrainz
 musicbrainz = true
 ```
+
+> Cache persistente do MusicBrainz (opt-in): com a variável de ambiente `QOBUZ_DL_MUSICBRAINZ_CACHE=1`, as respostas válidas ficam guardadas entre execuções (positivas por 90 dias, sem correspondência por 7 dias; erro de rede nunca é guardado), evitando repetir a consulta de ~1 s por faixa já conhecida. `QOBUZ_DL_MUSICBRAINZ_CACHE_PATH=caminho` escolhe o arquivo e também liga o cache. Sem a variável, o comportamento é o de sempre.
 *(Nota: Se você estiver atualizando de uma versão anterior, a chave legada `default_folder` ainda é totalmente suportada para compatibilidade retroativa.)*
 
 > **🔒 Nota de Segurança:** o login (token, `genius_token`, senha) fica no Keyring do sistema ou, com `disable_keyring = true` (padrão no a-Shell), em `credentials.json` com permissão `0600` ao lado do `config.ini` — o mesmo modelo do tidal-dl-ultra. Segredo antigo em texto puro no `config.ini` migra sozinho na primeira execução (com backup redigido `config.ini.bak-migracao`) e sai do arquivo. `qobuz-dl login` entra pelo OAuth (`login --manual` cola o token do Web Player), `qobuz-dl user` mostra a conta e `qobuz-dl logout` apaga o login salvo neste aparelho. Nunca compartilhe o `credentials.json`.

@@ -278,13 +278,13 @@ class TestPendente:
         caminho = _write(tmp_path / "a.flac", original)
         journal.begin(caminho)
         _write(tmp_path / "a.flac", _flac_bytes(b"ARTIST=Depois"))
-        # Ctrl-C aqui: finish() nunca roda. O pending.json continua no disco.
-        assert os.path.exists(journal.pending_path)
+        # Ctrl-C aqui: finish() nunca roda. O pending continua no disco.
+        assert journal.pending_paths()
 
         resultado = tj.undo_run(base)
         assert resultado["restored"] == 1
         assert (tmp_path / "a.flac").read_bytes() == original
-        assert not os.path.exists(journal.pending_path)
+        assert journal.pending_paths() == []
 
     def test_pending_de_arquivo_que_nao_mudou_e_descartado(
         self, tmp_path, base, journal
@@ -293,7 +293,7 @@ class TestPendente:
         journal.begin(caminho)
         resultado = tj.undo_run(base)
         assert resultado["restored"] == 0
-        assert not os.path.exists(journal.pending_path)
+        assert journal.pending_paths() == []
 
 
 # --------------------------------------------------------------------------

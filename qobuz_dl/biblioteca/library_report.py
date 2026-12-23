@@ -24,8 +24,7 @@ import time
 from collections import Counter, defaultdict
 from typing import Any, Callable, Optional
 
-from qobuz_dl.retro_tagger import extract_track_id
-from qobuz_dl.retro_tags import AUDIO_EXTENSIONS, extract_album_id, find_audio_files
+from qobuz_dl.retro_tags import AUDIO_EXTENSIONS, find_audio_files
 
 logger = logging.getLogger(__name__)
 
@@ -99,6 +98,34 @@ def _first(values) -> str:
     return str(value).strip()
 
 
+_TRK_ID_COMMENT = re.compile(r"Trk ID:\s*([0-9a-zA-Z]+)", re.IGNORECASE)
+_ALBUM_ID_COMMENT = re.compile(r"qobuz\.com/album/([0-9a-zA-Z]+)")
+
+
+def _id_das_tags(get, comentarios) -> tuple[str, str]:
+    """(ID da faixa, ID do álbum) das tags já lidas, sem reler o arquivo.
+
+    Mesma precedência de ``retro_tagger.extract_track_id`` e
+    ``retro_tags.extract_album_id`` (tag primeiro, COMMENT depois);
+    antes o relatório parseava o arquivo 3×: campos, ID da faixa e
+    ID do álbum, cada um abrindo o FLAC/MP3 de novo.
+    """
+    track_id = get("QOBUZTRACKID", "QOBUZ TRACK ID", "TRACK_ID", "QOBUZ_TRACK_ID")
+    album_id = get("QOBUZALBUMID", "QOBUZ ALBUM ID", "ALBUM_ID")
+    for comentario in comentarios:
+        if not track_id:
+            achado = _TRK_ID_COMMENT.search(str(comentario))
+            if achado:
+                track_id = achado.group(1).strip()
+        if not album_id:
+            achado = _ALBUM_ID_COMMENT.search(str(comentario))
+            if achado:
+                album_id = achado.group(1)
+        if track_id and album_id:
+            break
+    return track_id, album_id
+
+
 def _read_flac(path: str):
     from mutagen.flac import FLAC
 
@@ -111,6 +138,17 @@ def _read_flac(path: str):
                 return value
         return ""
 
+    # IDs Qobuz do MESMO parse (antes inspect_file reabria o arquivo
+    # duas vezes, uma para cada ID): tags e, sem elas, o COMMENT.
+    track_id = get("QOBUZTRACKID", "QOBUZ TRACK ID", "TRACK_ID", "QOBUZ_TRACK_ID")
+    album_id = get("QOBUZALBUMID", "QOBUZ ALBUM ID", "ALBUM_ID")
+    for comment in audio.get("COMMENT", []) or []:
+        if not track_id:
+            achou = re.search(r"Trk ID:\s*([0-9a-zA-Z]+)", str(comment), re.IGNORECASE)
+            track_id = achou.group(1) if achou else ""
+        if not album_id:
+            achou = re.search(r"qobuz\.com/album/([0-9a-zA-Z]+)", str(comment))
+            album_id = achou.group(1) if achou else ""
     fields = {
         "artist": get("ARTIST"),
         "albumartist": get("ALBUMARTIST", "ALBUM ARTIST"),
@@ -120,7 +158,12 @@ def _read_flac(path: str):
         "tracknumber": get("TRACKNUMBER"),
         "isrc": get("ISRC"),
         "lyrics": get("LYRICS", "UNSYNCEDLYRICS", "SYNCEDLYRICS"),
+        "track_id": track_id,
+        "album_id": album_id,
     }
+    fields["_track_id"], fields["_album_id"] = _id_das_tags(
+        get, audio.get("COMMENT", []) or []
+    )
     covers = [bytes(picture.data) for picture in audio.pictures]
     return fields, covers
 
@@ -140,6 +183,28 @@ def _read_mp3(path: str):
         return _first(frame.text) if frame is not None and frame.text else ""
 
     isrc = text("TSRC")
+    # IDs Qobuz do mesmo parse: TXXX normalizado e COMMENT.
+    track_id = album_id = ""
+    if tags is not None:
+        for frame in tags.getall("TXXX"):
+            desc = frame.desc.upper().replace(" ", "").replace("_", "")
+            valor = _first(frame.text)
+            if not valor:
+                continue
+            if desc in ("QOBUZTRACKID", "TRACKID", "QOBUZTRACK") and not track_id:
+                track_id = valor
+            elif desc == "QOBUZALBUMID" and not album_id:
+                album_id = valor
+        if not track_id:
+            for frame in tags.getall("COMM"):
+                achou = re.search(
+                    r"Trk ID:\s*([0-9a-zA-Z]+)",
+                    _first(frame.text),
+                    re.IGNORECASE,
+                )
+                if achou:
+                    track_id = achou.group(1)
+                    break
     fields = {
         "artist": text("TPE1"),
         "albumartist": text("TPE2"),
@@ -149,7 +214,28 @@ def _read_mp3(path: str):
         "tracknumber": text("TRCK"),
         "isrc": isrc,
         "lyrics": _mp3_lyrics(tags),
+        "track_id": track_id,
+        "album_id": album_id,
     }
+    track_id = album_id = ""
+    if tags is not None:
+        for frame in tags.getall("TXXX"):
+            desc = frame.desc.upper().replace(" ", "").replace("_", "")
+            valor = str(frame.text[0]).strip() if frame.text else ""
+            if not valor:
+                continue
+            if not track_id and desc in ("QOBUZTRACKID", "TRACKID", "QOBUZTRACK"):
+                track_id = valor
+            elif not album_id and desc == "QOBUZALBUMID":
+                album_id = valor
+        if not track_id:
+            for frame in tags.getall("COMM"):
+                texto = str(frame.text[0]) if frame.text else ""
+                achado = _TRK_ID_COMMENT.search(texto)
+                if achado:
+                    track_id = achado.group(1).strip()
+                    break
+    fields["_track_id"], fields["_album_id"] = track_id, album_id
     covers = [bytes(frame.data) for frame in tags.getall("APIC")] if tags else []
     return fields, covers
 
@@ -237,8 +323,13 @@ def _has_lrc_sidecar(path: str) -> bool:
         return False
 
 
-def inspect_file(path: str) -> dict:
-    """Lê um arquivo e devolve seus campos e a lista de problemas (códigos)."""
+def inspect_file(path: str, *, stems_com_lrc: Optional[set] = None) -> dict:
+    """Lê um arquivo e devolve seus campos e a lista de problemas (códigos).
+
+    Um parse só: campos, capa e IDs saem da mesma leitura. Com
+    ``stems_com_lrc`` (do inventário), o ``.lrc`` irmão só é aberto
+    quando existe e tem tamanho.
+    """
     folder = os.path.dirname(path)
     record: dict[str, Any] = {
         "path": path,
@@ -260,8 +351,8 @@ def inspect_file(path: str) -> dict:
         record["issues"].append("unreadable")
         return record
 
-    track_id = extract_track_id(path) or ""
-    album_id = extract_album_id(path) or ""
+    track_id = fields.get("track_id") or fields.get("_track_id") or ""
+    album_id = fields.get("album_id") or fields.get("_album_id") or ""
     record.update(
         artist=fields["albumartist"] or fields["artist"],
         album=fields["album"],
@@ -272,7 +363,12 @@ def inspect_file(path: str) -> dict:
 
     size = _cover_size(covers) if covers else None
     record["cover"] = size
-    has_lyrics = bool(fields.get("lyrics")) or _has_lrc_sidecar(path)
+    if fields.get("lyrics"):
+        has_lyrics = True
+    elif stems_com_lrc is not None and os.path.splitext(path)[0] not in stems_com_lrc:
+        has_lyrics = False
+    else:
+        has_lyrics = _has_lrc_sidecar(path)
     record["issues"] += diagnose(
         fields, track_id, album_id, bool(covers), size, has_lyrics=has_lyrics
     )
@@ -280,15 +376,30 @@ def inspect_file(path: str) -> dict:
 
 
 def scan_directory(
-    directory: str, progress: Optional[Callable[[int, int], None]] = None
+    directory: str,
+    progress: Optional[Callable[[int, int], None]] = None,
+    *,
+    inventario: Any = None,
 ) -> list:
-    """`inspect_file` em todos os FLAC/MP3 da pasta."""
-    files = [
-        p for p in find_audio_files(directory) if p.lower().endswith(AUDIO_EXTENSIONS)
-    ]
+    """`inspect_file` em todos os FLAC/MP3 da pasta.
+
+    Com ``inventario`` (varredura única de quem chama, ex.:
+    ``library review``), a lista de arquivos e os ``.lrc`` vêm dele,
+    sem varrer a árvore de novo.
+    """
+    if inventario is not None:
+        files = sorted(inventario.arquivos_audio(ignorar_temporarios=True))
+        stems = inventario.stems_com_lrc()
+    else:
+        files = [
+            p
+            for p in find_audio_files(directory)
+            if p.lower().endswith(AUDIO_EXTENSIONS)
+        ]
+        stems = None
     records = []
     for index, path in enumerate(files, 1):
-        records.append(inspect_file(path))
+        records.append(inspect_file(path, stems_com_lrc=stems))
         if progress and (index % 100 == 0 or index == len(files)):
             progress(index, len(files))
     return records

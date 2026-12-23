@@ -81,6 +81,10 @@ def test_arquivo_de_progresso_corrompido_nao_derruba(pasta):
     p.save()
     with open(p.path, "w", encoding="utf-8") as handle:
         handle.write("{ isto nao e json")
+    # Snapshot corrompido não derruba: o diário append-only recupera.
+    assert LyricsProgress.open(cfg, str(raiz)).status_of(a) == "ATUALIZADO"
+    with open(p.log_path, "wb") as handle:
+        handle.write(b"{ tambem nao\n")
     assert LyricsProgress.open(cfg, str(raiz)).status_of(a) is None
 
 

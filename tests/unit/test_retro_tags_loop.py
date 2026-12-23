@@ -1147,7 +1147,18 @@ class TestModoSoCapas:
     def trocas(self, amb, monkeypatch):
         registro = SimpleNamespace(chamadas=[], resultado=True)
 
-        def trocar(arquivo, capa, cover_source=None, settings=None):
+        def trocar(
+            arquivo,
+            capa,
+            cover_source=None,
+            settings=None,
+            qobuz_album=None,
+            qobuz_item=None,
+        ):
+            # Capa + links numa chamada só: sem capa nova, só links
+            # (não registra troca nem conta capa).
+            if not capa:
+                return False
             registro.chamadas.append((os.path.basename(arquivo), cover_source))
             if registro.resultado:
                 est = amb.estado.setdefault(arquivo, {"texto": 0, "capa": 0})
@@ -1374,7 +1385,14 @@ class TestCapaPorAlbum:
         amb.decisao_de["ALB"] = _decisao("https://img/album.jpg")
         trocas = []
 
-        def trocar(arquivo, capa, cover_source=None, settings=None):
+        def trocar(
+            arquivo,
+            capa,
+            cover_source=None,
+            settings=None,
+            qobuz_album=None,
+            qobuz_item=None,
+        ):
             trocas.append((os.path.basename(arquivo), capa))
             return True
 
@@ -2339,9 +2357,7 @@ class TestProgressoTags:
 
 
 class TestTagsEmParalelo:
-    def test_workers_processam_em_paralelo_e_journal_fica_serializado(
-        self, amb, monkeypatch
-    ):
+    def test_workers_e_journal_processam_em_paralelo(self, amb, monkeypatch):
         amb.arquivo("a.flac", "1")
         amb.arquivo("b.flac", "2")
         both_started = asyncio.Event()
@@ -2408,7 +2424,8 @@ class TestTagsEmParalelo:
         )
 
         assert peak_resolvers == 2
-        assert journal.peak_active == 1
+        # Journal com pending por arquivo: a gravação não serializa mais.
+        assert journal.peak_active == 2
         assert journal.recorded == 2
         assert stats["total"] == stats["updated"] == 2
         assert stats["errors"] == 0

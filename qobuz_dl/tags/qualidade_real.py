@@ -196,10 +196,23 @@ def qualidade_de_registro(
 
 
 def qualidade_do_arquivo(caminho: Any) -> Optional[QualidadeReal]:
-    """Probe do arquivo real (mutagen, sem ffprobe); ``None`` se ilegível."""
+    """Probe do arquivo real (mutagen, sem ffprobe); ``None`` se ilegível.
+
+    Da leitura cacheada (assinatura mtime+tamanho+inode) quando o
+    formato é da ponte: probe repetido do mesmo arquivo -- staging,
+    agregado do álbum, faixa avulsa -- não reparseia. Formato fora
+    da ponte ou leitura falhando: sondagem do núcleo de sempre.
+    """
     if not caminho:
         return None
-    return sondar_qualidade(str(caminho))
+    texto = str(caminho)
+    if texto.lower().endswith((".flac", ".mp3", ".m4a")):
+        from qobuz_dl.tags.sessao_arquivo import leitura_cacheada_ou_none
+
+        leitura = leitura_cacheada_ou_none(texto)
+        if leitura is not None:
+            return leitura.qualidade
+    return sondar_qualidade(texto)
 
 
 def tier_da_qualidade(qualidade: Optional[QualidadeReal]) -> Optional[int]:

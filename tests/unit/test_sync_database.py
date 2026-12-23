@@ -1,5 +1,5 @@
 """Testa sync_database e find_duplicate_tracks de qobuz_dl/sync.py sem
-abrir áudio real: FLAC/ID3 e handle_download_id são trocados por dublês.
+abrir áudio real: FLAC/ID3 e a gravação em lote são trocados por dublês.
 Os arquivos .flac/.mp3 criados em tmp_path são vazios; só servem para o
 os.walk enxergá-los.
 """
@@ -41,7 +41,7 @@ def _ambiente(monkeypatch):
     monkeypatch.setattr(sync, "ID3", _FakeID3)
     monkeypatch.setattr(sync.asyncio, "sleep", AsyncMock())
     registro = AsyncMock()
-    monkeypatch.setattr(sync, "handle_download_id", registro)
+    monkeypatch.setattr(sync, "registrar_downloads_lote_async", registro)
     return registro
 
 
@@ -52,9 +52,13 @@ def _criar(tmp_path, nome):
 
 
 def _chamadas(mock, media_type):
-    return [
-        c.kwargs for c in mock.call_args_list if c.kwargs["media_type"] == media_type
+    registros = [
+        registro
+        for c in mock.call_args_list
+        for registro in c.args[1]
+        if registro["media_type"] == media_type
     ]
+    return registros
 
 
 async def test_diretorio_sem_audio_retorna_sem_gravar(tmp_path, _ambiente, capsys):

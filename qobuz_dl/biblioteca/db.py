@@ -167,6 +167,103 @@ async def handle_download_id(
         return None
 
 
+# Colunas graváveis do dedup (mesmo conjunto do ``mark_downloaded``
+# do núcleo); campo omitido/None nunca apaga o que já estava gravado.
+_COLUNAS_DEDUP = (
+    "file_format",
+    "quality_met",
+    "bit_depth",
+    "sampling_rate",
+    "saved_path",
+    "status",
+    "url",
+    "artist",
+    "album",
+    "title",
+    "release_date",
+    "downloaded_at",
+)
+
+
+def registrar_downloads_lote(db_path: Any, registros: Any) -> int:
+    """Grava vários downloads numa conexão/transação só (ponte local).
+
+    O núcleo publicado só grava um por vez (``init_db`` + conexão +
+    commit por faixa): reconstruir o banco de uma biblioteca inteira
+    pagava isso por arquivo. ``registros``: dicts com ``item_id``,
+    ``media_type``, ``quality`` e os campos de ``handle_download_id``.
+    Mesma semântica do ``mark_downloaded`` do núcleo (upsert estreito
+    na PK ``(id, media_type, quality)``; ``downloaded_at`` omitido
+    vira agora). Devolve quantos registros entraram.
+    """
+    lista = list(registros or [])
+    if not db_path or not lista:
+        return 0
+    lote_nucleo = getattr(_nucleo, "registrar_downloads_lote", None) or getattr(
+        _nucleo, "mark_downloaded_lote", None
+    )
+    if callable(lote_nucleo):
+        return int(lote_nucleo(db_path, lista, vocabulario=VOCABULARIO))
+    create_db(db_path)
+    from datetime import datetime, timezone
+
+    agora = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    # Agrupa por conjunto de colunas presentes p/ executemany.
+    grupos: dict[tuple, list[tuple]] = {}
+    for registro in lista:
+        presentes = {
+            coluna: registro[coluna]
+            for coluna in _COLUNAS_DEDUP
+            if registro.get(coluna) is not None
+        }
+        presentes.setdefault("downloaded_at", agora)
+        colunas = ("id", "media_type", "quality", *presentes)
+        valores = (
+            str(registro["item_id"]),
+            registro.get("media_type") or "album",
+            int(registro.get("quality") or 0),
+            *presentes.values(),
+        )
+        grupos.setdefault(colunas, []).append(valores)
+    caminho = os.fspath(db_path)
+    conn = sqlite3.connect(caminho, timeout=SQLITE_TIMEOUT_SECONDS)
+    try:
+        conn.execute("PRAGMA busy_timeout=5000")
+        try:
+            if (
+                os.environ.get(
+                    "ULTRA_CORE_SQLITE_WAL",
+                    os.environ.get("QOBUZ_DL_SQLITE_WAL", "1"),
+                )
+                != "0"
+            ):
+                conn.execute("PRAGMA journal_mode=WAL")
+                conn.execute("PRAGMA synchronous=NORMAL")
+        except sqlite3.DatabaseError:
+            logger.debug("WAL indisponível neste armazenamento", exc_info=True)
+        with conn:
+            for colunas, linhas in grupos.items():
+                marcas = ", ".join("?" * len(colunas))
+                atualizacoes = ", ".join(
+                    f"{coluna}=excluded.{coluna}" for coluna in colunas[3:]
+                )
+                conn.executemany(
+                    f"INSERT INTO downloads ({', '.join(colunas)}) "
+                    f"VALUES ({marcas}) "
+                    "ON CONFLICT(id, media_type, quality) "
+                    f"DO UPDATE SET {atualizacoes}",
+                    linhas,
+                )
+    finally:
+        conn.close()
+    return len(lista)
+
+
+async def registrar_downloads_lote_async(db_path: Any, registros: Any) -> int:
+    """``registrar_downloads_lote`` fora do event loop."""
+    return await asyncio.to_thread(registrar_downloads_lote, db_path, registros)
+
+
 def get_stats(db_path: Any) -> dict[str, Any]:
     """Estatísticas do banco p/ o comando ``stats`` (chaves de antes).
 
@@ -190,6 +287,8 @@ class _ModuloShim(_types.ModuleType):
             "get_stats",
             "handle_download_id",
             "init_db",
+            "registrar_downloads_lote",
+            "registrar_downloads_lote_async",
         } and hasattr(_nucleo, nome):
             setattr(_nucleo, nome, valor)
 
@@ -213,6 +312,8 @@ __all__ = [
     "logger",
     "mark_downloaded",
     "purge",
+    "registrar_downloads_lote",
+    "registrar_downloads_lote_async",
     "remove_record",
     "sqlite3",
 ]
