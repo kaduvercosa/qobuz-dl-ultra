@@ -15,7 +15,7 @@ publicar, renomeie a seção para a nova versão e a data.
 
 ## Não lançado
 
-## [2.7.10] - 2026-12-22
+## [2.7.12] - 2026-12-22
 
 ### Corrigido
 - **Compatibilidade com o ultra-core 0.9.3 publicado:** o `errno` reexportado pelo shim do relatório agora vem da biblioteca padrão (o núcleo tirou o import na 0.9.3 e o lançamento do tidal falhou nisso), e a sentinela só grava em pasta existente — o `atomic_write_json` novo cria as pastas pai e, sem a guarda, gravar numa pasta inexistente criaria uma pasta vazia só com a sentinela, marcando álbum como baixado sem música. Espelho das correções do tidal (PRs #132/#133), com testes de regressão.
