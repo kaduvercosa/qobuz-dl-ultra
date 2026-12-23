@@ -15,6 +15,9 @@ publicar, renomeie a seção para a nova versão e a data.
 
 ## Não lançado
 
+### Corrigido
+- **Documentação sincronizada com a 2.7.12:** README, `docs/FUNCIONALIDADES.md` e a página cross-platform da wiki (em staging) diziam que a fatia cross-platform entrava na 2.7.10, versão cuja tag foi queimada sem release (o mesmo vale para a 2.7.11); a fatia entra na 2.7.12. Cabeçalho e registro do `SKILL.md` e as pendências em `docs/maintenance/todo.md` alinhados ao mesmo estado, sem mudança de código.
+
 ## [2.7.12] - 2026-12-22
 
 ### Corrigido
