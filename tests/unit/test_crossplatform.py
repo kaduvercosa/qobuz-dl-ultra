@@ -210,6 +210,23 @@ def test_backup_redige_proxy_webhook_e_continuacao(tmp_path):
         assert segredo not in texto
     assert "quality = 27" in texto
 
+def test_backup_continuacao_chave_recuada_continua_legivel(tmp_path):
+    # devin-ai no PR #93: chave sensível recuada 4 espaços + continuação
+    # multilinha; o backup precisa continuar um INI legível.
+    import configparser
+
+    config = tmp_path / "config.ini"
+    config.write_text(
+        "[qobuz]\n    user_auth_token = parte1\n        parte2\nquality = 27\n",
+        encoding="utf-8",
+    )
+    destino = plat.backup_config_sem_segredos(str(config))
+    texto = open(destino, encoding="utf-8").read()
+    assert "parte1" not in texto and "parte2" not in texto
+    leitor = configparser.ConfigParser()
+    leitor.read(destino, encoding="utf-8")
+    assert leitor.get("qobuz", "quality") == "27"
+
 
 def test_plataforma_variantes():
     assert plat.rotulo_dispositivo("termux") == "Android/Termux"
