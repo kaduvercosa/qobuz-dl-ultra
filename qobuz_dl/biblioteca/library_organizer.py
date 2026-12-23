@@ -16,6 +16,7 @@ limpa o destino vazio. Mesmo desenho do tidal-dl-ultra (PR #137).
 
 from __future__ import annotations
 
+import errno
 import json
 import logging
 import os
@@ -779,16 +780,24 @@ def _plan_moves(
     album_dirs: dict[str, set[str]] = {}
     album_root_paths: dict[str, str] = {}
     listagens: dict[str, list[str]] = {}
+    # Origens indexadas pela chave do álbum (devin PR #95: sem revarrer
+    # a biblioteca inteira para cada álbum ao decidir se ele sai inteiro)
+    # e destino de cada subpasta de disco, p/ os ativos dela seguirem as
+    # faixas mesmo trocando o prefixo (``CD 01`` -> ``Disco 01``).
+    fontes_por_raiz: dict[str, list[str]] = {}
+    destino_por_disco: dict[str, dict[str, str]] = {}
 
     def key(path: str) -> str:
         return os.path.normcase(os.path.abspath(path))
 
     # Primeira passada: attrs de todas as faixas, para a pasta de
-    # cada álbum sair do AGREGADO real das faixas da pasta de origem
-    # (misto [FLAC 24/192 · 24/96] numa pasta só, sem dividir).
+    # cada álbum sair do AGREGADO real das faixas do álbum inteiro
+    # (misto [FLAC 24/192 · 24/96] numa pasta só, sem dividir — inclusive
+    # multi-disco com qualidades diferentes entre discos, devin PR #95).
     _attrs_por_fonte: dict[str, dict[str, Any]] = {}
     _qualidades_por_pasta: dict[str, list[Any]] = {}
     for _fonte in audio:
+        fontes_por_raiz.setdefault(key(_album_root(_fonte)), []).append(_fonte)
         try:
             _attrs = metadata_for_file(_fonte, artists_with_comma)
         except Exception:
@@ -796,7 +805,7 @@ def _plan_moves(
             # aqui só falta o agregado desta faixa.
             continue
         _attrs_por_fonte[key(_fonte)] = _attrs
-        _pasta_chave = key(os.path.dirname(_fonte))
+        _pasta_chave = key(_album_root(_fonte))
         _qualidades_por_pasta.setdefault(_pasta_chave, []).append(
             _attrs.get("_qualidade_real")
         )
@@ -807,7 +816,6 @@ def _plan_moves(
 
     for source in audio:
         source_dir = os.path.abspath(os.path.dirname(source))
-        source_dir_key = key(source_dir)
         source_key = key(source)
         root_key = key(_album_root(source))
         album_root_paths.setdefault(root_key, _album_root(source))
@@ -824,7 +832,7 @@ def _plan_moves(
                 attrs_pasta["artist"] = _artista_pasta
                 attrs_pasta["album_artist"] = _artista_pasta
                 attrs_pasta["albumartist"] = _artista_pasta
-            _agregado = _agregado_por_pasta.get(source_dir_key)
+            _agregado = _agregado_por_pasta.get(root_key)
             if _agregado is not None and _agregado.distintas:
                 attrs_pasta.update(valores_template_agregado(_agregado))
             if not attrs.get("track_title") or not attrs.get("album_title"):
@@ -847,6 +855,14 @@ def _plan_moves(
                 folder_format, attrs_pasta, root, legacy_charmap=legacy_charmap
             )
             album_dirs.setdefault(root_key, set()).add(key(album_dir))
+            if is_disc_folder(os.path.basename(source_dir)):
+                relativo_destino = os.path.relpath(
+                    os.path.dirname(destination), album_dir
+                )
+                if relativo_destino != ".":
+                    destino_por_disco.setdefault(root_key, {})[key(source_dir)] = (
+                        relativo_destino
+                    )
             changed = source_key != key(destination)
             audit[source_key] = {
                 "source": source,
@@ -954,9 +970,8 @@ def _plan_moves(
         # mantém os relacionados do álbum na pasta antiga.
         ficam = [
             source
-            for source in audio
-            if key(_album_root(source)) == root_key
-            and key(source) not in faixas_planejadas
+            for source in fontes_por_raiz.get(root_key, [])
+            if key(source) not in faixas_planejadas
         ]
         if ficam:
             avisos.append(
@@ -991,11 +1006,12 @@ def _plan_moves(
                             "_root": root_key,
                         }
                     )
-                elif (
-                    key(caminho_dir) in pastas_com_audio
-                    and not is_disc_folder(nome_dir)
-                    and nome_dir.casefold() not in _ALBUM_SUBPASTAS
+                elif key(caminho_dir) in pastas_com_audio and not is_disc_folder(
+                    nome_dir
                 ):
+                    # Fronteira de álbum vence o nome: ``Scans``/``Artwork``
+                    # com faixas próprias é outro álbum, não arte deste
+                    # (devin PR #95).
                     avisos.append(
                         {
                             "source": caminho_dir,
@@ -1045,6 +1061,13 @@ def _plan_moves(
                     )
                     continue
                 destino_relativo = relative
+                partes_rel = relative.split(os.sep)
+                if len(partes_rel) > 1 and is_disc_folder(partes_rel[0]):
+                    disco_destino = destino_por_disco.get(root_key, {}).get(
+                        key(os.path.join(album_root, partes_rel[0]))
+                    )
+                    if disco_destino:
+                        destino_relativo = os.path.join(disco_destino, *partes_rel[1:])
                 if multiple_disc_one_dir:
                     # Álbum achatado: ativo guardado na subpasta do disco
                     # acompanha para a raiz do álbum, sem recriar ``CD 01``
@@ -1453,14 +1476,57 @@ def _move_no_replace(source: str, destination: str) -> None:
     # lexists: symlink quebrado no destino está ocupado, nunca é trocado.
     if os.path.lexists(destination):
         raise FileExistsError(destination)
-    os.makedirs(os.path.dirname(destination), exist_ok=True)
+    pasta_destino = os.path.dirname(destination)
+    os.makedirs(pasta_destino, exist_ok=True)
     try:
         os.rename(source, destination)
-    except OSError:
-        # Outro filesystem (NAS/USB): move sem sobrescrever.
+        return
+    except OSError as exc:
+        if exc.errno != errno.EXDEV:
+            raise
+    # Outro volume (NAS/USB): copia para temporário exclusivo no volume
+    # de destino e só publica o nome final com a cópia integral — falha
+    # no meio (sem espaço) não deixa faixa truncada bloqueando o destino
+    # (devin PR #95). Publicar é link+unlink (nunca sobrescreve); onde
+    # link não existe (FAT), rename após reconferir o destino livre.
+    temporario = os.path.join(
+        pasta_destino, f".~qobuz-organize-dest-{uuid.uuid4().hex}"
+    )
+    try:
+        shutil.copy2(source, temporario)
         if os.path.lexists(destination):
-            raise FileExistsError(destination) from None
-        shutil.move(source, destination)
+            raise FileExistsError(destination)
+        try:
+            os.link(temporario, destination)
+        except OSError:
+            if os.path.lexists(destination):
+                raise FileExistsError(destination) from None
+            os.rename(temporario, destination)
+            temporario = ""
+    finally:
+        if temporario:
+            try:
+                os.remove(temporario)
+            except OSError:
+                logger.debug(
+                    "Não foi possível remover o temporário %s",
+                    temporario,
+                    exc_info=True,
+                )
+    try:
+        os.remove(source)
+    except OSError:
+        # Publicado mas origem não saiu: desfaz a publicação para a
+        # reversão não deixar cópia sem registro no destino.
+        try:
+            os.remove(destination)
+        except OSError:
+            logger.warning(
+                "Cópia publicada em %s e origem %s não removida",
+                destination,
+                source,
+            )
+        raise
 
 
 def _current_location(entry: dict[str, Any]) -> str | None:

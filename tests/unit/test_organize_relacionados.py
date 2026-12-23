@@ -535,3 +535,144 @@ def test_sidecar_unicode_casefold_comprimento_diferente(tmp_path, monkeypatch):
     destino = _destino(resultado)
     assert resultado["errors"] == 0
     assert os.path.isfile(os.path.join(destino, "01 - Um.LRC"))
+
+
+def test_multi_disco_qualidade_mista_uma_pasta_de_album(tmp_path, monkeypatch):
+    # devin PR #95: agregado por pasta física separava CD 01 de CD 02 e
+    # o {quality_tag} gerava dois destinos, bloqueando o álbum inteiro.
+    from ultra_core.qualidade import QualidadeReal
+
+    mapa = {
+        "velha1.flac": {
+            **_attrs("Um", "01", disc="01", disc_count="2"),
+            "_qualidade_real": QualidadeReal(formato="FLAC", bits=16, taxa_hz=44100),
+        },
+        "velha2.flac": {
+            **_attrs("Dois", "01", disc="02", disc_count="2"),
+            "_qualidade_real": QualidadeReal(formato="FLAC", bits=24, taxa_hz=96000),
+        },
+    }
+    _metadata(monkeypatch, mapa)
+    raiz = tmp_path / "musica"
+    pasta = raiz / "album-velho"
+    (pasta / "CD 01").mkdir(parents=True)
+    (pasta / "CD 02").mkdir(parents=True)
+    (pasta / "CD 01" / "velha1.flac").write_bytes(b"audio dummy")
+    (pasta / "CD 02" / "velha2.flac").write_bytes(b"audio dummy")
+    (pasta / "cover.jpg").write_bytes(b"x")
+
+    resultado = _organizar(
+        raiz,
+        tmp_path,
+        folder_format="{album_artist}/{album_title} [{quality_tag}]",
+    )
+    assert resultado["errors"] == 0
+    albuns = {
+        os.path.dirname(os.path.dirname(m["destination"]))
+        for m in resultado["changes"]
+        if m["tipo"] == "faixa"
+    }
+    assert len(albuns) == 1  # uma pasta só, com a qualidade mista real
+    album = albuns.pop()
+    assert "24" in album and "96" in album and "16" in album and "44.1" in album
+    assert os.path.isfile(os.path.join(album, "cover.jpg"))
+    assert not pasta.exists()
+
+
+def test_troca_prefixo_disco_ativo_segue_as_faixas(tmp_path, monkeypatch):
+    # devin PR #95: cover em CD 01 recriava CD 01 ao lado de Disco 01.
+    _metadata(
+        monkeypatch,
+        {
+            "velha1.flac": _attrs("Um", "01", disc="01", disc_count="2"),
+            "velha2.flac": _attrs("Dois", "01", disc="02", disc_count="2"),
+        },
+    )
+    raiz = tmp_path / "musica"
+    pasta = raiz / "album-velho"
+    (pasta / "CD 01").mkdir(parents=True)
+    (pasta / "CD 02").mkdir(parents=True)
+    (pasta / "CD 01" / "velha1.flac").write_bytes(b"audio dummy")
+    (pasta / "CD 02" / "velha2.flac").write_bytes(b"audio dummy")
+    (pasta / "CD 01" / "cover.jpg").write_bytes(b"x")
+
+    resultado = _organizar(raiz, tmp_path, multiple_disc_prefix="Disco")
+    assert resultado["errors"] == 0
+    album = raiz / "Artista" / "Meu álbum"
+    assert (album / "Disco 01" / "01 - Um.flac").is_file()
+    assert (album / "Disco 01" / "cover.jpg").is_file()
+    assert not (album / "CD 01").exists()
+    assert not pasta.exists()
+
+
+def test_album_aninhado_em_scans_nao_e_arte_do_externo(tmp_path, monkeypatch):
+    # devin PR #95: Scans com faixas próprias é outro álbum; a capa dele
+    # não acompanha o álbum externo.
+    _metadata(
+        monkeypatch,
+        {"solto.flac": _attrs("", "01", album="Outro")},
+    )
+    raiz, pasta = _biblioteca(tmp_path)
+    scans = pasta / "Scans"
+    scans.mkdir()
+    (scans / "solto.flac").write_bytes(b"audio dummy")  # sem TITLE
+    (scans / "cover.jpg").write_bytes(b"capa do outro")
+    (pasta / "cover.jpg").write_bytes(b"capa deste")
+
+    resultado = _organizar(raiz, tmp_path)
+    destino = _destino(resultado)
+    assert os.path.isfile(os.path.join(destino, "cover.jpg"))
+    assert (scans / "cover.jpg").read_bytes() == b"capa do outro"
+    assert (scans / "solto.flac").is_file()
+    assert not os.path.exists(os.path.join(destino, "Scans"))
+    assert any("aninhado" in a["reason"] for a in resultado["avisos"])
+
+
+def test_entre_volumes_falha_na_copia_nao_deixa_destino_truncado(tmp_path, monkeypatch):
+    # devin PR #95: shutil.move direto no nome final deixava cópia
+    # truncada bloqueando o destino após a reversão.
+    import errno
+    import shutil as shutil_mod
+
+    origem = tmp_path / "origem.flac"
+    origem.write_bytes(b"audio completo")
+    destino = tmp_path / "outro-volume" / "destino.flac"
+    rename_real = os.rename
+
+    def rename_exdev(src, dst):
+        if os.path.abspath(dst) == os.path.abspath(destino):
+            raise OSError(errno.EXDEV, "outro volume")
+        return rename_real(src, dst)
+
+    def copia_que_falha(src, dst, *args, **kwargs):
+        with open(dst, "wb") as fh:
+            fh.write(b"truncado")
+        raise OSError(errno.ENOSPC, "sem espaço")
+
+    monkeypatch.setattr(organizer.os, "rename", rename_exdev)
+    monkeypatch.setattr(shutil_mod, "copy2", copia_que_falha)
+    with pytest.raises(OSError):
+        organizer._move_no_replace(str(origem), str(destino))
+    assert origem.read_bytes() == b"audio completo"  # original intacto
+    assert not destino.exists()  # nada truncado no nome final
+    assert list(destino.parent.iterdir()) == []  # temporário limpo
+
+
+def test_entre_volumes_copia_integral_publica_sem_sobrescrever(tmp_path, monkeypatch):
+    import errno
+
+    origem = tmp_path / "origem.flac"
+    origem.write_bytes(b"audio completo")
+    destino = tmp_path / "outro-volume" / "destino.flac"
+    rename_real = os.rename
+
+    def rename_exdev(src, dst):
+        if os.path.abspath(dst) == os.path.abspath(destino):
+            raise OSError(errno.EXDEV, "outro volume")
+        return rename_real(src, dst)
+
+    monkeypatch.setattr(organizer.os, "rename", rename_exdev)
+    organizer._move_no_replace(str(origem), str(destino))
+    assert destino.read_bytes() == b"audio completo"
+    assert not origem.exists()
+    assert [p.name for p in destino.parent.iterdir()] == ["destino.flac"]
