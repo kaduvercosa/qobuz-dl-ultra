@@ -24,7 +24,8 @@ from dataclasses import dataclass
 from typing import Any, Callable, Optional
 
 from qobuz_dl import tags_journal
-from qobuz_dl.downloads.fileio import replace_atomic
+from qobuz_dl.auxiliares.progresso_jsonl import ler_eventos
+from qobuz_dl.downloads.fileio import append_line, replace_atomic
 
 logger = logging.getLogger(__name__)
 
@@ -147,30 +148,17 @@ class LyricsJournal:
             "before": _pack(before_data) if before_data is not None else None,
             "after_hash": _sha(after[1]),
         }
-        line = json.dumps(entry, ensure_ascii=False) + "\n"
         with self._lock:
-            with open(
-                os.path.join(self.journal.run_dir, LRC_LOG), "a", encoding="utf-8"
-            ) as handle:
-                handle.write(line)
+            append_line(
+                os.path.join(self.journal.run_dir, LRC_LOG),
+                json.dumps(entry, ensure_ascii=False),
+            )
             self.lrc_recorded += 1
 
 
 def _read_entries(run_dir: str) -> list[dict[str, Any]]:
-    entries: list[dict[str, Any]] = []
-    try:
-        with open(os.path.join(run_dir, LRC_LOG), encoding="utf-8") as handle:
-            for line in handle:
-                if line.strip():
-                    entries.append(json.loads(line))
-    except FileNotFoundError:
-        # Execução sem nenhum .lrc alterado.
-        pass
-    except (OSError, ValueError):
-        logger.warning(
-            "Não foi possível ler o %s de %s", LRC_LOG, run_dir, exc_info=True
-        )
-    return entries
+    # Linha rasgada (queda no meio do append) é pulada; as demais valem.
+    return ler_eventos(os.path.join(run_dir, LRC_LOG))
 
 
 def list_runs(config_dir: str) -> list[dict[str, Any]]:

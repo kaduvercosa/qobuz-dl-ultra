@@ -148,16 +148,18 @@ def _ler_flac(caminho: str) -> LeituraFaixa:
 
 
 def _ler_mp3(caminho: str) -> LeituraFaixa:
-    from mutagen.id3 import ID3
     from mutagen.mp3 import MP3
 
-    tags = ID3(caminho)
+    # Um parse só: o objeto completo dá tags e duração juntos (antes
+    # ID3 + MP3, dois parses do mesmo arquivo).
+    audio = MP3(caminho)
+    tags = getattr(audio, "tags", None)
 
     def _quadro(nome: str) -> str:
-        quadro = tags.get(nome)
+        quadro = tags.get(nome) if tags is not None else None
         return str(quadro.text[0]) if quadro and quadro.text else ""
 
-    duracao = float(getattr(MP3(caminho).info, "length", 0) or 0)
+    duracao = float(getattr(audio.info, "length", 0) or 0)
     return LeituraFaixa(
         caminho, _quadro("TSRC"), _quadro("TIT2"), _quadro("TPE1"), duracao
     )
@@ -188,11 +190,20 @@ def listar_audio(
 
 
 async def ler_pasta(
-    diretorio: str, leitor: Callable[[str], LeituraFaixa] = ler_faixa
+    diretorio: str,
+    leitor: Callable[[str], LeituraFaixa] = ler_faixa,
+    *,
+    caminhos: Iterable[str] | None = None,
 ) -> list[LeituraFaixa]:
-    """Lê todos os arquivos de áudio da pasta sem travar o laço de eventos."""
-    caminhos = await asyncio.to_thread(listar_audio, diretorio)
-    return await asyncio.to_thread(lambda: [leitor(c) for c in caminhos])
+    """Lê todos os arquivos de áudio da pasta sem travar o laço de eventos.
+
+    ``caminhos``: lista já varrida por quem chama (inventário único);
+    sem ela, lista a pasta como antes.
+    """
+    if caminhos is None:
+        caminhos = await asyncio.to_thread(listar_audio, diretorio)
+    lista = list(caminhos)
+    return await asyncio.to_thread(lambda: [leitor(c) for c in lista])
 
 
 # -------------------------------------------------------------------- grupos

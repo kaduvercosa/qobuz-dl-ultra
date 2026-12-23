@@ -309,14 +309,17 @@ def test_tag_mp3_save_unico_com_capa(tmp_path, monkeypatch):
     capa = tmp_path / "embed_cover.jpg"
     capa.write_bytes(b"\xff\xd8\xff\xe0" + b"capa" * 32)
 
+    # Um save só no objeto aberto (sessão local): conta o save do ID3.
+    import mutagen.id3 as id3_mod
+
     saves = []
-    original = metadata.gravar_tags
+    original_save = id3_mod.ID3.save
 
-    def contando(*args, **kwargs):
-        saves.append(kwargs.get("capa"))
-        return original(*args, **kwargs)
+    def contando(self, *args, **kwargs):
+        saves.append(1)
+        return original_save(self, *args, **kwargs)
 
-    monkeypatch.setattr(metadata, "gravar_tags", contando)
+    monkeypatch.setattr(id3_mod.ID3, "save", contando)
     item = {
         "id": 1,
         "title": "Faixa",
@@ -345,9 +348,8 @@ def test_tag_mp3_save_unico_com_capa(tmp_path, monkeypatch):
         embed_cover_path=str(capa),
         cover_source="Qobuz",
     )
-    # Um save só, com os bytes da capa; APIC presente no resultado.
+    # Um save só (tags + capa + links no mesmo objeto); APIC presente.
     assert len(saves) == 1
-    assert saves[0] == capa.read_bytes()
     audio = ID3(str(destino))
     assert any(chave.startswith("APIC") for chave in audio.keys())
 

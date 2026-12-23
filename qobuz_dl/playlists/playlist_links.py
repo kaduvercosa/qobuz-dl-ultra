@@ -107,19 +107,51 @@ def save_links(pl_dir: Any, links: Any) -> None:
 
 
 def add_link(pl_dir: Any, track_id: Any, target_path: Any) -> None:
+    add_links(pl_dir, [(track_id, target_path)])
+
+
+def add_links(pl_dir: Any, pares: Any) -> int:
+    """Grava vários links com UMA leitura e UMA gravação do arquivo.
+
+    Antes, ``add_link`` por faixa relia e reescrevia o
+    ``.playlist_links.json`` inteiro a cada faixa (quadrático numa
+    playlist grande). O formato gravado é o mesmo; a gravação continua
+    atômica (temporário + replace), então cair no meio do lote mantém o
+    arquivo anterior inteiro. Devolve quantos links entraram/mudaram.
+    """
+    itens = [(str(tid), alvo) for tid, alvo in (pares or [])]
+    if not itens:
+        return 0
     links = load_links(pl_dir)
-    links[str(track_id)] = os.path.relpath(
-        os.path.abspath(target_path), os.path.abspath(pl_dir)
-    )
-    save_links(pl_dir, links)
+    base = os.path.abspath(pl_dir)
+    mudados = 0
+    for tid, alvo in itens:
+        relativo = os.path.relpath(os.path.abspath(alvo), base)
+        if links.get(tid) != relativo:
+            links[tid] = relativo
+            mudados += 1
+    if mudados:
+        save_links(pl_dir, links)
+    return mudados
 
 
 def remove_link(pl_dir: Any, track_id: Any) -> bool:
+    return remove_links(pl_dir, [track_id]) == 1
+
+
+def remove_links(pl_dir: Any, track_ids: Any) -> int:
+    """Remove vários links com UMA leitura e UMA gravação (ver add_links).
+
+    Devolve quantos links existiam e saíram. Sem mudança, não grava nada.
+    """
+    ids = [str(tid) for tid in (track_ids or [])]
+    if not ids:
+        return 0
     links = load_links(pl_dir)
-    if links.pop(str(track_id), None) is not None:
+    removidos = sum(1 for tid in ids if links.pop(tid, None) is not None)
+    if removidos:
         save_links(pl_dir, links)
-        return True
-    return False
+    return removidos
 
 
 def valid_links(pl_dir: Any) -> Any:
@@ -147,6 +179,33 @@ def link_existing_track(pl_dir: Any, track_id: Any, existing_path: Any) -> bool:
     except OSError as e:
         logger.debug("Falha ao gravar link de playlist: %s", e)
         return False
+
+
+def link_existing_tracks(pl_dir: Any, pares: Any) -> int:
+    """Versão em lote de ``link_existing_track``: uma leitura, uma gravação.
+
+    ``pares``: iterável de ``(track_id, caminho_existente)``. As mesmas
+    guardas valem por faixa (arquivo existe, fora da própria playlist).
+    Devolve quantos links foram criados/atualizados.
+    """
+    if not pl_dir:
+        return 0
+    validos = []
+    for track_id, existing_path in pares or []:
+        if not existing_path or not os.path.isfile(existing_path):
+            continue
+        if os.path.abspath(existing_path) == os.path.abspath(pl_dir) or _is_under(
+            existing_path, pl_dir
+        ):
+            continue
+        validos.append((track_id, existing_path))
+    if not validos:
+        return 0
+    try:
+        return add_links(pl_dir, validos)
+    except OSError as e:
+        logger.debug("Falha ao gravar links de playlist: %s", e)
+        return 0
 
 
 # --------------------------------------------------------------------------

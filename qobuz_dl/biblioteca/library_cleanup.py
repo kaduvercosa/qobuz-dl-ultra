@@ -22,38 +22,38 @@
 
 from __future__ import annotations
 
+import asyncio
 import os
-from typing import Any
+import time
+from typing import Any, Optional
 
 from qobuz_dl import fileio, ui
+from qobuz_dl.biblioteca.inventario import Inventario, inventariar
+from qobuz_dl.biblioteca.inventario import (
+    temporarios_abandonados as _temporarios_do_inventario,
+)
 
 IDADE_PADRAO_HORAS = 24.0
 _LISTA_MAX = 15
 
 
-def pastas_vazias(raiz: str, ignorar: frozenset = frozenset()) -> list[str]:
+def pastas_vazias(
+    raiz: str,
+    ignorar: frozenset = frozenset(),
+    *,
+    inventario: Optional[Inventario] = None,
+) -> list[str]:
     """Pastas sob ``raiz`` sem nenhum arquivo, nem em subpastas.
 
     ``ignorar`` são arquivos que serão apagados antes (os temporários): pastas
     que só tinham eles contam como vazias. Links simbólicos nunca contam. A
     própria ``raiz`` nunca entra. A ordem é de baixo para cima, então apagar na
-    sequência esvazia os pais.
+    sequência esvazia os pais. Com ``inventario`` (varredura já feita por
+    quem chama), não varre a árvore de novo.
     """
-    vazias: set[str] = set()
-    resultado: list[str] = []
-    for dirpath, dirnames, filenames in os.walk(raiz, topdown=False):
-        if os.path.abspath(dirpath) == os.path.abspath(raiz):
-            continue
-        if os.path.islink(dirpath):
-            continue
-        tem_arquivo = any(
-            os.path.join(dirpath, nome) not in ignorar for nome in filenames
-        )
-        subpastas_ok = all(os.path.join(dirpath, d) in vazias for d in dirnames)
-        if not tem_arquivo and subpastas_ok:
-            vazias.add(dirpath)
-            resultado.append(dirpath)
-    return resultado
+    if inventario is None:
+        inventario = inventariar(raiz)
+    return inventario.pastas_vazias(ignorar)
 
 
 def _remover_pastas(pastas: list[str]) -> list[str]:
@@ -68,6 +68,33 @@ def _remover_pastas(pastas: list[str]) -> list[str]:
     return removidas
 
 
+def _executar_limpeza(
+    raiz: str, *, apagar: bool, horas: float
+) -> tuple[list[str], list[str]]:
+    """Varredura única + remoções (síncrono: chamar em thread).
+
+    Antes eram dois ``os.walk`` (temporários e pastas vazias) rodando
+    no event loop; agora um inventário só alimenta os dois.
+    """
+    inicio = time.time()
+    inventario = inventariar(raiz)
+    candidatos = _temporarios_do_inventario(
+        inventario,
+        max_age_seconds=horas * 3600,
+        patterns=fileio.STALE_PATTERNS,
+        inicio=inicio,
+    )
+    if apagar:
+        temporarios = [c for c in candidatos if fileio.safe_remove(c)]
+    else:
+        temporarios = candidatos
+    # Em simulação os temporários ainda existem: conte-os como já removidos.
+    vazias = pastas_vazias(raiz, ignorar=frozenset(temporarios), inventario=inventario)
+    if apagar:
+        vazias = _remover_pastas(vazias)
+    return temporarios, vazias
+
+
 async def cmd_cleanup(args: Any, *, directory: str) -> int:
     """Executa ``cleanup``; devolve 0 (ok) ou 1 (pasta inexistente)."""
     raiz = os.path.abspath(os.path.expanduser(directory))
@@ -79,13 +106,9 @@ async def cmd_cleanup(args: Any, *, directory: str) -> int:
     horas = getattr(args, "idade", None)
     horas = IDADE_PADRAO_HORAS if horas is None else float(horas)
 
-    temporarios = fileio.cleanup_stale_parts(
-        raiz, max_age_seconds=horas * 3600, dry_run=not apagar
+    temporarios, vazias = await asyncio.to_thread(
+        _executar_limpeza, raiz, apagar=apagar, horas=horas
     )
-    # Em simulação os temporários ainda existem: conte-os como já removidos.
-    vazias = pastas_vazias(raiz, ignorar=frozenset(temporarios))
-    if apagar:
-        vazias = _remover_pastas(vazias)
 
     titulo = "LIMPEZA" if apagar else "LIMPEZA (simulação)"
     painel = ui.Painel(titulo)

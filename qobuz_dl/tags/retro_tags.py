@@ -47,6 +47,8 @@ from qobuz_dl.downloads.executors import escrita_executor, rodar, scan_executor
 from qobuz_dl.http_download import make_client
 from qobuz_dl.rede.concurrency import falha_de_item_nao_eh_fatal
 from qobuz_dl.tags import comentario as _comentario
+from qobuz_dl.tags import link_tags
+from qobuz_dl.tags.sessao_arquivo import SessaoArquivo, leitura_cacheada_ou_none
 
 
 async def _aguardar_executor(loop, func, *args):
@@ -141,9 +143,36 @@ def find_audio_files(directory_path: str) -> list[str]:
     return found
 
 
+def _album_id_da_leitura(tags: Mapping) -> Optional[str]:
+    """ID do álbum do dicionário de tags já lido (sem reabrir)."""
+    normalizadas = {
+        str(chave).upper().replace(" ", "").replace("_", ""): valores
+        for chave, valores in tags.items()
+    }
+    for tag in ("QOBUZALBUMID", "ALBUMID"):
+        valores = normalizadas.get(tag) or []
+        for valor in valores:
+            if str(valor).strip():
+                return str(valor).strip()
+    for comment in tags.get("COMMENT", []):
+        match = re.search(r"qobuz\.com/album/([0-9a-zA-Z]+)", str(comment))
+        if match:
+            return match.group(1)
+    return None
+
+
 def extract_album_id(file_path: str) -> Optional[str]:
-    """Le o ID Qobuz do album nas tags, quando estiver disponivel."""
+    """Le o ID Qobuz do album nas tags, quando estiver disponivel.
+
+    Da leitura cacheada da pré-varredura quando ela parseou (um
+    parse por faixa para IDs, snapshot, capa e ReplayGain); sem
+    leitura, o caminho direto de sempre.
+    """
     extension = os.path.splitext(file_path)[1].lower()
+    if extension in AUDIO_EXTENSIONS:
+        leitura = leitura_cacheada_ou_none(file_path, link_tags.VOCABULARIO)
+        if leitura is not None:
+            return _album_id_da_leitura(leitura.tags)
 
     try:
         if extension == ".flac":
@@ -183,8 +212,22 @@ def extract_album_id(file_path: str) -> Optional[str]:
 
 
 def snapshot_tags(file_path: str) -> dict:
-    """Captura tags e estado da capa para comparar antes/depois do retag."""
+    """Captura tags e estado da capa para comparar antes/depois do retag.
+
+    Da leitura cacheada quando ela parseou (mesmo formato de texto/
+    arte); sem leitura, parse direto como antes.
+    """
     extension = os.path.splitext(file_path)[1].lower()
+    if extension in AUDIO_EXTENSIONS:
+        leitura = leitura_cacheada_ou_none(file_path, link_tags.VOCABULARIO)
+        if leitura is not None and leitura.snapshot_texto is not None:
+            return {
+                "text": {
+                    chave: list(valores)
+                    for chave, valores in leitura.snapshot_texto.items()
+                },
+                "art": list(leitura.arte),
+            }
     snapshot: dict = {"text": {}, "art": []}
 
     try:
@@ -214,7 +257,9 @@ def snapshot_tags(file_path: str) -> dict:
 
                 text = getattr(frame, "text", None)
                 url = getattr(frame, "url", None)  # WXXX: link só com a URL
-                if text is not None:
+                if isinstance(text, str):
+                    snapshot["text"][key] = [text]
+                elif text is not None:
                     snapshot["text"][key] = [str(value) for value in text]
                 elif isinstance(url, str) and url:
                     snapshot["text"][key] = [url]
@@ -571,9 +616,19 @@ async def _resolve_metadata(client, track_id, album_id, album_cache):
     if album_id:
         album_meta = await _fetch_album(client, album_id, album_cache)
         if album_meta:
-            for item in (album_meta.get("tracks") or {}).get("items", []):
-                if str(item.get("id")) == str(track_id):
-                    return item, album_meta, False
+            # Índice track_id -> item montado uma vez por álbum e
+            # guardado junto ao cache: faixa a faixa é consulta
+            # direta, sem varrer a lista de faixas do álbum.
+            chave_indice = ("__indice_faixas__", album_id)
+            indice = album_cache.get(chave_indice)
+            if indice is None:
+                indice = {}
+                for item in (album_meta.get("tracks") or {}).get("items", []):
+                    indice.setdefault(str(item.get("id")), item)
+                album_cache[chave_indice] = indice
+            item = indice.get(str(track_id))
+            if item is not None:
+                return item, album_meta, False
 
     if track_meta is None:
         track_meta = await client.get_track_meta(track_id)
@@ -1427,15 +1482,25 @@ async def _normalizar_offline(
     multivalorado conforme `--multi-tags`), força a ordem canônica do
     COMMENT e preserva capa e vocabulário alheio. Na simulação grava
     numa cópia temporária e compara.
+
+    Um parse só: a leitura cacheada dá as tags e o snapshot de antes;
+    a escrita é uma sessão local (tags + links legados num save,
+    forçando a ordem canônica mesmo quando só reordena -- nunca pula
+    o save por equivalência) e o snapshot de depois sai do objeto
+    gravado, sem reler. Sem leitura/sessão (arquivo ilegível para a
+    ponte), vale o caminho do núcleo publicado de sempre.
     """
     from ultra_core.tags import gravar_tags, ler_tags
 
-    from qobuz_dl import link_tags
-
     loop = asyncio.get_running_loop()
-    antes = await loop.run_in_executor(
-        None, lambda: ler_tags(file_path, link_tags.VOCABULARIO)
-    )
+
+    def _ler_antes():
+        leitura = leitura_cacheada_ou_none(file_path, link_tags.VOCABULARIO)
+        if leitura is not None:
+            return {chave: list(valores) for chave, valores in leitura.tags.items()}
+        return ler_tags(file_path, link_tags.VOCABULARIO)
+
+    antes = await loop.run_in_executor(None, _ler_antes)
     dicionario = _dicionario_offline(antes, settings)
     replaygain_detalhe = await _completar_replaygain_offline(
         file_path,
@@ -1447,6 +1512,7 @@ async def _normalizar_offline(
     work_path = file_path
     work_dir = None
     journal_iniciado = False
+    after: dict | None = None
     try:
         if dry_run:
             work_dir = tempfile.mkdtemp(prefix="qdl_tags_offline_")
@@ -1456,32 +1522,51 @@ async def _normalizar_offline(
             journal_iniciado = True
             await _aguardar_executor(loop, journal.begin, file_path)
         try:
-            await _aguardar_executor(
-                loop,
-                functools.partial(
-                    gravar_tags,
-                    work_path,
-                    dicionario,
-                    capa=None,
-                    opcoes=metadata._opcoes_tags(
-                        settings,
-                        remover_chaves=metadata._chaves_removidas_por_toggle(settings),
-                    ),
-                    vocabulario=link_tags.VOCABULARIO,
-                ),
-            )
-            # Tags de link derivadas do COMMENT final, legado inclusive
-            # (a extração do núcleo publicado não lê "Track Qobuz:").
-            await _aguardar_executor(
-                loop,
-                functools.partial(
-                    metadata.aplicar_link_tags_do_comentario, work_path, settings
-                ),
-            )
+
+            def _gravar():
+                opcoes = metadata._opcoes_tags(
+                    settings,
+                    remover_chaves=metadata._chaves_removidas_por_toggle(settings),
+                )
+                try:
+                    sessao = SessaoArquivo(
+                        work_path, link_tags.VOCABULARIO, preferir_local=True
+                    )
+                except Exception:
+                    gravar_tags(
+                        work_path,
+                        dicionario,
+                        capa=None,
+                        opcoes=opcoes,
+                        vocabulario=link_tags.VOCABULARIO,
+                    )
+                    # Tags de link do COMMENT final, legado inclusive.
+                    metadata.aplicar_link_tags_do_comentario(work_path, settings)
+                    return None
+                sessao.aplicar_tags(
+                    dicionario, opcoes=opcoes, vocabulario=link_tags.VOCABULARIO
+                )
+                audio = sessao.audio
+                comentario = dicionario.get("COMMENT")
+                if sessao.formato == "flac":
+                    metadata._aplicar_links_flac(audio, comentario, settings)
+                    sessao.salvar(padding=lambda info: 8192)
+                else:
+                    metadata._aplicar_links_id3(audio, comentario, settings)
+                    versao = audio.version[1]
+                    sessao.salvar(v2_version=versao if versao in (3, 4) else 4)
+                leitura_final = sessao.leitura()
+                return {
+                    "text": leitura_final.snapshot_texto or {},
+                    "art": list(leitura_final.arte),
+                }
+
+            after = await _aguardar_executor(loop, _gravar)
         finally:
             if journal is not None and not dry_run and journal_iniciado:
                 await _aguardar_executor(loop, journal.finish, file_path)
-        after = await _aguardar_executor(loop, snapshot_tags, work_path)
+        if after is None:
+            after = await _aguardar_executor(loop, snapshot_tags, work_path)
     finally:
         if work_dir:
             shutil.rmtree(work_dir, ignore_errors=True)
@@ -1676,7 +1761,6 @@ async def retag_directory(
     track_cover_locks: dict[str, asyncio.Lock] = {}
     shared_holder: dict[str, Optional[CoverDecision]] = {"decision": None}
     last_album_key = None
-    journal_lock = asyncio.Lock()
 
     def _lock_for(locks: dict[str, asyncio.Lock], key: Any) -> asyncio.Lock:
         return locks.setdefault(str(key), asyncio.Lock())
@@ -1756,15 +1840,11 @@ async def retag_directory(
                     if track_progress:
                         track_progress.mark(file_path, "not_searched")
                     return
-                journal_locked_offline = False
                 # Todos os caminhos em que não é definido saem por `return`;
                 # o valor inicial só silencia o possibly-undefined do mypy
                 # (try/except/finally).
                 resultado: Any = None
                 try:
-                    if journal is not None and not dry_run:
-                        await journal_lock.acquire()
-                        journal_locked_offline = True
                     resultado = await _normalizar_offline(
                         file_path,
                         settings,
@@ -1781,9 +1861,6 @@ async def retag_directory(
                         [ui.Par("Erro", f"ao normalizar: {exc}")],
                     )
                     return
-                finally:
-                    if journal_locked_offline:
-                        journal_lock.release()
                 changed_keys = resultado["changed_keys"]
                 if resultado["changed"]:
                     stats["updated"] += 1
@@ -2072,12 +2149,18 @@ async def retag_directory(
                 try:
                     from ultra_core.tags import ler_tags
 
-                    from qobuz_dl import link_tags
+                    def _tags_rg():
+                        leitura = leitura_cacheada_ou_none(
+                            file_path, link_tags.VOCABULARIO
+                        )
+                        if leitura is not None:
+                            return {
+                                chave: list(valores)
+                                for chave, valores in leitura.tags.items()
+                            }
+                        return ler_tags(file_path, link_tags.VOCABULARIO)
 
-                    before_rg = await loop.run_in_executor(
-                        None,
-                        lambda: ler_tags(file_path, link_tags.VOCABULARIO),
-                    )
+                    before_rg = await loop.run_in_executor(None, _tags_rg)
                     item_para_tags, replaygain_detalhe = await _preparar_replaygain_api(
                         file_path,
                         before_rg,
@@ -2097,15 +2180,11 @@ async def retag_directory(
 
             work_path = file_path  # arquivo que de fato recebe a gravação
             after: dict | None = None
-            journal_locked = False
             journal_iniciado = False
 
             try:
-                if journal is not None and not dry_run:
-                    # Journal.begin/finish usam um único pending.json e não são
-                    # concorrentes-seguros: proteja a transação do arquivo inteiro.
-                    await journal_lock.acquire()
-                    journal_locked = True
+                # Journal.begin/finish são seguros em paralelo (pending por
+                # arquivo): a gravação não fica mais serializada pela trava.
                 if dry_run:
                     # Simulação: grava numa cópia e compara com o original.
                     assert work_dir
@@ -2126,46 +2205,31 @@ async def retag_directory(
                             f"({exc}); o arquivo NÃO foi alterado"
                         ) from exc
 
+                resultado_tag: dict = {}
                 if covers_only:
                     # Modo "so capas": nenhuma tag e regravada; so a imagem
-                    # (e a origem da capa no comentario) quando ha capa nova.
-                    if cover_path:
-                        embedded = await _aguardar_executor(
-                            loop,
-                            functools.partial(
-                                metadata.replace_cover_only,
-                                work_path,
-                                cover_path,
-                                cover_source=cover_source,
-                                settings=settings,
-                            ),
-                        )
-                        if not embedded:
-                            cover_source = None
-                            cover_outcome = "embed_failed"
-                            cover_status = "a gravação da imagem no arquivo falhou"
-                            stats["apple_failed"] += 1
-                    # Mesmo que a capa atual seja mantida (ou não haja imagem
-                    # para embutir), aproveita os links capturados pela busca.
-                    try:
-                        await _aguardar_executor(
-                            loop,
-                            functools.partial(
-                                metadata.update_service_links_only,
-                                work_path,
-                                album,
-                                item,
-                                settings=settings,
-                            ),
-                        )
-                    except Exception:
-                        # Links são complementares: uma falha ao atualizar o
-                        # COMMENT não pode invalidar a troca da capa.
-                        logger.debug(
-                            "Falha ao atualizar links Apple em %s",
-                            file_path,
-                            exc_info=True,
-                        )
+                    # (e a origem da capa no comentario) quando ha capa
+                    # nova, e os links Qobuz/Apple NA MESMA sessão/save
+                    # -- mesmo com a capa mantida ou sem imagem nova,
+                    # sem abrir/salvar o arquivo duas vezes. Falha só
+                    # de links não invalida a capa (isolada lá dentro).
+                    embedded = await _aguardar_executor(
+                        loop,
+                        functools.partial(
+                            metadata.replace_cover_only,
+                            work_path,
+                            cover_path,
+                            cover_source=cover_source,
+                            settings=settings,
+                            qobuz_album=album,
+                            qobuz_item=item,
+                        ),
+                    )
+                    if cover_path and not embedded:
+                        cover_source = None
+                        cover_outcome = "embed_failed"
+                        cover_status = "a gravação da imagem no arquivo falhou"
+                        stats["apple_failed"] += 1
                 else:
                     await _aguardar_executor(
                         loop,
@@ -2185,10 +2249,15 @@ async def retag_directory(
                             # capa que ja estavam la (senao o retag as apagava).
                             preserve_cover_info=True,
                             include_service_links=not tags_only,
+                            resultado_out=resultado_tag,
                         ),
                     )
 
-                after = await _aguardar_executor(loop, snapshot_tags, work_path)
+                # Snapshot de depois do objeto já gravado quando a
+                # gravação o devolveu; senão, leitura (cacheada).
+                after = resultado_tag.get("snapshot") or await _aguardar_executor(
+                    loop, snapshot_tags, work_path
+                )
 
             except Exception as exc:
                 stats["errors"] += 1
@@ -2212,8 +2281,6 @@ async def retag_directory(
                         logger.debug(
                             "Falha ao fechar o registro de %s: %s", file_path, exc
                         )
-                if journal_locked:
-                    journal_lock.release()
                 if dry_run and work_path != file_path:
                     try:
                         os.remove(work_path)

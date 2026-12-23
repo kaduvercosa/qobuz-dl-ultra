@@ -5,8 +5,14 @@ mtime+tamanho DEPOIS de gravar a letra: se o arquivo mudar depois (ou for
 trocado), ele volta a ser processado. Resultados ADIADO (o Qobuz recusou) e
 FALHA valem nova tentativa mesmo já registrados.
 
-Arquivo: <config>/lyrics_progress/<hash da pasta>.json. Ele é só uma conveniência:
-se não puder ser lido ou gravado, o `lyrics` funciona do mesmo jeito.
+Arquivos: <config>/lyrics_progress/<hash da pasta>.json (snapshot) +
+<hash>.jsonl (diário append-only: um evento por arquivo, custo constante —
+antes o JSON inteiro era reescrito a cada 50 arquivos/3 s, quadrático em
+biblioteca grande). O snapshot só é reescrito na compactação (fim da
+execução ou diário grande demais) e a leitura funde os dois tolerando a
+última linha rasgada de uma queda. Progresso antigo (só o .json) continua
+sendo lido. É só uma conveniência: se não puder ser lido ou gravado, o
+`lyrics` funciona do mesmo jeito.
 """
 
 import hashlib
@@ -15,17 +21,21 @@ import logging
 import os
 import tempfile
 import threading
-import time
 from typing import Any, Optional
 
+from qobuz_dl.auxiliares.progresso_jsonl import DiarioAppend, ler_eventos
 from qobuz_dl.downloads.fileio import replace_atomic
 
 logger = logging.getLogger(__name__)
 
 PROGRESS_DIRNAME = "lyrics_progress"
 RETRY_STATUSES = ("ADIADO", "FALHA")
+# Mantidos por compatibilidade: cada registro é anexado ao diário na hora;
+# a compactação acontece no fim ou quando o diário passa de
+# max(_COMPACTAR_MINIMO, 2× arquivos conhecidos) linhas.
 _SAVE_EVERY = 50
 _SAVE_SECONDS = 3.0
+_COMPACTAR_MINIMO = 512
 
 
 def _signature(path: str) -> Optional[str]:
@@ -64,18 +74,22 @@ class LyricsProgress:
 
     def __init__(self, path: str, root: str, data: dict[str, Any]) -> None:
         self.path = path
+        self.log_path = path[: -len(".json")] + ".jsonl"
         self.root = os.path.abspath(root)
         files = data.get("files")
         self._files: dict[str, dict[str, str]] = (
             files if isinstance(files, dict) else {}
         )
         self._finished: bool = bool(data.get("finished", True))
+        seq = data.get("seq")
+        self._seq_snapshot: int = seq if isinstance(seq, int) else 0
+        self._diario = DiarioAppend(self.log_path)
+        self._conhecido = bool(data)
         # A execução anterior começou e não chegou ao fim (CTRL+C, queda, erro).
         self.interrupted: bool = bool(data) and not self._finished
         self.skipping: bool = False
         self._dirty = False
         self._since_save = 0
-        self._last_save = time.monotonic()
         self._lock = threading.Lock()
         self._io_lock = threading.Lock()
 
@@ -90,7 +104,35 @@ class LyricsProgress:
                 data = loaded
         except (OSError, ValueError):
             logger.debug("Sem progresso anterior do lyrics em %s", path)
-        return cls(path, root, data)
+        progress = cls(path, root, data)
+        progress._replay()
+        return progress
+
+    def _replay(self) -> None:
+        """Aplica os eventos do diário posteriores ao snapshot."""
+        eventos = ler_eventos(self.log_path)
+        self._diario.linhas = len(eventos)
+        maior_seq = self._seq_snapshot
+        for evento in eventos:
+            seq = evento.get("seq")
+            if not isinstance(seq, int) or seq <= self._seq_snapshot:
+                continue  # já aplicado no snapshot (compactação interrompida)
+            maior_seq = max(maior_seq, seq)
+            op = evento.get("op")
+            if op == "record":
+                chave = evento.get("key")
+                if isinstance(chave, str):
+                    self._files[chave] = {
+                        "sig": str(evento.get("sig") or ""),
+                        "status": str(evento.get("status") or ""),
+                    }
+                    self._finished = False
+                    self._conhecido = True
+            elif op == "finish":
+                self._finished = True
+                self._conhecido = True
+        self._diario.seq = maior_seq
+        self.interrupted = self._conhecido and not self._finished
 
     def _rel(self, path: str) -> str:
         return os.path.relpath(os.path.abspath(path), self.root)
@@ -128,41 +170,77 @@ class LyricsProgress:
         signature = _signature(path)
         if signature is None:
             return
+        chave = self._rel(path)
         with self._lock:
-            self._files[self._rel(path)] = {"sig": signature, "status": status}
+            self._files[chave] = {"sig": signature, "status": status}
             self._finished = False
+            self._conhecido = True
             self._dirty = True
             self._since_save += 1
-            due = (
-                self._since_save >= _SAVE_EVERY
-                or time.monotonic() - self._last_save >= _SAVE_SECONDS
+            try:
+                self._diario.anexar(
+                    {"op": "record", "key": chave, "sig": signature, "status": status}
+                )
+            except OSError as exc:
+                logger.debug("Não gravou o progresso do lyrics: %s", exc)
+            compactar = self._diario.linhas > max(
+                _COMPACTAR_MINIMO, 2 * len(self._files)
             )
-        if due:
+        if compactar:
             self.save()
 
     def finish(self) -> None:
         """Marca a execução como concluída (não é mais 'interrompida')."""
         with self._lock:
             self._finished = True
+            self._conhecido = True
             self._dirty = True
-        self.save()
-
-    def save(self) -> None:
-        with self._io_lock:
-            with self._lock:
-                if not self._dirty:
-                    return
-                payload: dict[str, Any] = {
-                    "root": self.root,
-                    "finished": self._finished,
-                    "files": {k: dict(v) for k, v in self._files.items()},
-                }
-                self._dirty = False
-                self._since_save = 0
-                self._last_save = time.monotonic()
             try:
-                _atomic_write_json(self.path, payload)
+                self._diario.anexar({"op": "finish"})
             except OSError as exc:
                 logger.debug("Não gravou o progresso do lyrics: %s", exc)
-                with self._lock:
-                    self._dirty = True
+        with self._io_lock:
+            self._compactar()
+
+    def save(self) -> None:
+        """Garante o diário em disco; compacta se ele cresceu demais."""
+        with self._io_lock:
+            with self._lock:
+                compactar = self._dirty and self._diario.linhas > max(
+                    _COMPACTAR_MINIMO, 2 * len(self._files)
+                )
+                if not compactar:
+                    self._diario.fechar()
+                    self._dirty = False
+                    self._since_save = 0
+                    return
+            self._compactar()
+
+    def _compactar(self) -> None:
+        """Grava o snapshot canônico e esvazia o diário (nesta ordem).
+
+        Quem chama segura ``_io_lock`` (compactações não se atropelam).
+        """
+        with self._lock:
+            payload: dict[str, Any] = {
+                "root": self.root,
+                "finished": self._finished,
+                "seq": self._diario.seq,
+                "files": {k: dict(v) for k, v in self._files.items()},
+            }
+        try:
+            _atomic_write_json(self.path, payload)
+        except OSError as exc:
+            logger.debug("Não gravou o progresso do lyrics: %s", exc)
+            return  # diário intacto: nada se perde
+        with self._lock:
+            self._seq_snapshot = payload["seq"]
+            self._dirty = False
+            self._since_save = 0
+            # Registro que chegou durante a gravação do snapshot tem seq
+            # maior e continua só no diário: esvaziar apagaria esse evento.
+            # A releitura pula seq já aplicado, então manter o diário é seguro.
+            if self._diario.seq == payload["seq"]:
+                self._diario.esvaziar()
+            else:
+                self._diario.linhas = self._diario.seq - payload["seq"]

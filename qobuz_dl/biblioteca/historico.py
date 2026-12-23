@@ -298,8 +298,81 @@ def tem_historico(db_path: Any) -> bool:
 
 
 def total_de_repetidas(db_path: Any) -> int:
-    """Quantas faixas (IDs) foram baixadas mais de uma vez."""
-    return len(repetidas(db_path, limite=0))
+    """Quantas faixas (IDs) foram baixadas mais de uma vez.
+
+    Contagem no SQL: antes carregava todos os grupos repetidos só
+    para contar quantos eram.
+    """
+    try:
+        conn = _abrir_para_ler(db_path)
+        if conn is None:
+            return 0
+        with closing(conn):
+            (n,) = conn.execute(
+                f"SELECT COUNT(*) FROM (SELECT track_id FROM {TABELA} "
+                "GROUP BY track_id HAVING COUNT(*) > 1)"
+            ).fetchone()
+    except sqlite3.Error as exc:
+        logger.debug("Não foi possível contar as repetidas: %s", exc)
+        return 0
+    return int(n)
+
+
+def resumo(db_path: Any, limite: int = 20) -> dict[str, Any]:
+    """Tudo que ``duplicates --historico`` mostra, numa conexão só.
+
+    Antes eram 4 aberturas do banco (repetidas, total, tem histórico
+    e ISRC repetido), cada uma conferindo a tabela de novo.
+    """
+    vazio: dict[str, Any] = {
+        "tem_historico": False,
+        "repetidas": [],
+        "total_repetidas": 0,
+        "isrc_com_ids_diferentes": 0,
+    }
+    try:
+        conn = _abrir_para_ler(db_path)
+        if conn is None:
+            return vazio
+        with closing(conn):
+            tem = conn.execute(f"SELECT 1 FROM {TABELA} LIMIT 1").fetchone()
+            if tem is None:
+                return vazio
+            sql = (
+                "SELECT track_id, "
+                "(SELECT titulo FROM {t} h2 WHERE h2.track_id=h.track_id "
+                "ORDER BY h2.n DESC LIMIT 1), "
+                "(SELECT artista FROM {t} h3 WHERE h3.track_id=h.track_id "
+                "ORDER BY h3.n DESC LIMIT 1), "
+                "COUNT(*), MAX(baixado_em) FROM {t} h "
+                "GROUP BY track_id HAVING COUNT(*) > 1 "
+                "ORDER BY COUNT(*) DESC, MAX(baixado_em) DESC, track_id"
+            ).format(t=TABELA)
+            params: tuple[int, ...] = ()
+            if limite > 0:
+                sql += " LIMIT ?"
+                params = (int(limite),)
+            linhas = conn.execute(sql, params).fetchall()
+            (total,) = conn.execute(
+                f"SELECT COUNT(*) FROM (SELECT track_id FROM {TABELA} "
+                "GROUP BY track_id HAVING COUNT(*) > 1)"
+            ).fetchone()
+            (mesmo_isrc,) = conn.execute(
+                f"SELECT COUNT(*) FROM (SELECT isrc FROM {TABELA} WHERE isrc<>'' "
+                "GROUP BY isrc HAVING COUNT(DISTINCT track_id) > 1)"
+            ).fetchone()
+    except sqlite3.Error as exc:
+        logger.debug("Não foi possível resumir o histórico: %s", exc)
+        return vazio
+    return {
+        "tem_historico": True,
+        "repetidas": [
+            Repetida(str(i), _texto(t), _texto(a), int(v), _texto(u))
+            for i, t, a, v, u in linhas
+        ],
+        "total_repetidas": int(total),
+        "isrc_com_ids_diferentes": int(mesmo_isrc),
+    }
 
 
 def isrc_com_ids_diferentes(db_path: Any) -> int:

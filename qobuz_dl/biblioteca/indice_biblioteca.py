@@ -57,6 +57,14 @@ def _estatisticas(caminho: str) -> Optional[os.stat_result]:
 
 def _abrir(index_path: str) -> sqlite3.Connection:
     conn = sqlite3.connect(index_path, timeout=10)
+    conn.execute("PRAGMA busy_timeout=5000")
+    try:
+        # Índice é cache regenerável: WAL + synchronous=NORMAL, sem
+        # fsync cheio a cada transação de indexação.
+        conn.execute("PRAGMA journal_mode=WAL")
+        conn.execute("PRAGMA synchronous=NORMAL")
+    except sqlite3.DatabaseError:
+        logger.debug("WAL indisponível no índice", exc_info=True)
     conn.execute(
         "CREATE TABLE IF NOT EXISTS arquivos ("
         "caminho TEXT PRIMARY KEY, mtime_ns INTEGER NOT NULL, "
@@ -171,19 +179,32 @@ def atualizar(
 
 def consultar(index_path: str, track_id: Any) -> list[ArquivoIndexado]:
     """Arquivos do índice com esta tag de ID (vazio se não há índice)."""
-    if not os.path.isfile(index_path):
-        return []
+    return consultar_lote(index_path, [track_id]).get(str(track_id), [])
+
+
+def consultar_lote(index_path: str, track_ids: Any) -> dict[str, list[ArquivoIndexado]]:
+    """Arquivos de vários IDs numa conexão/consulta (``IN`` em blocos)."""
+    lista = [str(i) for i in dict.fromkeys(track_ids or [])]
+    if not lista or not os.path.isfile(index_path):
+        return {}
+    achados: dict[str, list[ArquivoIndexado]] = {i: [] for i in lista}
     conn = sqlite3.connect(index_path, timeout=10)
     try:
-        linhas = conn.execute(
-            "SELECT caminho, formato, bits, taxa_khz FROM arquivos WHERE track_id=?",
-            (str(track_id),),
-        ).fetchall()
+        for inicio in range(0, len(lista), 400):
+            parte = lista[inicio : inicio + 400]
+            for track_id, caminho, formato, bits, taxa in conn.execute(
+                "SELECT track_id, caminho, formato, bits, taxa_khz "
+                f"FROM arquivos WHERE track_id IN ({','.join('?' * len(parte))})",
+                parte,
+            ):
+                achados.setdefault(str(track_id), []).append(
+                    ArquivoIndexado(
+                        caminho, formato or "", int(bits or 0), float(taxa or 0)
+                    )
+                )
     finally:
         conn.close()
-    return [
-        ArquivoIndexado(c, f or "", int(b or 0), float(t or 0)) for c, f, b, t in linhas
-    ]
+    return achados
 
 
 def nivel_de_qualidade(formato: str, bits: int, taxa_khz: float) -> int:

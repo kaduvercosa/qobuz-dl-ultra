@@ -658,18 +658,57 @@ def _letras(caminho: str, campos: dict) -> dict:
 # --------------------------------------------------------------------------
 # Diagnóstico
 # --------------------------------------------------------------------------
-def _diagnostico(
-    caminho: str, campos: dict, capas: list, letras: Optional[dict] = None
-) -> list:
-    from qobuz_dl.retro_tagger import extract_track_id
-    from qobuz_dl.retro_tags import extract_album_id
+def _ids_das_tags(tags: dict, campos: dict) -> tuple[str, str]:
+    """(track_id, album_id) das tags JÁ lidas, sem reabrir o arquivo.
 
-    track_id = campos.get("track_id", "")
-    album_id = campos.get("album_id", "")
-    if caminho.lower().endswith((".flac", ".mp3")):
-        # os mesmos leitores do `tags`: entendem também o COMMENT ("Trk ID: ...")
-        track_id = track_id or extract_track_id(caminho) or ""
-        album_id = album_id or extract_album_id(caminho) or ""
+    Mesmas fontes dos leitores do `tags`/`lyrics`: tags Qobuz (com
+    caixa/espaço/sublinhado normalizados, inclusive TXXX do MP3) e o
+    COMMENT ("Trk ID: ..." / URL do álbum).
+    """
+    normalizadas: dict[str, str] = {}
+    for chave, texto in (tags or {}).items():
+        nome = str(chave)
+        if ":" in nome:
+            nome = nome.split(":", 1)[1] if nome.upper().startswith("TXXX:") else nome
+        nome = nome.upper().replace(" ", "").replace("_", "")
+        if texto and str(texto).strip() and nome not in normalizadas:
+            normalizadas[nome] = str(texto).strip()
+    track_id = campos.get("track_id", "") or next(
+        (
+            normalizadas[tag]
+            for tag in ("QOBUZTRACKID", "TRACKID", "QOBUZTRACK")
+            if normalizadas.get(tag)
+        ),
+        "",
+    )
+    album_id = campos.get("album_id", "") or next(
+        (
+            normalizadas[tag]
+            for tag in ("QOBUZALBUMID", "ALBUMID")
+            if normalizadas.get(tag)
+        ),
+        "",
+    )
+    comentario = str(campos.get("comentario") or "")
+    if not track_id:
+        achou = re.search(r"Trk ID:\s*([0-9a-zA-Z]+)", comentario, re.IGNORECASE)
+        track_id = achou.group(1) if achou else ""
+    if not album_id:
+        achou = re.search(r"qobuz\.com/album/([0-9a-zA-Z]+)", comentario)
+        album_id = achou.group(1) if achou else ""
+    return track_id, album_id
+
+
+def _diagnostico(
+    caminho: str,
+    campos: dict,
+    capas: list,
+    letras: Optional[dict] = None,
+    tags: Optional[dict] = None,
+) -> list:
+    # IDs das tags que ler_arquivo já parseou: sem os 2 parses extras
+    # dos extractores por arquivo (pasta e --json idem).
+    track_id, album_id = _ids_das_tags(tags or {}, campos)
     maior = max(
         (c for c in capas if c["largura"]),
         key=lambda c: c["largura"] * c["altura"],
@@ -729,7 +768,7 @@ def ler_arquivo(caminho: str) -> dict:
         "grupos": agrupar_tags(campos, tags),
         "capas": capas,
         "letras": letras,
-        "problemas": _diagnostico(caminho, campos, capas, letras),
+        "problemas": _diagnostico(caminho, campos, capas, letras, tags),
         "_sample_rate": getattr(info, "sample_rate", None),
         "_bits": getattr(info, "bits_per_sample", None),
         "_bitrate": getattr(info, "bitrate", None),
@@ -862,11 +901,112 @@ def medir_volume(caminho: str, timeout: int = 300) -> Optional[dict]:
     return medidas or None
 
 
+def _volume_da_metadata(saida: str) -> Optional[dict]:
+    """Volume do metadata do ebur128 (último frame), como o Summary.
+
+    ``lavfi.r128.I``/``LRA`` em LUFS/LU e ``true_peak`` linear
+    (0 = silêncio -> pico None, igual ao ``-inf`` do resumo).
+    """
+    import math
+
+    valores: dict[str, float] = {}
+    for linha in (saida or "").splitlines():
+        chave, sep, valor = linha.partition("=")
+        if not sep or not chave.startswith("lavfi.r128."):
+            continue
+        try:
+            valores[chave] = float(valor)
+        except ValueError:
+            continue
+    if "lavfi.r128.I" not in valores:
+        return None
+    medidas: dict[str, Optional[float]] = {
+        "integrado_lufs": round(valores["lavfi.r128.I"], 1)
+    }
+    if "lavfi.r128.LRA" in valores:
+        medidas["faixa_dinamica_lu"] = round(valores["lavfi.r128.LRA"], 1)
+    pico = valores.get("lavfi.r128.true_peak")
+    if pico is not None:
+        medidas["pico_dbfs"] = round(20 * math.log10(pico), 1) if pico > 0 else None
+    return medidas
+
+
 def completar(dados: dict) -> dict:
-    """Acrescenta integridade e volume (ffmpeg) aos dados de `ler_arquivo`."""
+    """Acrescenta integridade e volume (ffmpeg) aos dados de `ler_arquivo`.
+
+    Um decode só: o mesmo passe que decodifica o arquivo inteiro
+    (integridade: retorno/stderr com ``-v error``) mede o volume via
+    metadata do ebur128 -- antes eram duas decodificações completas.
+    Sem metadata (ffmpeg antigo sem a opção, arquivo que nem abre),
+    cai para os dois passes de sempre, que decidem com a semântica
+    original em vez de marcar corrompido por erro de filtro.
+    """
+    from qobuz_dl.utils import encontrar_binario
+
     inicio = time.perf_counter()
-    dados["integridade"] = verificar_integridade(dados["caminho"])
-    dados["volume"] = medir_volume(dados["caminho"])
+    caminho = dados["caminho"]
+    ffmpeg = encontrar_binario("ffmpeg")
+    if not ffmpeg:
+        dados["integridade"] = {"ok": None, "mensagem": "ffmpeg não encontrado"}
+        dados["volume"] = None
+        dados["_ffmpeg_s"] = round(time.perf_counter() - inicio, 1)
+        return dados
+    if not os.path.isfile(caminho):
+        dados["integridade"] = {"ok": False, "mensagem": "Arquivo nao encontrado."}
+        dados["volume"] = None
+        dados["_ffmpeg_s"] = round(time.perf_counter() - inicio, 1)
+        return dados
+    try:
+        resultado = subprocess.run(
+            [
+                ffmpeg,
+                "-nostdin",
+                "-v",
+                "error",
+                "-i",
+                caminho,
+                "-filter_complex",
+                "ebur128=peak=true:metadata=1,ametadata=mode=print:file=-",
+                "-f",
+                "null",
+                "-",
+            ],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            timeout=300,
+        )
+    except subprocess.TimeoutExpired:
+        dados["integridade"] = {
+            "ok": False,
+            "mensagem": "Verificacao excedeu o tempo limite de 300s.",
+        }
+        dados["volume"] = None
+        dados["_ffmpeg_s"] = round(time.perf_counter() - inicio, 1)
+        return dados
+    except OSError:
+        dados["integridade"] = verificar_integridade(caminho)
+        dados["volume"] = medir_volume(caminho)
+        dados["_ffmpeg_s"] = round(time.perf_counter() - inicio, 1)
+        return dados
+    volume = _volume_da_metadata(resultado.stdout or "")
+    if volume is None and (
+        resultado.returncode != 0 or (resultado.stderr or "").strip()
+    ):
+        # Sem metadata para provar que o filtro rodou: erro pode ser
+        # do filtro/ffmpeg antigo, não do áudio. Dois passes decidem.
+        dados["integridade"] = verificar_integridade(caminho)
+        dados["volume"] = medir_volume(caminho)
+    else:
+        erro = (resultado.stderr or "").strip()
+        ok = resultado.returncode == 0 and not erro
+        dados["integridade"] = {
+            "ok": ok,
+            "mensagem": ""
+            if ok
+            else erro or f"ffmpeg saiu com codigo {resultado.returncode}.",
+        }
+        dados["volume"] = volume
     dados["_ffmpeg_s"] = round(time.perf_counter() - inicio, 1)
     return dados
 

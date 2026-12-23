@@ -1752,6 +1752,7 @@ class QobuzDL:
         # Cache de capa do lote (álbum -> bytes): playlist agrupa por álbum
         # e álbuns repetidos no lote não buscam a capa de novo.
         self._cover_cache: dict = {}
+        self._letras_cache: dict = {}
         self.booklet_only = booklet_only
         self.playlist_as_albums = playlist_as_albums
 
@@ -1849,6 +1850,7 @@ class QobuzDL:
                 booklet_only=self.booklet_only,
                 playlist_as_albums=self.playlist_as_albums,
                 cover_cache=getattr(self, "_cover_cache", None),
+                letras_cache=getattr(self, "_letras_cache", None),
             )
             dloader.force_album_dir = album_dir
             dloader.only_track_ids = {str(t) for t in track_ids}
@@ -2255,6 +2257,7 @@ class QobuzDL:
                 booklet_only=self.booklet_only,
                 playlist_as_albums=self.playlist_as_albums,
                 cover_cache=getattr(self, "_cover_cache", None),
+                letras_cache=getattr(self, "_letras_cache", None),
             )
             success = bool(
                 await dloader.download_id_by_type(

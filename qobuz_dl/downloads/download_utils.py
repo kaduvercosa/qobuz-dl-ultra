@@ -32,6 +32,10 @@ from ultra_core.biblioteca.nomes import (
 )
 
 from qobuz_dl import ui
+from qobuz_dl.auxiliares.plataforma import (
+    invalidar_cache_pasta,
+    nomes_pasta_cacheados,
+)
 from qobuz_dl.color import OFF
 from qobuz_dl.color import WARNING as YELLOW
 from qobuz_dl.utils import get_album_artist
@@ -169,9 +173,8 @@ def remove_missing_placeholder(folder_path: str | os.PathLike[str], title: Any) 
     """
     seguro = str(title or "").replace("/", "-").replace("\\", "-")
     sufixo = f". {seguro} [INDISPONÍVEL].missing.txt"
-    try:
-        nomes = os.listdir(folder_path)
-    except OSError:
+    nomes = nomes_pasta_cacheados(folder_path)
+    if nomes is None:
         return False
     removido = False
     for nome in nomes:
@@ -182,6 +185,8 @@ def remove_missing_placeholder(folder_path: str | os.PathLike[str], title: Any) 
             removido = True
         except OSError:
             continue
+    if removido:
+        invalidar_cache_pasta(folder_path)
     return removido
 
 
@@ -284,11 +289,10 @@ def process_folder_format_with_subdirs(
             # e não a renomeia como pasta de trabalho do álbum).
             return str(path).rstrip(os.sep) + os.sep
         destino = ajustar_caminho_total(str(path), final_path)
-        if final_path and os.path.isdir(path):
-            try:
-                existentes = os.listdir(path)
-            except OSError:
-                existentes = []
+        # Listagem da raiz em cache (assinatura da pasta): renderizar o
+        # formato de novo não relista a raiz inteira.
+        existentes = nomes_pasta_cacheados(path)
+        if final_path and existentes is not None:
             primeiro = final_path.split(os.sep)[0] if final_path else ""
             # Só o primeiro nível é conferido aqui (a pasta do artista/
             # álbum); nome igual de verdade é o mesmo álbum (reuso).
@@ -297,7 +301,10 @@ def process_folder_format_with_subdirs(
                 for nome in existentes
             ):
                 resolvido = os.path.basename(
-                    resolver_colisao(os.path.join(path, primeiro))
+                    resolver_colisao(
+                        os.path.join(path, primeiro),
+                        [os.path.join(path, nome) for nome in existentes],
+                    )
                 )
                 resto = final_path.split(os.sep)[1:]
                 destino = ajustar_caminho_total(

@@ -26,7 +26,10 @@ import sqlite3
 import stat
 import sys
 from dataclasses import asdict, dataclass
-from typing import Optional
+from typing import TYPE_CHECKING, Any, Callable, Optional
+
+if TYPE_CHECKING:
+    from qobuz_dl.biblioteca.inventario import Inventario
 
 PASS, WARN, FAIL = "PASS", "WARN", "FAIL"
 
@@ -275,7 +278,9 @@ def _pasta_real(directory: str) -> str:
     return corrigir_caminho_ios(expandir_se_possivel(directory))
 
 
-def check_directory(directory: Optional[str]) -> list[Check]:
+def check_directory(
+    directory: Optional[str], inventario: Optional[Inventario] = None
+) -> list[Check]:
     if not directory or not directory.strip():
         return [Check(WARN, "Pasta de downloads", "não definida")]
     directory = _pasta_real(directory)
@@ -295,10 +300,18 @@ def check_directory(directory: Optional[str]) -> list[Check]:
     out = [Check(PASS, "Pasta de downloads", directory)]
     if not os.access(directory, os.W_OK):
         out.append(Check(FAIL, "Escrita na pasta", "sem permissão de escrita"))
-    leftovers = stuck = 0
-    for _, dirs, files in os.walk(directory):
-        leftovers += sum(1 for f in files if f.startswith("~tmp_"))
-        stuck += sum(1 for d in dirs if d.startswith("[IN PROGRESS]"))
+    if inventario is None:
+        from qobuz_dl.biblioteca.inventario import inventariar
+
+        inventario = inventariar(directory)
+    leftovers = sum(
+        1 for e in inventario.entradas if not e.eh_pasta and e.nome.startswith("~tmp_")
+    )
+    stuck = sum(
+        1
+        for e in inventario.entradas
+        if e.eh_pasta and e.nome.startswith("[IN PROGRESS]")
+    )
     if leftovers:
         out.append(
             Check(
@@ -334,15 +347,20 @@ def check_downloads_db(db_path: str) -> list[Check]:
             if integ != "ok":
                 return [Check(FAIL, "qobuz_dl.db", f"integrity_check: {integ}")]
             n = conn.execute("SELECT COUNT(*) FROM downloads").fetchone()[0]
-            paths = conn.execute(
-                "SELECT saved_path FROM downloads WHERE media_type='album' AND saved_path != ''"
-            ).fetchall()
+            # Itera o cursor: não carrega todos os caminhos na memória.
+            stale = sum(
+                1
+                for (p,) in conn.execute(
+                    "SELECT saved_path FROM downloads "
+                    "WHERE media_type='album' AND saved_path != ''"
+                )
+                if not os.path.exists(p)
+            )
         finally:
             conn.close()
     except sqlite3.Error as exc:
         return [Check(FAIL, "qobuz_dl.db", str(exc))]
     out = [Check(PASS, "qobuz_dl.db", f"{n} registro(s), integridade ok")]
-    stale = sum(1 for (p,) in paths if not os.path.exists(p))
     if stale:
         out.append(
             Check(
@@ -374,13 +392,14 @@ def check_library_db(lib_path: str) -> list[Check]:
                 "SELECT COUNT(*) FROM albums WHERE download_status='complete' "
                 "AND (local_folder_path IS NULL OR local_folder_path='')"
             ).fetchone()[0]
-            gone = [
-                r["local_folder_path"]
+            missing = sum(
+                1
                 for r in conn.execute(
                     "SELECT local_folder_path FROM albums WHERE download_status='complete' "
                     "AND local_folder_path IS NOT NULL AND local_folder_path != ''"
                 )
-            ]
+                if not os.path.isdir(r["local_folder_path"])
+            )
         finally:
             conn.close()
     except sqlite3.Error as exc:
@@ -402,7 +421,6 @@ def check_library_db(lib_path: str) -> list[Check]:
                 f"{nofolder} 'complete' sem local_folder_path (`qobuz-dl scan`)",
             )
         )
-    missing = sum(1 for p in gone if not os.path.isdir(p))
     if missing:
         out.append(
             Check(
@@ -414,9 +432,138 @@ def check_library_db(lib_path: str) -> list[Check]:
     return out
 
 
-def check_sentinels(directory: Optional[str]) -> list[Check]:
+def _problemas_sentinela(payload: dict, audios: int) -> list:
+    """Espelho de ``validate_folder`` do núcleo, com a contagem pronta.
+
+    O ``validate_folder`` varre a pasta do álbum para contar áudios;
+    com o inventário único a contagem já existe. Se o núcleo passar a
+    aceitar a contagem, esta ponte sai.
+    """
+    from qobuz_dl.sentinel import _positive_int
+
+    try:
+        expected = _positive_int(payload, "tracks_count")
+        downloaded = _positive_int(payload, "tracks_downloaded")
+    except Exception as exc:  # SentinelValidationError do núcleo
+        return [str(exc)]
+    problemas = []
+    if expected is not None and audios != expected:
+        problemas.append(f"esperava {expected} arquivos de áudio, achou {audios}")
+    if expected is not None and downloaded is not None and downloaded != expected:
+        problemas.append(
+            f"sentinela registra {downloaded}/{expected} faixas baixadas (parcial)"
+        )
+    tracks = payload.get("tracks")
+    if tracks is not None:
+        if not isinstance(tracks, list):
+            problemas.append("campo 'tracks' não é uma lista")
+        else:
+            ok_ids = [
+                str(t.get("id")).strip()
+                for t in tracks
+                if isinstance(t, dict) and t.get("success") is True
+            ]
+            if len(set(ok_ids)) != len(ok_ids):
+                problemas.append("IDs de faixa duplicados na sentinela")
+            if expected is not None and len(ok_ids) != expected:
+                problemas.append(
+                    f"só {len(ok_ids)} de {expected} faixas marcadas como sucesso"
+                )
+    return problemas
+
+
+def _sentinelas_do_inventario(inventario: Inventario, raiz: str) -> tuple[int, int]:
+    """``(válidas, com_problema)`` do inventário, sem varrer de novo.
+
+    Mesma semântica do ``discover_sentinels`` do núcleo: profundidade
+    até 4, link de pasta para fora da raiz ou quebrado é problema,
+    sentinela link/JSON inválido é problema, identidade inválida e
+    pasta inconsistente contam como problema.
+    """
+    import json
+    from pathlib import Path
+
+    from qobuz_dl import sentinel as _sentinela
+
+    raiz_resolvida = Path(raiz).resolve()
+    falhas = 0
+    for caminho, _erro in inventario.erros:
+        relativo = os.path.relpath(caminho, raiz)
+        profundidade = 0 if relativo == "." else len(relativo.split(os.sep))
+        if profundidade <= 4:
+            falhas += 1
+    registros: list[tuple[str, dict]] = []
+    for entrada in inventario.entradas:
+        relativo = os.path.relpath(entrada.caminho, raiz)
+        profundidade_pai = len(relativo.split(os.sep)) - 1
+        if profundidade_pai > 4:
+            continue
+        if entrada.eh_pasta and entrada.eh_link:
+            try:
+                alvo = Path(entrada.caminho).resolve(strict=True)
+            except OSError:
+                falhas += 1
+                continue
+            dentro = getattr(_sentinela, "_inside", None)
+            if dentro is not None:
+                fora = not dentro(alvo, raiz_resolvida)
+            else:
+                fora = os.path.commonpath([str(alvo), str(raiz_resolvida)]) != str(
+                    raiz_resolvida
+                )
+            if fora:
+                falhas += 1
+            continue
+        if entrada.eh_pasta or entrada.nome != _sentinela.SENTINEL_FILENAME:
+            continue
+        if entrada.eh_link:
+            falhas += 1
+            continue
+        try:
+            with open(entrada.caminho, encoding="utf-8") as fh:
+                payload = json.load(fh)
+            if not isinstance(payload, dict):
+                raise ValueError("O JSON da sentinela deve ser um objeto")
+        except (OSError, UnicodeError, ValueError):
+            falhas += 1
+            continue
+        registros.append((entrada.pasta, _sentinela.normalizar_payload(payload)))
+    ruins = falhas
+    for pasta, payload in registros:
+        try:
+            _sentinela.sentinel_identity(payload)
+            audios = inventario.contar_audio_na_pasta(
+                pasta, tuple(_sentinela.AUDIO_EXTENSIONS)
+            )
+            if _problemas_sentinela(payload, audios):
+                ruins += 1
+        except ValueError:
+            ruins += 1
+    return len(registros), ruins
+
+
+def check_sentinels(
+    directory: Optional[str], inventario: Optional[Inventario] = None
+) -> list[Check]:
     if not directory or not os.path.isdir(_pasta_real(directory)):
         return []
+    if inventario is not None:
+        total, bad = _sentinelas_do_inventario(inventario, _pasta_real(directory))
+        if bad:
+            return [
+                Check(
+                    WARN,
+                    "Sentinelas",
+                    f"{total} válida(s) lidas, {bad} com problema (`qobuz-dl library reconcile`)",
+                )
+            ]
+        return [
+            Check(
+                PASS,
+                "Sentinelas",
+                f"{total} álbum(ns) com sentinela consistente",
+            )
+        ]
     from qobuz_dl.sentinel import discover_sentinels, sentinel_identity, validate_folder
 
     records, failures, _ = discover_sentinels(_pasta_real(directory))
@@ -565,11 +712,43 @@ def run_checks(
     results += check_modules()
     results += check_binaries()
     results += check_config(config_file)
-    results += check_directory(directory)
+    # Inventário único da pasta de downloads: temporários, pastas
+    # presas e sentinelas saem da mesma varredura (antes 2 walks da
+    # árvore + 1 por pasta de álbum ao validar sentinela).
+    inventario = None
+    if directory and directory.strip():
+        real = _pasta_real(directory)
+        from qobuz_dl.paths import eh_raiz_pasta
+
+        if os.path.isdir(real) and not eh_raiz_pasta(real):
+            from qobuz_dl.biblioteca.inventario import inventariar
+
+            inventario = inventariar(real)
+    results += _chamar_com_inventario(check_directory, directory, inventario)
     results += check_downloads_db(downloads_db)
     results += check_library_db(library_db)
-    results += check_sentinels(directory)
+    results += _chamar_com_inventario(check_sentinels, directory, inventario)
     return results
+
+
+def _chamar_com_inventario(
+    funcao: Callable[..., list[Check]],
+    directory: Optional[str],
+    inventario: Optional[Inventario],
+) -> list[Check]:
+    """Chama a checagem com o inventário, se ela aceitar (dublês antigos)."""
+    import inspect
+
+    parametros: Any
+    try:
+        parametros = inspect.signature(funcao).parameters
+    except (TypeError, ValueError):
+        parametros = {}
+    if "inventario" in parametros or any(
+        p.kind is inspect.Parameter.VAR_KEYWORD for p in parametros.values()
+    ):
+        return funcao(directory, inventario=inventario)
+    return funcao(directory)
 
 
 def resolve_directory(config_file: str) -> Optional[str]:

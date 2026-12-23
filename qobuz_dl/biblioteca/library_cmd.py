@@ -55,6 +55,19 @@ def _relativo(caminho: str, raiz: str) -> str:
         return caminho
 
 
+def _aceita_kwarg(funcao: Any, nome: str) -> bool:
+    """True se ``funcao`` aceita o kwarg (ponte p/ dublês/versões antigas)."""
+    import inspect
+
+    try:
+        parametros = inspect.signature(funcao).parameters
+    except (TypeError, ValueError):
+        return True
+    if nome in parametros:
+        return True
+    return any(p.kind is inspect.Parameter.VAR_KEYWORD for p in parametros.values())
+
+
 def _label(a: dict) -> str:
     return f"{a['artist']} - {a['title']}"
 
@@ -301,18 +314,41 @@ async def _library_review(
         return 1
 
     from qobuz_dl import fileio, library_cleanup, library_report
+    from qobuz_dl.biblioteca.inventario import inventariar
+    from qobuz_dl.biblioteca.inventario import (
+        temporarios_abandonados as _temporarios_do_inventario,
+    )
 
-    records = await asyncio.to_thread(library_report.scan_directory, root_acesso)
+    # Inventário único: relatório, temporários, pastas vazias e
+    # duplicatas derivam da mesma varredura (antes até 5 os.walk).
+    # Só a comparação com o catálogo (--catalog) varre por conta
+    # própria, dentro do núcleo.
+    def _inventario_e_registros():
+        inventario = inventariar(root_acesso)
+        if _aceita_kwarg(library_report.scan_directory, "inventario"):
+            registros = library_report.scan_directory(
+                root_acesso, inventario=inventario
+            )
+        else:
+            registros = library_report.scan_directory(root_acesso)
+        return inventario, registros
+
+    inventario, records = await asyncio.to_thread(_inventario_e_registros)
     if not records:
         ui.warn("Nenhum arquivo .flac/.mp3 encontrado na pasta.")
         return 1
 
-    stale = await asyncio.to_thread(
-        fileio.cleanup_stale_parts, root_acesso, dry_run=True
+    stale = _temporarios_do_inventario(
+        inventario,
+        max_age_seconds=24 * 3600,
+        patterns=fileio.STALE_PATTERNS,
     )
-    empty = await asyncio.to_thread(
-        library_cleanup.pastas_vazias, root_acesso, frozenset(stale)
-    )
+    if _aceita_kwarg(library_cleanup.pastas_vazias, "inventario"):
+        empty = library_cleanup.pastas_vazias(
+            root_acesso, frozenset(stale), inventario=inventario
+        )
+    else:
+        empty = library_cleanup.pastas_vazias(root_acesso, frozenset(stale))
     extras: dict[str, Any] = {
         "temporarios_abandonados": [_relativo(p, root_acesso) for p in stale],
         "pastas_vazias": [_relativo(p, root_acesso) for p in empty],
@@ -321,7 +357,12 @@ async def _library_review(
     if getattr(args, "duplicates", False):
         from qobuz_dl.sync import find_duplicate_tracks
 
-        groups = await find_duplicate_tracks(root_acesso)
+        if _aceita_kwarg(find_duplicate_tracks, "arquivos"):
+            groups = await find_duplicate_tracks(
+                root_acesso, arquivos=inventario.arquivos_audio()
+            )
+        else:
+            groups = await find_duplicate_tracks(root_acesso)
         extras["duplicatas"] = [
             [_relativo(path, root_acesso) for path in paths]
             for paths in groups.values()
@@ -473,12 +514,20 @@ async def cmd_library(
         return 0
 
     if action in ("missing", "list"):
-        albums = lib.get_albums(include_removed=(action == "list"))
-        if action == "missing":
-            albums = [a for a in albums if a["download_status"] != "complete"]
         limit = getattr(args, "limit", None)
-        if limit:
-            albums = albums[: int(limit)]
+        filtrados = getattr(lib, "get_albums_filtrados", None)
+        if callable(filtrados):
+            albums = filtrados(
+                status_diferente="complete" if action == "missing" else None,
+                include_removed=(action == "list"),
+                limit=int(limit) if limit else None,
+            )
+        else:
+            albums = lib.get_albums(include_removed=(action == "list"))
+            if action == "missing":
+                albums = [a for a in albums if a["download_status"] != "complete"]
+            if limit:
+                albums = albums[: int(limit)]
         if como_json:
             ui.emit_json(
                 [
@@ -560,11 +609,15 @@ async def cmd_library(
             )
             return 1
         inicio_sync = str(historico[0].get("started_at") or "")
-        albums = [
-            a
-            for a in lib.get_albums(include_removed=False)
-            if str(a.get("last_seen_at") or "") >= inicio_sync
-        ]
+        filtrados = getattr(lib, "get_albums_filtrados", None)
+        if callable(filtrados) and inicio_sync:
+            albums = filtrados(include_removed=False, vistos_desde=inicio_sync)
+        else:
+            albums = [
+                a
+                for a in lib.get_albums(include_removed=False)
+                if str(a.get("last_seen_at") or "") >= inicio_sync
+            ]
         dados = [
             {
                 "id": a["source_album_id"],

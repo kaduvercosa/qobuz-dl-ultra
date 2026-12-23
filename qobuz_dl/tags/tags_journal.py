@@ -22,9 +22,13 @@
 #   journal.jsonl -- uma linha por arquivo REALMENTE alterado
 #   blobs/        -- capas e blocos (sem repetição: o mesmo conteúdo é guardado
 #                    uma vez só, o que importa para capas de álbum)
-#   pending.json  -- estado do arquivo que está sendo gravado AGORA; se o
-#                    programa for interrompido no meio da gravação, o
-#                    `--undo` recupera esse arquivo também.
+#   pending/      -- um arquivo PEQUENO por arquivo sendo gravado AGORA
+#                    (referencia os blobs, sem repetir a capa em base64 a
+#                    cada faixa); se o programa for interrompido no meio
+#                    da gravação, o `--undo` recupera esses arquivos
+#                    também. Um por arquivo = gravações em paralelo não
+#                    precisam de trava durante a escrita inteira.
+#                    (pending.json único é o formato antigo, ainda lido.)
 # ============================================================================
 
 import base64
@@ -34,12 +38,14 @@ import logging
 import os
 import shutil
 import tempfile
+import threading
 import time
 import zlib
 from dataclasses import dataclass
 from typing import Any, Callable, Optional
 
-from qobuz_dl.downloads.fileio import replace_atomic
+from qobuz_dl.auxiliares.progresso_jsonl import ler_eventos
+from qobuz_dl.downloads.fileio import append_line, replace_atomic
 
 logger = logging.getLogger(__name__)
 
@@ -245,8 +251,10 @@ class Journal:
         self.run_dir = run_dir
         self.blobs_dir = os.path.join(run_dir, "blobs")
         self.journal_path = os.path.join(run_dir, "journal.jsonl")
-        self.pending_path = os.path.join(run_dir, "pending.json")
-        self._pre: Optional[Head] = None
+        self.pending_path = os.path.join(run_dir, "pending.json")  # formato antigo
+        self.pending_dir = os.path.join(run_dir, "pending")
+        self._pre: dict[str, Head] = {}
+        self._lock = threading.Lock()
         self.recorded = 0
         self.unbacked = 0  # arquivos que não puderam ser guardados (formato estranho)
 
@@ -268,6 +276,7 @@ class Journal:
             suffix += 1
             run_dir = os.path.join(base, f"{name}_{suffix}")
         os.makedirs(os.path.join(run_dir, "blobs"))
+        os.makedirs(os.path.join(run_dir, "pending"))
         _atomic_write_text(
             os.path.join(run_dir, "meta.json"),
             json.dumps(
@@ -283,25 +292,78 @@ class Journal:
         digest = hashlib.sha256(data).hexdigest()
         target = os.path.join(self.blobs_dir, digest + ".z")
         if not os.path.exists(target):
-            with open(target, "wb") as handle:
-                handle.write(zlib.compress(data, 6))
+            # Atômico: cair no meio não deixa blob rasgado com o nome final
+            # (o pending/journal que o referencia só é gravado depois).
+            fd, tmp = tempfile.mkstemp(dir=self.blobs_dir, prefix=".~tmp_")
+            try:
+                with os.fdopen(fd, "wb") as handle:
+                    handle.write(zlib.compress(data, 6))
+                    handle.flush()
+                    os.fsync(handle.fileno())
+                replace_atomic(tmp, target)
+            except BaseException:
+                try:
+                    os.remove(tmp)
+                except OSError:
+                    pass  # limpeza best-effort
+                raise
         return digest
 
+    def _before_dict(self, pre: Head) -> dict[str, Any]:
+        """Estado anterior referenciando blobs (capa/bloco grande 1× só)."""
+        if pre.kind == "flac":
+            blocks = []
+            for kind, body in _split_flac_blocks(pre.data):
+                if kind == _FLAC_PICTURE or len(body) > 65536:
+                    blocks.append({"t": kind, "blob": self._store_blob(body)})
+                else:
+                    blocks.append({"t": kind, "inline": _b64(body)})
+            return {"blocks": blocks}
+        return {"blob": self._store_blob(pre.data)}
+
+    def _pending_path_for(self, path: str) -> str:
+        digest = hashlib.sha256(os.path.abspath(path).encode("utf-8")).hexdigest()
+        return os.path.join(self.pending_dir, digest[:16] + ".json")
+
+    def pending_paths(self) -> list[str]:
+        """Arquivos pending desta execução (novo formato + legado)."""
+        caminhos: list[str] = []
+        try:
+            caminhos.extend(
+                os.path.join(self.pending_dir, nome)
+                for nome in sorted(os.listdir(self.pending_dir))
+                if nome.endswith(".json")
+            )
+        except OSError:
+            pass  # sem pasta pending (execução antiga): só o legado abaixo
+        if os.path.isfile(self.pending_path):
+            caminhos.append(self.pending_path)
+        return caminhos
+
     # -- ciclo por arquivo ---------------------------------------------------
+    # Seguro em paralelo: cada arquivo tem o seu pending e o seu snapshot
+    # em memória; a trava interna só protege os contadores e o dict, nunca
+    # a gravação do arquivo de áudio em si.
     def begin(self, path: str) -> bool:
         """Guarda o estado atual de ``path`` ANTES de gravar. False = sem backup."""
+        chave = os.path.abspath(path)
+        with self._lock:
+            if chave in self._pre:
+                return True  # já guardado: o primeiro backup é o original
         head = read_head(path)
-        self._pre = head
         if head is None:
-            self.unbacked += 1
+            with self._lock:
+                self.unbacked += 1
             return False
+        os.makedirs(self.pending_dir, exist_ok=True)
         _atomic_write_text(
-            self.pending_path,
+            self._pending_path_for(path),
             json.dumps(
                 {
-                    "path": os.path.abspath(path),
+                    "path": chave,
                     "kind": head.kind,
-                    "head": _b64(head.data),
+                    "before": self._before_dict(head),
+                    "before_hash": head.digest,
                     **(
                         {"rodape": _b64(head.rodape)} if head.rodape is not None else {}
                     ),
@@ -310,31 +372,35 @@ class Journal:
                 }
             ),
         )
+        with self._lock:
+            self._pre.setdefault(chave, head)
         return True
 
     def finish(self, path: str) -> bool:
         """Depois de gravar: se os metadados mudaram, registra a linha do arquivo."""
-        pre, self._pre = self._pre, None
+        chave = os.path.abspath(path)
+        with self._lock:
+            pre = self._pre.pop(chave, None)
         if pre is None:
             return False
         changed = False
         current = read_head(path)
         if current is None or not current.mesmo_estado(pre):
-            self._commit(os.path.abspath(path), pre, current)
+            self._commit(chave, pre, current)
             changed = True
-        self._clear_pending()
+        self._clear_pending(path)
         return changed
 
     def snapshot(self, path: str) -> Optional[Head]:
         """Estado atual dos metadados de ``path`` (para ``record_change`` depois).
 
         Não mexe no estado interno do registro: pode ser chamado de várias threads
-        ao mesmo tempo (o `lyrics` em paralelo), ao contrário de ``begin``/``finish``,
-        que guardam um arquivo por vez.
+        ao mesmo tempo (o `lyrics` em paralelo).
         """
         head = read_head(path)
         if head is None:
-            self.unbacked += 1
+            with self._lock:
+                self.unbacked += 1
         return head
 
     def record_change(self, path: str, pre: Optional[Head]) -> bool:
@@ -347,29 +413,20 @@ class Journal:
         self._commit(os.path.abspath(path), pre, current)
         return True
 
-    def _clear_pending(self) -> None:
-        try:
-            os.remove(self.pending_path)
-        except OSError:
-            # Limpeza best-effort: o arquivo pode já ter sumido.
-            pass
+    def _clear_pending(self, path: Optional[str] = None) -> None:
+        alvos = [self._pending_path_for(path)] if path else self.pending_paths()
+        for alvo in alvos:
+            try:
+                os.remove(alvo)
+            except OSError:
+                # Limpeza best-effort: o arquivo pode já ter sumido.
+                pass
 
     def _commit(self, path: str, pre: Head, after: Optional[Head]) -> None:
-        before: dict[str, Any]
-        if pre.kind == "flac":
-            blocks = []
-            for kind, body in _split_flac_blocks(pre.data):
-                if kind == _FLAC_PICTURE:
-                    blocks.append({"t": kind, "blob": self._store_blob(body)})
-                else:
-                    blocks.append({"t": kind, "inline": _b64(body)})
-            before = {"blocks": blocks}
-        else:
-            before = {"blob": self._store_blob(pre.data)}
         entry = {
             "path": path,
             "kind": pre.kind,
-            "before": before,
+            "before": self._before_dict(pre),
             "before_hash": pre.digest,
             "after_hash": after.digest if after else "",
             # Rodapé só entra quando conhecido (MP3): campo ausente =
@@ -384,9 +441,9 @@ class Journal:
             "mtime_ns": pre.mtime_ns,
             "atime_ns": pre.atime_ns,
         }
-        with open(self.journal_path, "a", encoding="utf-8") as handle:
-            handle.write(json.dumps(entry, ensure_ascii=False) + "\n")
-        self.recorded += 1
+        append_line(self.journal_path, json.dumps(entry, ensure_ascii=False))
+        with self._lock:
+            self.recorded += 1
 
 
 # --------------------------------------------------------------------------
@@ -441,45 +498,56 @@ def list_runs(base_dir: str) -> list:
                 "mode": meta.get("mode", "?"),
                 "root": meta.get("root", "?"),
                 "files": count,
-                "pending": os.path.isfile(os.path.join(run_dir, "pending.json")),
+                "pending": bool(Journal(run_dir).pending_paths()),
             }
         )
     return runs
 
 
-def _recover_pending(run_dir: str) -> bool:
-    """Se a execução foi interrompida no meio de uma gravação, guarda esse arquivo."""
-    pending_path = os.path.join(run_dir, "pending.json")
-    if not os.path.isfile(pending_path):
-        return False
-    try:
-        with open(pending_path, encoding="utf-8") as handle:
-            data = json.load(handle)
-        pre = Head(
-            data["kind"],
-            _unb64(data["head"]),
-            int(data.get("mtime_ns", 0)),
-            int(data.get("atime_ns", 0)),
-            # FLAC não tem ID3v1: campo presente (diário de versão
-            # intermediária) é ignorado, nunca vira instrução de truncar.
-            _unb64(data["rodape"])
-            if data.get("rodape") is not None and data.get("kind") == "mp3"
-            else None,
+def _head_do_pending(run_dir: str, data: dict) -> Head:
+    """Snapshot guardado num pending (formato novo com blobs ou legado)."""
+    if "before" in data:
+        cabeca = _rebuild_head(
+            {"kind": data["kind"], "before": data["before"]},
+            os.path.join(run_dir, "blobs"),
         )
-        journal = Journal(run_dir)
-        current = read_head(data["path"])
-        if current is not None and not current.mesmo_estado(pre):
-            journal._commit(data["path"], pre, current)
-            return True
-    except (OSError, ValueError, KeyError) as exc:
-        logger.debug("Não foi possível recuperar o pending de %s: %s", run_dir, exc)
-    finally:
+    else:  # legado: cabeçalho inteiro em base64 no pending.json
+        cabeca = _unb64(data["head"])
+    return Head(
+        data["kind"],
+        cabeca,
+        int(data.get("mtime_ns", 0)),
+        int(data.get("atime_ns", 0)),
+        # FLAC não tem ID3v1: campo presente (diário de versão
+        # intermediária) é ignorado, nunca vira instrução de truncar.
+        _unb64(data["rodape"])
+        if data.get("rodape") is not None and data.get("kind") == "mp3"
+        else None,
+    )
+
+
+def _recover_pending(run_dir: str) -> bool:
+    """Se a execução foi interrompida no meio de gravações, guarda esses arquivos."""
+    journal = Journal(run_dir)
+    recuperou = False
+    for pending_path in journal.pending_paths():
         try:
-            os.remove(pending_path)
-        except OSError:
-            # Limpeza best-effort: o arquivo pode já ter sumido.
-            pass
-    return False
+            with open(pending_path, encoding="utf-8") as handle:
+                data = json.load(handle)
+            pre = _head_do_pending(run_dir, data)
+            current = read_head(data["path"])
+            if current is not None and not current.mesmo_estado(pre):
+                journal._commit(data["path"], pre, current)
+                recuperou = True
+        except Exception as exc:  # noqa: BLE001 -- pending ruim não trava o undo
+            logger.debug("Não foi possível recuperar %s: %s", pending_path, exc)
+        finally:
+            try:
+                os.remove(pending_path)
+            except OSError:
+                # Limpeza best-effort: o arquivo pode já ter sumido.
+                pass
+    return recuperou
 
 
 # --------------------------------------------------------------------------
@@ -585,19 +653,8 @@ def undo_run(
         "errors": 0,
     }
 
-    entries = []
-    try:
-        with open(os.path.join(run_dir, "journal.jsonl"), encoding="utf-8") as handle:
-            for line in handle:
-                if line.strip():
-                    entries.append(json.loads(line))
-    except FileNotFoundError:
-        # Execução sem nenhuma entrada gravada: não há o que desfazer.
-        pass
-    except OSError:
-        # O journal existe mas não pôde ser lido: avisa em vez de parecer
-        # que a execução simplesmente estava vazia.
-        logger.warning("Não foi possível ler o journal de %s", run_dir, exc_info=True)
+    # Linha rasgada (queda no meio do append) é pulada; as demais valem.
+    entries = ler_eventos(os.path.join(run_dir, "journal.jsonl"))
 
     def report(status: str, path: str) -> None:
         if on_file:

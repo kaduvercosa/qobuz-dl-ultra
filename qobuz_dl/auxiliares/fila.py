@@ -389,6 +389,13 @@ class Fila:
     ) -> None:
         self.dir = diretorio or diretorio_padrao()
         self._relogio = relogio
+        # Snapshot dos pendentes p/ reivindicar sem reler a pasta inteira
+        # a cada link (quadrático ao esvaziar uma fila grande). Item novo
+        # de outro Atalho tem nome maior que todos os do snapshot, então
+        # ele aparece na recarga quando o snapshot esvazia, na ordem certa;
+        # item reivindicado/limpo por outro processo falha no rename e é
+        # pulado. None = sem snapshot.
+        self._snapshot_pendentes: list[Item] | None = None
 
     # -- arquivos ----------------------------------------------------------
     def _garantir(self) -> None:
@@ -485,6 +492,12 @@ class Fila:
         )
 
     def guardar_nome(self, chave: str, nome: str) -> None:
+        self.guardar_nomes({chave: nome})
+
+    def guardar_nomes(self, novos: dict[str, str]) -> None:
+        """Guarda vários nomes no cache com UMA leitura e UMA gravação."""
+        if not novos:
+            return
         try:
             self._garantir()
             # Ler-alterar-gravar sob trava entre processos (ponte de
@@ -496,7 +509,7 @@ class Fila:
 
             with trava_de_arquivo(os.path.join(self.dir, ARQUIVO_NOMES), timeout=5.0):
                 dados = self.nomes()
-                dados[chave] = nome
+                dados.update(novos)
                 temporario = os.path.join(self.dir, f".tmp-nomes-{uuid.uuid4().hex}")
                 with open(temporario, "w", encoding="utf-8") as arquivo:
                     json.dump(dados, arquivo, ensure_ascii=False)
@@ -531,6 +544,55 @@ class Fila:
                 return achado
         return nome_do_slug(link)
 
+    def nomes_dos_links(
+        self,
+        links: list[str],
+        *,
+        rede: bool = True,
+        orcamento_s: float | None = None,
+        buscar: Callable[[str, float], str | None] | None = None,
+    ) -> list[str]:
+        """Nomes legíveis de vários links, alinhados com ``links``.
+
+        O cache é lido uma vez e gravado uma vez no fim (antes,
+        ``nome_do_link`` por item relia e reescrevia o ``nomes.json``
+        inteiro a cada nome novo). ``orcamento_s`` limita o tempo total
+        de rede; estourado, o resto cai no trecho do link, como antes.
+        """
+        cache = self.nomes()
+        resultado: list[str] = [""] * len(links)
+        faltando: dict[str, tuple[str, list[int]]] = {}
+        for posicao, link in enumerate(links):
+            chave = chave_do_link(link)
+            if chave is None:
+                continue
+            indice = f"{chave[0]}:{chave[1]}"
+            if cache.get(indice):
+                resultado[posicao] = cache[indice]
+            elif indice in faltando:
+                faltando[indice][1].append(posicao)
+            else:
+                faltando[indice] = (link, [posicao])
+        novos: dict[str, str] = {}
+        fim = None if orcamento_s is None else time.monotonic() + orcamento_s
+        for indice, (link, posicoes) in faltando.items():
+            nome = ""
+            if rede:
+                restante = BUSCA_TIMEOUT_S
+                if fim is not None:
+                    restante = min(restante, fim - time.monotonic())
+                if restante > 0:
+                    nome = (buscar or buscar_nome)(link, restante) or ""
+                    if nome:
+                        novos[indice] = nome
+            if not nome:
+                nome = nome_do_slug(link)
+            for posicao in posicoes:
+                resultado[posicao] = nome
+        if novos:
+            self.guardar_nomes(novos)
+        return resultado
+
     def _base_nova(self) -> str:
         """Nome ordenável estritamente depois dos que já estão na fila.
 
@@ -539,6 +601,11 @@ class Fila:
         acaso, embaralhando a ordem. Olhar os arquivos existentes e ficar
         um passo acima do maior instante garante a ordem de chegada.
         """
+        instante = max(time.time_ns(), self._maior_instante() + 1)
+        return f"{instante:020d}-{uuid.uuid4().hex}"
+
+    def _maior_instante(self) -> int:
+        """Maior instante já usado nos nomes da pasta (uma listagem)."""
         maior = 0
         try:
             nomes = os.listdir(self.dir)
@@ -550,7 +617,10 @@ class Fila:
             # (ex.: "2²-notas.txt") não pode derrubar a adição.
             if len(prefixo) == 20 and prefixo.isascii() and prefixo.isdecimal():
                 maior = max(maior, int(prefixo))
-        instante = max(time.time_ns(), maior + 1)
+        return maior
+
+    @staticmethod
+    def _base_com_instante(instante: int) -> str:
         return f"{instante:020d}-{uuid.uuid4().hex}"
 
     def contar_pendentes(self) -> int:
@@ -578,17 +648,89 @@ class Fila:
         temporario = os.path.join(self.dir, f".tmp-{base}")
         with open(temporario, "w", encoding="utf-8") as arquivo:
             arquivo.write(link + "\n")
-        _com_retry_windows(
-            lambda: os.replace(
-                temporario, os.path.join(self.dir, base + SUFIXO_PENDENTE)
+        destino = os.path.join(self.dir, base + SUFIXO_PENDENTE)
+        _com_retry_windows(lambda: os.replace(temporario, destino))
+        if self._snapshot_pendentes is not None:
+            self._snapshot_pendentes.append(
+                Item(base + SUFIXO_PENDENTE, destino, link, "pendente")
             )
-        )
         return Adicao(link, "novo", len(pendentes) + 1, rodando)
+
+    def adicionar_varios(self, links: list[str]) -> list[Adicao]:
+        """Adiciona vários links com UMA listagem da fila.
+
+        Antes, ``adicionar`` por link relia pendentes/andamento e relistava
+        a pasta a cada item (quadrático num lote grande). Posições,
+        repetidos (inclusive dentro do próprio lote) e ordem de chegada
+        são os mesmos de adicionar um a um.
+        """
+        rodando = self.esta_ativo()
+        pendentes = self.pendentes()
+        posicao_de: dict[tuple[str, str], int] = {}
+        for posicao, item in enumerate(pendentes, start=1):
+            chave_item = chave_do_link(item.link)
+            if chave_item is not None:
+                posicao_de.setdefault(chave_item, posicao)
+        em_andamento = {
+            chave
+            for item in self.em_andamento()
+            if (chave := chave_do_link(item.link)) is not None
+        }
+        total = len(pendentes)
+        garantido = False
+        instante = max(time.time_ns(), self._maior_instante() + 1)
+        resultado: list[Adicao] = []
+        for bruto in links:
+            link = str(bruto).strip()
+            chave = chave_do_link(link)
+            if chave is None:
+                resultado.append(Adicao(link, "invalido"))
+                continue
+            if chave in posicao_de:
+                resultado.append(Adicao(link, "repetido", posicao_de[chave], rodando))
+                continue
+            if chave in em_andamento:
+                resultado.append(Adicao(link, "andamento", 0, rodando))
+                continue
+            if not garantido:
+                self._garantir()
+                garantido = True
+            base = self._base_com_instante(instante)
+            instante += 1
+            temporario = os.path.join(self.dir, f".tmp-{base}")
+            with open(temporario, "w", encoding="utf-8") as arquivo:
+                arquivo.write(link + "\n")
+            destino = os.path.join(self.dir, base + SUFIXO_PENDENTE)
+            _com_retry_windows(functools.partial(os.replace, temporario, destino))
+            total += 1
+            posicao_de[chave] = total
+            if self._snapshot_pendentes is not None:
+                self._snapshot_pendentes.append(
+                    Item(base + SUFIXO_PENDENTE, destino, link, "pendente")
+                )
+            resultado.append(Adicao(link, "novo", total, rodando))
+        return resultado
 
     # -- quem consome ------------------------------------------------------
     def reivindicar(self) -> Item | None:
-        """Pega o próximo pendente (renomeia para `.andamento`) ou None."""
-        for item in self.pendentes():
+        """Pega o próximo pendente (renomeia para `.andamento`) ou None.
+
+        Usa um snapshot dos pendentes: esvaziar a fila não relê todos os
+        arquivos a cada link. Snapshot vazio recarrega da pasta (links que
+        chegaram durante o download entram aí, na ordem).
+        """
+        recarregou = False
+        while True:
+            if not self._snapshot_pendentes:
+                if recarregou:
+                    self._snapshot_pendentes = None
+                    return None  # já recarregou nesta chamada: não gira
+                recarregou = True
+                self._snapshot_pendentes = self.pendentes()
+                if not self._snapshot_pendentes:
+                    self._snapshot_pendentes = None
+                    return None
+            item = self._snapshot_pendentes.pop(0)
             destino = item.caminho[: -len(SUFIXO_PENDENTE)] + SUFIXO_ANDAMENTO
             try:
                 _com_retry_windows(functools.partial(os.rename, item.caminho, destino))
@@ -597,7 +739,6 @@ class Fila:
             item.caminho, item.estado = destino, "andamento"
             item.nome = os.path.basename(destino)
             return item
-        return None
 
     def _mover(self, item: Item, sufixo_novo: str, estado: str) -> None:
         raiz, _ = os.path.splitext(item.caminho)
@@ -614,6 +755,7 @@ class Fila:
 
     def devolver(self, item: Item) -> None:
         """Volta à fila (comando interrompido no meio do link)."""
+        self._snapshot_pendentes = None
         try:
             self._mover(item, SUFIXO_PENDENTE, "pendente")
         except OSError:
@@ -656,6 +798,7 @@ class Fila:
 
     def repetir(self) -> int:
         """`.falhou` volta a `.link` (mantém a posição original)."""
+        self._snapshot_pendentes = None
         total = 0
         for item in self.falhos():
             try:
@@ -666,6 +809,7 @@ class Fila:
         return total
 
     def limpar(self, pendentes: bool = True, falhos: bool = True) -> int:
+        self._snapshot_pendentes = None
         total = 0
         grupos = []
         if pendentes:
@@ -825,11 +969,11 @@ def _aviso_sem_nome() -> str:
 
 def _comando_adicionar(fila: Fila, links: list[str]) -> int:
     _ultimo_erro.clear()
-    adicoes = [fila.adicionar(link) for link in links]
-    textos = []
-    for a in adicoes:
-        nome = "" if a.resultado == "invalido" else fila.nome_do_link(a.link)
-        textos.append(_texto_adicao(a, nome))
+    adicoes = fila.adicionar_varios(links)
+    nomes = fila.nomes_dos_links(
+        [a.link if a.resultado != "invalido" else "" for a in adicoes]
+    )
+    textos = [_texto_adicao(a, nome) for a, nome in zip(adicoes, nomes)]
     print("\n\n".join(textos) + _aviso_sem_nome())
     return 2 if any(a.resultado == "invalido" for a in adicoes) else 0
 
@@ -853,7 +997,11 @@ def _comando_listar(fila: Fila) -> int:
         linhas.append(f"Agora: {ao_vivo['nome'] or ao_vivo['titulo']}")
         if ao_vivo["nome"] and ao_vivo["titulo"]:
             linhas.append(f"       {ao_vivo['titulo']}")
-    fim_da_rede = time.monotonic() + LISTAR_ORCAMENTO_S
+    todos = andamento + pendentes + falhos
+    nomes = fila.nomes_dos_links(
+        [item.link for item in todos], orcamento_s=LISTAR_ORCAMENTO_S
+    )
+    nome_de = {id(item): nome for item, nome in zip(todos, nomes)}
     for titulo, itens in (
         ("Baixando", andamento),
         ("Esperando", pendentes),
@@ -865,13 +1013,9 @@ def _comando_listar(fila: Fila) -> int:
         linhas.append(titulo)
         for n, item in enumerate(itens, start=1):
             extra = f" ({item.motivo})" if item.motivo else ""
-            restante = fim_da_rede - time.monotonic()
-            nome = fila.nome_do_link(
-                item.link,
-                rede=restante > 0,
-                timeout=min(BUSCA_TIMEOUT_S, max(restante, 0.0)),
+            linhas.append(
+                f"{n}. {rotulo_com_nome(item.link, nome_de[id(item)])}{extra}"
             )
-            linhas.append(f"{n}. {rotulo_com_nome(item.link, nome)}{extra}")
     print("\n".join(linhas) + _aviso_sem_nome())
     return 0
 
@@ -879,12 +1023,13 @@ def _comando_listar(fila: Fila) -> int:
 def _comando_nome(fila: Fila, links: list[str]) -> int:
     """Mostra `[ ÁLBUM ] Artista — Título` de cada link (para o Atalho avisar antes)."""
     _ultimo_erro.clear()
+    nomes = fila.nomes_dos_links(links)
     linhas = []
-    for link in links:
+    for link, nome in zip(links, nomes):
         if chave_do_link(link) is None:
             linhas.append(f"Link não reconhecido: {link_curto(link)}")
         else:
-            linhas.append(rotulo_com_nome(link, fila.nome_do_link(link)))
+            linhas.append(rotulo_com_nome(link, nome))
     print("\n".join(linhas) + _aviso_sem_nome())
     return 0
 

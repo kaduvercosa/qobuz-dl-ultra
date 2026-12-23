@@ -128,27 +128,49 @@ async def refresh_library(
     ids = [p["source_album_id"] for p in parsed]
     complete = api_total is not None and len(items) >= api_total
 
-    new_albums: list[dict] = []
-    for p in parsed:
-        existing = await asyncio.to_thread(
-            lib.get_album_by_source_id, source, p["source_album_id"]
-        )
-        if existing is None:
-            new_albums.append(p)
-        if not dry_run:
-            fields = {
-                k: v
-                for k, v in p.items()
-                if k not in ("source_album_id", "title", "artist")
+    # Lote: existentes numa consulta e upserts numa transação só
+    # (antes 2 conexões curtas por álbum, cada uma num to_thread).
+    def _refresh_em_lote() -> list[dict]:
+        por_ids = getattr(lib, "get_albums_por_ids", None)
+        if callable(por_ids):
+            existentes = {
+                str(a["source_album_id"])
+                for a in por_ids(source, ids, include_removed=True)
             }
-            await asyncio.to_thread(
-                lib.upsert_album,
-                source,
-                p["source_album_id"],
-                p["title"],
-                p["artist"],
-                **fields,
-            )
+        else:
+            existentes = {
+                p["source_album_id"]
+                for p in parsed
+                if lib.get_album_by_source_id(source, p["source_album_id"]) is not None
+            }
+        novos = []
+        vistos: set[str] = set()
+        for p in parsed:
+            album_id = p["source_album_id"]
+            if album_id not in existentes and album_id not in vistos:
+                novos.append(p)
+            vistos.add(album_id)
+        if not dry_run and parsed:
+            upsert_lote = getattr(lib, "upsert_albums_lote", None)
+            if callable(upsert_lote):
+                upsert_lote(source, parsed)
+            else:
+                for p in parsed:
+                    fields = {
+                        k: v
+                        for k, v in p.items()
+                        if k not in ("source_album_id", "title", "artist")
+                    }
+                    lib.upsert_album(
+                        source,
+                        p["source_album_id"],
+                        p["title"],
+                        p["artist"],
+                        **fields,
+                    )
+        return novos
+
+    new_albums = await asyncio.to_thread(_refresh_em_lote)
 
     removed: list[dict] = []
     if complete:
@@ -216,14 +238,29 @@ def pick_download_targets(
         except (ValueError, TypeError):
             limit_int = None
 
+    # Filtro e limite no SQL quando o catálogo sabe (ponte de lote);
+    # sem isso, o caminho antigo carregava a tabela inteira.
     if only_ids is not None:
-        wanted = set(only_ids)
-        rows = [
-            a
-            for a in lib.get_albums(source, include_removed=False)
-            if a["source_album_id"] in wanted
-        ]
+        wanted = list(only_ids)
+        por_ids = getattr(lib, "get_albums_por_ids", None)
+        if callable(por_ids):
+            rows = por_ids(source, wanted, include_removed=False)
+        else:
+            conjunto = set(wanted)
+            rows = [
+                a
+                for a in lib.get_albums(source, include_removed=False)
+                if a["source_album_id"] in conjunto
+            ]
     elif missing:
+        filtrados = getattr(lib, "get_albums_filtrados", None)
+        if callable(filtrados):
+            return filtrados(
+                source,
+                status_diferente=STATUS_COMPLETE,
+                include_removed=False,
+                limit=limit_int,
+            )
         rows = [
             a
             for a in lib.get_albums(source, include_removed=False)
@@ -253,8 +290,17 @@ async def download_albums(
     """
     done = failed = 0
     failures: list[dict] = []
-    for a in albums:
-        await asyncio.to_thread(lib.update_status, a["id"], STATUS_QUEUED)
+
+    # Estado inicial de todos numa transação só.
+    def _enfileirar() -> None:
+        lote = getattr(lib, "update_status_lote", None)
+        if callable(lote):
+            lote([a["id"] for a in albums], STATUS_QUEUED)
+        else:
+            for a in albums:
+                lib.update_status(a["id"], STATUS_QUEUED)
+
+    await asyncio.to_thread(_enfileirar)
 
     for i, a in enumerate(albums, start=1):
         if stop_event is not None and stop_event.is_set():
