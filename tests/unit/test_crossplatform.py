@@ -79,6 +79,9 @@ def test_backup_sem_segredos(tmp_path):
         encoding="utf-8",
     )
     destino = plat.backup_config_sem_segredos(str(config))
+    # Contrato daqui, mesmo com o núcleo 0.9.3 presente: nome ao lado
+    # do config (o backup do núcleo usa config-backup-<carimbo>.ini).
+    assert destino.endswith("config.ini.backup.ini")
     texto = open(destino, encoding="utf-8").read()
     assert "segredo" not in texto
     assert "<redacted>" in texto
@@ -154,6 +157,9 @@ def test_config_backup_e_library_export(tmp_path, monkeypatch):
 
 def test_ajustar_caminho_multibyte_nao_trava():
     # Caso do devin-ai: base longa + componente multibyte com ponto.
+    # Com o núcleo 0.9.3 presente isto travava a suíte inteira: o
+    # ajustar_caminho_total do núcleo não encolhe o componente e o
+    # laço nunca termina; a ponte usa a reserva local aqui.
     base = "C:\\" + "x" * 246
     caminho = plat.ajustar_caminho_total(
         base, "夜に駆ける.完全生産限定盤", sistema="win32"
@@ -203,6 +209,38 @@ def test_backup_redige_proxy_webhook_e_continuacao(tmp_path):
     for segredo in ("pass@host", "hooks.example", "topico-secreto", "parte2"):
         assert segredo not in texto
     assert "quality = 27" in texto
+
+
+def test_backup_continuacao_chave_recuada_continua_legivel(tmp_path):
+    # devin-ai no PR #93: chave sensível recuada 4 espaços + continuação
+    # multilinha; o backup precisa continuar um INI legível.
+    import configparser
+
+    config = tmp_path / "config.ini"
+    config.write_text(
+        "[qobuz]\n    user_auth_token = parte1\n        parte2\nquality = 27\n",
+        encoding="utf-8",
+    )
+    destino = plat.backup_config_sem_segredos(str(config))
+    texto = open(destino, encoding="utf-8").read()
+    assert "parte1" not in texto and "parte2" not in texto
+    leitor = configparser.ConfigParser()
+    leitor.read(destino, encoding="utf-8")
+    assert leitor.get("qobuz", "quality") == "27"
+
+
+def test_backup_redige_segredo_com_dois_pontos(tmp_path):
+    # devin-ai no PR #93: INI aceita ":" como separador.
+    config = tmp_path / "config.ini"
+    config.write_text(
+        "[qobuz]\nuser_auth_token: segredo\nquality: 27\n",
+        encoding="utf-8",
+    )
+    destino = plat.backup_config_sem_segredos(str(config))
+    texto = open(destino, encoding="utf-8").read()
+    assert "segredo" not in texto
+    assert "<redacted>" in texto
+    assert "quality: 27" in texto
 
 
 def test_plataforma_variantes():

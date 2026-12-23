@@ -1,12 +1,18 @@
 """Ponte cross-platform: adota ``ultra_core.plataforma`` (PR #34 do núcleo).
 
-O núcleo publicado (0.9.2, dentro do pin ``>=0.9.1,<0.10``) ainda não
-traz ``ultra_core.plataforma``/``cache`` -- eles entraram na main do
-núcleo sem publicar. Para o qobuz não quebrar com o núcleo publicado
-nem esperar a publicação, este módulo delega ao núcleo quando ele tem
-as primitivas e usa uma reserva local equivalente (mesmas assinaturas e
-regras) enquanto não tem. Quando o núcleo publicar a fatia, a reserva
-sai sem mudar chamador nenhum -- é o mesmo desenho da ponte de links.
+Este módulo delega ao núcleo quando ele tem as primitivas e usa uma
+reserva local equivalente (mesmas assinaturas e regras) enquanto não
+tem -- é o mesmo desenho da ponte de links. Duas exceções deliberadas
+com o núcleo 0.9.3 publicado: ``ajustar_caminho_total`` e
+``backup_config_sem_segredos`` ficam sempre na reserva local. O
+``ajustar_caminho_total`` do núcleo entra em laço infinito com
+componente multibyte com ponto (o corte forçado preserva a "extensão"
+longa e o componente não encolhe), travando a suíte inteira; e o
+``backup_sem_segredos`` do núcleo usa outro nome de arquivo
+(``config-backup-<carimbo>.ini``) e outra redação, quebrando o
+contrato daqui (``config.ini.backup.ini``, sufixo sem sobrescrever,
+proxy/webhook/ntfy e continuação multilinha redigidos). Quando o
+núcleo corrigir os dois, a delegação volta sem mudar chamador nenhum.
 
 Regras adotadas (iguais ao núcleo): orçamento de caminho total no
 Windows (260) e componente em 255 **bytes**, colisão
@@ -240,16 +246,9 @@ def ajustar_caminho_total(
     Base sozinha longa demais é ``ValueError`` claro -- nunca truncar a
     base e baixar em outra pasta em silêncio.
     """
-    if _nucleo is not None:
-        return str(
-            _nucleo.ajustar_caminho_total(
-                base,
-                relativo,
-                limite_total=limite_total,
-                sistema=sistema,
-                limite_componente=limite_componente,
-            )
-        )
+    # Sem delegar ao núcleo 0.9.3: lá o corte forçado multibyte não
+    # garante progresso e o laço abaixo vira infinito (ver topo do
+    # módulo). A reserva local força redução estrita em caracteres.
     win = eh_windows(sistema)
     teto = (
         limite_total
@@ -659,18 +658,11 @@ _SENSIVEL = re.compile(
 def backup_config_sem_segredos(config_file: str, destino: str | None = None) -> str:
     """Backup do config com segredos redigidos, sem sobrescrever anterior.
 
-    Delega a ``ultra_core.configuracao.backup_sem_segredos`` quando o
-    núcleo novo está presente; na reserva, mesma regra: valor de chave
+    Sempre a reserva local, sem delegar ao núcleo 0.9.3 (nome de
+    arquivo e redação diferentes; ver topo do módulo): valor de chave
     sensível vira ``<redacted>``, gravação privada (0600) e destino
     ocupado ganha sufixo em vez de ser sobrescrito.
     """
-    try:
-        configuracao = importlib.import_module("ultra_core.configuracao")
-        backup = getattr(configuracao, "backup_sem_segredos", None)
-    except ImportError:
-        backup = None
-    if backup is not None:
-        return str(backup(config_file, destino))
     with open(config_file, encoding="utf-8") as arquivo:
         linhas = arquivo.read().splitlines(keepends=True)
     saida: list[str] = []
@@ -679,7 +671,7 @@ def backup_config_sem_segredos(config_file: str, destino: str | None = None) -> 
     for linha in linhas:
         # Continuação indentada de valor sensível (INI multilinha)
         # também é segredo: redige a linha inteira.
-        _chave_indentada = re.match(r"^\s*([A-Za-z0-9_.-]+)\s*=", linha)
+        _chave_indentada = re.match(r"^\s*([A-Za-z0-9_.-]+)\s*[:=]", linha)
         _opcao_conhecida = bool(
             _chave_indentada and _chave_indentada.group(1).lower() in _CHAVES_CONHECIDAS
         )
@@ -693,10 +685,15 @@ def backup_config_sem_segredos(config_file: str, destino: str | None = None) -> 
             and not _opcao_conhecida
         ):
             fim = "\n" if linha.endswith("\n") else ""
-            saida.append(f"    <redacted>{fim}")
+            # Recuo maior que o da chave: com 4 espaços fixos, chave já
+            # recuada gerava backup que o leitor de INI rejeitava.
+            saida.append(f"{' ' * (indent_sensivel + 4)}<redacted>{fim}")
             continue
         continuacao_sensivel = False
-        achou = re.match(r"^(\s*[^#;=\[][^=]*?)(\s*=\s*)(.*?)(\r?\n)?$", linha)
+        # INI aceita ":" como separador: segredo com dois-pontos também
+        # é redigido (devin-ai no PR #93), sem tocar em URL de valor
+        # não sensível -- a chave é o primeiro token da linha.
+        achou = re.match(r"^(\s*[A-Za-z0-9_.-]+)(\s*[:=]\s*)(.*?)(\r?\n)?$", linha)
         if achou and _SENSIVEL.search(achou.group(1)):
             continuacao_sensivel = True
             indent_sensivel = _indent

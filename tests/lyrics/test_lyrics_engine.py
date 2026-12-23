@@ -213,13 +213,17 @@ class TestBuildBilingualLrc:
         assert "ar:" not in r
         assert "Verso real" in r
 
-    def test_linhas_vazias_no_lrc_ignoradas(self, build_bilingual):
-        """Linhas com timestamp mas texto vazio nao devem gerar pares."""
+    def test_linha_vazia_original_e_pausa_unica(self, build_bilingual):
+        """Pausa vazia da original fica uma vez; tradução vazia não entra.
+
+        Com o ultra-core 0.9.3, linha original só com horário é pausa
+        vazia e é preservada (evento único por instante); a tradução
+        vazia no mesmo instante não gera um segundo marcador.
+        """
         original = "[00:12.340] \n[00:15.000] Real"
         traducao = "[00:12.340] \n[00:15.000] PT"
         r = build_bilingual(original, traducao)
-        # Apenas as linhas com texto real devem aparecer
-        for linha in r.splitlines():
-            texto = re.sub(r"\[\d{2,}:\d{2}\.\d{2,3}\]", "", linha).strip()
-            texto = texto.lstrip("\u00bb ").strip()
-            assert texto, f"linha sem texto escapou: {linha!r}"
+        linhas = r.splitlines()
+        assert linhas.count("[00:12.340]") == 1
+        assert "[00:15.000]Real" in r or "[00:15.000] Real" in r
+        assert "PT" in r
