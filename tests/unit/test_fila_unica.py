@@ -848,3 +848,19 @@ def test_fonte_inicial_invalida_falha(tmp_path):
     resultado = _roda(fila.consumir(baixar, ["https://qobuz.com/"], fila=f))
     assert resultado.falharam == ["https://qobuz.com/"]
     assert len(f.falhos()) == 1
+
+
+def test_fonte_relativa_qobuz_e_nbsp_windows(tmp_path):
+    assert fila._dividir_comando_windows("C:\\Música\u00a0Nova\\tdl.exe") == [
+        "C:\\Música\u00a0Nova\\tdl.exe"
+    ]
+    f = fila.Fila(str(tmp_path))
+    chamadas: list[list[str]] = []
+
+    async def baixar(links):
+        chamadas.append(list(links))
+
+    resultado = _roda(fila.consumir(baixar, ["/us-en/artist/-/4242"], fila=f))
+    assert chamadas == [["/us-en/artist/-/4242"]]
+    assert resultado.falharam == []
+    assert f.adicionar("/us-en/artist/-/4242").resultado == "invalido"

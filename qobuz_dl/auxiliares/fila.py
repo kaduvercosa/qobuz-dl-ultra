@@ -163,6 +163,22 @@ def chave_tidal(link: str) -> tuple[str, str] | None:
     return tipo, ident
 
 
+_FONTE_QOBUZ_RELATIVA = re.compile(
+    r"^/(?:[a-z]{2}-[a-z]{2}/)?(album|artist|track|playlist|label)"
+    r"(?:/[-\w]+)?/(\w+)$",
+    re.IGNORECASE,
+)
+
+
+def _eh_fonte_qobuz_relativa(fonte: str) -> bool:
+    """`/us-en/artist/-/4242`: formato que o `dl` nativo aceita.
+
+    Só p/ fonte inicial de `dl ... @fila`/`fila baixar LINK`; o
+    `fila adicionar` continua exigindo URL completa com domínio.
+    """
+    return _FONTE_QOBUZ_RELATIVA.match(str(fonte).strip()) is not None
+
+
 def chave_geral(link: str) -> tuple[str, str, str] | None:
     """(programa, tipo, id) de um link Qobuz ou Tidal; None se de nenhum.
 
@@ -1602,7 +1618,7 @@ def _dividir_comando_windows(comando: str) -> list[str]:
             em_aspas = not em_aspas
             tem_token = True
             i += 1
-        elif c.isspace() and not em_aspas:
+        elif c in " \t" and not em_aspas:
             if tem_token:
                 partes.append("".join(atual))
                 atual, tem_token = [], False
@@ -2040,7 +2056,11 @@ async def consumir(
                         sessao_atalho=sessao_atalho,
                         extra_flags=restricoes_lista,
                     )
-                elif item_virtual.dono == PROGRAMA_LOCAL or os.path.isfile(link):
+                elif (
+                    item_virtual.dono == PROGRAMA_LOCAL
+                    or os.path.isfile(link)
+                    or _eh_fonte_qobuz_relativa(link)
+                ):
                     # Qobuz do perfil em vigor e arquivo de lista inicial
                     # (lista.txt): baixador nativo, como antes da fila única.
                     await baixar([link])
