@@ -159,7 +159,6 @@ def test_metadata_for_file_reconstroi_placeholders_e_qualidade(monkeypatch):
         "_read_tag_values",
         lambda _path: (tags, audio),
     )
-    monkeypatch.setattr(organizer, "qualidade_do_arquivo", lambda _path: None)
 
     result = organizer.metadata_for_file("track.flac")
 
@@ -532,7 +531,6 @@ def _metadata_com_tags(monkeypatch, tags, artists_with_comma=()):
         info=SimpleNamespace(bits_per_sample=24, sample_rate=96000, length=210)
     )
     monkeypatch.setattr(organizer, "_read_tag_values", lambda _path: (tags, audio))
-    monkeypatch.setattr(organizer, "qualidade_do_arquivo", lambda _path: None)
     return organizer.metadata_for_file("track.flac", artists_with_comma)
 
 

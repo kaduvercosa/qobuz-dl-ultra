@@ -44,7 +44,7 @@ A Edição Ultra inclui poderosos gerenciadores de biblioteca local para acompan
   python -m qobuz_dl organize --dry-run --show-files "/caminho/para/sua/biblioteca"
   ```
 
-  Confira os destinos e conflitos antes de executar. Faça uma **cópia independente da biblioteca**, fora da pasta que será reorganizada (em macOS/Linux, por exemplo: `cp -a "/caminho/Music" "/caminho/Music-backup-before-organize"`). O journal criado pela execução real serve para desfazer movimentações, mas **não é uma cópia de backup** dos arquivos.
+  Confira os destinos e conflitos antes de executar. Faça uma **cópia independente da biblioteca**, fora da pasta que será reorganizada (em macOS/Linux, por exemplo: `cp -a "/caminho/Music" "/caminho/Music-backup-before-organize"`). O journal criado pela execução real serve para desfazer movimentações, mas **não é uma cópia de backup** dos arquivos. Ele é append-only (`journal.json` com o plano + `state.jsonl` com uma linha por movimento), então biblioteca grande organiza e desfaz rápido, e interromper no meio (fechar o app, por exemplo) não perde o registro: o `--undo` localiza cada arquivo onde ele realmente está.
 
   ```bash
   python -m qobuz_dl organize "/caminho/para/sua/biblioteca"  # executar após conferir a prévia e o backup
