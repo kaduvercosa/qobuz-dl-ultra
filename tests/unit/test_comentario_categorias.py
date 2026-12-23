@@ -584,6 +584,14 @@ class TestAchadosDevinPr97:
         novo = comentario.forcar_ordem_canonica_comentario(antigo)
         assert "Faixa Qobuz: https://open.qobuz.com/track/1" in novo
 
+    def test_nota_com_link_comentado_sobrevive_a_normalizacao(self):
+        antigo = (
+            "Faixa Qobuz: https://open.qobuz.com/track/1\n"
+            "Qobuz | Faixa Qobuz: https://open.qobuz.com/track/2"
+            " (ouvir depois)"
+        )
+        assert comentario.forcar_ordem_canonica_comentario(antigo) == antigo
+
     def test_cabecalho_legado_com_campo_vazio_entre_barras(self):
         novo = comentario.forcar_ordem_canonica_comentario(
             "Qobuz |  | 24b/96kHz | Estéreo | Trk ID: 1"

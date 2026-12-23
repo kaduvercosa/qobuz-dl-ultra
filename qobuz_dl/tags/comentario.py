@@ -451,7 +451,10 @@ def _linha_tecnica_legada(linha: str, *, primeira: bool = False) -> bool:
                 "faixa_apple",
                 "album_apple",
             )
-            and valor_link.startswith(("http://", "https://"))
+            # URL inteira, sem texto depois: "Faixa Qobuz: <URL>
+            # (ouvir depois)" é nota comentada, não campo técnico --
+            # classificá-la apagaria URL e texto na deduplicação.
+            and re.fullmatch(r"https?://\S+", valor_link) is not None
             and _normalizar_rotulo(servico_link) == _normalizar_rotulo(primeiro)
         )
     casamento = _RE_LINHA_ROTULADA.match(primeiro)
