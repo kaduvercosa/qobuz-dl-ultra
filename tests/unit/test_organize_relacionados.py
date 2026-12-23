@@ -749,3 +749,47 @@ def test_link_para_faixa_que_moveria_bloqueia_album(tmp_path, monkeypatch, relat
     assert (pasta / "velha2.flac").is_file()
     assert os.path.islink(pasta / "atalho.flac")
     assert any("não quebrar o link" in e["reason"] for e in resultado["error_details"])
+
+
+def test_biblioteca_por_symlink_atalho_para_faixa_bloqueia(tmp_path, monkeypatch):
+    # devin PR #95 rodada 4: raiz acessada por link simbólico — o alvo
+    # resolvido do atalho tem o prefixo físico, a origem planejada o do
+    # link; sem realpath dos dois lados o bloqueio não encontrava.
+    _metadata(monkeypatch)
+    raiz_real, pasta = _biblioteca(tmp_path)
+    try:
+        os.symlink("velha1.flac", pasta / "atalho.flac")
+        raiz_link = tmp_path / "musica-link"
+        os.symlink(raiz_real, raiz_link, target_is_directory=True)
+    except (OSError, NotImplementedError):
+        pytest.skip("sem symlink neste sistema")
+
+    resultado = _organizar(raiz_link, tmp_path)
+    assert resultado["moved"] == 0
+    assert resultado["errors"] >= 1
+    assert (pasta / "velha1.flac").is_file()
+    assert os.path.islink(pasta / "atalho.flac")
+
+
+def test_renomeacao_so_de_caixa_nao_bloqueia_atalho(tmp_path, monkeypatch):
+    # devin PR #95 rodada 4: em volume que ignora caixa (APFS), trocar
+    # só a capitalização mantém o atalho válido; não bloqueia. O helper
+    # é dublado para simular o volume insensível neste sistema.
+    _metadata(
+        monkeypatch,
+        {"01 - faixa.flac": _attrs("Faixa", "01")},
+    )
+    raiz = tmp_path / "musica"
+    pasta = raiz / "Artista" / "Meu álbum"
+    pasta.mkdir(parents=True)
+    (pasta / "01 - faixa.flac").write_bytes(b"audio dummy")
+    try:
+        os.symlink("01 - faixa.flac", pasta / "favorita.flac")
+    except (OSError, NotImplementedError):
+        pytest.skip("sem symlink neste sistema")
+    monkeypatch.setattr(organizer, "_so_muda_caixa", lambda _o, _d: True)
+
+    resultado = _organizar(raiz, tmp_path)
+    assert resultado["errors"] == 0
+    assert (pasta / "01 - Faixa.flac").is_file()
+    assert os.path.islink(pasta / "favorita.flac")

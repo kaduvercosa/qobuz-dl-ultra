@@ -753,6 +753,30 @@ def _pastas_criadas_previstas(root: str, moves: list[dict[str, str]]) -> list[st
     return sorted(criadas, key=lambda p: p.count(os.sep), reverse=True)
 
 
+def _so_muda_caixa(origem: str, destino: str) -> bool:
+    """Renomeação só de capitalização na mesma pasta, em volume que
+    ignora caixa (APFS/NTFS): o destino já resolve para a própria
+    origem, então atalho para ela continua válido (devin PR #95).
+    Em volume sensível à caixa o destino não existe e devolve False;
+    entrada distinta com a grafia do destino (hardlink) também."""
+    if os.path.dirname(os.path.abspath(origem)) != os.path.dirname(
+        os.path.abspath(destino)
+    ):
+        return False
+    nome_origem = os.path.basename(origem)
+    nome_destino = os.path.basename(destino)
+    if nome_origem == nome_destino or (
+        nome_origem.casefold() != nome_destino.casefold()
+    ):
+        return False
+    try:
+        if nome_destino in os.listdir(os.path.dirname(origem)):
+            return False
+        return os.path.samefile(origem, destino)
+    except OSError:
+        return False
+
+
 def _plan_moves(
     root: str,
     folder_format: str,
@@ -1146,11 +1170,15 @@ def _plan_moves(
     # com a mudança: bloqueia o álbum da faixa referenciada, sem tocar
     # no link (devin PR #95). Relativo e absoluto caem no realpath.
     faixas_por_origem = {
-        key(item["source"]): item for item in planned if item["tipo"] == "faixa"
+        key(os.path.realpath(item["source"])): item
+        for item in planned
+        if item["tipo"] == "faixa"
     }
     for link in links_audio:
         referenciada = faixas_por_origem.get(key(os.path.realpath(link)))
-        if referenciada is None:
+        if referenciada is None or _so_muda_caixa(
+            referenciada["source"], referenciada["destination"]
+        ):
             continue
         blocked_roots.add(referenciada["_root"])
         errors.append(
