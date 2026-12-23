@@ -292,16 +292,18 @@ def test_fila_baixar_com_a_fila_vazia_termina_sem_erro(_sem_assinatura_e_sigint)
 
 
 # --- perfil -----------------------------------------------------------------
-def test_a_fila_acompanha_o_perfil(monkeypatch, tmp_path):
-    """Sem QOBUZ_DL_FILA_DIR, a pasta da fila é a do perfil ativo."""
+def test_a_fila_e_unica_para_todos_os_perfis(monkeypatch, tmp_path):
+    """Fila única: perfil não cria pasta separada (mora no item)."""
     monkeypatch.delenv("QOBUZ_DL_FILA_DIR", raising=False)
-    monkeypatch.setenv("CONFIG_DIR", str(tmp_path))
+    monkeypatch.delenv("TIDAL_DL_FILA_DIR", raising=False)
+    monkeypatch.delenv("ULTRA_DL_FILA_DIR", raising=False)
+    monkeypatch.setenv("ULTRA_DL_CONFIG_DIR", str(tmp_path / "ultra-dl"))
     monkeypatch.delenv("QOBUZ_DL_PROFILE", raising=False)
     padrao = fila.diretorio_padrao()
     monkeypatch.setenv("QOBUZ_DL_PROFILE", "casa")
     do_perfil = fila.diretorio_padrao()
-    assert do_perfil != padrao
-    assert "perfis" in do_perfil and "casa" in do_perfil
+    assert do_perfil == padrao
+    assert do_perfil.endswith("fila") and "perfis" not in do_perfil
 
 
 # --- paridade com o `dl @fila` ----------------------------------------------

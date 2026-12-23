@@ -1,6 +1,6 @@
 # ==============================================================================
 # MÓDULO: fila.py (QOBUZ-DL-ULTRA)
-# DESCRIÇÃO: Fila de links para o modo Atalho do iOS.
+# DESCRIÇÃO: Fila única compartilhada de links (Qobuz + Tidal) do Atalho.
 #
 # Por que existe
 #   O iOS só roda UM "Execute Long Command" por vez; uma segunda chamada falha
@@ -15,12 +15,20 @@
 #   `@fila` pode vir junto de links normais: `dl --atalho LINK1 @fila`.
 #
 #   O mesmo conjunto de ações existe como subcomando do programa:
-#   `qobuz-dl fila adicionar|listar|nome|repetir|limpar|baixar` (`executar` daqui
-#   cuida das cinco primeiras, sem login; o `baixar` roda pelo `dl @fila`).
-#   Com `--perfil NOME` (ou QOBUZ_DL_PROFILE) a fila é a do perfil.
+#   `qobuz-dl fila adicionar|listar|nome|repetir|limpar|baixar|remover`
+#   (`executar` daqui cuida das sem login; o `baixar` roda pelo `dl @fila`).
+#   É a MESMA fila do tidal-dl-ultra e do `udl`: qualquer porta aceita link
+#   dos dois serviços, listar/repetir/limpar/remover enxergam os mesmos
+#   itens e quem baixa esvazia tudo -- link do Qobuz nativamente, link do
+#   Tidal delegando ao programa dono, na ordem global de chegada.
+#   Perfil não cria fila separada: `--perfil NOME` grava o perfil no item e
+#   a delegação (ou o download nativo de outro perfil) usa esse perfil.
 #
 # Como a fila é guardada (sem trava, sem banco)
-#   Uma pasta `fila/` ao lado do config.ini, um arquivo por link:
+#   Pasta compartilhada do ultra-core (`<config ultra-dl>/fila`;
+#   `ULTRA_DL_FILA_DIR` muda o lugar p/ os três, e as variáveis antigas
+#   `QOBUZ_DL_FILA_DIR`/`TIDAL_DL_FILA_DIR` apontam p/ o mesmo lugar),
+#   um arquivo por link:
 #     <instante>-<id>.link        pendente
 #     <instante>-<id>.andamento   sendo baixado agora
 #     <instante>-<id>.falhou      não baixou (volta com `repetir`)
@@ -44,11 +52,17 @@ import argparse
 import asyncio
 import configparser
 import functools
+import importlib
+import importlib.util
 import json
 import logging
 import os
 import re
+import shlex
+import shutil
+import subprocess
 import sys
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -85,7 +99,26 @@ _TIPOS = {
     "track": "Faixa",
     "playlist": "Playlist",
     "label": "Gravadora",
+    "video": "Vídeo",
 }
+# Link do Tidal: mesma regra do tidal-dl-ultra (`tidal_dl.fila`), para a
+# fila única aceitar os dois serviços em qualquer porta. Em
+# /album/123/track/456 o alvo é a faixa (o último segmento manda).
+_LINK_TIDAL = re.compile(
+    r"^(?:https?://(?:www\.|listen\.)?tidal\.com/(?:browse/)?"
+    r"(?:album/\d+/)?|tidal://)"
+    r"(album|track|playlist|artist|video)/([0-9A-Za-z-]+)",
+    re.IGNORECASE,
+)
+PROGRAMA_LOCAL = "qobuz"
+PROGRAMAS = ("qobuz", "tidal")
+ENV_FILA_DIR = "ULTRA_DL_FILA_DIR"
+ENVS_FILA_ANTIGAS = ("QOBUZ_DL_FILA_DIR", "TIDAL_DL_FILA_DIR")
+ENV_SESSAO = "ULTRA_DL_FILA_SESSAO"
+ENV_POSICAO = "ULTRA_DL_FILA_POSICAO"
+ENV_RESULTADO = "ULTRA_DL_FILA_RESULTADO"
+_PERFIL_VALIDO = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$")
+_PERFIL_RESERVADO = {"con", "prn", "aux", "nul"}
 
 
 def _com_retry_windows(operacao: Callable[[], Any]) -> Any:
@@ -112,11 +145,103 @@ class FilaOcupada(RuntimeError):
 
 
 def chave_do_link(link: str) -> tuple[str, str] | None:
-    """(tipo, id) do link do Qobuz, ou None se não for um link aceito."""
+    """(tipo, id) do link do Qobuz, ou None se não for um link do Qobuz."""
     achado = _LINK.match(str(link).strip())
     if achado is None:
         return None
     return achado.group(1).lower(), achado.group(2)
+
+
+def chave_tidal(link: str) -> tuple[str, str] | None:
+    """(tipo, id) do link do Tidal, ou None (só playlist tem id não numérico)."""
+    achado = _LINK_TIDAL.match(str(link).strip())
+    if achado is None:
+        return None
+    tipo, ident = achado.group(1).lower(), achado.group(2)
+    if tipo != "playlist" and not ident.isdigit():
+        return None
+    return tipo, ident
+
+
+_FONTE_QOBUZ_RELATIVA = re.compile(
+    r"^/(?:[a-z]{2}-[a-z]{2}/)?(album|artist|track|playlist|label)"
+    r"(?:/[-\w]+)?/(\w+)$",
+    re.IGNORECASE,
+)
+
+
+def _eh_fonte_qobuz_relativa(fonte: str) -> bool:
+    """`/us-en/artist/-/4242`: formato que o `dl` nativo aceita.
+
+    Só p/ fonte inicial de `dl ... @fila`/`fila baixar LINK`; o
+    `fila adicionar` continua exigindo URL completa com domínio.
+    """
+    return _FONTE_QOBUZ_RELATIVA.match(str(fonte).strip()) is not None
+
+
+def chave_geral(link: str) -> tuple[str, str, str] | None:
+    """(programa, tipo, id) de um link Qobuz ou Tidal; None se de nenhum.
+
+    Texto com espaço/quebra de linha nunca é link: sem isso, texto de
+    terceiros colado como "link" injetaria linhas de metadado
+    (`flags:`/`perfil:`) no arquivo do item.
+    """
+    if any(c.isspace() for c in str(link).strip()):
+        return None
+    chave = chave_do_link(link)
+    if chave is not None:
+        return (PROGRAMA_LOCAL, chave[0], chave[1])
+    chave = chave_tidal(link)
+    if chave is not None:
+        return ("tidal", chave[0], chave[1])
+    return None
+
+
+def programa_do_link(link: str) -> str:
+    """``qobuz``/``tidal`` (dono do link) ou ``""`` se não reconhecido."""
+    chave = chave_geral(link)
+    return chave[0] if chave else ""
+
+
+def perfil_valido(nome: object) -> str:
+    """Nome de perfil limpo (``""`` = padrão); levanta ValueError se inválido.
+
+    Mesma regra de `configuracao/perfil.py`, sem importar o programa: o
+    perfil gravado no item vai para a linha de comando do programa dono,
+    então nome estranho não entra na fila.
+    """
+    texto = str(nome or "").strip()
+    if texto.lower() in ("", "padrao", "padrão", "default"):
+        return ""
+    if (
+        not _PERFIL_VALIDO.match(texto)
+        or texto.endswith(".")
+        or texto.split(".")[0].lower() in _PERFIL_RESERVADO
+    ):
+        raise ValueError(f"nome de perfil inválido: {texto!r}")
+    return texto
+
+
+def perfil_ambiente(programa: str = PROGRAMA_LOCAL) -> str:
+    """Perfil em vigor p/ gravar no item (env do dono; inválido = padrão)."""
+    env = "QOBUZ_DL_PROFILE" if programa == "qobuz" else "TIDAL_DL_PROFILE"
+    try:
+        return perfil_valido(os.environ.get(env, ""))
+    except ValueError:
+        return ""
+
+
+def posicao_sessao(ambiente: Any = None) -> tuple[int, int] | None:
+    """(i, N) da sessão externa delegada (`ULTRA_DL_FILA_POSICAO=i/N`)."""
+    amb = os.environ if ambiente is None else ambiente
+    if str(amb.get(ENV_SESSAO, "")).strip() not in ("1", "true", "sim"):
+        return None
+    bruto = str(amb.get(ENV_POSICAO, "")).strip()
+    achado = re.fullmatch(r"(\d+)/(\d+)", bruto)
+    if achado is None:
+        return (1, 1)
+    indice, total = int(achado.group(1)), int(achado.group(2))
+    return (max(1, indice), max(1, total, indice))
 
 
 def link_curto(link: str, limite: int = 40) -> str:
@@ -127,10 +252,10 @@ def link_curto(link: str, limite: int = 40) -> str:
 
 def rotulo_do_link(link: str) -> str:
     """`Álbum 123`: o que dá para dizer sem consultar a rede."""
-    chave = chave_do_link(link)
+    chave = chave_geral(link)
     if chave is None:
         return link_curto(link)
-    return f"{_TIPOS[chave[0]]} {chave[1]}"
+    return f"{_TIPOS.get(chave[1], chave[1])} {chave[2]}"
 
 
 # -- nomes legíveis ----------------------------------------------------------
@@ -154,26 +279,34 @@ _SLUG = re.compile(
 )
 
 
-def etiqueta_do_tipo(tipo: str) -> str:
-    """`[ ÁLBUM ]`, `[ PLAYLIST ]`... (o tipo entre colchetes, como no resumo)."""
-    return f"[ {_TIPOS.get(tipo, tipo).upper()} ]"
+def etiqueta_do_tipo(tipo: str, programa: str = "") -> str:
+    """`[ QOBUZ · ÁLBUM ]`/`[ TIDAL · PLAYLIST ]` (programa dono + tipo)."""
+    rotulo = _TIPOS.get(tipo, tipo).upper()
+    if programa:
+        return f"[ {programa.upper()} · {rotulo} ]"
+    return f"[ {rotulo} ]"
 
 
 def rotulo_com_nome(link: str, nome: str = "") -> str:
-    """`[ ÁLBUM ] Artista — Título`; sem nome, `[ ÁLBUM ] <id>`."""
-    chave = chave_do_link(link)
+    """`[ QOBUZ · ÁLBUM ] Artista — Título`; sem nome, o id no lugar.
+
+    Nome de link do outro serviço só vem do cache compartilhado ou do
+    módulo leve do dono (ver `nomes_dos_links`); sem ele, nada é inventado:
+    `[ TIDAL · ÁLBUM ] <id>`.
+    """
+    chave = chave_geral(link)
     if chave is None:
         return link_curto(link)
-    return f"{etiqueta_do_tipo(chave[0])} {nome or chave[1]}"
+    return f"{etiqueta_do_tipo(chave[1], chave[0])} {nome or chave[2]}"
 
 
 def _rede_ligada() -> bool:
-    return os.environ.get("QOBUZ_DL_FILA_REDE", "1").strip().lower() not in {
-        "0",
-        "false",
-        "nao",
-        "não",
-    }
+    # Qualquer uma das variáveis (nova ou antigas dos dois programas)
+    # desligando vale p/ a fila única inteira.
+    for env in ("ULTRA_DL_FILA_REDE", "QOBUZ_DL_FILA_REDE", "TIDAL_DL_FILA_REDE"):
+        if os.environ.get(env, "1").strip().lower() in {"0", "false", "nao", "não"}:
+            return False
+    return True
 
 
 def _ler_config() -> tuple[str, str]:
@@ -342,18 +475,147 @@ def encerrar_andamento(fila: "Fila | None" = None) -> None:
         logger.debug("fila: não consegui limpar o andamento: %s", exc)
 
 
-def diretorio_padrao() -> str:
-    """`<config>/qobuz-dl/fila`. QOBUZ_DL_FILA_DIR muda o lugar (testes)."""
-    manual = os.environ.get("QOBUZ_DL_FILA_DIR", "").strip()
-    if manual:
-        return manual
-    try:
-        from qobuz_dl.utils import get_config_paths
+_NUCLEO_FILA: list[Any] = [False]  # False = não sondado; None = reserva local
 
-        base = str(get_config_paths()["config_path"])
-    except Exception:  # sem as dependências do programa: cai num lugar seguro
-        base = os.path.join(os.path.expanduser("~"), "Documents", "qobuz-dl")
-    return os.path.join(base, "fila")
+
+def _modulo_fila_do_nucleo() -> Any:
+    """Módulo da fila compartilhada do ultra-core novo, ou None (reserva).
+
+    Detecção de recurso: o núcleo publicado (0.9.4) não tem a fila única,
+    então a ponte local deste arquivo implementa o mesmo caminho/formato.
+    Quando o núcleo trouxer o módulo, ele manda no diretório (e a migração
+    dele não é duplicada aqui -- ver `_migrar_antigas`). Sondagem leve:
+    `find_spec` não importa o núcleo inteiro no `adicionar` rápido.
+    """
+    if _NUCLEO_FILA[0] is not False:
+        return _NUCLEO_FILA[0]
+    modulo = None
+    for nome in (
+        "ultra_core.fila_compartilhada",
+        "ultra_core.fila",
+        "ultra_core.orquestrador.fila_compartilhada",
+    ):
+        try:
+            if importlib.util.find_spec(nome) is None:
+                continue
+            candidato = importlib.import_module(nome)
+        except Exception:  # núcleo antigo/quebrado: reserva local assume
+            continue
+        if any(
+            hasattr(candidato, attr)
+            for attr in (
+                "diretorio_compartilhado",
+                "diretorio_padrao",
+                "pasta_fila",
+                "caminho_fila_compartilhada",
+                "FilaCompartilhada",
+            )
+        ):
+            modulo = candidato
+            break
+    _NUCLEO_FILA[0] = modulo
+    return modulo
+
+
+def pasta_config_ultra() -> str:
+    """`<config ultra-dl>`: mesma regra do orquestrador do ultra-core.
+
+    `ULTRA_DL_CONFIG_DIR` manda; no iOS/a-Shell, `Documents/.ultra-dl`;
+    fora dele, `~/.config/ultra-dl`. Com o núcleo presente, a função dele
+    (`orquestrador.config.pasta_config`, já no 0.9.4) é a fonte da verdade.
+    """
+    manual = os.environ.get("ULTRA_DL_CONFIG_DIR", "").strip()
+    if manual:
+        return os.path.normpath(os.path.expanduser(manual))
+    try:
+        if importlib.util.find_spec("ultra_core.orquestrador.config") is not None:
+            from ultra_core.orquestrador.config import pasta_config
+
+            return str(pasta_config())
+    except Exception:  # núcleo ausente/quebrado: regra replicada abaixo
+        pass
+    casa = os.path.expanduser("~")
+    if (
+        sys.platform == "ios"
+        or (
+            sys.platform == "darwin"
+            and "/Containers/Data/Application/" in casa.replace("\\", "/")
+        )
+    ) and os.path.isdir(os.path.join(casa, "Documents")):
+        return os.path.join(casa, "Documents", ".ultra-dl")
+    return os.path.join(casa, ".config", "ultra-dl")
+
+
+def diretorio_padrao() -> str:
+    """Pasta da fila única: `<config ultra-dl>/fila`, igual nos três.
+
+    `ULTRA_DL_FILA_DIR` muda o lugar p/ todos; as variáveis antigas
+    (`QOBUZ_DL_FILA_DIR`/`TIDAL_DL_FILA_DIR`) apontam p/ o mesmo lugar --
+    quem já tinha uma delas definida continua com uma fila só.
+    """
+    for env in (ENV_FILA_DIR, *ENVS_FILA_ANTIGAS):
+        manual = os.environ.get(env, "").strip()
+        if manual:
+            return os.path.expanduser(manual)
+    modulo = _modulo_fila_do_nucleo()
+    if modulo is not None:
+        for attr in (
+            "diretorio_compartilhado",
+            "diretorio_padrao",
+            "pasta_fila",
+            "caminho_fila_compartilhada",
+        ):
+            funcao = getattr(modulo, attr, None)
+            if callable(funcao):
+                try:
+                    caminho = str(funcao() or "").strip()
+                except Exception:  # núcleo novo com defeito: reserva local
+                    caminho = ""
+                if caminho:
+                    return caminho
+    return os.path.join(pasta_config_ultra(), "fila")
+
+
+def _diretorios_antigos_qobuz() -> list[tuple[str, str]]:
+    """[(pasta `fila/` antiga, perfil)] do Qobuz: padrão + cada perfil.
+
+    Mesma resolução de `utils.get_config_paths`, replicada leve (o
+    `adicionar` rápido não importa o programa inteiro): `CONFIG_DIR` /
+    `QOBUZ_DL_IOS_HOME` / container do a-Shell / pasta de config do SO.
+    Só leitura de caminho: a migração importa daqui e a pasta antiga fica
+    como backup marcado.
+    """
+    config_dir = os.environ.get("CONFIG_DIR", "").strip()
+    ios_home = os.environ.get("QOBUZ_DL_IOS_HOME", "").strip()
+    casa = os.path.expanduser("~")
+    if config_dir:
+        base = config_dir
+    elif ios_home:
+        base = ios_home
+    elif "Containers/Data/Application" in os.environ.get("HOME", ""):
+        base = os.path.join(os.environ["HOME"], "Documents")
+    elif os.name == "nt":
+        base = os.environ.get("LOCALAPPDATA", "").strip() or os.path.join(
+            casa, "AppData", "Local"
+        )
+    elif sys.platform == "darwin":
+        base = os.path.join(casa, "Library", "Application Support")
+    else:
+        base = os.environ.get("XDG_CONFIG_HOME", "").strip() or os.path.join(
+            casa, ".config"
+        )
+    raiz = os.path.join(base, "qobuz-dl")
+    fontes = [(os.path.join(raiz, "fila"), "")]
+    pasta_perfis = os.path.join(raiz, "perfis")
+    try:
+        nomes = sorted(os.listdir(pasta_perfis))
+    except OSError:
+        nomes = []
+    for nome in nomes:
+        caminho = os.path.join(pasta_perfis, nome, "fila")
+        if os.path.isdir(caminho):
+            fontes.append((caminho, nome))
+    return fontes
 
 
 @dataclass
@@ -363,6 +625,19 @@ class Item:
     link: str
     estado: str  # "pendente" | "andamento" | "falhou"
     motivo: str = ""
+    programa: str = ""  # dono do link: "qobuz" | "tidal" ("" = deduz do link)
+    perfil: str = ""  # perfil gravado no item ("" = padrão do dono)
+    tentativas: int = 0
+    flags: list[str] = field(default_factory=list)
+
+    @property
+    def dono(self) -> str:
+        return self.programa or programa_do_link(self.link)
+
+    @property
+    def tipo(self) -> str:
+        chave = chave_geral(self.link)
+        return chave[1] if chave else ""
 
 
 @dataclass
@@ -371,6 +646,21 @@ class Adicao:
     resultado: str  # "novo" | "repetido" | "andamento" | "invalido"
     posicao: int = 0
     rodando: bool = False
+    programa: str = ""
+    perfil: str = ""
+
+
+@dataclass
+class ItemResultado:
+    """Um link da rodada, p/ o resumo final único (programa por item)."""
+
+    link: str
+    programa: str = ""
+    tipo: str = ""
+    nome: str = ""
+    ok: bool = True
+    motivo: str = ""
+    dados: dict[str, Any] = field(default_factory=dict)  # JSON do delegado
 
 
 @dataclass
@@ -379,6 +669,116 @@ class Resultado:
 
     links: int = 0
     falharam: list[str] = field(default_factory=list)
+    itens: list[ItemResultado] = field(default_factory=list)
+
+
+_CAMPOS_ITEM = ("programa", "perfil", "tentativas", "flags", "motivo")
+
+
+def _texto_item(
+    link: str,
+    programa: str = "",
+    perfil: str = "",
+    tentativas: int = 0,
+    flags: Iterable[str] = (),
+    motivo: str = "",
+) -> str:
+    """Conteúdo do arquivo do item (formato igual nos três programas)."""
+    linhas = [str(link).strip()]
+    dono = programa or programa_do_link(link)
+    if dono:
+        linhas.append(f"programa: {dono}")
+    if perfil:
+        linhas.append(f"perfil: {perfil}")
+    if tentativas:
+        linhas.append(f"tentativas: {int(tentativas)}")
+    lista_flags = [str(f) for f in flags if str(f)]
+    if lista_flags:
+        linhas.append("flags: " + json.dumps(lista_flags, ensure_ascii=False))
+    if motivo:
+        linhas.append("motivo: " + " ".join(str(motivo).split())[:200])
+    return "\n".join(linhas) + "\n"
+
+
+def _ler_item_texto(texto: str) -> dict[str, Any] | None:
+    """Interpreta o arquivo do item; item antigo (link [+ motivo]) também."""
+    linhas = [linha.rstrip("\r") for linha in texto.splitlines()]
+    if not linhas or not linhas[0].strip():
+        return None
+    dados: dict[str, Any] = {
+        "link": linhas[0].strip(),
+        "programa": "",
+        "perfil": "",
+        "tentativas": 0,
+        "flags": [],
+        "motivo": "",
+    }
+    for linha in linhas[1:]:
+        texto_linha = linha.strip()
+        if not texto_linha:
+            continue
+        campo, sep, valor = texto_linha.partition(":")
+        campo = campo.strip().lower()
+        if sep and campo in _CAMPOS_ITEM:
+            valor = valor.strip()
+            if campo == "tentativas":
+                try:
+                    dados[campo] = max(0, int(valor))
+                except ValueError:
+                    dados[campo] = 0
+            elif campo == "flags":
+                try:
+                    bruto = json.loads(valor)
+                except ValueError:
+                    bruto = []
+                dados[campo] = (
+                    [str(f) for f in bruto] if isinstance(bruto, list) else []
+                )
+            elif campo == "perfil":
+                try:
+                    dados[campo] = perfil_valido(valor)
+                except ValueError:
+                    dados[campo] = ""
+            elif campo == "programa":
+                dados[campo] = valor.lower() if valor.lower() in PROGRAMAS else ""
+            else:
+                dados[campo] = valor
+        elif not dados["motivo"]:
+            dados["motivo"] = texto_linha  # motivo solto do formato antigo
+    if not dados["programa"]:
+        dados["programa"] = programa_do_link(dados["link"])
+    return dados
+
+
+def _buscar_nome_do_dono(
+    link: str,
+    timeout: float,
+    buscar: Callable[[str, float], str | None] | None = None,
+) -> str | None:
+    """Nome legível perguntado ao dono do link (nunca inventado aqui).
+
+    Qobuz: API pública daqui. Tidal: módulo leve do tidal-dl-ultra
+    (`tidal_dl.fila.buscar_nome`), se instalado; sem ele, None e o
+    rótulo fica `[ TIDAL · TIPO ] id`.
+    """
+    if buscar is not None:
+        return buscar(link, timeout)
+    programa = programa_do_link(link)
+    if programa == PROGRAMA_LOCAL:
+        return buscar_nome(link, timeout)
+    if programa == "tidal":
+        for nome_modulo in ("tidal_dl.auxiliares.fila", "tidal_dl.fila"):
+            try:
+                if importlib.util.find_spec(nome_modulo) is None:
+                    continue
+                modulo = importlib.import_module(nome_modulo)
+                funcao = getattr(modulo, "buscar_nome", None)
+                if callable(funcao):
+                    achado = funcao(link, timeout)
+                    return str(achado) if achado else None
+            except Exception:  # dono ausente/quebrado: sem nome, sem erro
+                return None
+    return None
 
 
 class Fila:
@@ -386,9 +786,22 @@ class Fila:
         self,
         diretorio: str | None = None,
         relogio: Callable[[], float] = time.time,
+        migrar: bool | None = None,
     ) -> None:
         self.dir = diretorio or diretorio_padrao()
         self._relogio = relogio
+        # Migração da fila antiga do Qobuz: só na fila padrão (diretório
+        # explícito é escolha de quem chama/teste) e só quando o lugar não
+        # veio de variável antiga (nesse caso os itens já estão aqui).
+        # Com o módulo do núcleo novo presente, a migração é dele -- aqui
+        # só importamos o que ainda estiver na pasta antiga do Qobuz, com
+        # dedup, sem duplicar o que o núcleo já trouxe.
+        if migrar is None:
+            migrar = diretorio is None and not any(
+                os.environ.get(env, "").strip() for env in ENVS_FILA_ANTIGAS
+            )
+        self._migrar = migrar
+        self._migrou = False
         # Snapshot dos pendentes p/ reivindicar sem reler a pasta inteira
         # a cada link (quadrático ao esvaziar uma fila grande). Item novo
         # de outro Atalho tem nome maior que todos os do snapshot, então
@@ -405,15 +818,34 @@ class Fila:
         caminho = os.path.join(self.dir, nome)
         try:
             with open(caminho, encoding="utf-8") as arquivo:
-                linhas = arquivo.read().splitlines()
+                dados = _ler_item_texto(arquivo.read())
         except OSError:
             return None  # sumiu entre o `listdir` e a leitura
-        if not linhas or not linhas[0].strip():
+        if dados is None:
             return None
-        motivo = linhas[1].strip() if len(linhas) > 1 else ""
-        return Item(nome, caminho, linhas[0].strip(), estado, motivo)
+        return Item(
+            nome,
+            caminho,
+            dados["link"],
+            estado,
+            dados["motivo"],
+            programa=dados["programa"],
+            perfil=dados["perfil"],
+            tentativas=dados["tentativas"],
+            flags=list(dados["flags"]),
+        )
+
+    def _antes_de_ler(self) -> None:
+        """Importa a fila antiga (1x por objeto) antes de listar/baixar."""
+        if self._migrar and not self._migrou:
+            self._migrou = True  # antes: a própria migração lê a fila nova
+            try:
+                self.importar_antigas()
+            except Exception as exc:  # migração nunca derruba o comando
+                logger.debug("fila: migração da fila antiga falhou (%s)", exc)
 
     def _listar(self, sufixo: str, estado: str) -> list[Item]:
+        self._antes_de_ler()
         try:
             nomes = sorted(n for n in os.listdir(self.dir) if n.endswith(sufixo))
         except OSError:
@@ -521,6 +953,20 @@ class Fila:
         except (OSError, TimeoutError):
             pass  # o nome é só enfeite: sem cache, a próxima consulta refaz
 
+    @staticmethod
+    def _indice_nome(chave: tuple[str, str, str]) -> str:
+        return f"{chave[0]}:{chave[1]}:{chave[2]}"
+
+    def _nome_no_cache(self, cache: dict[str, str], chave: tuple[str, str, str]) -> str:
+        guardado = cache.get(self._indice_nome(chave), "")
+        if guardado:
+            return guardado
+        # Cache antigo do Qobuz (`album:id`, sem programa) continua valendo
+        # p/ link do Qobuz; p/ Tidal nunca se inventa a partir dele.
+        if chave[0] == PROGRAMA_LOCAL:
+            return cache.get(f"{chave[1]}:{chave[2]}", "")
+        return ""
+
     def nome_do_link(
         self,
         link: str,
@@ -529,20 +975,19 @@ class Fila:
         timeout: float = BUSCA_TIMEOUT_S,
         buscar: Callable[[str, float], str | None] | None = None,
     ) -> str:
-        """Nome legível do link: cache → API → trecho do link → ``""``."""
-        chave = chave_do_link(link)
+        """Nome legível: cache compartilhado → dono do link → slug → ``""``."""
+        chave = chave_geral(link)
         if chave is None:
             return ""
-        indice = f"{chave[0]}:{chave[1]}"
-        guardado = self.nomes().get(indice, "")
+        guardado = self._nome_no_cache(self.nomes(), chave)
         if guardado:
             return guardado
         if rede:
-            achado = (buscar or buscar_nome)(link, timeout)
+            achado = _buscar_nome_do_dono(link, timeout, buscar)
             if achado:
-                self.guardar_nome(indice, achado)
+                self.guardar_nome(self._indice_nome(chave), achado)
                 return achado
-        return nome_do_slug(link)
+        return nome_do_slug(link) if chave[0] == PROGRAMA_LOCAL else ""
 
     def nomes_dos_links(
         self,
@@ -554,22 +999,25 @@ class Fila:
     ) -> list[str]:
         """Nomes legíveis de vários links, alinhados com ``links``.
 
-        O cache é lido uma vez e gravado uma vez no fim (antes,
-        ``nome_do_link`` por item relia e reescrevia o ``nomes.json``
-        inteiro a cada nome novo). ``orcamento_s`` limita o tempo total
-        de rede; estourado, o resto cai no trecho do link, como antes.
+        Cache compartilhado lido uma vez e gravado uma vez no fim.
+        ``orcamento_s`` limita o tempo total de rede; estourado, link do
+        Qobuz cai no trecho do link e link do Tidal fica sem nome
+        (``[ TIDAL · TIPO ] id``) -- nome do outro serviço nunca é
+        inventado: vem do cache ou do módulo leve do dono.
         """
         cache = self.nomes()
         resultado: list[str] = [""] * len(links)
         faltando: dict[str, tuple[str, list[int]]] = {}
         for posicao, link in enumerate(links):
-            chave = chave_do_link(link)
+            chave = chave_geral(link)
             if chave is None:
                 continue
-            indice = f"{chave[0]}:{chave[1]}"
-            if cache.get(indice):
-                resultado[posicao] = cache[indice]
-            elif indice in faltando:
+            guardado = self._nome_no_cache(cache, chave)
+            if guardado:
+                resultado[posicao] = guardado
+                continue
+            indice = self._indice_nome(chave)
+            if indice in faltando:
                 faltando[indice][1].append(posicao)
             else:
                 faltando[indice] = (link, [posicao])
@@ -582,10 +1030,10 @@ class Fila:
                 if fim is not None:
                     restante = min(restante, fim - time.monotonic())
                 if restante > 0:
-                    nome = (buscar or buscar_nome)(link, restante) or ""
+                    nome = _buscar_nome_do_dono(link, restante, buscar) or ""
                     if nome:
                         novos[indice] = nome
-            if not nome:
+            if not nome and programa_do_link(link) == PROGRAMA_LOCAL:
                 nome = nome_do_slug(link)
             for posicao in posicoes:
                 resultado[posicao] = nome
@@ -630,51 +1078,36 @@ class Fila:
             return 0
 
     # -- quem adiciona -----------------------------------------------------
-    def adicionar(self, link: str) -> Adicao:
-        link = str(link).strip()
-        chave = chave_do_link(link)
-        if chave is None:
-            return Adicao(link, "invalido")
-        rodando = self.esta_ativo()
-        pendentes = self.pendentes()
-        for posicao, item in enumerate(pendentes, start=1):
-            if chave_do_link(item.link) == chave:
-                return Adicao(link, "repetido", posicao, rodando)
-        for item in self.em_andamento():
-            if chave_do_link(item.link) == chave:
-                return Adicao(link, "andamento", 0, rodando)
-        self._garantir()
-        base = self._base_nova()
-        temporario = os.path.join(self.dir, f".tmp-{base}")
-        with open(temporario, "w", encoding="utf-8") as arquivo:
-            arquivo.write(link + "\n")
-        destino = os.path.join(self.dir, base + SUFIXO_PENDENTE)
-        _com_retry_windows(lambda: os.replace(temporario, destino))
-        if self._snapshot_pendentes is not None:
-            self._snapshot_pendentes.append(
-                Item(base + SUFIXO_PENDENTE, destino, link, "pendente")
-            )
-        return Adicao(link, "novo", len(pendentes) + 1, rodando)
+    def adicionar(self, link: str, perfil: str | None = None) -> Adicao:
+        """Coloca um link (Qobuz ou Tidal) na fila única.
 
-    def adicionar_varios(self, links: list[str]) -> list[Adicao]:
-        """Adiciona vários links com UMA listagem da fila.
-
-        Antes, ``adicionar`` por link relia pendentes/andamento e relistava
-        a pasta a cada item (quadrático num lote grande). Posições,
-        repetidos (inclusive dentro do próprio lote) e ordem de chegada
-        são os mesmos de adicionar um a um.
+        ``perfil=None`` grava o perfil em vigor do programa dono (env);
+        perfil explícito (``--perfil``) vale p/ os dois serviços. A fila é
+        uma só p/ todos os perfis: o perfil mora no item.
         """
+        return self.adicionar_varios([link], perfil=perfil)[0]
+
+    def adicionar_varios(
+        self, links: list[str], perfil: str | None = None
+    ) -> list[Adicao]:
+        """Adiciona vários links com UMA listagem da fila (ordem de chegada)."""
+        try:
+            perfil_explicito = None if perfil is None else perfil_valido(perfil)
+        except ValueError:
+            return [Adicao(str(link).strip(), "invalido") for link in links]
         rodando = self.esta_ativo()
         pendentes = self.pendentes()
-        posicao_de: dict[tuple[str, str], int] = {}
+        # Identidade do pedido = link + perfil: o mesmo álbum p/ dois
+        # perfis são dois pedidos (antes, filas separadas por perfil).
+        posicao_de: dict[tuple[tuple[str, str, str], str], int] = {}
         for posicao, item in enumerate(pendentes, start=1):
-            chave_item = chave_do_link(item.link)
+            chave_item = chave_geral(item.link)
             if chave_item is not None:
-                posicao_de.setdefault(chave_item, posicao)
+                posicao_de.setdefault((chave_item, item.perfil), posicao)
         em_andamento = {
-            chave
+            (chave, item.perfil)
             for item in self.em_andamento()
-            if (chave := chave_do_link(item.link)) is not None
+            if (chave := chave_geral(item.link)) is not None
         }
         total = len(pendentes)
         garantido = False
@@ -682,15 +1115,39 @@ class Fila:
         resultado: list[Adicao] = []
         for bruto in links:
             link = str(bruto).strip()
-            chave = chave_do_link(link)
+            chave = chave_geral(link)
             if chave is None:
                 resultado.append(Adicao(link, "invalido"))
                 continue
-            if chave in posicao_de:
-                resultado.append(Adicao(link, "repetido", posicao_de[chave], rodando))
+            programa = chave[0]
+            perfil_item = (
+                perfil_explicito
+                if perfil_explicito is not None
+                else perfil_ambiente(programa)
+            )
+            if (chave, perfil_item) in posicao_de:
+                resultado.append(
+                    Adicao(
+                        link,
+                        "repetido",
+                        posicao_de[(chave, perfil_item)],
+                        rodando,
+                        programa=programa,
+                        perfil=perfil_item,
+                    )
+                )
                 continue
-            if chave in em_andamento:
-                resultado.append(Adicao(link, "andamento", 0, rodando))
+            if (chave, perfil_item) in em_andamento:
+                resultado.append(
+                    Adicao(
+                        link,
+                        "andamento",
+                        0,
+                        rodando,
+                        programa=programa,
+                        perfil=perfil_item,
+                    )
+                )
                 continue
             if not garantido:
                 self._garantir()
@@ -699,16 +1156,32 @@ class Fila:
             instante += 1
             temporario = os.path.join(self.dir, f".tmp-{base}")
             with open(temporario, "w", encoding="utf-8") as arquivo:
-                arquivo.write(link + "\n")
+                arquivo.write(_texto_item(link, programa, perfil_item))
             destino = os.path.join(self.dir, base + SUFIXO_PENDENTE)
             _com_retry_windows(functools.partial(os.replace, temporario, destino))
             total += 1
-            posicao_de[chave] = total
+            posicao_de[(chave, perfil_item)] = total
             if self._snapshot_pendentes is not None:
                 self._snapshot_pendentes.append(
-                    Item(base + SUFIXO_PENDENTE, destino, link, "pendente")
+                    Item(
+                        base + SUFIXO_PENDENTE,
+                        destino,
+                        link,
+                        "pendente",
+                        programa=programa,
+                        perfil=perfil_item,
+                    )
                 )
-            resultado.append(Adicao(link, "novo", total, rodando))
+            resultado.append(
+                Adicao(
+                    link,
+                    "novo",
+                    total,
+                    rodando,
+                    programa=programa,
+                    perfil=perfil_item,
+                )
+            )
         return resultado
 
     # -- quem consome ------------------------------------------------------
@@ -761,25 +1234,49 @@ class Fila:
         except OSError:
             pass  # o arquivo já foi movido ou apagado por outro comando: a fila já está certa
 
+    def _regravar(self, item: Item) -> None:
+        """Regrava o arquivo do item com os metadados atuais (atômico)."""
+        temporario = os.path.join(self.dir, f".tmp-{uuid.uuid4().hex}")
+        with open(temporario, "w", encoding="utf-8") as arquivo:
+            arquivo.write(
+                _texto_item(
+                    item.link,
+                    item.dono,
+                    item.perfil,
+                    item.tentativas,
+                    item.flags,
+                    item.motivo,
+                )
+            )
+        _com_retry_windows(functools.partial(os.replace, temporario, item.caminho))
+
     def falhar(self, item: Item, motivo: str = "") -> None:
         try:
+            item.tentativas += 1
             if motivo:
-                with open(item.caminho, "a", encoding="utf-8") as arquivo:
-                    arquivo.write(" ".join(motivo.split())[:200] + "\n")
+                item.motivo = " ".join(motivo.split())[:200]
+            self._regravar(item)
             self._mover(item, SUFIXO_FALHOU, "falhou")
         except OSError:
             pass  # o arquivo sumiu: o link já não está na fila, não há o que marcar
 
-    def registrar_falho(self, link: str, motivo: str = "") -> None:
+    def registrar_falho(self, link: str, motivo: str = "", perfil: str = "") -> None:
         """Link dado na linha de comando que falhou: `repetir` também o traz."""
         try:
             self._garantir()
             base = self._base_nova()
             temporario = os.path.join(self.dir, f".tmp-{base}")
             with open(temporario, "w", encoding="utf-8") as arquivo:
-                arquivo.write(str(link).strip() + "\n")
-                if motivo:
-                    arquivo.write(" ".join(motivo.split())[:200] + "\n")
+                arquivo.write(
+                    _texto_item(
+                        str(link).strip(),
+                        programa_do_link(link)
+                        or (PROGRAMA_LOCAL if _eh_fonte_qobuz_relativa(link) else ""),
+                        perfil,
+                        tentativas=1,
+                        motivo=motivo,
+                    )
+                )
             _com_retry_windows(
                 lambda: os.replace(
                     temporario, os.path.join(self.dir, base + SUFIXO_FALHOU)
@@ -802,6 +1299,8 @@ class Fila:
         total = 0
         for item in self.falhos():
             try:
+                item.motivo = ""
+                self._regravar(item)
                 self._mover(item, SUFIXO_PENDENTE, "pendente")
                 total += 1
             except OSError:
@@ -824,6 +1323,193 @@ class Fila:
                 except OSError:
                     pass  # já apagado por outro Atalho: segue para o próximo
         return total
+
+    def remover(self, alvo: str) -> Item | None:
+        """Remove um item: posição entre os esperando (1..N) ou o link.
+
+        Link remove pendente ou falho correspondente; item em andamento
+        nunca é removido por aqui (quem baixa decide o destino dele).
+        Devolve o item removido, ou None se não achou.
+        """
+        self._snapshot_pendentes = None
+        texto = str(alvo).strip()
+        pendentes = self.pendentes()
+        escolhido: Item | None = None
+        if texto.isdigit():
+            posicao = int(texto)
+            if 1 <= posicao <= len(pendentes):
+                escolhido = pendentes[posicao - 1]
+        else:
+            chave = chave_geral(texto)
+            if chave is not None:
+                for item in pendentes + self.falhos():
+                    if chave_geral(item.link) == chave:
+                        escolhido = item
+                        break
+        if escolhido is None:
+            return None
+        try:
+            _com_retry_windows(functools.partial(os.remove, escolhido.caminho))
+        except OSError:
+            return None  # sumiu entre listar e apagar: nada a remover
+        return escolhido
+
+    # -- migração da fila antiga do Qobuz -----------------------------------
+    ARQUIVO_MIGRADA = "migrada-para-fila-unica.json"
+
+    def importar_antigas(self, fontes: list[tuple[str, str]] | None = None) -> int:
+        """Importa a fila antiga do Qobuz p/ a única, sem perda nem duplicar.
+
+        Fontes: pasta `fila/` antiga do perfil padrão e de cada perfil
+        (perfil gravado no item importado). Pendente/falho mantêm estado e
+        ordem de chegada (instante do nome); `.andamento` órfão volta a
+        pendente. Link já na fila única (migração do núcleo, outra porta)
+        não duplica. A pasta antiga fica intacta como backup, com a marca
+        `migrada-para-fila-unica.json` listando os arquivos já importados:
+        rodar de novo não ressuscita item concluído, e arquivo novo que
+        uma versão antiga gravar depois entra na próxima leitura.
+        Só roda sem consumidor ativo (com um rodando, adia p/ a próxima).
+        Devolve quantos itens entraram agora.
+        """
+        self._migrou = True  # a própria importação lê a fila nova
+        if self.esta_ativo():
+            return 0
+        if fontes is None:
+            fontes = _diretorios_antigos_qobuz()
+        # Nomes já na fila única (qualquer estado) p/ não duplicar o que o
+        # núcleo ou outra porta já trouxe.
+        existentes = {
+            (chave, item.perfil)
+            for item in self.pendentes() + self.em_andamento() + self.falhos()
+            if (chave := chave_geral(item.link)) is not None
+        }
+        importados = 0
+        for pasta_antiga, perfil in fontes:
+            if os.path.abspath(pasta_antiga) == os.path.abspath(self.dir):
+                continue  # variável antiga apontando p/ cá: já é a única
+            try:
+                nomes = sorted(os.listdir(pasta_antiga))
+            except OSError:
+                continue
+            marca = os.path.join(pasta_antiga, self.ARQUIVO_MIGRADA)
+            ja_importados: set[str] = set()
+            try:
+                with open(marca, encoding="utf-8") as arquivo:
+                    bruto = json.load(arquivo)
+                if isinstance(bruto, dict):
+                    ja_importados = {str(n) for n in bruto.get("arquivos", []) if n}
+            except (OSError, ValueError):
+                ja_importados = set()
+            novos_marcados: list[str] = []
+            for nome in nomes:
+                sufixo = next(
+                    (
+                        suf
+                        for suf in (
+                            SUFIXO_PENDENTE,
+                            SUFIXO_ANDAMENTO,
+                            SUFIXO_FALHOU,
+                        )
+                        if nome.endswith(suf)
+                    ),
+                    None,
+                )
+                if sufixo is None or nome in ja_importados:
+                    continue
+                try:
+                    with open(
+                        os.path.join(pasta_antiga, nome), encoding="utf-8"
+                    ) as arquivo:
+                        dados = _ler_item_texto(arquivo.read())
+                except OSError:
+                    continue
+                if dados is None or chave_geral(dados["link"]) is None:
+                    continue  # ilegível/não é link: fica no backup, sem sumir
+                chave = chave_geral(dados["link"])
+                assert chave is not None
+                novos_marcados.append(nome)
+                if (chave, dados["perfil"] or perfil) in existentes:
+                    continue  # já está na única: só marca como importado
+                estado_sufixo = (
+                    SUFIXO_FALHOU if sufixo == SUFIXO_FALHOU else SUFIXO_PENDENTE
+                )
+                base = nome[: -len(sufixo)]
+                prefixo = base.partition("-")[0]
+                if not (
+                    len(prefixo) == 20 and prefixo.isascii() and prefixo.isdecimal()
+                ):
+                    base = self._base_nova()
+                destino = os.path.join(self.dir, base + estado_sufixo)
+                if os.path.exists(destino):
+                    # Mesmo instante já usado na única: um passo acima do
+                    # maior, sem embaralhar quem já estava.
+                    base = self._base_com_instante(self._maior_instante() + 1)
+                    destino = os.path.join(self.dir, base + estado_sufixo)
+                self._garantir()
+                temporario = os.path.join(self.dir, f".tmp-{base}")
+                with open(temporario, "w", encoding="utf-8") as arquivo:
+                    arquivo.write(
+                        _texto_item(
+                            dados["link"],
+                            dados["programa"] or chave[0],
+                            dados["perfil"] or perfil,
+                            dados["tentativas"],
+                            dados["flags"],
+                            dados["motivo"] if sufixo == SUFIXO_FALHOU else "",
+                        )
+                    )
+                _com_retry_windows(functools.partial(os.replace, temporario, destino))
+                existentes.add((chave, dados["perfil"] or perfil))
+                importados += 1
+            # Cache de nomes antigo entra no compartilhado (chave ganha o
+            # programa; nome já presente na única nunca é apagado).
+            self._importar_nomes_antigos(pasta_antiga)
+            if novos_marcados:
+                try:
+                    temporario = marca + f".tmp-{uuid.uuid4().hex}"
+                    with open(temporario, "w", encoding="utf-8") as arquivo:
+                        json.dump(
+                            {
+                                "fila_unica": self.dir,
+                                "arquivos": sorted(ja_importados | set(novos_marcados)),
+                            },
+                            arquivo,
+                            ensure_ascii=False,
+                        )
+                    _com_retry_windows(functools.partial(os.replace, temporario, marca))
+                except OSError as exc:
+                    logger.debug("fila: sem marca de migração (%s)", exc)
+        if importados:
+            self._snapshot_pendentes = None
+        return importados
+
+    def _importar_nomes_antigos(self, pasta_antiga: str) -> None:
+        try:
+            with open(
+                os.path.join(pasta_antiga, ARQUIVO_NOMES), encoding="utf-8"
+            ) as arquivo:
+                bruto = json.load(arquivo)
+        except (OSError, ValueError):
+            return
+        if not isinstance(bruto, dict):
+            return
+        atuais = self.nomes()
+        novos: dict[str, str] = {}
+        for chave, nome in bruto.items():
+            texto = str(nome).strip()
+            if not texto:
+                continue
+            partes = str(chave).split(":")
+            if len(partes) == 2:  # cache antigo do Qobuz: `album:id`
+                indice = f"{PROGRAMA_LOCAL}:{partes[0]}:{partes[1]}"
+            elif len(partes) == 3 and partes[0] in PROGRAMAS:
+                indice = str(chave)
+            else:
+                continue
+            if not atuais.get(indice):
+                novos[indice] = texto
+        if novos:
+            self.guardar_nomes(novos)
 
     # -- marca "está rodando" ----------------------------------------------
     @property
@@ -855,6 +1541,420 @@ class Fila:
 
 
 # ----------------------------------------------------------------------------
+# Delegação: link do outro programa vai p/ o dono, em sessão externa
+# ----------------------------------------------------------------------------
+_INFO_PROGRAMA = {
+    "qobuz": {
+        "nome": "qobuz-dl-ultra",
+        "pacote": "qobuz-dl-ultra",
+        "comandos": ("qdl", "qobuz-dl"),
+        "modulo": "qobuz_dl",
+        "env_cmd": "ULTRA_DL_QOBUZ_CMD",
+        "env_perfil": "QOBUZ_DL_PROFILE",
+    },
+    "tidal": {
+        "nome": "tidal-dl-ultra",
+        "pacote": "tidal-dl-ultra",
+        "comandos": ("tdl", "tidal-dl"),
+        "modulo": "tidal_dl",
+        "env_cmd": "ULTRA_DL_TIDAL_CMD",
+        "env_perfil": "TIDAL_DL_PROFILE",
+    },
+}
+
+
+class ProgramaAusente(RuntimeError):
+    """Programa dono do link não instalado (item vai p/ `.falhou`)."""
+
+
+def _executavel_configurado(programa: str) -> str:
+    """`executavel_<programa>` do config do ultra-dl / env, ou ``""``."""
+    info = _INFO_PROGRAMA[programa]
+    manual = os.environ.get(str(info["env_cmd"]), "").strip()
+    if manual:
+        return manual
+    try:
+        config = configparser.ConfigParser(interpolation=None)
+        config.read(os.path.join(pasta_config_ultra(), "config.ini"), encoding="utf-8")
+        for secao in ("geral", "DEFAULT"):
+            if config.has_option(secao, f"executavel_{programa}"):
+                return config.get(secao, f"executavel_{programa}").strip()
+    except Exception:  # config ilegível: resolução segue pelo PATH/módulo
+        pass
+    return ""
+
+
+def _dividir_comando_windows(comando: str) -> list[str]:
+    """Divide comando configurado pelas regras de argv do Windows.
+
+    Aspas agrupam (inclusive no meio do argumento, ex.:
+    `--proxy="http://127.0.0.1:8080"`), barras invertidas só escapam
+    aspas (2n barras + aspa = n barras e fecha/abre grupo; 2n+1 = n
+    barras e aspa literal).
+    """
+    partes: list[str] = []
+    atual: list[str] = []
+    em_aspas = False
+    tem_token = False
+    i = 0
+    while i < len(comando):
+        c = comando[i]
+        if c == "\\":
+            j = i
+            while j < len(comando) and comando[j] == "\\":
+                j += 1
+            barras = j - i
+            if j < len(comando) and comando[j] == '"':
+                atual.append("\\" * (barras // 2))
+                if barras % 2:
+                    atual.append('"')
+                else:
+                    em_aspas = not em_aspas
+                i = j + 1
+            else:
+                atual.append("\\" * barras)
+                i = j
+            tem_token = True
+        elif c == '"':
+            em_aspas = not em_aspas
+            tem_token = True
+            i += 1
+        elif c in " \t" and not em_aspas:
+            if tem_token:
+                partes.append("".join(atual))
+                atual, tem_token = [], False
+            i += 1
+        else:
+            atual.append(c)
+            tem_token = True
+            i += 1
+    if tem_token:
+        partes.append("".join(atual))
+    return partes
+
+
+def resolver_programa(programa: str) -> list[str] | None:
+    """Comando do programa dono, ou None se não instalado.
+
+    Mesma ordem do orquestrador do ultra-core: config/env explícito ->
+    comando curto/longo no PATH -> módulo Python instalado (a-Shell).
+    """
+    info = _INFO_PROGRAMA[programa]
+    explicito = _executavel_configurado(programa)
+    if explicito:
+        try:
+            # No Windows, shlex POSIX come as barras invertidas do caminho
+            # (C:\\...\\tdl.exe) e o não-POSIX não trata aspas no meio do
+            # argumento (--proxy="http://..."): parser de argv do Windows.
+            partes = (
+                _dividir_comando_windows(explicito)
+                if os.name == "nt"
+                else shlex.split(explicito)
+            )
+        except ValueError:
+            return None
+        if partes and shutil.which(partes[0]):
+            return partes
+        if partes and os.path.isfile(os.path.expanduser(partes[0])):
+            return [os.path.expanduser(partes[0]), *partes[1:]]
+        return None
+    comandos = info["comandos"]
+    for comando in comandos if isinstance(comandos, tuple) else ():
+        caminho = shutil.which(str(comando))
+        if caminho:
+            return [caminho]
+    try:
+        if importlib.util.find_spec(str(info["modulo"])) is not None:
+            return [sys.executable, "-m", str(info["modulo"])]
+    except Exception:  # módulo quebrado não conta como instalado
+        pass
+    return None
+
+
+def instrucao_instalacao(programa: str) -> str:
+    """Motivo curto + comando exato p/ instalar o dono e repetir."""
+    info = _INFO_PROGRAMA[programa]
+    return (
+        f"{info['nome']} não está instalado; instale com: "
+        f"pip install -U {info['pacote']} "
+        f"(depois: qobuz-dl fila repetir)"
+    )
+
+
+def comando_delegacao(
+    item: Item, *, sessao_atalho: bool = True, extra_flags: Iterable[str] = ()
+) -> list[str]:
+    """Linha de comando do dono p/ um item (levanta ProgramaAusente)."""
+    programa = item.dono
+    base = resolver_programa(programa)
+    if base is None:
+        raise ProgramaAusente(instrucao_instalacao(programa))
+    comando = list(base)
+    if item.perfil:
+        comando += ["--perfil", item.perfil]
+    comando += ["dl"]
+    if sessao_atalho:
+        comando += ["--atalho", "--atalho-json"]
+    comando += list(item.flags)
+    # Restrições da rodada (--dry-run/--tag-only) valem também no dono:
+    # simulação nunca vira download real no filho.
+    comando += [str(flag) for flag in extra_flags if str(flag)]
+    comando.append(item.link)
+    return comando
+
+
+def ambiente_delegacao(
+    item: Item,
+    indice: int,
+    total: int,
+    diretorio: str,
+    resultado: str = "",
+) -> dict[str, str]:
+    """Ambiente da sessão externa: posição na fila + perfil do item.
+
+    `ULTRA_DL_FILA_SESSAO=1` e `ULTRA_DL_FILA_POSICAO=i/N` fazem o dono
+    prefixar o banner com `Fila i/N ·`, suprimir o resumo do link e
+    devolver só o JSON p/ o consumidor agregar. A pasta da fila vai junto
+    p/ andamento/nomes serem os compartilhados; o perfil do consumidor
+    nunca vaza p/ o dono (vale o do item, ou o padrão dele).
+    """
+    ambiente = dict(os.environ)
+    ambiente[ENV_SESSAO] = "1"
+    ambiente[ENV_POSICAO] = f"{indice}/{total}"
+    ambiente[ENV_FILA_DIR] = diretorio
+    if resultado:
+        ambiente[ENV_RESULTADO] = resultado
+    env_perfil = str(_INFO_PROGRAMA[item.dono]["env_perfil"])
+    if item.perfil:
+        ambiente[env_perfil] = item.perfil
+    else:
+        ambiente.pop(env_perfil, None)
+    return ambiente
+
+
+def _extrair_json(texto: str) -> dict[str, Any]:
+    """Última linha JSON do stdout do delegado ({} se não houver)."""
+    for linha in reversed(str(texto or "").splitlines()):
+        linha = linha.strip()
+        if linha.startswith("{") and linha.endswith("}"):
+            try:
+                dados = json.loads(linha)
+            except ValueError:
+                continue
+            if isinstance(dados, dict):
+                return dados
+    return {}
+
+
+async def delegar_item(
+    item: Item,
+    indice: int,
+    total: int,
+    diretorio: str,
+    *,
+    sessao_atalho: bool = True,
+    executar: Callable[..., Awaitable[Any]] | None = None,
+    extra_flags: Iterable[str] = (),
+) -> dict[str, Any]:
+    """Roda o programa dono p/ um item; devolve o JSON dele (ou {}).
+
+    Levanta ProgramaAusente (sem dono instalado) e RuntimeError com o
+    motivo quando o dono sai com erro. Ctrl+C/cancelamento mata o filho
+    e propaga, p/ o item voltar à fila.
+    """
+    comando = comando_delegacao(
+        item, sessao_atalho=sessao_atalho, extra_flags=extra_flags
+    )
+    arquivo_resultado = ""
+    if not sessao_atalho and executar is None:
+        # Terminal: saída ao vivo herdada + resultado estruturado em
+        # arquivo (download incompleto sai 0 no filho; sem isto o item
+        # sumiria da fila em vez de ir p/ `.falhou`/`repetir`).
+        arquivo_resultado = os.path.join(
+            diretorio, f".resultado-{uuid.uuid4().hex}.json"
+        )
+    ambiente = ambiente_delegacao(
+        item, indice, total, diretorio, resultado=arquivo_resultado
+    )
+    try:
+        if executar is not None:  # costura de teste
+            codigo, saida, erro = await executar(comando, ambiente)
+        elif _eh_ios():
+            codigo, saida, erro = await _rodar_ios(
+                comando, ambiente, diretorio, capturar=sessao_atalho
+            )
+        elif sessao_atalho:
+            codigo, saida, erro = await _rodar_capturando(comando, ambiente)
+        else:
+            codigo = await _rodar_herdando(comando, ambiente)
+            saida, erro = "", ""
+        dados = _extrair_json(saida)
+        if arquivo_resultado and not dados:
+            try:
+                with open(arquivo_resultado, encoding="utf-8") as arquivo:
+                    bruto = json.load(arquivo)
+                if isinstance(bruto, dict):
+                    dados = bruto
+            except (OSError, ValueError):
+                dados = {}  # dono antigo sem o canal: vale o código de saída
+    finally:
+        if arquivo_resultado:
+            try:
+                os.remove(arquivo_resultado)
+            except OSError:
+                pass
+    if codigo != 0:
+        detalhe = ""
+        for linha in reversed(str(erro or "").splitlines()):
+            if linha.strip():
+                detalhe = linha.strip()[:160]
+                break
+        raise RuntimeError(
+            detalhe or f"{_INFO_PROGRAMA[item.dono]['nome']} saiu com código {codigo}"
+        )
+    if dados.get("ok") is False:
+        raise RuntimeError("faixas com falha ou álbum incompleto")
+    return dados
+
+
+def _eh_ios() -> bool:
+    casa = os.path.expanduser("~")
+    return sys.platform == "ios" or (
+        sys.platform == "darwin"
+        and "/Containers/Data/Application/" in casa.replace("\\", "/")
+    )
+
+
+async def _rodar_ios(
+    comando: list[str],
+    ambiente: dict[str, str],
+    diretorio: str,
+    *,
+    capturar: bool,
+) -> tuple[int, str, str]:
+    """Delegação no a-Shell: subprocesso não existe, `os.system` sim.
+
+    O a-Shell (ios_system) não abre processo filho Python; comando de
+    shell via `os.system` é o caminho suportado (é assim que o `progress`
+    do banner funciona). Roda na thread principal (a única registrada no
+    ios_system), com as variáveis da sessão prefixadas e, no Atalho, a
+    saída redirecionada p/ arquivo p/ extrair o JSON. O delegado renova a
+    marca `ativo` enquanto roda (o batimento daqui fica bloqueado).
+    """
+    os.makedirs(diretorio, exist_ok=True)
+    arquivo_saida = os.path.join(diretorio, f".delegado-{uuid.uuid4().hex}.log")
+    arquivo_erro = arquivo_saida + ".erro"
+    variaveis = {
+        chave: valor
+        for chave, valor in ambiente.items()
+        if chave.startswith(("ULTRA_DL_", "QOBUZ_DL_PROFILE", "TIDAL_DL_PROFILE"))
+    }
+    # Perfil do padrão = variável vazia explícita: ausente herdaria o
+    # perfil nomeado do consumidor no shell do a-Shell.
+    for chave in ("QOBUZ_DL_PROFILE", "TIDAL_DL_PROFILE"):
+        variaveis.setdefault(chave, "")
+    prefixo = " ".join(
+        f"{chave}={shlex.quote(valor)}" for chave, valor in variaveis.items()
+    )
+    linha = " ".join(shlex.quote(parte) for parte in comando)
+    if prefixo:
+        linha = f"{prefixo} {linha}"
+    if capturar:
+        linha += f" > {shlex.quote(arquivo_saida)} 2> {shlex.quote(arquivo_erro)}"
+    # Renovador da marca `ativo` fora do laço bloqueado: a partida do
+    # delegado (login/índice) pode passar da validade da marca.
+    parar = threading.Event()
+
+    def _renovar() -> None:
+        fila_local = Fila(diretorio)
+        while not parar.wait(5.0):
+            fila_local.marcar_ativo()
+
+    renovador = threading.Thread(target=_renovar, daemon=True)
+    renovador.start()
+    try:
+        estado = os.system(linha)
+    finally:
+        parar.set()
+        renovador.join(timeout=1.0)
+    codigo = (
+        os.waitstatus_to_exitcode(estado)
+        if hasattr(os, "waitstatus_to_exitcode")
+        else estado
+    )
+    saida = erro = ""
+    if capturar:
+        for caminho, destino in ((arquivo_saida, "saida"), (arquivo_erro, "erro")):
+            try:
+                with open(caminho, encoding="utf-8", errors="replace") as arquivo:
+                    texto = arquivo.read()
+            except OSError:
+                texto = ""
+            if destino == "saida":
+                saida = texto
+            else:
+                erro = texto
+            try:
+                os.remove(caminho)
+            except OSError:
+                pass
+    return int(codigo or 0), saida, erro
+
+
+async def _rodar_capturando(
+    comando: list[str], ambiente: dict[str, str]
+) -> tuple[int, str, str]:
+    try:
+        processo = await asyncio.create_subprocess_exec(
+            *comando,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+            env=ambiente,
+        )
+    except (NotImplementedError, OSError):
+        # a-Shell/plataforma sem subprocess assíncrono: thread com o síncrono.
+        def _sincrono() -> tuple[int, str, str]:
+            feito = subprocess.run(
+                comando, capture_output=True, text=True, env=ambiente, check=False
+            )
+            return feito.returncode, feito.stdout, feito.stderr
+
+        return await asyncio.to_thread(_sincrono)
+    try:
+        saida_b, erro_b = await processo.communicate()
+    except (asyncio.CancelledError, KeyboardInterrupt):
+        processo.terminate()
+        try:
+            await asyncio.wait_for(processo.wait(), timeout=5)
+        except Exception:
+            processo.kill()
+        raise
+    return (
+        int(processo.returncode or 0),
+        saida_b.decode("utf-8", "replace"),
+        erro_b.decode("utf-8", "replace"),
+    )
+
+
+async def _rodar_herdando(comando: list[str], ambiente: dict[str, str]) -> int:
+    try:
+        processo = await asyncio.create_subprocess_exec(*comando, env=ambiente)
+    except (NotImplementedError, OSError):
+        return await asyncio.to_thread(
+            lambda: subprocess.run(comando, env=ambiente, check=False).returncode
+        )
+    try:
+        return int(await processo.wait() or 0)
+    except (asyncio.CancelledError, KeyboardInterrupt):
+        processo.terminate()
+        try:
+            await asyncio.wait_for(processo.wait(), timeout=5)
+        except Exception:
+            processo.kill()
+        raise
+
+
+# ----------------------------------------------------------------------------
 # Consumidor: roda dentro do `dl`
 # ----------------------------------------------------------------------------
 async def consumir(
@@ -865,18 +1965,24 @@ async def consumir(
     problemas: Callable[[], int] | None = None,
     ao_falhar: Callable[[str], None] | None = None,
     batimento: float = BATIMENTO_S,
+    *,
+    delegar: Callable[..., Awaitable[dict[str, Any]]] | None = None,
+    sessao_atalho: bool = False,
+    ao_item: Callable[[Item, int, int, int], None] | None = None,
+    ao_item_fim: Callable[[ItemResultado], None] | None = None,
+    restricoes: Iterable[str] = (),
 ) -> Resultado:
-    """Baixa os links dados e depois esvazia a fila, um link por vez.
+    """Esvazia a fila única, um link por vez, na ordem global de chegada.
 
-    * `baixar([link])` faz o download de um link (`download_list_of_urls`).
-    * `ao_link(indice, total, esperando)` avisa o banner antes de cada link.
-    * `problemas()` devolve um contador que SÓ SOBE quando algo deu errado
-      (faixa que falhou, álbum incompleto); se subir durante um link, o link
-      conta como "não baixou".
-    * Um link que levanta erro vai para `.falhou` e a fila segue.
-    * Interrompido no meio (Ctrl+C, cancelamento), o link volta à fila.
-
-    Levanta `FilaOcupada` se outro consumidor já está rodando.
+    * Link do Qobuz baixa nativamente (`baixar([link])`); link do Tidal é
+      delegado ao programa dono (`delegar`, padrão: subprocesso em sessão
+      externa do Atalho quando `sessao_atalho`), intercalado na ordem.
+    * Link adicionado durante a rodada, por qualquer porta, entra nela.
+    * Um consumidor só: marca `ativo` compartilhada (`FilaOcupada`).
+    * Falha (inclusive dono não instalado, com instrução) vai p/ `.falhou`
+      e a fila segue; `repetir` devolve. Ctrl+C devolve o item à fila.
+    * `ao_link(i, total, esperando)` avisa o banner; `ao_item`/`ao_item_fim`
+      alimentam o anel por link e o resumo final único.
     """
     f = fila or Fila()
     if f.esta_ativo():
@@ -884,6 +1990,7 @@ async def consumir(
             "Outro download da fila já está rodando "
             f"(se ele foi encerrado, aguarde {ATIVO_VALIDADE_S:.0f} s)."
         )
+    f._antes_de_ler()  # importa a fila antiga antes de recuperar andamento
     voltaram = f.recuperar_andamento()
     if voltaram:
         logger.debug("fila: %d link(s) de uma execução anterior voltaram", voltaram)
@@ -897,44 +2004,130 @@ async def consumir(
     coracao = asyncio.get_running_loop().create_task(_bater())
     resultado = Resultado()
     restantes = [str(link) for link in iniciais]
+    delegar_efetivo = delegar or delegar_item
+    restricoes_lista = [str(flag) for flag in restricoes if str(flag)]
+    simulacao = "--dry-run" in restricoes_lista
+    # Simulação: item fica retido em `.andamento` até o fim da rodada e
+    # volta a pendente — devolver na hora o reivindicaria de novo em loop.
+    retidos: list[Item] = []
     try:
         while True:
             item: Item | None = None
             if restantes:
                 link = restantes.pop(0)
+                chave = chave_geral(link)
+                item_virtual = Item(
+                    "",
+                    "",
+                    link,
+                    "pendente",
+                    programa=chave[0]
+                    if chave
+                    else (PROGRAMA_LOCAL if _eh_fonte_qobuz_relativa(link) else ""),
+                    perfil=perfil_ambiente(chave[0])
+                    if chave
+                    else (
+                        perfil_ambiente(PROGRAMA_LOCAL)
+                        if _eh_fonte_qobuz_relativa(link)
+                        else ""
+                    ),
+                )
             else:
                 item = f.reivindicar()
                 if item is None:
                     break
                 link = item.link
+                item_virtual = item
             resultado.links += 1
             esperando = len(restantes) + f.contar_pendentes()
+            total = resultado.links + esperando
             if ao_link is not None:
-                ao_link(resultado.links, resultado.links + esperando, esperando)
+                ao_link(resultado.links, total, esperando)
+            if ao_item is not None:
+                ao_item(item_virtual, resultado.links, total, esperando)
             antes = problemas() if problemas is not None else 0
             motivo = ""
+            dados: dict[str, Any] = {}
             try:
-                await baixar([link])
+                if item_virtual.dono == "tidal" or (
+                    item_virtual.dono == PROGRAMA_LOCAL
+                    and item is not None
+                    and item_virtual.perfil != perfil_ambiente(PROGRAMA_LOCAL)
+                ):
+                    # Outro programa, ou o próprio com outro perfil
+                    # (inclusive item do padrão consumido por perfil
+                    # nomeado): quem baixa é o dono, com o perfil do item.
+                    dados = await delegar_efetivo(
+                        item_virtual,
+                        resultado.links,
+                        total,
+                        f.dir,
+                        sessao_atalho=sessao_atalho,
+                        extra_flags=restricoes_lista,
+                    )
+                elif (
+                    item_virtual.dono == PROGRAMA_LOCAL
+                    or os.path.isfile(link)
+                    or _eh_fonte_qobuz_relativa(link)
+                ):
+                    # Qobuz do perfil em vigor e arquivo de lista inicial
+                    # (lista.txt): baixador nativo, como antes da fila única.
+                    await baixar([link])
+                else:
+                    raise RuntimeError(f"link não reconhecido: {link_curto(link)}")
             except (asyncio.CancelledError, KeyboardInterrupt, SystemExit):
                 if item is not None:
                     f.devolver(item)  # não foi baixado: continua na fila
                 raise
+            except ProgramaAusente as exc:
+                motivo = str(exc)
+                logger.warning("Fila: %s", motivo)
             except Exception as exc:
-                motivo = f"{type(exc).__name__}: {exc}"
+                motivo = (
+                    f"{type(exc).__name__}: {exc}"
+                    if not isinstance(exc, RuntimeError)
+                    else str(exc)
+                )
                 logger.warning("Falha ao baixar %s: %s", link_curto(link), exc)
-            if not motivo and problemas is not None and problemas() > antes:
+            if (
+                not motivo
+                and item_virtual.dono == PROGRAMA_LOCAL
+                and not dados
+                and problemas is not None
+                and problemas() > antes
+            ):
                 motivo = "faixas com falha ou álbum incompleto"
+            chave = chave_geral(link)
+            registro = ItemResultado(
+                link=link,
+                programa=item_virtual.dono,
+                tipo=chave[1] if chave else "",
+                nome=f.nome_do_link(link, rede=False),
+                ok=not motivo,
+                motivo=motivo,
+                dados=dados,
+            )
+            resultado.itens.append(registro)
+            if ao_item_fim is not None:
+                ao_item_fim(registro)
             if motivo:
                 resultado.falharam.append(link)
                 if ao_falhar is not None:
                     ao_falhar(link)
-                if item is not None:
+                if item is not None and simulacao:
+                    retidos.append(item)  # simulação não muda a fila
+                elif item is not None:
                     f.falhar(item, motivo)
-                else:
-                    f.registrar_falho(link, motivo)
+                elif not simulacao:
+                    f.registrar_falho(link, motivo, perfil=item_virtual.perfil)
             elif item is not None:
-                f.concluir(item)
+                if simulacao:
+                    retidos.append(item)
+                else:
+                    f.concluir(item)
     finally:
+        for retido in retidos:
+            f.devolver(retido)
         coracao.cancel()
         f.limpar_ativo()
     return resultado
@@ -948,7 +2141,8 @@ def _texto_adicao(adicao: Adicao, nome: str = "") -> str:
     if adicao.resultado == "invalido":
         return (
             "Link não reconhecido: só álbum, faixa, playlist, artista ou "
-            f"gravadora do Qobuz.\n{link_curto(adicao.link)}"
+            "gravadora do Qobuz, ou álbum, faixa, playlist, artista ou "
+            f"vídeo do Tidal.\n{link_curto(adicao.link)}"
         )
     if adicao.resultado == "repetido":
         return f"Já está na fila (posição {adicao.posicao})\n{rotulo}"
@@ -967,9 +2161,9 @@ def _aviso_sem_nome() -> str:
     return f"\n\nSem o nome: {motivo}" if motivo else ""
 
 
-def _comando_adicionar(fila: Fila, links: list[str]) -> int:
+def _comando_adicionar(fila: Fila, links: list[str], perfil: str | None = None) -> int:
     _ultimo_erro.clear()
-    adicoes = fila.adicionar_varios(links)
+    adicoes = fila.adicionar_varios(links, perfil=perfil)
     nomes = fila.nomes_dos_links(
         [a.link if a.resultado != "invalido" else "" for a in adicoes]
     )
@@ -1012,7 +2206,12 @@ def _comando_listar(fila: Fila) -> int:
         linhas.append("")
         linhas.append(titulo)
         for n, item in enumerate(itens, start=1):
-            extra = f" ({item.motivo})" if item.motivo else ""
+            extras = []
+            if item.perfil:
+                extras.append(f"perfil {item.perfil}")
+            if item.motivo:
+                extras.append(item.motivo)
+            extra = f" ({'; '.join(extras)})" if extras else ""
             linhas.append(
                 f"{n}. {rotulo_com_nome(item.link, nome_de[id(item)])}{extra}"
             )
@@ -1021,12 +2220,12 @@ def _comando_listar(fila: Fila) -> int:
 
 
 def _comando_nome(fila: Fila, links: list[str]) -> int:
-    """Mostra `[ ÁLBUM ] Artista — Título` de cada link (para o Atalho avisar antes)."""
+    """Mostra `[ QOBUZ · ÁLBUM ] Artista — Título` (p/ o Atalho avisar antes)."""
     _ultimo_erro.clear()
     nomes = fila.nomes_dos_links(links)
     linhas = []
     for link, nome in zip(links, nomes):
-        if chave_do_link(link) is None:
+        if chave_geral(link) is None:
             linhas.append(f"Link não reconhecido: {link_curto(link)}")
         else:
             linhas.append(rotulo_com_nome(link, nome))
@@ -1034,13 +2233,23 @@ def _comando_nome(fila: Fila, links: list[str]) -> int:
     return 0
 
 
-ACOES = ("adicionar", "listar", "nome", "repetir", "limpar")
+ACOES = ("adicionar", "listar", "nome", "repetir", "limpar", "remover")
 LIMPAR_OPCOES = ("tudo", "falhos", "pendentes")
 
 
 def _comando_repetir(fila: Fila) -> int:
     total = fila.repetir()
     print(f"{total} link(s) voltaram para a fila.")
+    return 0
+
+
+def _comando_remover(fila: Fila, alvo: str) -> int:
+    item = fila.remover(alvo)
+    if item is None:
+        print(f"Nada removido: {alvo} não está esperando nem falhou na fila.")
+        return 1
+    nome = fila.nome_do_link(item.link, rede=False)
+    print(f"Removido da fila:\n{rotulo_com_nome(item.link, nome)}")
     return 0
 
 
@@ -1060,7 +2269,10 @@ def _uso(texto: str) -> int:
 
 
 def executar(
-    acao: str, argumentos: Iterable[str] = (), fila: Fila | None = None
+    acao: str,
+    argumentos: Iterable[str] = (),
+    fila: Fila | None = None,
+    perfil: str | None = None,
 ) -> int:
     """Roda uma ação da fila e devolve o código de saída.
 
@@ -1073,12 +2285,18 @@ def executar(
     if acao in ("adicionar", "nome"):
         if not itens:
             return _uso(f"Uso: qobuz-dl fila {acao} LINK [LINK ...]")
-        return (_comando_adicionar if acao == "adicionar" else _comando_nome)(f, itens)
+        if acao == "adicionar":
+            return _comando_adicionar(f, itens, perfil=perfil)
+        return _comando_nome(f, itens)
     if acao == "limpar":
         o_que = itens[0] if itens else "tudo"
         if len(itens) > 1 or o_que not in LIMPAR_OPCOES:
             return _uso(f"Uso: qobuz-dl fila limpar [{' | '.join(LIMPAR_OPCOES)}]")
         return _comando_limpar(f, o_que)
+    if acao == "remover":
+        if len(itens) != 1:
+            return _uso("Uso: qobuz-dl fila remover POSIÇÃO|LINK")
+        return _comando_remover(f, itens[0])
     if acao in ("listar", "repetir"):
         if itens:
             return _uso(f"Uso: qobuz-dl fila {acao} (sem argumentos)")
@@ -1090,13 +2308,21 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="python3 -m qobuz_dl.fila",
         description=(
-            "Fila de links do modo Atalho do iOS. Para baixar a fila: "
+            "Fila única compartilhada (Qobuz + Tidal) do modo Atalho. "
+            "Para baixar a fila: "
             "qobuz-dl dl --atalho @fila (no Atalho) ou qobuz-dl fila baixar "
             "(direto no a-Shell)"
         ),
     )
     parser.add_argument(
         "--dir", metavar="PASTA", default=None, help="pasta da fila (avançado)"
+    )
+    parser.add_argument(
+        "--perfil",
+        "--profile",
+        metavar="NOME",
+        default=None,
+        help="perfil gravado no item adicionado (fila única p/ todos)",
     )
     sub = parser.add_subparsers(dest="acao", required=True)
     add = sub.add_parser("adicionar", help="coloca um ou mais links na fila")
@@ -1105,6 +2331,10 @@ def main(argv: list[str] | None = None) -> int:
     nm = sub.add_parser("nome", help="mostra o tipo, o artista e o título de um link")
     nm.add_argument("LINK", nargs="+")
     sub.add_parser("repetir", help="devolve à fila os links que falharam")
+    rem = sub.add_parser(
+        "remover", help="remove um item (posição entre os esperando, ou o link)"
+    )
+    rem.add_argument("ALVO", help="posição (1 = próximo) ou link")
     lim = sub.add_parser("limpar", help="apaga links da fila")
     lim.add_argument(
         "o_que",
@@ -1116,9 +2346,11 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     fila = Fila(args.dir)
     if args.acao in ("adicionar", "nome"):
-        return executar(args.acao, args.LINK, fila)
+        return executar(args.acao, args.LINK, fila, perfil=args.perfil)
     if args.acao == "limpar":
         return executar("limpar", [args.o_que], fila)
+    if args.acao == "remover":
+        return executar("remover", [args.ALVO], fila)
     return executar(args.acao, (), fila)
 
 

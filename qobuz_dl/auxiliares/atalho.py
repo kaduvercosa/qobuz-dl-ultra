@@ -66,7 +66,12 @@ from dataclasses import dataclass, field
 from typing import Any, Callable, Iterable, Mapping
 
 from qobuz_dl import _partida, events, progresso_bytes, ui, vigia
-from qobuz_dl.fila import encerrar_andamento, link_curto, publicar_andamento
+from qobuz_dl.fila import (
+    encerrar_andamento,
+    link_curto,
+    posicao_sessao,
+    publicar_andamento,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -267,6 +272,16 @@ def _duracao_texto(segundos: float | None) -> str:
     return f"{resto} s"
 
 
+def _inteiro(valor: Any) -> int:
+    """int tolerante p/ JSON do delegado (bool/texto/lista viram 0)."""
+    if isinstance(valor, bool):
+        return 0
+    try:
+        return int(valor)
+    except (TypeError, ValueError):
+        return 0
+
+
 def _plural(n: int, singular: str, plural: str) -> str:
     return f"{n} {singular if n == 1 else plural}"
 
@@ -326,6 +341,9 @@ class Atalho:
         inicio_processo: float | None = None,
         escala: int | None = None,
         batida: float | None = None,
+        sessao_fila: tuple[int, int] | None = None,
+        resultado_arquivo: str = "",
+        emitir_resumo: bool = True,
     ) -> None:
         self.esperados = max(0, int(esperados))  # lançamentos prometidos pelos links
         self.faixas_esperadas = max(0, int(faixas_esperadas))
@@ -375,6 +393,21 @@ class Atalho:
         self._fila_total = 0
         self._fila_espera = 0
         self._fila_falharam: list[str] = []
+        # Sessão externa delegada (ULTRA_DL_FILA_SESSAO/POSICAO): banner com
+        # prefixo `Fila i/N ·`, resumo do link suprimido (só JSON) e sem
+        # `progress --done` (quem fecha o banner é o consumidor).
+        self.sessao_fila = sessao_fila if sessao_fila is not None else posicao_sessao()
+        if self.sessao_fila is not None:
+            self.fila_ativa = True
+            self._fila_indice, self._fila_total = self.sessao_fila
+        self._itens_fila: list[dict[str, Any]] = []
+        self._anel_base = (0, 0)  # (feitas,total) antes do link atual: anel por link
+        self._banner_pausado = False  # delegado dono do banner durante a delegação
+        self.resultado_arquivo = resultado_arquivo or os.environ.get(
+            "ULTRA_DL_FILA_RESULTADO", ""
+        )
+        self.emitir_resumo = emitir_resumo
+        self._ativo_renovado_em = 0.0
         self.emite_sessao = False  # True quando nenhum hook abriu a sessão de eventos
 
     # -- eventos -----------------------------------------------------------
@@ -465,6 +498,72 @@ class Atalho:
             self._fila_total = total
             self._fila_espera = espera
             self._etapa = ""
+            self._reiniciar_anel_locked()
+
+    def _reiniciar_anel_locked(self) -> None:
+        """Anel por link: o próximo link começa do zero (resumo acumula)."""
+        feitas = sum(self._feitas_lanc(lanc) for lanc in self._lancs.values())
+        total = sum(
+            max(lanc.faixas, len(lanc.terminais)) for lanc in self._lancs.values()
+        )
+        self._feitas_max = max(self._feitas_max, feitas)
+        self._total_max = max(self._total_max, total, self._feitas_max)
+        self._anel_base = (self._feitas_max, self._total_max)
+        self._anel_n = self._anel_m = 0
+        self._anel_enviado = (0, 0)
+        self._ultima_fracao = None
+        self._batidas = 0
+        self._anel_parado_desde = self._relogio()
+
+    def definir_item(self, item: Any, indice: int, total: int, espera: int) -> None:
+        """Começa um item da fila única (programa dono pode ser o Tidal).
+
+        Item delegado pausa o banner daqui: quem avisa o iOS é o programa
+        dono, em sessão externa com prefixo `Fila i/N ·`.
+        """
+        with self._trava:
+            self.fila_ativa = True
+            self._fila_indice = indice
+            self._fila_total = total
+            self._fila_espera = espera
+            self._etapa = ""
+            self._reiniciar_anel_locked()
+            programa = str(getattr(item, "dono", "") or getattr(item, "programa", ""))
+            self._itens_fila.append(
+                {
+                    "programa": programa or "qobuz",
+                    "tipo": str(getattr(item, "tipo", "") or ""),
+                    "link": str(getattr(item, "link", "") or ""),
+                    "nome": "",
+                    "ok": True,
+                    "motivo": "",
+                    "dados": {},
+                    "lancs_inicio": len(self._lancs),
+                    "indice": indice,
+                }
+            )
+            perfil_item = str(getattr(item, "perfil", "") or "")
+            self._banner_pausado = programa not in ("", "qobuz") or (
+                perfil_item != os.environ.get("QOBUZ_DL_PROFILE", "").strip()
+            )
+
+    def finalizar_item(self, registro: Any) -> None:
+        """Fecha o item atual com o resultado (nativo ou JSON do delegado)."""
+        with self._trava:
+            self._banner_pausado = False
+            if not self._itens_fila:
+                return
+            atual = self._itens_fila[-1]
+            atual["ok"] = bool(getattr(registro, "ok", True))
+            atual["motivo"] = str(getattr(registro, "motivo", "") or "")
+            atual["nome"] = str(getattr(registro, "nome", "") or atual["nome"])
+            dados = getattr(registro, "dados", None)
+            if isinstance(dados, dict):
+                atual["dados"] = dados
+            if getattr(registro, "programa", ""):
+                atual["programa"] = str(registro.programa)
+            if getattr(registro, "tipo", ""):
+                atual["tipo"] = str(registro.tipo)
 
     def registrar_link_falho(self, link: str) -> None:
         with self._trava:
@@ -515,6 +614,13 @@ class Atalho:
         # O total pode crescer, o feito nunca volta (é a regra do `progress`).
         self._feitas_max = max(self._feitas_max, feitas)
         self._total_max = max(self._total_max, total, self._feitas_max)
+        if self.fila_ativa:
+            # Anel por link: desconta o que os links anteriores somaram.
+            base_feitas, base_total = self._anel_base
+            return (
+                max(0, self._feitas_max - base_feitas),
+                max(0, self._total_max - base_total),
+            )
         return self._feitas_max, self._total_max
 
     def _anel_locked(self) -> tuple[int, int]:
@@ -573,7 +679,11 @@ class Atalho:
     def titulo(self) -> str:
         """Título atual do banner (uma linha só: o `progress` não tem subtítulo)."""
         with self._trava:
-            return self._titulo_locked()
+            texto = self._titulo_locked()
+            if self.sessao_fila is not None:
+                indice, total = self.sessao_fila
+                texto = _curto(f"Fila {indice}/{total} · {texto}", TITULO_MAX)
+            return texto
 
     def _tela_andamento(self, lanc: _Lancamento) -> str:
         tipo = etiqueta(lanc.rotulo)
@@ -597,7 +707,7 @@ class Atalho:
             agora = self._relogio()
             decorridos = max(int(agora - self._t0), 0)
             lendo = f"Qobuz · {self.fase} · {decorridos - decorridos % 2} s"
-            if self.fila_ativa and self._fila_total:
+            if self.fila_ativa and self._fila_total and self.sessao_fila is None:
                 # Antes do 1º lançamento (a API ainda responde) o título alterna
                 # entre a fila e a etapa com os segundos, para não ficar parado.
                 passo = self.rotacao if self.rotacao > 0 else 0
@@ -612,7 +722,7 @@ class Atalho:
             telas.append(self._etapa[:1].upper() + self._etapa[1:])
         if lanc.nome:
             telas.append(lanc.nome)
-        if self.fila_ativa and self._fila_total:
+        if self.fila_ativa and self._fila_total and self.sessao_fila is None:
             telas.append(self._tela_fila())
         passo = self.rotacao if self.rotacao > 0 else 0
         indice = int((agora - self._inicio) // passo) % len(telas) if passo else 0
@@ -621,12 +731,27 @@ class Atalho:
     def _enviar(self, forcar: bool = False) -> None:
         """Manda ao `progress` só o que mudou. Chamar só da thread do laço."""
         with self._trava:
+            if self._banner_pausado and not forcar:
+                return  # o delegado é o dono do banner agora
             titulo = self._titulo_locked()
+            if self.sessao_fila is not None:
+                indice, total = self.sessao_fila
+                titulo = _curto(f"Fila {indice}/{total} · {titulo}", TITULO_MAX)
             fracao = self._anel_locked()
             atual = self._lancs.get(self._atual)
             nome = atual.nome if atual is not None else ""
         # No iPad o banner só mostra o anel: o texto vai também para o `listar`.
         publicar_andamento(_CONTROLE.sub(" ", titulo), nome)
+        if self.sessao_fila is not None:
+            agora = self._relogio()
+            if agora - self._ativo_renovado_em >= 5.0:
+                self._ativo_renovado_em = agora
+                try:
+                    from qobuz_dl.fila import Fila as _Fila
+
+                    _Fila().marcar_ativo()
+                except Exception:  # marca é cortesia; download segue
+                    pass
         if self._executar is None:
             return
         comandos: list[str] = []
@@ -701,9 +826,16 @@ class Atalho:
         except Exception as exc:
             logger.debug("atalho: último envio falhou (%s)", exc, exc_info=True)
         encerrar_andamento()
-        texto, _ = self.resumo(ok and not interrompida, interrompida)
-        ui.emit_always(texto)
-        if self._executar is not None:
+        texto, dados = self.resumo(ok and not interrompida, interrompida)
+        if self.resultado_arquivo:
+            try:
+                with open(self.resultado_arquivo, "w", encoding="utf-8") as arquivo:
+                    json.dump(dados, arquivo, ensure_ascii=False)
+            except OSError as exc:
+                logger.debug("atalho: sem arquivo de resultado (%s)", exc)
+        if self.emitir_resumo:
+            ui.emit_always(texto)
+        if self._executar is not None and self.sessao_fila is None:
             try:
                 self._executar("progress --done")
             except Exception as exc:
@@ -761,7 +893,230 @@ class Atalho:
             linhas.append(f"{recuo}… e mais {len(falhas) - FALHAS_POR_ALBUM}")
         return linhas
 
+    _ROTULOS_TIPO = {
+        "album": "Álbum",
+        "track": "Faixa",
+        "playlist": "Playlist",
+        "artist": "Artista",
+        "label": "Gravadora",
+        "video": "Vídeo",
+    }
+
+    def _itens_resumo(self) -> list[dict[str, Any]]:
+        """Itens da rodada p/ resumo/JSON: nativos dos lançamentos + delegados."""
+        with self._trava:
+            lancs = list(self._lancs.values())
+            itens = [dict(item) for item in self._itens_fila]
+        resultado: list[dict[str, Any]] = []
+        for item in itens:
+            dados = item.get("dados") or {}
+            programa = str(item.get("programa") or "qobuz")
+            tipo = str(item.get("tipo") or "")
+            if programa == "qobuz":
+                inicio = int(item.get("lancs_inicio") or 0)
+                # Lançamentos deste link: os criados desde o início dele,
+                # até o próximo item começar.
+                fim = len(lancs)
+                posicao = itens.index(item)
+                if posicao + 1 < len(itens):
+                    fim = int(itens[posicao + 1].get("lancs_inicio") or fim)
+                proprios = lancs[inicio:fim]
+                estat = [self._estatisticas(lanc) for lanc in proprios]
+                nome = item.get("nome") or (proprios[0].nome if proprios else "")
+                resultado.append(
+                    {
+                        "programa": programa,
+                        "tipo": tipo
+                        or (proprios[0].rotulo.lower() if proprios else ""),
+                        "link": item.get("link", ""),
+                        "nome": nome,
+                        "ok": bool(item.get("ok", True))
+                        and all(e["bom"] for e in estat),
+                        "motivo": item.get("motivo", ""),
+                        "total": sum(e["total"] for e in estat),
+                        "novas": sum(e["novas"] for e in estat),
+                        "puladas": sum(e["puladas"] for e in estat),
+                        "falhas": sum(e["falhas"] for e in estat),
+                        "lancamentos": [
+                            {
+                                "nome": lanc.nome,
+                                "rotulo": lanc.rotulo,
+                                **self._estatisticas(lanc),
+                            }
+                            for lanc in proprios
+                        ],
+                    }
+                )
+            else:
+                subitens = dados.get("itens") if isinstance(dados, dict) else None
+                nome = item.get("nome") or ""
+                if isinstance(subitens, list) and subitens:
+                    primeiro = subitens[0] if isinstance(subitens[0], dict) else {}
+                    nome = nome or str(primeiro.get("nome") or "")
+                resultado.append(
+                    {
+                        "programa": programa,
+                        "tipo": tipo,
+                        "link": item.get("link", ""),
+                        "nome": nome,
+                        "ok": bool(item.get("ok", True)),
+                        "motivo": item.get("motivo", ""),
+                        "total": _inteiro(dados.get("faixas") or dados.get("total"))
+                        if isinstance(dados, dict)
+                        else 0,
+                        "novas": _inteiro(dados.get("novas"))
+                        if isinstance(dados, dict)
+                        else 0,
+                        "puladas": _inteiro(dados.get("puladas"))
+                        if isinstance(dados, dict)
+                        else 0,
+                        "falhas": _inteiro(dados.get("falhas"))
+                        if isinstance(dados, dict)
+                        else 0,
+                        "lancamentos": subitens if isinstance(subitens, list) else [],
+                    }
+                )
+        return resultado
+
     def resumo(
+        self, ok: bool, interrompida: bool = False
+    ) -> tuple[str, dict[str, Any]]:
+        """Resumo final: clássico, único da fila, ou só JSON (sessão externa)."""
+        if self.sessao_fila is None and not self._itens_fila:
+            return self._resumo_classico(ok, interrompida)
+        interrompida = interrompida or bool(self.travamento)
+        if self.sessao_fila is not None and not self._itens_fila:
+            # Delegado baixando um link: o item é ele mesmo.
+            with self._trava:
+                lancs = list(self._lancs.values())
+            estat = [self._estatisticas(lanc) for lanc in lancs]
+            itens = [
+                {
+                    "programa": "qobuz",
+                    "tipo": lancs[0].rotulo.lower() if lancs else "",
+                    "link": "",
+                    "nome": lancs[0].nome if lancs else "",
+                    "ok": bool(ok and not interrompida)
+                    and all(e["bom"] for e in estat),
+                    "motivo": "",
+                    "total": sum(e["total"] for e in estat),
+                    "novas": sum(e["novas"] for e in estat),
+                    "puladas": sum(e["puladas"] for e in estat),
+                    "falhas": sum(e["falhas"] for e in estat),
+                    "lancamentos": [
+                        {"nome": lanc.nome, "rotulo": lanc.rotulo, **e}
+                        for lanc, e in zip(lancs, estat)
+                    ],
+                }
+            ]
+        else:
+            itens = self._itens_resumo()
+        falharam = list(self._fila_falharam)
+        falhas = sum(_inteiro(i["falhas"]) for i in itens)
+        novas = sum(_inteiro(i["novas"]) for i in itens)
+        puladas = sum(_inteiro(i["puladas"]) for i in itens)
+        faixas = sum(_inteiro(i["total"]) for i in itens)
+        todos_ok = all(i["ok"] for i in itens) and not falharam
+        dados: dict[str, Any] = {
+            "ok": bool(ok and itens and todos_ok and not interrompida),
+            "programa": "qobuz",
+            "albuns": sum(
+                (len(i["lancamentos"]) if isinstance(i["lancamentos"], list) else 0)
+                or 1
+                for i in itens
+            ),
+            "faixas": faixas,
+            "novas": novas,
+            "puladas": puladas,
+            "falhas": falhas,
+            "itens": [
+                {
+                    "programa": i["programa"],
+                    "tipo": i["tipo"],
+                    "link": i["link"],
+                    "nome": i["nome"],
+                    "ok": i["ok"],
+                    "total": i["total"],
+                    "novas": i["novas"],
+                    "puladas": i["puladas"],
+                    "falhas": i["falhas"],
+                }
+                for i in itens
+            ],
+        }
+        if self.fila_ativa:
+            dados["fila"] = {
+                "links": self._fila_indice,
+                "falharam": len(falharam),
+            }
+        if self.sessao_fila is not None:
+            # Sessão externa: resumo do link suprimido, só o JSON p/ o
+            # consumidor agregar no resumo único dele.
+            return json.dumps(dados, ensure_ascii=False, separators=(",", ":")), dados
+        duracao = self._relogio() - self._inicio
+        tempo = _duracao_texto(duracao)
+        if interrompida:
+            status = "Interrompido"
+        elif falhas:
+            status = f"Concluído com {_plural(falhas, 'falha', 'falhas')}"
+        elif not todos_ok:
+            status = "Concluído com pendências"
+        else:
+            status = f"Concluído · {_plural(faixas, 'faixa', 'faixas')}"
+        totais = [_plural(novas, "nova", "novas")]
+        if puladas:
+            totais.append(_plural(puladas, "pulada", "puladas"))
+        if falhas:
+            totais.append(_plural(falhas, "falha", "falhas"))
+        cabeca = [" · ".join(p for p in (status, tempo) if p), " · ".join(totais)]
+        if self.travamento:
+            cabeca.append(f"{MARCA_ATENCAO} {self.travamento}")
+        texto_fila = _plural(self._fila_indice, "link", "links")
+        if falharam:
+            verbo = "não baixou" if len(falharam) == 1 else "não baixaram"
+            texto_fila += f" · {len(falharam)} {verbo}"
+        cabeca.append(f"Fila: {texto_fila}")
+        blocos: list[str] = []
+        for item in itens:
+            rotulo_tipo = self._ROTULOS_TIPO.get(
+                str(item["tipo"]).lower(), str(item["tipo"] or "Álbum")
+            )
+            linhas = [f"[ {str(item['programa']).upper()} · {rotulo_tipo.upper()} ]"]
+            marca = MARCA_OK if item["ok"] else MARCA_ATENCAO
+            nome = _curto(str(item["nome"] or link_curto(str(item["link"]))), NOME_MAX)
+            linhas.append(f"{marca} {nome}")
+            partes = []
+            if item["falhas"] or item["puladas"]:
+                partes.append(_plural(_inteiro(item["novas"]), "nova", "novas"))
+                if item["puladas"]:
+                    partes.append(
+                        _plural(_inteiro(item["puladas"]), "pulada", "puladas")
+                    )
+                if item["falhas"]:
+                    partes.append(_plural(_inteiro(item["falhas"]), "falha", "falhas"))
+            elif item["total"]:
+                partes.append(_plural(_inteiro(item["total"]), "faixa", "faixas"))
+            if item["motivo"] and not item["ok"]:
+                partes.append(_curto(str(item["motivo"]), 60))
+            if partes:
+                linhas.append(RECUO + " · ".join(partes))
+            blocos.append("\n".join(linhas))
+        if falharam:
+            bloco = [etiqueta("Links que falharam")]
+            for link in falharam[:FALHAS_POR_ALBUM]:
+                bloco.append(f"{MARCA_ATENCAO} {link_curto(link, NOME_MAX)}")
+            if len(falharam) > FALHAS_POR_ALBUM:
+                bloco.append(f"{RECUO}… e mais {len(falharam) - FALHAS_POR_ALBUM}")
+            bloco.append(f'{RECUO}volta à fila com "repetir"')
+            blocos.append("\n".join(bloco))
+        partes_texto = ["\n".join(cabeca), *blocos]
+        if self.com_json:
+            partes_texto.append(
+                json.dumps(dados, ensure_ascii=False, separators=(",", ":"))
+            )
+        return "\n\n".join(partes_texto), dados
+
+    def _resumo_classico(
         self, ok: bool, interrompida: bool = False
     ) -> tuple[str, dict[str, Any]]:
         """(texto puro, dados) do fim da sessão.
@@ -908,14 +1263,19 @@ def preparar(
     ``automacao_ativa``: os hooks já abriram a sessão de eventos; senão este
     módulo abre (e fecha) a sessão sozinho.
     """
-    if not aplicavel(arguments, ambiente):
+    amb = os.environ if ambiente is None else ambiente
+    so_resultado = bool(amb.get("ULTRA_DL_FILA_RESULTADO", "").strip()) and (
+        getattr(arguments, "command", None) in COMANDOS_DE_DOWNLOAD
+    )
+    if not aplicavel(arguments, ambiente) and not so_resultado:
         return None
     fontes = getattr(arguments, "SOURCE", None)
     atalho = Atalho(
         inicio_processo=_partida.T0,
         esperados=esperados_de_fontes(fontes),
         faixas_esperadas=faixas_esperadas_de_fontes(fontes),
-        com_json=bool(getattr(arguments, "atalho_json", False)),
+        com_json=bool(getattr(arguments, "atalho_json", False)) or so_resultado,
+        emitir_resumo=not so_resultado or aplicavel(arguments, ambiente),
     )
     if not automacao_ativa:
         events.reiniciar()
@@ -925,7 +1285,8 @@ def preparar(
     if atalho.emite_sessao:
         events.sessao_iniciada(getattr(arguments, "command", None), versao)
     atalho.iniciar()
-    _ligar_vigia(atalho, ambiente)
+    if not so_resultado or aplicavel(arguments, ambiente):
+        _ligar_vigia(atalho, ambiente)
     return atalho
 
 

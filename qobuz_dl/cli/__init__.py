@@ -1793,20 +1793,26 @@ async def _handle_commands(qobuz: QobuzDL, arguments: Any) -> None:
         arguments.command in DOWNLOAD_COMMANDS
         or arguments.command is None
         or _eh_fila_baixar(arguments)
-    ):
+    ) and not _fila_so_delegados(arguments):
         if not await _garantir_assinatura_ativa(qobuz):
+            # Sessão delegada da fila: recusar a troca de credenciais não
+            # é sucesso — sem código != 0 o consumidor apagaria o pedido.
+            if os.environ.get("ULTRA_DL_FILA_SESSAO", "").strip() == "1":
+                sys.exit(1)
             return
 
     try:
         if arguments.command == "dl":
-            await _baixar_fontes(qobuz, arguments.SOURCE)
+            await _baixar_fontes(qobuz, arguments.SOURCE, arguments)
             _apos_download(arguments, qobuz.directory)
         elif _eh_fila_baixar(arguments):
             from qobuz_dl import fila as _fila
 
             # Links dados depois de `baixar` vão antes da fila (como `dl LINK @fila`).
             resultado = await _baixar_fontes(
-                qobuz, [*getattr(arguments, "items", []), _fila.TOKEN]
+                qobuz,
+                [*getattr(arguments, "items", []), _fila.TOKEN],
+                arguments,
             )
             if resultado is None:
                 # Fila ocupada por outro download (o aviso já foi mostrado): nada
@@ -1998,7 +2004,7 @@ _COMMAND_DESCRIPTIONS_PT = {
     "config": "Mostra e altera o config.ini sem abrir um editor: show, path, get CHAVE, set CHAVE VALOR (preserva comentários), reset (recria com todas as opções), completar (acrescenta as opções que faltam) e perfis. Credenciais ficam ocultas.",
     "duplicates": "Acha faixas repetidas e diz qual cópia fica; --mover leva as sobras para _duplicatas (sem apagar) e --desfazer devolve; --historico lista as faixas baixadas mais de uma vez; --por-isrc também junta a mesma gravação em lançamentos diferentes; --versoes só informa a mesma música em versões diferentes.",
     "cleanup": "Limpa temporários de download abandonados e pastas vazias. Simula por padrão; --apagar remove de verdade.",
-    "fila": "Fila de links do Atalho do iOS: adicionar, listar, nome, repetir, limpar e baixar (direto no terminal, o mesmo que dl @fila).",
+    "fila": "Fila única compartilhada (Qobuz + Tidal) do Atalho do iOS: adicionar, listar, nome, repetir, limpar, baixar e remover (direto no terminal, o mesmo que dl @fila).",
     "update": "Confere o PyPI e atualiza o programa pelo jeito certo (pip, pipx, Docker, a-Shell). --check só confere.",
     "completion": "Gera o autocompletar do shell (bash, zsh, fish, powershell) a partir dos comandos reais.",
     "hooks": "Exemplos de hooks (--on-complete/--on-finish) para PowerShell, CMD, bash/zsh e Termux, com os dados em variáveis QOBUZ_DL_*.",
@@ -2242,9 +2248,43 @@ def _pede_reset(argv: list) -> bool:
     )
 
 
-async def _baixar_fontes(qobuz: Any, fontes: list[str]) -> Any:
-    """`dl`: baixa as URLs. `@fila` também esvazia a fila de links do Atalho
-    (`python3 -m qobuz_dl.fila adicionar LINK`), um link por vez.
+def _fila_so_delegados(arguments: Any) -> bool:
+    """True se `fila baixar`/`dl @fila` não precisa da sessão Qobuz atual.
+
+    Só itens delegados (Tidal ou Qobuz de outro perfil) na fila e nas
+    fontes iniciais: sem login/assinatura do perfil em vigor, o Tidal
+    ainda recebe os itens dele. Item nativo que chegar durante a rodada
+    falha sozinho e a fila segue p/ os delegados.
+    """
+    comando = getattr(arguments, "command", None)
+    if _eh_fila_baixar(arguments):
+        iniciais = list(getattr(arguments, "items", []) or [])
+    elif comando == "dl":
+        fontes = list(getattr(arguments, "SOURCE", []) or [])
+        if "@fila" not in fontes:
+            return False
+        iniciais = [f for f in fontes if f != "@fila"]
+    else:
+        return False
+    from qobuz_dl import fila as _fila
+
+    for fonte in iniciais:
+        chave = _fila.chave_geral(str(fonte))
+        if chave is None or chave[0] == "qobuz":
+            return False  # lista.txt/link Qobuz: baixador nativo
+    try:
+        fila_atual = _fila.Fila()
+        itens = fila_atual.pendentes() + fila_atual.em_andamento()
+    except Exception:  # fila ilegível: caminho normal decide
+        return False
+    perfil_atual = _fila.perfil_ambiente("qobuz")
+    return all(item.dono != "qobuz" or item.perfil != perfil_atual for item in itens)
+
+
+async def _baixar_fontes(qobuz: Any, fontes: list[str], arguments: Any = None) -> Any:
+    """`dl`: baixa as URLs. `@fila` também esvazia a fila única compartilhada
+    (`python3 -m qobuz_dl.fila adicionar LINK`, Qobuz e Tidal), um link por
+    vez: Qobuz nativo, Tidal delegado ao dono, na ordem global.
 
     Devolve o `fila.Resultado` quando a fila foi consumida (None nos demais
     casos, inclusive quando a fila está ocupada por outro download); o
@@ -2264,6 +2304,17 @@ async def _baixar_fontes(qobuz: Any, fontes: list[str]) -> Any:
             ao_link=modo.definir_link if modo else None,
             problemas=modo.problemas if modo else None,
             ao_falhar=modo.registrar_link_falho if modo else None,
+            sessao_atalho=modo is not None,
+            ao_item=modo.definir_item if modo else None,
+            ao_item_fim=modo.finalizar_item if modo else None,
+            restricoes=[
+                flag
+                for flag, ativo in (
+                    ("--dry-run", getattr(arguments, "dry_run", False)),
+                    ("--tag-only", getattr(arguments, "tag_only", False)),
+                )
+                if ativo
+            ],
         )
     except _fila.FilaOcupada as exc:
         ui.warn(str(exc))
@@ -2801,6 +2852,7 @@ async def async_main() -> None:
             _fila.executar(
                 getattr(offline_args, "action", "listar"),
                 getattr(offline_args, "items", []),
+                perfil=getattr(offline_args, "perfil", None),
             )
         )
 
@@ -3775,14 +3827,19 @@ async def async_main() -> None:
 
     # A sincronização da checklist só mexe no banco local: sem login nem rede,
     # a menos que peça para atualizar os seguidos pela API.
-    if not _is_local_checklist_sync(arguments) and arguments.command not in (
-        "auth",
-        "login",
-        "user",
-        "account",
-        "profile",
-        "me",
-        "info",
+    if (
+        not _is_local_checklist_sync(arguments)
+        and not _fila_so_delegados(arguments)
+        and arguments.command
+        not in (
+            "auth",
+            "login",
+            "user",
+            "account",
+            "profile",
+            "me",
+            "info",
+        )
     ):
         if not _tem_credenciais(email, password, token):
             _partida.parar()

@@ -68,8 +68,19 @@ def segundos(agora: float | None = None) -> int:
     return total - total % 2
 
 
+def _prefixo_fila() -> str:
+    """`Fila i/N · ` na sessão externa delegada (env do consumidor)."""
+    if os.environ.get("ULTRA_DL_FILA_SESSAO", "").strip() not in ("1", "true", "sim"):
+        return ""
+    posicao = os.environ.get("ULTRA_DL_FILA_POSICAO", "").strip()
+    partes = posicao.split("/")
+    if len(partes) == 2 and all(parte.isdigit() for parte in partes):
+        return f"Fila {partes[0]}/{partes[1]} · "
+    return "Fila 1/1 · "
+
+
 def titulo(agora: float | None = None) -> str:
-    return f"Qobuz · {_estado['fase']} · {segundos(agora)} s"
+    return f"{_prefixo_fila()}Qobuz · {_estado['fase']} · {segundos(agora)} s"
 
 
 def fracao() -> tuple[int, int]:

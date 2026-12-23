@@ -395,8 +395,8 @@ def dl_args(subparsers: Any) -> Any:
         nargs="+",
         help=(
             "uma ou mais URLs (separadas por espaço) ou um arquivo de texto; "
-            "@fila baixa também a fila de links do modo Atalho "
-            "(python3 -m qobuz_dl.fila adicionar LINK)"
+            "@fila baixa também a fila única compartilhada do modo Atalho "
+            "(python3 -m qobuz_dl.fila adicionar LINK; Qobuz e Tidal)"
         ),
     )
     download.add_argument(
@@ -2403,34 +2403,46 @@ def fila_args(subparsers: Any) -> Any:
     """Define the 'fila' subcommand."""
     fl = subparsers.add_parser(
         "fila",
-        usage="qobuz-dl fila [adicionar|listar|nome|repetir|limpar|baixar] [LINK ...]",
+        usage="qobuz-dl fila [adicionar|listar|nome|repetir|limpar|baixar|remover] [LINK ...]",
         description=(
-            "Fila de links do modo Atalho do iOS, usada também direto no "
-            "terminal. 'adicionar LINK...' coloca links na fila; 'listar' (padrão) "
-            "mostra o que espera, baixa e falhou; 'nome LINK...' mostra artista e "
-            "título; 'repetir' devolve à fila os que falharam; 'limpar "
-            "[tudo|pendentes|falhos]' apaga links; 'baixar' baixa a fila, um link "
-            "por vez, com a saída normal do terminal (o mesmo que dl @fila; links "
-            "dados depois de 'baixar' vão primeiro). Só o 'baixar' entra na conta; "
-            "as demais ações não pedem login. Com --perfil NOME a fila é a do perfil. "
+            "Fila única compartilhada (Qobuz + Tidal, a mesma do tidal-dl e "
+            "do udl) do modo Atalho do iOS, usada também direto no terminal. "
+            "'adicionar LINK...' coloca links dos dois serviços na fila; "
+            "'listar' (padrão) mostra o que espera, baixa e falhou; 'nome "
+            "LINK...' mostra artista e título; 'repetir' devolve à fila os que "
+            "falharam; 'limpar [tudo|pendentes|falhos]' apaga links; 'remover "
+            "POSIÇÃO|LINK' tira um item; 'baixar' esvazia a fila na ordem "
+            "global, um link por vez (Qobuz nativo, Tidal delegado ao dono), "
+            "com a saída normal do terminal (o mesmo que dl @fila; links dados "
+            "depois de 'baixar' vão primeiro). Só o 'baixar' entra na conta; as "
+            "demais ações não pedem login. Com --perfil NOME o perfil fica "
+            "gravado no item (a fila é uma só p/ todos os perfis). "
             "O 'baixar' usa as opções do config.ini e aceita as de rede "
             "(--max-workers, --segment-workers, --download-parts); para qualidade, "
             "pasta e outras opções de download, use: qobuz-dl dl [opções] @fila."
         ),
-        help="fila de links do Atalho: adicionar, listar, repetir, limpar e baixar",
+        help="fila única (Qobuz + Tidal) do Atalho: adicionar, listar, repetir, limpar, baixar e remover",
     )
     fl.add_argument(
         "action",
         nargs="?",
         default="listar",
-        choices=["adicionar", "listar", "nome", "repetir", "limpar", "baixar"],
+        choices=[
+            "adicionar",
+            "listar",
+            "nome",
+            "repetir",
+            "limpar",
+            "baixar",
+            "remover",
+        ],
         help="o que fazer (padrão: listar)",
     )
     fl.add_argument(
         "items",
         nargs="*",
         metavar="LINK",
-        help="links do Qobuz (adicionar, nome, baixar) ou o que limpar (tudo, pendentes ou falhos)",
+        help="links do Qobuz/Tidal (adicionar, nome, baixar), o que limpar (tudo, pendentes ou falhos) ou posição/link p/ remover",
     )
     _add_rede_args(fl.add_argument_group("opções de rede (valem só para 'baixar')"))
     return fl

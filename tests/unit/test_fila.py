@@ -407,7 +407,7 @@ def test_cli_adicionar_sem_download_rodando() -> None:
         assert codigo == 0
         linhas = texto.splitlines()
         assert linhas[0] == "Na fila: posição 1"
-        assert linhas[1] == "[ ÁLBUM ] abc123"
+        assert linhas[1] == "[ QOBUZ · ÁLBUM ] abc123"
         assert linhas[2] == "Nenhum download rodando: inicie o Long Command."
 
 
@@ -448,7 +448,10 @@ def test_cli_listar_repetir_e_limpar() -> None:
         _, texto = _cli("--dir", d, "listar")
         assert texto.splitlines()[0] == "Fila: 1 esperando · 1 falhou"
         assert "Esperando" in texto and "Falharam" in texto
-        assert "[ FAIXA ] 777" in texto and "[ ÁLBUM ] abc123 (erro)" in texto
+        assert (
+            "[ QOBUZ · FAIXA ] 777" in texto
+            and "[ QOBUZ · ÁLBUM ] abc123 (erro)" in texto
+        )
         _, texto = _cli("--dir", d, "repetir")
         assert texto.startswith("1 link(s) voltaram")
         _, texto = _cli("--dir", d, "limpar")
@@ -749,8 +752,8 @@ def test_nome_do_slug_e_rotulo_com_nome() -> None:
     link = "https://www.qobuz.com/br-pt/album/esu-baixo-eru-de-blues/0886446218915"
     assert fila.nome_do_slug(link) == "Esu Baixo Eru De Blues"
     assert fila.nome_do_slug(ALBUM) == ""  # sem trecho no link
-    assert fila.rotulo_com_nome(ALBUM, "Baco — Esú") == "[ ÁLBUM ] Baco — Esú"
-    assert fila.rotulo_com_nome(FAIXA) == "[ FAIXA ] 777"
+    assert fila.rotulo_com_nome(ALBUM, "Baco — Esú") == "[ QOBUZ · ÁLBUM ] Baco — Esú"
+    assert fila.rotulo_com_nome(FAIXA) == "[ QOBUZ · FAIXA ] 777"
     assert fila.rotulo_com_nome("lixo") == "lixo"
 
 
@@ -766,7 +769,7 @@ def test_nome_do_link_usa_o_cache_e_so_consulta_uma_vez() -> None:
         assert f.nome_do_link(ALBUM, buscar=buscar) == "Baco — Esú"
         assert f.nome_do_link(ALBUM_OPEN, buscar=buscar) == "Baco — Esú"  # mesmo id
         assert len(chamadas) == 1
-        assert f.nomes() == {"album:abc123": "Baco — Esú"}
+        assert f.nomes() == {"qobuz:album:abc123": "Baco — Esú"}
 
 
 def test_nome_do_link_sem_rede_cai_no_slug_e_nao_guarda() -> None:
@@ -787,11 +790,11 @@ def test_cli_adicionar_e_listar_mostram_nome_e_artista() -> None:
     try:
         with _tmp() as d:
             _, texto = _cli("--dir", d, "adicionar", ALBUM)
-            assert texto.splitlines()[1] == "[ ÁLBUM ] Baco — Esú"
+            assert texto.splitlines()[1] == "[ QOBUZ · ÁLBUM ] Baco — Esú"
             fila.Fila(d).adicionar(FAIXA)
             _, texto = _cli("--dir", d, "listar")
-            assert "1. [ ÁLBUM ] Baco — Esú" in texto
-            assert "2. [ FAIXA ] Daft Punk — Get Lucky" in texto
+            assert "1. [ QOBUZ · ÁLBUM ] Baco — Esú" in texto
+            assert "2. [ QOBUZ · FAIXA ] Daft Punk — Get Lucky" in texto
     finally:
         fila.buscar_nome = original
 
@@ -873,10 +876,10 @@ def test_cli_diz_por_que_o_nome_nao_veio() -> None:
     try:
         with _tmp() as d:
             _, texto = _cli("--dir", d, "adicionar", ALBUM)
-            assert texto.splitlines()[1] == "[ ÁLBUM ] abc123"
+            assert texto.splitlines()[1] == "[ QOBUZ · ÁLBUM ] abc123"
             assert texto.rstrip().endswith("Sem o nome: HTTP 400: Invalid app_id")
             _, texto = _cli("--dir", d, "listar")
-            assert "1. [ ÁLBUM ] abc123" in texto
+            assert "1. [ QOBUZ · ÁLBUM ] abc123" in texto
             assert texto.rstrip().endswith("Sem o nome: HTTP 400: Invalid app_id")
     finally:
         fila.buscar_nome = original
@@ -955,7 +958,7 @@ def test_cli_nome_mostra_tipo_artista_e_titulo() -> None:
             codigo, texto = _cli("--dir", d, "nome", ALBUM, "lixo")
             linhas = texto.splitlines()
             assert codigo == 0
-            assert linhas[0] == "[ ÁLBUM ] Lady Gaga — Chromatica"
+            assert linhas[0] == "[ QOBUZ · ÁLBUM ] Lady Gaga — Chromatica"
             assert linhas[1].startswith("Link não reconhecido")
     finally:
         fila.buscar_nome = original
