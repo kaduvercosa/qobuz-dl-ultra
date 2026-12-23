@@ -467,6 +467,19 @@ def _inteiro(valor: Any) -> int:
         return 0
 
 
+def _prontas_dos_dados(dados: Any) -> int:
+    """Prontas do JSON do delegado: novas+puladas (ou total-falhas)."""
+    if not isinstance(dados, dict):
+        return 0
+    if dados.get("prontas") is not None:
+        return _inteiro(dados.get("prontas"))
+    novas_puladas = _inteiro(dados.get("novas")) + _inteiro(dados.get("puladas"))
+    if novas_puladas:
+        return novas_puladas
+    total = _inteiro(dados.get("faixas") or dados.get("total"))
+    return max(total - _inteiro(dados.get("falhas")), 0)
+
+
 def _plural(n: int, singular: str, plural: str) -> str:
     return f"{n} {singular if n == 1 else plural}"
 
@@ -608,6 +621,7 @@ class Atalho:
         self._espera_texto = ""
         self._espera_fim = 0.0
         self._lancs_inicio_link = 0  # agregado do banner é por link da fila
+        self._em_voo_sem_pasta: dict[str, str] = {}  # fase antes de haver pasta
         self.emite_sessao = False  # True quando nenhum hook abriu a sessão de eventos
 
     # -- eventos -----------------------------------------------------------
@@ -660,7 +674,9 @@ class Atalho:
         self._aviso_ate = self._relogio() + AVISO_S
 
     def _em_voo_total(self) -> int:
-        return sum(len(lanc.em_voo) for lanc in self._lancs.values())
+        return sum(len(lanc.em_voo) for lanc in self._lancs.values()) + len(
+            self._em_voo_sem_pasta
+        )
 
     def _paralelo(self) -> bool:
         """Paralelo de verdade: >1 em voo agora (ou já visto nesta rodada
@@ -677,17 +693,30 @@ class Atalho:
         self._espera_fim = self._relogio() + (espera_s if espera_s > 0 else AVISO_S)
 
     def _fase(self, ev: Mapping[str, Any]) -> None:
-        lanc = self._obter(str(ev.get("pasta") or ""))
         fase = str(ev.get("fase") or "pos")
         numero = str(ev.get("numero") or "").strip()
         chave = str(ev.get("id") or numero or fase)
-        lanc.em_voo[chave] = fase
+        pasta = str(ev.get("pasta") or "")
+        if pasta:
+            lanc = self._obter(pasta)
+            if fase != "capa":
+                # A capa do álbum já foi buscada quando a faixa anda p/ a
+                # fase seguinte: não fica em voo p/ sempre (paralelo falso).
+                lanc.em_voo.pop("capa", None)
+            lanc.em_voo[chave] = fase
+            chave_pasta = lanc.chave
+        else:
+            # Faixa avulsa/playlist: a fase chega antes de a pasta existir.
+            # Não cria lançamento fictício (nunca terminaria e o resumo
+            # sairia ok=false); só conta em voo até o evento terminal.
+            self._em_voo_sem_pasta[chave] = fase
+            chave_pasta = ""
         self._fase_atual = fase
         self._faixa_atual = {
             "numero": numero,
             "titulo": str(ev.get("titulo") or ""),
             "fase": fase,
-            "pasta": lanc.chave,
+            "pasta": chave_pasta,
         }
         rotulo = _ROTULO_FASE.get(fase, "Finalizando faixa")
         self._etapa = f"{rotulo} · faixa {numero.zfill(2)}" if numero else rotulo
@@ -713,8 +742,11 @@ class Atalho:
         titulo = str(ev.get("titulo") or "").strip()
         lanc.terminais[faixa_id] = situacao
         lanc.em_voo.pop(faixa_id, None)
+        lanc.em_voo.pop("capa", None)
+        self._em_voo_sem_pasta.pop(faixa_id, None)
         if numero:
             lanc.em_voo.pop(numero, None)
+            self._em_voo_sem_pasta.pop(numero, None)
         if situacao == "falha":
             lanc.falhas[faixa_id] = f"{numero.zfill(2)} {titulo}".strip()
             lanc.falhas_detalhe[faixa_id] = {
@@ -770,7 +802,7 @@ class Atalho:
             self._etapa = "Concluído"
         else:
             est = self._estatisticas(lanc)
-            prontas = est["total"] - est["falhas"]
+            prontas = est["prontas"]
             if est["total"] and prontas > 0:
                 self._avisar(f"⚠ Parcial · {prontas}/{est['total']} prontas")
             else:
@@ -842,6 +874,9 @@ class Atalho:
             self._banner_pausado = programa not in ("", "qobuz") or (
                 perfil_item != os.environ.get("QOBUZ_DL_PROFILE", "").strip()
             )
+            # Delegado (outro programa OU outro perfil Qobuz): o resumo vem
+            # do JSON dele, não dos lançamentos locais (que ficam vazios).
+            self._itens_fila[-1]["delegado"] = self._banner_pausado
 
     def finalizar_item(self, registro: Any) -> None:
         """Fecha o item atual com o resultado (nativo ou JSON do delegado)."""
@@ -878,6 +913,7 @@ class Atalho:
                 estat = [self._estatisticas(lanc) for lanc in proprios]
                 total = sum(e["total"] for e in estat)
                 falhas = sum(e["falhas"] for e in estat)
+                prontas = sum(e["prontas"] for e in estat)
                 if falhas:
                     detalhe = [
                         d for lanc in proprios for d in self._detalhe_falhas_lanc(lanc)
@@ -885,9 +921,9 @@ class Atalho:
                     motivo_faixa = (
                         str(detalhe[0].get("motivo_curto") or "") if detalhe else ""
                     )
-                    if total > falhas:
+                    if prontas:
                         atual["motivo"] = (
-                            f"parcial: {total - falhas}/{total} prontas, "
+                            f"parcial: {prontas}/{total} prontas, "
                             f"{falhas} falha(s)"
                             + (f" ({motivo_faixa})" if motivo_faixa else "")
                         )
@@ -1050,7 +1086,7 @@ class Atalho:
     def _agregado(self) -> tuple[int, int, int]:
         """(prontas, total, falhas) do link atual."""
         lancs = self._lancs_do_link()
-        prontas = sum(self._feitas_lanc(lanc) for lanc in lancs)
+        prontas = sum(self._estatisticas(lanc)["prontas"] for lanc in lancs)
         total = sum(max(lanc.faixas, len(lanc.terminais)) for lanc in lancs)
         if self.faixas_esperadas and not self.fila_ativa:
             total = max(total, self.faixas_esperadas)
@@ -1135,6 +1171,8 @@ class Atalho:
         for lanc in self._lancs_do_link():
             for fase in lanc.em_voo.values():
                 contagem[fase] = contagem.get(fase, 0) + 1
+        for fase in self._em_voo_sem_pasta.values():
+            contagem[fase] = contagem.get(fase, 0) + 1
         baixando_bytes = progresso_bytes.em_andamento()
         if baixando_bytes > contagem.get("baixando", 0):
             contagem["baixando"] = baixando_bytes
@@ -1168,8 +1206,8 @@ class Atalho:
         """Paralelo: última pronta rotulada como pronta, com o que falta."""
         if not self._ultima_pronta:
             return ""
-        prontas, total, _falhas = self._agregado()
-        faltam = max(total - prontas, 0)
+        prontas, total, falhas = self._agregado()
+        faltam = max(total - prontas - falhas, 0)
         cauda = f" · falta {faltam}" if faltam == 1 else f" · faltam {faltam}"
         if not faltam:
             cauda = ""
@@ -1356,11 +1394,21 @@ class Atalho:
         total = int(resumo.get("total") or 0) or max(lanc.faixas, len(lanc.terminais))
         avulsa_ok = lanc.rotulo == "Faixa" and lanc.completo is None and bool(terminais)
         bom = falhas == 0 and (lanc.completo is True or avulsa_ok)
+        # Prontas de verdade: baixadas agora + já no disco. Falha, pendente
+        # e nunca tentada não são prontas (o anel conta terminais, isto não).
+        prontas = max(novas + puladas, int(resumo.get("concluidas") or 0))
+        if resumo.get("pendentes") is not None and total:
+            prontas = min(
+                prontas, max(total - falhas - int(resumo.get("pendentes") or 0), 0)
+            )
+        if lanc.completo is True and not falhas:
+            prontas = max(prontas, total)
         return {
             "total": total,
             "novas": novas,
             "puladas": puladas,
             "falhas": falhas,
+            "prontas": min(prontas, total) if total else prontas,
             "bom": bom,
         }
 
@@ -1434,7 +1482,7 @@ class Atalho:
             dados = item.get("dados") or {}
             programa = str(item.get("programa") or "qobuz")
             tipo = str(item.get("tipo") or "")
-            if programa == "qobuz":
+            if programa == "qobuz" and not item.get("delegado"):
                 inicio = int(item.get("lancs_inicio") or 0)
                 # Lançamentos deste link: os criados desde o início dele,
                 # até o próximo item começar.
@@ -1459,10 +1507,10 @@ class Atalho:
                         "novas": sum(e["novas"] for e in estat),
                         "puladas": sum(e["puladas"] for e in estat),
                         "falhas": sum(e["falhas"] for e in estat),
+                        "prontas": sum(e["prontas"] for e in estat),
                         "parcial": (
-                            sum(e["total"] for e in estat)
-                            > sum(e["falhas"] for e in estat)
-                            > 0
+                            sum(e["prontas"] for e in estat) > 0
+                            and sum(e["falhas"] for e in estat) > 0
                         ),
                         "falhas_detalhe": [
                             detalhe
@@ -1520,6 +1568,7 @@ class Atalho:
                         "falhas": _inteiro(dados.get("falhas"))
                         if isinstance(dados, dict)
                         else 0,
+                        "prontas": _prontas_dos_dados(dados),
                         "parcial": bool(
                             isinstance(dados, dict)
                             and (
@@ -1562,10 +1611,10 @@ class Atalho:
                     "novas": sum(e["novas"] for e in estat),
                     "puladas": sum(e["puladas"] for e in estat),
                     "falhas": sum(e["falhas"] for e in estat),
+                    "prontas": sum(e["prontas"] for e in estat),
                     "parcial": (
-                        sum(e["total"] for e in estat)
-                        > sum(e["falhas"] for e in estat)
-                        > 0
+                        sum(e["prontas"] for e in estat) > 0
+                        and sum(e["falhas"] for e in estat) > 0
                     ),
                     "falhas_detalhe": [
                         detalhe
@@ -1618,6 +1667,7 @@ class Atalho:
                     "novas": i["novas"],
                     "puladas": i["puladas"],
                     "falhas": i["falhas"],
+                    "prontas": _inteiro(i.get("prontas")),
                     "parcial": bool(i.get("parcial")),
                     "motivo_curto": _motivo_resumo(i.get("motivo")),
                     "falhas_detalhe": i.get("falhas_detalhe") or [],
@@ -1637,7 +1687,7 @@ class Atalho:
         duracao = self._relogio() - self._inicio
         tempo = _duracao_texto(duracao)
         parcial = any(i.get("parcial") for i in itens)
-        prontas = faixas - falhas
+        prontas = sum(_inteiro(i.get("prontas")) for i in itens)
         if interrompida:
             status = "Interrompido"
         elif parcial:
@@ -1682,8 +1732,7 @@ class Atalho:
             partes = []
             if item.get("parcial") and item["total"]:
                 partes.append(
-                    f"{_inteiro(item['total']) - _inteiro(item['falhas'])}/"
-                    f"{_inteiro(item['total'])} prontas"
+                    f"{_inteiro(item.get('prontas'))}/{_inteiro(item['total'])} prontas"
                 )
             if item["falhas"] or item["puladas"]:
                 partes.append(_plural(_inteiro(item["novas"]), "nova", "novas"))
@@ -1790,7 +1839,8 @@ class Atalho:
         if not isinstance(duracao, (int, float)):
             duracao = self._relogio() - self._inicio
         tempo = _duracao_texto(float(duracao))
-        parcial = faixas > falhas > 0
+        prontas = sum(e["prontas"] for e in estat.values())
+        parcial = prontas > 0 and falhas > 0
         dados: dict[str, Any] = {
             "ok": bool(ok and lancs and todos_ok and not interrompida),
             "programa": "qobuz",
@@ -1813,8 +1863,9 @@ class Atalho:
                     "novas": estat[id(lanc)]["novas"],
                     "puladas": estat[id(lanc)]["puladas"],
                     "falhas": estat[id(lanc)]["falhas"],
+                    "prontas": estat[id(lanc)]["prontas"],
                     "parcial": (
-                        estat[id(lanc)]["total"] > estat[id(lanc)]["falhas"] > 0
+                        estat[id(lanc)]["prontas"] > 0 and estat[id(lanc)]["falhas"] > 0
                     ),
                     "falhas_detalhe": self._detalhe_falhas_lanc(lanc),
                 }
@@ -1831,7 +1882,7 @@ class Atalho:
             if interrompida:
                 status = "Interrompido"
             elif parcial:
-                status = f"{MARCA_ATENCAO} Parcial · {faixas - falhas}/{faixas} faixas"
+                status = f"{MARCA_ATENCAO} Parcial · {prontas}/{faixas} faixas"
             elif falhas:
                 status = f"Concluído com {_plural(falhas, 'falha', 'falhas')}"
             elif not todos_ok:

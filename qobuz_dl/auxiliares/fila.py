@@ -2180,14 +2180,16 @@ async def consumir(
             # Nome, nesta ordem: JSON do dono -> cache da fila -> nome
             # aprendido gravado no item -> slug (Qobuz). Nunca só o ID
             # quando algum nome existe.
-            nome = (
+            nome_real = (
                 _nome_dos_dados(dados)
                 or f.nome_no_cache(link)
                 or item_virtual.nome_legivel
-                or f.nome_do_link(link, rede=False)
             )
-            if nome:
-                f.guardar_nome_do_link(link, nome)
+            # Slug é só exibição: gravá-lo no cache impediria `fila nome`
+            # de buscar o nome real depois.
+            nome = nome_real or f.nome_do_link(link, rede=False)
+            if nome_real:
+                f.guardar_nome_do_link(link, nome_real)
             registro = ItemResultado(
                 link=link,
                 programa=item_virtual.dono,

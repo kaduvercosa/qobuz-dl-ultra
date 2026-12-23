@@ -349,3 +349,126 @@ def test_motivo_curto_causas_conhecidas():
         events.motivo_curto("not available in your region") == "indisponível na região"
     )
     assert "http" not in events.motivo_curto("erro https://x/?token=abc")
+
+
+# --- regressões do devin (PR #103) -------------------------------------------
+def test_fase_sem_pasta_nao_cria_lancamento_ficticio():
+    a = _novo()
+    events.fase("", 1, "t1", "Avulsa", fase="baixando")
+    assert a._lancs == {}
+    assert a._em_voo_total() == 1
+    events.lancamento_iniciado("/m/A", "track", "Avulsa", "X", "t1", 1)
+    events.faixa("/m/A", 1, "t1", "Avulsa", "X", "concluido", "")
+    events.lancamento_concluido(
+        "/m/A",
+        True,
+        {
+            "tipo": "track",
+            "identificacao": {"titulo": "Avulsa", "artista": "X"},
+            "progresso": {"resumo": {"total": 1, "concluidas": 1, "falhas": 0}},
+            "faixas": [],
+        },
+    )
+    assert a._em_voo_total() == 0
+    _texto, dados = a.resumo(ok=True)
+    assert dados["ok"] is True
+
+
+def test_capa_em_voo_sai_quando_a_faixa_anda():
+    agora = [100.0]
+    a = _novo(relogio=lambda: agora[0], concorrencia=1)
+    events.lancamento_iniciado("/m/A", "album", "Disco", "X", "1", 3)
+    events.fase("/m/A", "", "", "", fase="capa")
+    events.fase("/m/A", 1, "t1", "F1", fase="tags")
+    assert a._em_voo_total() == 1  # só a faixa nas tags, sem paralelo falso
+    assert a._paralelo() is False
+
+
+def test_prontas_nao_contam_falha_nem_pendente():
+    a = _novo()
+    events.lancamento_iniciado("/m/A", "album", "Disco", "X", "1", 13)
+    for n in range(1, 11):
+        events.faixa("/m/A", n, f"t{n}", f"F{n}", "X", "concluido", "")
+    events.faixa("/m/A", 11, "t11", "F11", "X", "pulada", "")
+    events.faixa("/m/A", 12, "t12", "F12", "X", "falha", "timeout")
+    # 13 nem tentada: prontas = 10 novas + 1 pulada, nunca 12.
+    assert a._agregado() == (11, 13, 1)
+    assert "11/13 prontas" in a._tela_progresso(32)
+
+
+def test_delegado_outro_perfil_qobuz_usa_json_do_dono(monkeypatch):
+    monkeypatch.setenv("QOBUZ_DL_PROFILE", "principal")
+    a = _novo()
+    item = fila.Item(
+        "",
+        "",
+        "https://www.qobuz.com/album/x/abc",
+        "andamento",
+        programa="qobuz",
+        perfil="outro",
+    )
+    a.definir_item(item, 1, 1, 0)
+    dados_dono = _parcial_tidal()
+    dados_dono["programa"] = "qobuz"
+    a.finalizar_item(
+        fila.ItemResultado(
+            link=item.link,
+            programa="qobuz",
+            tipo="album",
+            ok=False,
+            motivo="parcial: 12/13 prontas, 1 falha(s)",
+            dados=dados_dono,
+        )
+    )
+    texto, dados = a.resumo(ok=False)
+    assert "12/13 prontas" in texto
+    assert "falhou: 07 Hootie Frutti" in texto
+    assert dados["itens"][0]["prontas"] == 12
+
+
+def test_slug_nao_vira_nome_definitivo_no_cache(tmp_path):
+    f = fila.Fila(str(tmp_path))
+    link = "https://www.qobuz.com/album/wild-katseye/abc123"
+    f.adicionar(link)
+
+    async def baixar(links):
+        return None
+
+    resultado = asyncio.run(fila.consumir(baixar, fila=f))
+    assert resultado.itens[0].nome  # slug serve p/ exibição
+    assert f.nome_no_cache(link) == ""  # mas não bloqueia a busca real
+
+
+def test_motivo_generico_nao_e_motivo():
+    assert events.motivo_curto("Falha ou Pulada") == ""
+    assert events.motivo_curto("erro ao aplicar tags: HTTP 429") == (
+        "limite de requisições (429)"
+    )
+
+
+def test_emit_progress_json_fase_interna_e_texto_puro(capsys):
+    from types import SimpleNamespace
+
+    from qobuz_dl.downloads import downloader
+
+    vistos = []
+    events.assinar(vistos.append)
+    downloader.emit_progress_json(
+        SimpleNamespace(progress_json=False),
+        "track_start",
+        indice=7,
+        track_id="t7",
+        titulo="F7",
+    )
+    assert capsys.readouterr().out == ""
+    assert vistos[-1]["evento"] == "fase" and vistos[-1]["fase"] == "baixando"
+    # Com Atalho ativo, --progress-json não vaza JSON no resultado.
+    a = _novo()
+    atalho._ATIVO = a
+    try:
+        downloader.emit_progress_json(
+            SimpleNamespace(progress_json=True), "faixa_concluida", indice=7
+        )
+    finally:
+        atalho._ATIVO = None
+    assert capsys.readouterr().out == ""

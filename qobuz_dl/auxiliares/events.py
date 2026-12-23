@@ -84,8 +84,8 @@ def motivo_curto(texto: Any) -> str:
     conhecidas viram frase curta; o resto é só a primeira frase, cortada.
     """
     bruto = " ".join(str(texto or "").split())
-    if not bruto:
-        return ""
+    if not bruto or bruto.lower() in ("falha ou pulada", "falha", "erro"):
+        return ""  # genérico não é motivo: melhor omitir que inventar
     baixo = bruto.lower()
     if "429" in baixo or "rate limit" in baixo or "muitas requisi" in baixo:
         return "limite de requisições (429)"

@@ -1429,9 +1429,12 @@ class Download:
                         "Arquivo já existente"
                         if outcome == "existing"
                         else (
-                            "Faixa indisponível ou ignorada"
-                            if outcome == "skipped"
-                            else ""
+                            str(resultado_info.get("motivo") or "")
+                            or (
+                                "Faixa indisponível ou ignorada"
+                                if outcome == "skipped"
+                                else ""
+                            )
                         )
                     )
 
@@ -3167,7 +3170,9 @@ class Download:
                     artista=artist,
                     artista_album=report_track_artist,
                     tipo_lancamento=report_track_tipo_lancamento,
-                    motivo="" if success else "Falha ou Pulada",
+                    motivo=""
+                    if success
+                    else str(_resultado_faixa.get("motivo") or "Falha ou Pulada"),
                     isrc=track_meta.get("isrc", ""),
                     compositor=_safe_get(track_meta, "composer", "name", default=""),
                     letras=letras_info,
@@ -3514,8 +3519,14 @@ class Download:
                 "qualidade_real",
                 "tier_entregue",
                 "fallback",
+                "motivo",
             ):
                 outcome_out.pop(_chave, None)
+
+        def _anotar_motivo(texto: Any) -> None:
+            """Causa da falha p/ relatório/resumo parcial (última vence)."""
+            if outcome_out is not None and str(texto or "").strip():
+                outcome_out["motivo"] = str(texto).strip()
 
         def _registrar_resultado(
             valor: str,
@@ -3740,6 +3751,7 @@ class Download:
             track_url_dict["url"]
         except KeyError:
             ui.skip("Faixa nao disponivel para download")
+            _anotar_motivo("faixa indisponível para download")
             return False
 
         total_discs = album_or_track_metadata.get("media_count", 1)
@@ -3756,6 +3768,7 @@ class Download:
                 os.makedirs(root_dir, exist_ok=True)
             except OSError as e:
                 ui.error(f"Não foi possível criar a pasta '{root_dir}': {e}")
+                _anotar_motivo(f"falha ao criar a pasta: {e}")
                 return False
 
         filename = os.path.join(root_dir, f"~tmp_{tmp_count:02}.tmp")
@@ -4037,6 +4050,7 @@ class Download:
                                 _renovado = await _renovar_e_baixar()
                             except _PermanentDownloadError as _perm:
                                 ui.warn(f"Faixa indisponivel, pulando: {_perm}")
+                                _anotar_motivo(_perm)
                                 _registrar_resultado("skipped")
                                 return False
                             except LocalDownloadIOError as _local:
@@ -4045,6 +4059,7 @@ class Download:
                                     f"[{track_no}]: {_local} "
                                     f"(errno={_local.errno})"
                                 )
+                                _anotar_motivo(_local)
                                 return False
                             if _renovado:
                                 success = True
@@ -4052,6 +4067,7 @@ class Download:
                                 _stream_entregue = _renovado
                                 break
                         ui.warn(f"Faixa indisponivel, pulando: {e}")
+                        _anotar_motivo(e)
                         _registrar_resultado("skipped")
                         return False
                     except LocalDownloadIOError as e:
@@ -4059,6 +4075,7 @@ class Download:
                             f"Falha local de disco ao baixar a faixa [{track_no}]: "
                             f"{e} (errno={e.errno})"
                         )
+                        _anotar_motivo(e)
                         return False
                     except Exception as e:
                         # [FIX] Antes este bloco so' avisava sobre "bloqueio Akamai"
@@ -4079,6 +4096,7 @@ class Download:
                                 if abort_event.is_set():
                                     return False
                                 ui.warn(f"Faixa indisponivel, pulando: {_perm}")
+                                _anotar_motivo(_perm)
                                 _registrar_resultado("skipped")
                                 return False
                             except LocalDownloadIOError as _local:
@@ -4087,6 +4105,7 @@ class Download:
                                     f"[{track_no}]: {_local} "
                                     f"(errno={_local.errno})"
                                 )
+                                _anotar_motivo(_local)
                                 return False
                             if _renovado:
                                 success = True
@@ -4129,6 +4148,7 @@ class Download:
                                     f"da faixa [{track_no}]: {seg_e} "
                                     f"(errno={seg_e.errno})"
                                 )
+                                _anotar_motivo(seg_e)
                                 return False
                             except Exception as seg_e:
                                 # [FIX] Antes esse erro era engolido em silencio pelo
@@ -4141,6 +4161,7 @@ class Download:
                                     "Download segmentado falhou no tier "
                                     f"{TIER_NAMES.get(attempt_fmt, attempt_fmt)}: {seg_e}"
                                 )
+                                _anotar_motivo(seg_e)
                                 continue
                         else:
                             ui.error(
@@ -4154,11 +4175,13 @@ class Download:
                     f"Falha local de disco ao preparar a faixa [{track_no}]: "
                     f"{e} (errno={e.errno})"
                 )
+                _anotar_motivo(e)
                 return False
             except _PermanentDownloadError as e:
                 if abort_event.is_set():
                     return False
                 ui.warn(f"Faixa indisponível, pulando: {e}")
+                _anotar_motivo(e)
                 _registrar_resultado("skipped")
                 return False
             except Exception as e:
@@ -4169,6 +4192,7 @@ class Download:
                 ui.warn(
                     f"Falha no tier {TIER_NAMES.get(attempt_fmt, attempt_fmt)}: {e}"
                 )
+                _anotar_motivo(e)
                 continue
 
         if not success and not abort_event.is_set():
@@ -4227,6 +4251,7 @@ class Download:
             )
         except Exception as e:
             ui.error(f"Erro ao aplicar tags: {e}")
+            _anotar_motivo(f"erro ao aplicar tags: {e}")
             logger.debug("Falha ao aplicar tags", exc_info=True)
             return False
 
