@@ -676,3 +676,31 @@ def test_entre_volumes_copia_integral_publica_sem_sobrescrever(tmp_path, monkeyp
     assert destino.read_bytes() == b"audio completo"
     assert not origem.exists()
     assert [p.name for p in destino.parent.iterdir()] == ["destino.flac"]
+
+
+def test_faixa_symlink_fica_e_nao_vira_copia(tmp_path, monkeypatch):
+    # devin PR #95 rodada 2: entre volumes a cópia seguiria o link e o
+    # undo devolveria arquivo comum. Link nunca é movido nem apagado.
+    _metadata(monkeypatch)
+    raiz, pasta = _biblioteca(tmp_path)
+    referencia = tmp_path / "referencia.flac"
+    referencia.write_bytes(b"audio de referencia")
+    (pasta / "velha2.flac").unlink()
+    try:
+        os.symlink(referencia, pasta / "velha2.flac")
+    except (OSError, NotImplementedError):
+        pytest.skip("sem symlink neste sistema")
+    (pasta / "cover.jpg").write_bytes(b"x")
+
+    resultado = _organizar(raiz, tmp_path)
+    destino = _destino(resultado)
+    assert os.path.isfile(os.path.join(destino, "01 - Um.flac"))
+    assert os.path.islink(pasta / "velha2.flac")  # continua link, no lugar
+    assert os.readlink(pasta / "velha2.flac") == str(referencia)
+    assert (pasta / "cover.jpg").is_file()  # álbum parcial: capa fica
+    assert resultado["skipped_tracks"] == 1
+    assert any("link simbólico" in a["reason"] for a in resultado["avisos"])
+
+    desfeito = organizer.undo_run(str(tmp_path / "config"), "last")
+    assert desfeito["restored"] >= 1
+    assert os.path.islink(pasta / "velha2.flac")

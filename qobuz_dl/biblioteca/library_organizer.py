@@ -790,6 +790,36 @@ def _plan_moves(
     def key(path: str) -> str:
         return os.path.normcase(os.path.abspath(path))
 
+    # Faixa que é link simbólico nunca é movida (devin PR #95: entre
+    # volumes a cópia seguiria o link e o undo devolveria arquivo comum,
+    # não o link). Fica no lugar, com aviso, antes de ler tags; as
+    # demais faixas do álbum seguem e os relacionados do álbum ficam
+    # (álbum parcial), mantendo a pasta.
+    audio_real: list[str] = []
+    for _fonte in audio:
+        fontes_por_raiz.setdefault(key(_album_root(_fonte)), []).append(_fonte)
+        if os.path.islink(_fonte):
+            motivo = (
+                "faixa é link simbólico; ficou no lugar (nunca é movida nem apagada)"
+            )
+            avisos.append(
+                {
+                    "source": _fonte,
+                    "reason": motivo,
+                    "_root": key(_album_root(_fonte)),
+                }
+            )
+            audit[key(_fonte)] = {
+                "source": _fonte,
+                "destination": None,
+                "source_dir": os.path.dirname(_fonte),
+                "status": "skipped",
+                "reason": motivo,
+            }
+        else:
+            audio_real.append(_fonte)
+    audio = audio_real
+
     # Primeira passada: attrs de todas as faixas, para a pasta de
     # cada álbum sair do AGREGADO real das faixas do álbum inteiro
     # (misto [FLAC 24/192 · 24/96] numa pasta só, sem dividir — inclusive
@@ -797,7 +827,6 @@ def _plan_moves(
     _attrs_por_fonte: dict[str, dict[str, Any]] = {}
     _qualidades_por_pasta: dict[str, list[Any]] = {}
     for _fonte in audio:
-        fontes_por_raiz.setdefault(key(_album_root(_fonte)), []).append(_fonte)
         try:
             _attrs = metadata_for_file(_fonte, artists_with_comma)
         except Exception:
