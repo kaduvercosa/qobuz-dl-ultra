@@ -1558,17 +1558,8 @@ class Atalho:
                                     for d in sub["falhas_detalhe"]
                                     if isinstance(d, dict)
                                 )
-                vistos: set[tuple[str, str]] = set()
-                unicas: list[dict[str, Any]] = []
-                for detalhe in falhas_detalhe:
-                    chave = (
-                        str(detalhe.get("numero") or ""),
-                        str(detalhe.get("titulo") or ""),
-                    )
-                    if chave not in vistos:
-                        vistos.add(chave)
-                        unicas.append(detalhe)
-                falhas_detalhe = unicas
+                # Sem filtro por número/título: discos diferentes podem
+                # repetir os dois e são falhas distintas.
                 resultado.append(
                     {
                         "programa": programa,

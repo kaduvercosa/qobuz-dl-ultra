@@ -528,3 +528,53 @@ def test_prontas_do_delegado_vem_dos_itens_e_sem_duplicar_falha(monkeypatch):
     assert "2/3 prontas" in texto
     assert texto.count("falhou: 07 F7") == 1
     assert dados["prontas"] == 2
+
+
+def test_falhas_mesmo_numero_e_titulo_nao_somem(monkeypatch):
+    monkeypatch.setenv("QOBUZ_DL_PROFILE", "principal")
+    a = _novo()
+    item = fila.Item(
+        "",
+        "",
+        "https://www.qobuz.com/album/x/abc",
+        "andamento",
+        programa="qobuz",
+        perfil="outro",
+    )
+    a.definir_item(item, 1, 1, 0)
+    detalhe = [
+        {"numero": "01", "titulo": "Intro", "motivo_curto": "falha de rede"},
+        {"numero": "01", "titulo": "Intro", "motivo_curto": "login expirado"},
+    ]
+    a.finalizar_item(
+        fila.ItemResultado(
+            link=item.link,
+            programa="qobuz",
+            tipo="album",
+            ok=False,
+            motivo="parcial: 1/3 prontas, 2 falha(s)",
+            dados={
+                "ok": False,
+                "faixas": 3,
+                "novas": 1,
+                "falhas": 2,
+                "prontas": 1,
+                "parcial": True,
+                "falhas_detalhe": detalhe,
+                "itens": [
+                    {
+                        "nome": "X — Disco",
+                        "total": 3,
+                        "novas": 1,
+                        "falhas": 2,
+                        "prontas": 1,
+                        "parcial": True,
+                        "falhas_detalhe": detalhe,
+                    }
+                ],
+            },
+        )
+    )
+    texto, dados = a.resumo(ok=False)
+    assert texto.count("falhou: 01 Intro") == 2
+    assert len(dados["itens"][0]["falhas_detalhe"]) == 2
