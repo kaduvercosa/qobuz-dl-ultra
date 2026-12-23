@@ -520,10 +520,12 @@ def pasta_config_ultra() -> str:
         pass
     casa = os.path.expanduser("~")
     if (
-        sys.platform in ("ios", "darwin")
-        and "/Containers/Data/Application/" in casa
-        and os.path.isdir(os.path.join(casa, "Documents"))
-    ):
+        sys.platform == "ios"
+        or (
+            sys.platform == "darwin"
+            and "/Containers/Data/Application/" in casa.replace("\\", "/")
+        )
+    ) and os.path.isdir(os.path.join(casa, "Documents")):
         return os.path.join(casa, "Documents", ".ultra-dl")
     return os.path.join(casa, ".config", "ultra-dl")
 
@@ -538,7 +540,7 @@ def diretorio_padrao() -> str:
     for env in (ENV_FILA_DIR, *ENVS_FILA_ANTIGAS):
         manual = os.environ.get(env, "").strip()
         if manual:
-            return os.path.normpath(os.path.expanduser(manual))
+            return os.path.expanduser(manual)
     modulo = _modulo_fila_do_nucleo()
     if modulo is not None:
         for attr in (
@@ -1801,7 +1803,8 @@ async def delegar_item(
 def _eh_ios() -> bool:
     casa = os.path.expanduser("~")
     return sys.platform == "ios" or (
-        sys.platform == "darwin" and "/Containers/Data/Application/" in casa
+        sys.platform == "darwin"
+        and "/Containers/Data/Application/" in casa.replace("\\", "/")
     )
 
 
