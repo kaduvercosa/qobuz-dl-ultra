@@ -378,17 +378,17 @@ _RE_CORTE_LEGADO = re.compile(rf"\s+\|\s+(?={_ROTULOS_LEGADO}:)", re.IGNORECASE)
 # ("Faixa Qobuz:https://..."), como o núcleo publicado reconhece.
 _RE_LINHA_ROTULADA = re.compile(r"^([^:/|]{1,48}?):(?:\s*(.*))?$", re.DOTALL)
 _RE_NOTA_APOS_LINK = re.compile(
-    r"^([^:/|]{1,48}?):\s+(https?://\S+)\s+\|\s+(.+)$", re.DOTALL
+    r"^([^:/|]{1,48}?):\s*(https?://\S+)\s+\|\s+(.+)$", re.DOTALL
 )
 _RE_NOTA_APOS_CAMPO = re.compile(
-    r"^([^:/|]{1,48}?):\s+([^|]+?)\s+\|\s+(.+)$", re.DOTALL
+    r"^([^:/|]{1,48}?):\s*([^|]+?)\s+\|\s+(.+)$", re.DOTALL
 )
 # Descrição de capa fechada + nota: legado "Cover: 10 KiB (Req: org,
 # Org: YES) | nota" e moderno "Capa embutida: 1 MiB | Original |
 # Solicitada: org | nota" -- os pipes internos da descrição ficam.
 _RE_NOTA_APOS_CAPA = re.compile(
-    r"^((?:Cover:\s+[^|]+?\(Req:[^)]*\))"
-    r"|(?:Capa embutida:\s+[^|]+?\|\s*(?:Original|Redimensionada)"
+    r"^((?:Cover:\s*[^|]+?\(Req:[^)]*\))"
+    r"|(?:Capa embutida:\s*[^|]+?\|\s*(?:Original|Redimensionada)"
     r"\s*\|\s*Solicitada:\s*[^|]+?))\s+\|\s+(.+)$",
     re.DOTALL,
 )
@@ -406,13 +406,36 @@ def _valores_entrada(comentario: Any) -> list[str]:
     return [str(comentario)]
 
 
+def _linha_tecnica_legada(linha: str) -> bool:
+    """Linha que é sequência técnica legada, não nota em texto livre.
+
+    Começa com serviço conhecido sem rótulo ("Qobuz | 24b/96kHz |
+    ... | Faixa Qobuz: <URL>") ou com rótulo técnico conhecido.
+    Nota que começa em texto livre ("Favorita | Tipo: trilha") não
+    é partida no ``" | "``: o trecho após a barra é parte da nota,
+    não duplicata de slot a descartar.
+    """
+    primeiro = linha.split(" | ", 1)[0].strip()
+    if _normalizar_rotulo(primeiro) in _SERVICOS_CONHECIDOS:
+        return True
+    casamento = _RE_LINHA_ROTULADA.match(primeiro)
+    if not casamento:
+        return False
+    rotulo = casamento.group(1).strip()
+    if len(rotulo.split()) > 6:
+        return False
+    chave, _servico = _classificar_rotulo(rotulo, (casamento.group(2) or "").strip())
+    return chave != "notas"
+
+
 def _segmentos_de_valor(texto: str, *, cabecalho_legado: bool = False) -> list[str]:
     """Trechos de UM valor: linhas e o legado ``" | "`` entre campos.
 
-    O ``" | "`` só parte diante de rótulo técnico conhecido, também
-    numa linha de COMMENT multilinha (legado com nota em outra
-    linha: o link da linha antiga continua link); "Capa embutida:
-    Apple | 3000x3000" é valor, não campo novo.
+    O ``" | "`` só parte diante de rótulo técnico conhecido; em
+    COMMENT multilinha, só em linha técnica legada (legado com nota
+    em outra linha: o link da linha antiga continua link, e nota em
+    texto livre não é partida); "Capa embutida: Apple | 3000x3000"
+    é valor, não campo novo.
 
     ``cabecalho_legado`` só na posição inicial do COMMENT: o
     cabeçalho sem rótulos ("Qobuz | 24b/96kHz | Estéreo") vira os
@@ -428,7 +451,18 @@ def _segmentos_de_valor(texto: str, *, cabecalho_legado: bool = False) -> list[s
         for linha in texto.replace("\r\n", "\n").replace("\r", "\n").split("\n")
     ]
     linhas = [linha for linha in linhas if linha]
-    trechos = [trecho for linha in linhas for trecho in _RE_CORTE_LEGADO.split(linha)]
+    if len(linhas) <= 1:
+        trechos = _RE_CORTE_LEGADO.split(linhas[0]) if linhas else []
+    else:
+        trechos = [
+            trecho
+            for linha in linhas
+            for trecho in (
+                _RE_CORTE_LEGADO.split(linha)
+                if _linha_tecnica_legada(linha)
+                else [linha]
+            )
+        ]
     segmentos: list[str] = []
     for trecho in trechos:
         segmentos.extend(_partir_nota_apos_campo(trecho.strip()))

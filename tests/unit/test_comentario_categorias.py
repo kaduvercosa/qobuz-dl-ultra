@@ -559,3 +559,13 @@ class TestAchadosDevinPr97:
             "Faixa Qobuz:https://open.qobuz.com/track/1"
         )
         assert urls["QOBUZ_APP_TRACK_URL"].endswith("/track/1")
+
+    def test_nota_com_pipe_e_rotulo_tecnico_nao_e_partida(self):
+        antigo = "Tipo: Álbum\nFavorita da coletânea | Tipo: trilha sonora"
+        assert comentario.forcar_ordem_canonica_comentario(antigo) == antigo
+
+    def test_nota_apos_letra_sem_espaco_sobrevive_a_troca(self):
+        novo = comentario.mesclar_comentario(
+            "Letra:Qobuz (sync) | Minha nota", {"letra": "Qobuz (plain)"}
+        )
+        assert novo == "Letra: Qobuz (plain)\nMinha nota"
