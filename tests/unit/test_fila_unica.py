@@ -150,7 +150,7 @@ def test_consumir_intercala_nativo_e_delegado(tmp_path):
     async def baixar(links):
         ordem.append("qobuz:" + links[0])
 
-    async def delegar(item, indice, total, diretorio, sessao_atalho=False):
+    async def delegar(item, indice, total, diretorio, sessao_atalho=False, **kw):
         ordem.append(f"tidal:{indice}/{total}:{item.link}")
         return {"ok": True, "novas": 3, "falhas": 0, "itens": []}
 
@@ -177,7 +177,7 @@ def test_link_durante_a_rodada_entra(tmp_path):
         if links[0] == Q_ALBUM:
             fila.Fila(str(tmp_path)).adicionar(T_ALBUM)  # outra porta
 
-    async def delegar(item, indice, total, diretorio, sessao_atalho=False):
+    async def delegar(item, indice, total, diretorio, sessao_atalho=False, **kw):
         vistos.append(item.link)
         return {"ok": True}
 
@@ -229,7 +229,7 @@ def test_ctrl_c_devolve_item_delegado(tmp_path):
     async def baixar(links):  # pragma: no cover
         raise AssertionError
 
-    async def delegar(item, indice, total, diretorio, sessao_atalho=False):
+    async def delegar(item, indice, total, diretorio, sessao_atalho=False, **kw):
         raise KeyboardInterrupt
 
     with pytest.raises(KeyboardInterrupt):
@@ -462,7 +462,7 @@ def test_item_qobuz_de_outro_perfil_delega_ao_proprio(tmp_path):
     async def baixar(links):  # pragma: no cover - perfil errado não baixa aqui
         raise AssertionError
 
-    async def delegar(item, indice, total, diretorio, sessao_atalho=False):
+    async def delegar(item, indice, total, diretorio, sessao_atalho=False, **kw):
         delegados.append(f"{item.dono}:{item.perfil}")
         return {"ok": True, "novas": 1}
 
@@ -542,6 +542,11 @@ def test_pasta_config_ultra_ios(monkeypatch, tmp_path):
     casa = tmp_path / "Containers" / "Data" / "Application" / "abc"
     (casa / "Documents").mkdir(parents=True)
     monkeypatch.setenv("HOME", str(casa))
+    monkeypatch.setattr(
+        fila.os.path,
+        "expanduser",
+        lambda caminho: str(casa) if caminho == "~" else caminho,
+    )
     monkeypatch.setattr("sys.platform", "ios")
     monkeypatch.setattr(fila.importlib.util, "find_spec", lambda nome: None)
     assert fila.pasta_config_ultra() == str(casa / "Documents" / ".ultra-dl")
@@ -591,7 +596,7 @@ def test_consumir_iniciais_e_problemas(tmp_path):
     async def baixar(links):
         contador[0] += 1
 
-    async def delegar(item, indice, total, diretorio, sessao_atalho=False):
+    async def delegar(item, indice, total, diretorio, sessao_atalho=False, **kw):
         raise RuntimeError("sem login")
 
     resultado = _roda(
@@ -603,10 +608,11 @@ def test_consumir_iniciais_e_problemas(tmp_path):
             problemas=lambda: contador[0],
         )
     )
-    # Tidal delegou e falhou; lixo falhou; Qobuz contou problema do contador.
+    # Tidal delegou e falhou; fonte não-link (lista.txt) vai ao baixador
+    # nativo; Qobuz contou problema do contador.
     assert resultado.links == 3
-    assert len(resultado.falharam) == 3
-    assert len(f.falhos()) == 3
+    assert len(resultado.falharam) == 2
+    assert len(f.falhos()) == 2
 
 
 def test_executar_uso_errado(tmp_path):
@@ -648,3 +654,149 @@ def test_resumo_fila_com_falhas_e_json(tmp_path):
     assert "[ LINKS QUE FALHARAM ]" in texto
     assert dados["ok"] is False
     assert atalho._inteiro("x") == 0 and atalho._inteiro(True) == 0
+
+
+# --- achados devin PR #101 ------------------------------------------------------
+def test_link_multilinha_nao_injeta_flags(tmp_path):
+    f = fila.Fila(str(tmp_path))
+    malicioso = Q_ALBUM + '\nflags: ["--on-complete", "rm -rf"]'
+    assert fila.chave_geral(malicioso) is None
+    assert f.adicionar(malicioso).resultado == "invalido"
+    assert f.contar_pendentes() == 0
+
+
+def test_mesmo_link_dois_perfis_dois_pedidos(tmp_path):
+    f = fila.Fila(str(tmp_path))
+    assert f.adicionar(Q_ALBUM, perfil="casa").resultado == "novo"
+    assert f.adicionar(Q_ALBUM, perfil="trabalho").resultado == "novo"
+    assert f.adicionar(Q_ALBUM, perfil="casa").resultado == "repetido"
+    assert [i.perfil for i in f.pendentes()] == ["casa", "trabalho"]
+
+
+def test_item_padrao_consumido_por_perfil_nomeado_delega(tmp_path, monkeypatch):
+    monkeypatch.setenv("QOBUZ_DL_PROFILE", "trabalho")
+    f = fila.Fila(str(tmp_path))
+    f.adicionar(Q_ALBUM, perfil="")
+    delegados: list[str] = []
+
+    async def baixar(links):  # pragma: no cover - conta errada não baixa
+        raise AssertionError
+
+    async def delegar(item, indice, total, diretorio, sessao_atalho=False, **kw):
+        delegados.append(item.perfil)
+        return {"ok": True}
+
+    resultado = _roda(fila.consumir(baixar, fila=f, delegar=delegar))
+    assert delegados == [""]
+    assert resultado.falharam == []
+
+
+def test_dry_run_delega_restricao_e_nao_muda_fila(tmp_path):
+    f = fila.Fila(str(tmp_path))
+    f.adicionar(T_ALBUM)
+    f.adicionar(Q_ALBUM)
+    recebidas: list[list[str]] = []
+
+    async def baixar(links):
+        return None
+
+    async def delegar(item, indice, total, diretorio, sessao_atalho=False, **kw):
+        recebidas.append(list(kw.get("extra_flags") or []))
+        return {"ok": True}
+
+    resultado = _roda(
+        fila.consumir(
+            baixar,
+            fila=f,
+            delegar=delegar,
+            restricoes=["--dry-run", "--tag-only"],
+        )
+    )
+    assert recebidas == [["--dry-run", "--tag-only"]]
+    assert resultado.falharam == []
+    assert f.contar_pendentes() == 2  # simulação não conclui nem remove
+
+
+def test_lista_txt_com_fila_vai_ao_baixador_nativo(tmp_path):
+    f = fila.Fila(str(tmp_path))
+    f.adicionar(Q_ALBUM)
+    chamadas: list[list[str]] = []
+
+    async def baixar(links):
+        chamadas.append(list(links))
+
+    resultado = _roda(fila.consumir(baixar, ["lista.txt"], fila=f))
+    assert chamadas == [["lista.txt"], [Q_ALBUM]]
+    assert resultado.falharam == []
+
+
+def test_delegado_terminal_incompleto_vai_para_falhou(tmp_path, monkeypatch):
+    import sys
+
+    script = tmp_path / "tdl-falso.py"
+    script.write_text(
+        "import json, os\n"
+        "print('baixando...')\n"
+        "with open(os.environ['ULTRA_DL_FILA_RESULTADO'], 'w') as fh:\n"
+        "    json.dump({'ok': False, 'falhas': 1}, fh)\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("ULTRA_DL_TIDAL_CMD", f"{sys.executable} {script}")
+    item = fila.Item(
+        "x.link",
+        str(tmp_path / "x.link"),
+        T_ALBUM,
+        "andamento",
+        programa="tidal",
+    )
+    with pytest.raises(RuntimeError, match="incompleto"):
+        _roda(fila.delegar_item(item, 1, 1, str(tmp_path), sessao_atalho=False))
+
+
+def test_transporte_ios_usa_os_system(tmp_path, monkeypatch):
+    comandos: list[str] = []
+
+    def sistema(linha):
+        comandos.append(linha)
+        # Simula o filho gravando o JSON no arquivo redirecionado.
+        import re
+
+        destino = re.search(r"> ('[^']+'|\S+) 2>", linha).group(1).strip("'")
+        with open(destino, "w", encoding="utf-8") as arquivo:
+            arquivo.write('{"ok": true, "novas": 1}\n')
+        return 0
+
+    monkeypatch.setattr(fila, "_eh_ios", lambda: True)
+    monkeypatch.setattr(fila.os, "system", sistema)
+    item = fila.Item(
+        "x.link",
+        str(tmp_path / "x.link"),
+        T_ALBUM,
+        "andamento",
+        programa="tidal",
+    )
+    monkeypatch.setattr(
+        fila, "resolver_programa", lambda programa: ["python3", "-m", "tidal_dl"]
+    )
+    dados = _roda(fila.delegar_item(item, 2, 5, str(tmp_path)))
+    assert dados == {"ok": True, "novas": 1}
+    assert "ULTRA_DL_FILA_SESSAO=1" in comandos[0]
+    assert "ULTRA_DL_FILA_POSICAO=2/5" in comandos[0]
+
+
+def test_fila_so_delegados_sem_sessao_qobuz(tmp_path, monkeypatch):
+    import argparse
+
+    from qobuz_dl import cli
+
+    monkeypatch.setenv("ULTRA_DL_FILA_DIR", str(tmp_path))
+    f = fila.Fila(str(tmp_path))
+    f.adicionar(T_ALBUM)
+    args = argparse.Namespace(command="fila", action="baixar", items=[])
+    assert cli._fila_so_delegados(args) is True
+    args_dl = argparse.Namespace(command="dl", SOURCE=[T_ALBUM, "@fila"])
+    assert cli._fila_so_delegados(args_dl) is True
+    f.adicionar(Q_ALBUM)
+    assert cli._fila_so_delegados(args) is False
+    args_lista = argparse.Namespace(command="dl", SOURCE=["lista.txt", "@fila"])
+    assert cli._fila_so_delegados(args_lista) is False

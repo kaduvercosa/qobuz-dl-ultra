@@ -1793,20 +1793,22 @@ async def _handle_commands(qobuz: QobuzDL, arguments: Any) -> None:
         arguments.command in DOWNLOAD_COMMANDS
         or arguments.command is None
         or _eh_fila_baixar(arguments)
-    ):
+    ) and not _fila_so_delegados(arguments):
         if not await _garantir_assinatura_ativa(qobuz):
             return
 
     try:
         if arguments.command == "dl":
-            await _baixar_fontes(qobuz, arguments.SOURCE)
+            await _baixar_fontes(qobuz, arguments.SOURCE, arguments)
             _apos_download(arguments, qobuz.directory)
         elif _eh_fila_baixar(arguments):
             from qobuz_dl import fila as _fila
 
             # Links dados depois de `baixar` vão antes da fila (como `dl LINK @fila`).
             resultado = await _baixar_fontes(
-                qobuz, [*getattr(arguments, "items", []), _fila.TOKEN]
+                qobuz,
+                [*getattr(arguments, "items", []), _fila.TOKEN],
+                arguments,
             )
             if resultado is None:
                 # Fila ocupada por outro download (o aviso já foi mostrado): nada
@@ -2242,7 +2244,40 @@ def _pede_reset(argv: list) -> bool:
     )
 
 
-async def _baixar_fontes(qobuz: Any, fontes: list[str]) -> Any:
+def _fila_so_delegados(arguments: Any) -> bool:
+    """True se `fila baixar`/`dl @fila` não precisa da sessão Qobuz atual.
+
+    Só itens delegados (Tidal ou Qobuz de outro perfil) na fila e nas
+    fontes iniciais: sem login/assinatura do perfil em vigor, o Tidal
+    ainda recebe os itens dele. Item nativo que chegar durante a rodada
+    falha sozinho e a fila segue p/ os delegados.
+    """
+    comando = getattr(arguments, "command", None)
+    if _eh_fila_baixar(arguments):
+        iniciais = list(getattr(arguments, "items", []) or [])
+    elif comando == "dl":
+        fontes = list(getattr(arguments, "SOURCE", []) or [])
+        if "@fila" not in fontes:
+            return False
+        iniciais = [f for f in fontes if f != "@fila"]
+    else:
+        return False
+    from qobuz_dl import fila as _fila
+
+    for fonte in iniciais:
+        chave = _fila.chave_geral(str(fonte))
+        if chave is None or chave[0] == "qobuz":
+            return False  # lista.txt/link Qobuz: baixador nativo
+    try:
+        fila_atual = _fila.Fila()
+        itens = fila_atual.pendentes() + fila_atual.em_andamento()
+    except Exception:  # fila ilegível: caminho normal decide
+        return False
+    perfil_atual = _fila.perfil_ambiente("qobuz")
+    return all(item.dono != "qobuz" or item.perfil != perfil_atual for item in itens)
+
+
+async def _baixar_fontes(qobuz: Any, fontes: list[str], arguments: Any = None) -> Any:
     """`dl`: baixa as URLs. `@fila` também esvazia a fila única compartilhada
     (`python3 -m qobuz_dl.fila adicionar LINK`, Qobuz e Tidal), um link por
     vez: Qobuz nativo, Tidal delegado ao dono, na ordem global.
@@ -2268,6 +2303,14 @@ async def _baixar_fontes(qobuz: Any, fontes: list[str]) -> Any:
             sessao_atalho=modo is not None,
             ao_item=modo.definir_item if modo else None,
             ao_item_fim=modo.finalizar_item if modo else None,
+            restricoes=[
+                flag
+                for flag, ativo in (
+                    ("--dry-run", getattr(arguments, "dry_run", False)),
+                    ("--tag-only", getattr(arguments, "tag_only", False)),
+                )
+                if ativo
+            ],
         )
     except _fila.FilaOcupada as exc:
         ui.warn(str(exc))
@@ -3780,14 +3823,19 @@ async def async_main() -> None:
 
     # A sincronização da checklist só mexe no banco local: sem login nem rede,
     # a menos que peça para atualizar os seguidos pela API.
-    if not _is_local_checklist_sync(arguments) and arguments.command not in (
-        "auth",
-        "login",
-        "user",
-        "account",
-        "profile",
-        "me",
-        "info",
+    if (
+        not _is_local_checklist_sync(arguments)
+        and not _fila_so_delegados(arguments)
+        and arguments.command
+        not in (
+            "auth",
+            "login",
+            "user",
+            "account",
+            "profile",
+            "me",
+            "info",
+        )
     ):
         if not _tem_credenciais(email, password, token):
             _partida.parar()

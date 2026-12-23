@@ -115,6 +115,7 @@ ENV_FILA_DIR = "ULTRA_DL_FILA_DIR"
 ENVS_FILA_ANTIGAS = ("QOBUZ_DL_FILA_DIR", "TIDAL_DL_FILA_DIR")
 ENV_SESSAO = "ULTRA_DL_FILA_SESSAO"
 ENV_POSICAO = "ULTRA_DL_FILA_POSICAO"
+ENV_RESULTADO = "ULTRA_DL_FILA_RESULTADO"
 _PERFIL_VALIDO = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$")
 _PERFIL_RESERVADO = {"con", "prn", "aux", "nul"}
 
@@ -162,7 +163,14 @@ def chave_tidal(link: str) -> tuple[str, str] | None:
 
 
 def chave_geral(link: str) -> tuple[str, str, str] | None:
-    """(programa, tipo, id) de um link Qobuz ou Tidal; None se de nenhum."""
+    """(programa, tipo, id) de um link Qobuz ou Tidal; None se de nenhum.
+
+    Texto com espaço/quebra de linha nunca é link: sem isso, texto de
+    terceiros colado como "link" injetaria linhas de metadado
+    (`flags:`/`perfil:`) no arquivo do item.
+    """
+    if any(c.isspace() for c in str(link).strip()):
+        return None
     chave = chave_do_link(link)
     if chave is not None:
         return (PROGRAMA_LOCAL, chave[0], chave[1])
@@ -1070,13 +1078,15 @@ class Fila:
             return [Adicao(str(link).strip(), "invalido") for link in links]
         rodando = self.esta_ativo()
         pendentes = self.pendentes()
-        posicao_de: dict[tuple[str, str, str], int] = {}
+        # Identidade do pedido = link + perfil: o mesmo álbum p/ dois
+        # perfis são dois pedidos (antes, filas separadas por perfil).
+        posicao_de: dict[tuple[tuple[str, str, str], str], int] = {}
         for posicao, item in enumerate(pendentes, start=1):
             chave_item = chave_geral(item.link)
             if chave_item is not None:
-                posicao_de.setdefault(chave_item, posicao)
+                posicao_de.setdefault((chave_item, item.perfil), posicao)
         em_andamento = {
-            chave
+            (chave, item.perfil)
             for item in self.em_andamento()
             if (chave := chave_geral(item.link)) is not None
         }
@@ -1096,19 +1106,19 @@ class Fila:
                 if perfil_explicito is not None
                 else perfil_ambiente(programa)
             )
-            if chave in posicao_de:
+            if (chave, perfil_item) in posicao_de:
                 resultado.append(
                     Adicao(
                         link,
                         "repetido",
-                        posicao_de[chave],
+                        posicao_de[(chave, perfil_item)],
                         rodando,
                         programa=programa,
                         perfil=perfil_item,
                     )
                 )
                 continue
-            if chave in em_andamento:
+            if (chave, perfil_item) in em_andamento:
                 resultado.append(
                     Adicao(
                         link,
@@ -1131,7 +1141,7 @@ class Fila:
             destino = os.path.join(self.dir, base + SUFIXO_PENDENTE)
             _com_retry_windows(functools.partial(os.replace, temporario, destino))
             total += 1
-            posicao_de[chave] = total
+            posicao_de[(chave, perfil_item)] = total
             if self._snapshot_pendentes is not None:
                 self._snapshot_pendentes.append(
                     Item(
@@ -1349,7 +1359,7 @@ class Fila:
         # Nomes já na fila única (qualquer estado) p/ não duplicar o que o
         # núcleo ou outra porta já trouxe.
         existentes = {
-            chave
+            (chave, item.perfil)
             for item in self.pendentes() + self.em_andamento() + self.falhos()
             if (chave := chave_geral(item.link)) is not None
         }
@@ -1398,7 +1408,7 @@ class Fila:
                 chave = chave_geral(dados["link"])
                 assert chave is not None
                 novos_marcados.append(nome)
-                if chave in existentes:
+                if (chave, dados["perfil"] or perfil) in existentes:
                     continue  # já está na única: só marca como importado
                 estado_sufixo = (
                     SUFIXO_FALHOU if sufixo == SUFIXO_FALHOU else SUFIXO_PENDENTE
@@ -1429,7 +1439,7 @@ class Fila:
                         )
                     )
                 _com_retry_windows(functools.partial(os.replace, temporario, destino))
-                existentes.add(chave)
+                existentes.add((chave, dados["perfil"] or perfil))
                 importados += 1
             # Cache de nomes antigo entra no compartilhado (chave ganha o
             # programa; nome já presente na única nunca é apagado).
@@ -1564,7 +1574,11 @@ def resolver_programa(programa: str) -> list[str] | None:
     explicito = _executavel_configurado(programa)
     if explicito:
         try:
-            partes = shlex.split(explicito)
+            # No Windows, shlex POSIX come as barras invertidas do caminho
+            # (C:\\...\\tdl.exe): lá a divisão é a do CMD, sem POSIX.
+            partes = shlex.split(explicito, posix=os.name != "nt")
+            if os.name == "nt":
+                partes = [parte.strip('"') for parte in partes]
         except ValueError:
             return None
         if partes and shutil.which(partes[0]):
@@ -1595,7 +1609,9 @@ def instrucao_instalacao(programa: str) -> str:
     )
 
 
-def comando_delegacao(item: Item, *, sessao_atalho: bool = True) -> list[str]:
+def comando_delegacao(
+    item: Item, *, sessao_atalho: bool = True, extra_flags: Iterable[str] = ()
+) -> list[str]:
     """Linha de comando do dono p/ um item (levanta ProgramaAusente)."""
     programa = item.dono
     base = resolver_programa(programa)
@@ -1608,12 +1624,19 @@ def comando_delegacao(item: Item, *, sessao_atalho: bool = True) -> list[str]:
     if sessao_atalho:
         comando += ["--atalho", "--atalho-json"]
     comando += list(item.flags)
+    # Restrições da rodada (--dry-run/--tag-only) valem também no dono:
+    # simulação nunca vira download real no filho.
+    comando += [str(flag) for flag in extra_flags if str(flag)]
     comando.append(item.link)
     return comando
 
 
 def ambiente_delegacao(
-    item: Item, indice: int, total: int, diretorio: str
+    item: Item,
+    indice: int,
+    total: int,
+    diretorio: str,
+    resultado: str = "",
 ) -> dict[str, str]:
     """Ambiente da sessão externa: posição na fila + perfil do item.
 
@@ -1627,6 +1650,8 @@ def ambiente_delegacao(
     ambiente[ENV_SESSAO] = "1"
     ambiente[ENV_POSICAO] = f"{indice}/{total}"
     ambiente[ENV_FILA_DIR] = diretorio
+    if resultado:
+        ambiente[ENV_RESULTADO] = resultado
     env_perfil = str(_INFO_PROGRAMA[item.dono]["env_perfil"])
     if item.perfil:
         ambiente[env_perfil] = item.perfil
@@ -1657,6 +1682,7 @@ async def delegar_item(
     *,
     sessao_atalho: bool = True,
     executar: Callable[..., Awaitable[Any]] | None = None,
+    extra_flags: Iterable[str] = (),
 ) -> dict[str, Any]:
     """Roda o programa dono p/ um item; devolve o JSON dele (ou {}).
 
@@ -1664,17 +1690,47 @@ async def delegar_item(
     motivo quando o dono sai com erro. Ctrl+C/cancelamento mata o filho
     e propaga, p/ o item voltar à fila.
     """
-    comando = comando_delegacao(item, sessao_atalho=sessao_atalho)
-    ambiente = ambiente_delegacao(item, indice, total, diretorio)
-    if executar is not None:  # costura de teste
-        codigo, saida, erro = await executar(comando, ambiente)
-    elif sessao_atalho:
-        codigo, saida, erro = await _rodar_capturando(comando, ambiente)
-    else:
-        # Terminal normal: o dono fala direto com a tela, sem JSON.
-        codigo = await _rodar_herdando(comando, ambiente)
-        saida, erro = "", ""
-    dados = _extrair_json(saida)
+    comando = comando_delegacao(
+        item, sessao_atalho=sessao_atalho, extra_flags=extra_flags
+    )
+    arquivo_resultado = ""
+    if not sessao_atalho and executar is None:
+        # Terminal: saída ao vivo herdada + resultado estruturado em
+        # arquivo (download incompleto sai 0 no filho; sem isto o item
+        # sumiria da fila em vez de ir p/ `.falhou`/`repetir`).
+        arquivo_resultado = os.path.join(
+            diretorio, f".resultado-{uuid.uuid4().hex}.json"
+        )
+    ambiente = ambiente_delegacao(
+        item, indice, total, diretorio, resultado=arquivo_resultado
+    )
+    try:
+        if executar is not None:  # costura de teste
+            codigo, saida, erro = await executar(comando, ambiente)
+        elif _eh_ios():
+            codigo, saida, erro = await _rodar_ios(
+                comando, ambiente, diretorio, capturar=sessao_atalho
+            )
+        elif sessao_atalho:
+            codigo, saida, erro = await _rodar_capturando(comando, ambiente)
+        else:
+            codigo = await _rodar_herdando(comando, ambiente)
+            saida, erro = "", ""
+        dados = _extrair_json(saida)
+        if arquivo_resultado and not dados:
+            try:
+                with open(arquivo_resultado, encoding="utf-8") as arquivo:
+                    bruto = json.load(arquivo)
+                if isinstance(bruto, dict):
+                    dados = bruto
+            except (OSError, ValueError):
+                dados = {}  # dono antigo sem o canal: vale o código de saída
+    finally:
+        if arquivo_resultado:
+            try:
+                os.remove(arquivo_resultado)
+            except OSError:
+                pass
     if codigo != 0:
         detalhe = ""
         for linha in reversed(str(erro or "").splitlines()):
@@ -1684,9 +1740,73 @@ async def delegar_item(
         raise RuntimeError(
             detalhe or f"{_INFO_PROGRAMA[item.dono]['nome']} saiu com código {codigo}"
         )
-    if sessao_atalho and dados.get("ok") is False:
+    if dados.get("ok") is False:
         raise RuntimeError("faixas com falha ou álbum incompleto")
     return dados
+
+
+def _eh_ios() -> bool:
+    casa = os.path.expanduser("~")
+    return sys.platform == "ios" or (
+        sys.platform == "darwin" and "/Containers/Data/Application/" in casa
+    )
+
+
+async def _rodar_ios(
+    comando: list[str],
+    ambiente: dict[str, str],
+    diretorio: str,
+    *,
+    capturar: bool,
+) -> tuple[int, str, str]:
+    """Delegação no a-Shell: subprocesso não existe, `os.system` sim.
+
+    O a-Shell (ios_system) não abre processo filho Python; comando de
+    shell via `os.system` é o caminho suportado (é assim que o `progress`
+    do banner funciona). Roda na thread principal (a única registrada no
+    ios_system), com as variáveis da sessão prefixadas e, no Atalho, a
+    saída redirecionada p/ arquivo p/ extrair o JSON. O delegado renova a
+    marca `ativo` enquanto roda (o batimento daqui fica bloqueado).
+    """
+    os.makedirs(diretorio, exist_ok=True)
+    arquivo_saida = os.path.join(diretorio, f".delegado-{uuid.uuid4().hex}.log")
+    arquivo_erro = arquivo_saida + ".erro"
+    prefixo = " ".join(
+        f"{chave}={shlex.quote(valor)}"
+        for chave, valor in ambiente.items()
+        if chave.startswith(("ULTRA_DL_", "QOBUZ_DL_PROFILE", "TIDAL_DL_PROFILE"))
+    )
+    linha = " ".join(shlex.quote(parte) for parte in comando)
+    if prefixo:
+        linha = f"{prefixo} {linha}"
+    if capturar:
+        linha += f" > {shlex.quote(arquivo_saida)} 2> {shlex.quote(arquivo_erro)}"
+    try:
+        estado = os.system(linha)
+    except KeyboardInterrupt:
+        raise
+    codigo = (
+        os.waitstatus_to_exitcode(estado)
+        if hasattr(os, "waitstatus_to_exitcode")
+        else estado
+    )
+    saida = erro = ""
+    if capturar:
+        for caminho, destino in ((arquivo_saida, "saida"), (arquivo_erro, "erro")):
+            try:
+                with open(caminho, encoding="utf-8", errors="replace") as arquivo:
+                    texto = arquivo.read()
+            except OSError:
+                texto = ""
+            if destino == "saida":
+                saida = texto
+            else:
+                erro = texto
+            try:
+                os.remove(caminho)
+            except OSError:
+                pass
+    return int(codigo or 0), saida, erro
 
 
 async def _rodar_capturando(
@@ -1758,6 +1878,7 @@ async def consumir(
     sessao_atalho: bool = False,
     ao_item: Callable[[Item, int, int, int], None] | None = None,
     ao_item_fim: Callable[[ItemResultado], None] | None = None,
+    restricoes: Iterable[str] = (),
 ) -> Resultado:
     """Esvazia a fila única, um link por vez, na ordem global de chegada.
 
@@ -1792,6 +1913,11 @@ async def consumir(
     resultado = Resultado()
     restantes = [str(link) for link in iniciais]
     delegar_efetivo = delegar or delegar_item
+    restricoes_lista = [str(flag) for flag in restricoes if str(flag)]
+    simulacao = "--dry-run" in restricoes_lista
+    # Simulação: item fica retido em `.andamento` até o fim da rodada e
+    # volta a pendente — devolver na hora o reivindicaria de novo em loop.
+    retidos: list[Item] = []
     try:
         while True:
             item: Item | None = None
@@ -1825,22 +1951,25 @@ async def consumir(
             try:
                 if item_virtual.dono == "tidal" or (
                     item_virtual.dono == PROGRAMA_LOCAL
-                    and item_virtual.perfil
+                    and item is not None
                     and item_virtual.perfil != perfil_ambiente(PROGRAMA_LOCAL)
                 ):
-                    # Outro programa, ou o próprio com outro perfil: quem
-                    # baixa é o dono, com o perfil gravado no item.
+                    # Outro programa, ou o próprio com outro perfil
+                    # (inclusive item do padrão consumido por perfil
+                    # nomeado): quem baixa é o dono, com o perfil do item.
                     dados = await delegar_efetivo(
                         item_virtual,
                         resultado.links,
                         total,
                         f.dir,
                         sessao_atalho=sessao_atalho,
+                        extra_flags=restricoes_lista,
                     )
-                elif item_virtual.dono == PROGRAMA_LOCAL:
-                    await baixar([link])
                 else:
-                    raise RuntimeError(f"link não reconhecido: {link_curto(link)}")
+                    # Qobuz do perfil em vigor e fontes iniciais que não
+                    # são link (lista.txt etc.): baixador nativo, como
+                    # antes da fila única.
+                    await baixar([link])
             except (asyncio.CancelledError, KeyboardInterrupt, SystemExit):
                 if item is not None:
                     f.devolver(item)  # não foi baixado: continua na fila
@@ -1880,13 +2009,20 @@ async def consumir(
                 resultado.falharam.append(link)
                 if ao_falhar is not None:
                     ao_falhar(link)
-                if item is not None:
+                if item is not None and simulacao:
+                    retidos.append(item)  # simulação não muda a fila
+                elif item is not None:
                     f.falhar(item, motivo)
-                else:
+                elif not simulacao:
                     f.registrar_falho(link, motivo, perfil=item_virtual.perfil)
             elif item is not None:
-                f.concluir(item)
+                if simulacao:
+                    retidos.append(item)
+                else:
+                    f.concluir(item)
     finally:
+        for retido in retidos:
+            f.devolver(retido)
         coracao.cancel()
         f.limpar_ativo()
     return resultado

@@ -342,6 +342,8 @@ class Atalho:
         escala: int | None = None,
         batida: float | None = None,
         sessao_fila: tuple[int, int] | None = None,
+        resultado_arquivo: str = "",
+        emitir_resumo: bool = True,
     ) -> None:
         self.esperados = max(0, int(esperados))  # lançamentos prometidos pelos links
         self.faixas_esperadas = max(0, int(faixas_esperadas))
@@ -401,6 +403,11 @@ class Atalho:
         self._itens_fila: list[dict[str, Any]] = []
         self._anel_base = (0, 0)  # (feitas,total) antes do link atual: anel por link
         self._banner_pausado = False  # delegado dono do banner durante a delegação
+        self.resultado_arquivo = resultado_arquivo or os.environ.get(
+            "ULTRA_DL_FILA_RESULTADO", ""
+        )
+        self.emitir_resumo = emitir_resumo
+        self._ativo_renovado_em = 0.0
         self.emite_sessao = False  # True quando nenhum hook abriu a sessão de eventos
 
     # -- eventos -----------------------------------------------------------
@@ -536,9 +543,8 @@ class Atalho:
                 }
             )
             perfil_item = str(getattr(item, "perfil", "") or "")
-            self._banner_pausado = programa not in ("", "qobuz") or bool(
-                perfil_item
-                and perfil_item != os.environ.get("QOBUZ_DL_PROFILE", "").strip()
+            self._banner_pausado = programa not in ("", "qobuz") or (
+                perfil_item != os.environ.get("QOBUZ_DL_PROFILE", "").strip()
             )
 
     def finalizar_item(self, registro: Any) -> None:
@@ -736,6 +742,16 @@ class Atalho:
             nome = atual.nome if atual is not None else ""
         # No iPad o banner só mostra o anel: o texto vai também para o `listar`.
         publicar_andamento(_CONTROLE.sub(" ", titulo), nome)
+        if self.sessao_fila is not None:
+            agora = self._relogio()
+            if agora - self._ativo_renovado_em >= 5.0:
+                self._ativo_renovado_em = agora
+                try:
+                    from qobuz_dl.fila import Fila as _Fila
+
+                    _Fila().marcar_ativo()
+                except Exception:  # marca é cortesia; download segue
+                    pass
         if self._executar is None:
             return
         comandos: list[str] = []
@@ -810,8 +826,15 @@ class Atalho:
         except Exception as exc:
             logger.debug("atalho: último envio falhou (%s)", exc, exc_info=True)
         encerrar_andamento()
-        texto, _ = self.resumo(ok and not interrompida, interrompida)
-        ui.emit_always(texto)
+        texto, dados = self.resumo(ok and not interrompida, interrompida)
+        if self.resultado_arquivo:
+            try:
+                with open(self.resultado_arquivo, "w", encoding="utf-8") as arquivo:
+                    json.dump(dados, arquivo, ensure_ascii=False)
+            except OSError as exc:
+                logger.debug("atalho: sem arquivo de resultado (%s)", exc)
+        if self.emitir_resumo:
+            ui.emit_always(texto)
         if self._executar is not None and self.sessao_fila is None:
             try:
                 self._executar("progress --done")
@@ -1240,14 +1263,19 @@ def preparar(
     ``automacao_ativa``: os hooks já abriram a sessão de eventos; senão este
     módulo abre (e fecha) a sessão sozinho.
     """
-    if not aplicavel(arguments, ambiente):
+    amb = os.environ if ambiente is None else ambiente
+    so_resultado = bool(amb.get("ULTRA_DL_FILA_RESULTADO", "").strip()) and (
+        getattr(arguments, "command", None) in COMANDOS_DE_DOWNLOAD
+    )
+    if not aplicavel(arguments, ambiente) and not so_resultado:
         return None
     fontes = getattr(arguments, "SOURCE", None)
     atalho = Atalho(
         inicio_processo=_partida.T0,
         esperados=esperados_de_fontes(fontes),
         faixas_esperadas=faixas_esperadas_de_fontes(fontes),
-        com_json=bool(getattr(arguments, "atalho_json", False)),
+        com_json=bool(getattr(arguments, "atalho_json", False)) or so_resultado,
+        emitir_resumo=not so_resultado or aplicavel(arguments, ambiente),
     )
     if not automacao_ativa:
         events.reiniciar()
@@ -1257,7 +1285,8 @@ def preparar(
     if atalho.emite_sessao:
         events.sessao_iniciada(getattr(arguments, "command", None), versao)
     atalho.iniciar()
-    _ligar_vigia(atalho, ambiente)
+    if not so_resultado or aplicavel(arguments, ambiente):
+        _ligar_vigia(atalho, ambiente)
     return atalho
 
 
