@@ -693,9 +693,7 @@ def backup_config_sem_segredos(config_file: str, destino: str | None = None) -> 
         # INI aceita ":" como separador: segredo com dois-pontos também
         # é redigido (devin-ai no PR #93), sem tocar em URL de valor
         # não sensível -- a chave é o primeiro token da linha.
-        achou = re.match(
-            r"^(\s*[A-Za-z0-9_.-]+)(\s*[:=]\s*)(.*?)(\r?\n)?$", linha
-        )
+        achou = re.match(r"^(\s*[A-Za-z0-9_.-]+)(\s*[:=]\s*)(.*?)(\r?\n)?$", linha)
         if achou and _SENSIVEL.search(achou.group(1)):
             continuacao_sensivel = True
             indent_sensivel = _indent

@@ -258,30 +258,30 @@ class TestFalhasNaoSaoCacheadasPermanentemente:
 
 
 class TestThrottle:
-    async def test_throttle_e_respeitado_apos_requisicao(
-        self, httpx_mock, sem_throttle_de_verdade
-    ):
-        # Regressão do Bug 1: o sleep(1.0) tem que ser chamado de verdade
-        # depois de UMA requisição bem-sucedida -- antes ele nunca era
-        # alcançado.
+    # Com o ultra-core 0.9.3 o throttle de 1 req/s é o limitador do
+    # núcleo (`_get_limitador().acquire()`), não mais `asyncio.sleep(1.0)`
+    # depois da requisição: o teste trava a aquisição do limitador.
+    async def test_throttle_e_respeitado_apos_requisicao(self, httpx_mock, monkeypatch):
         httpx_mock.add_response(json=_resposta_com_recording())
+        limitador = AsyncMock()
+        monkeypatch.setattr(musicbrainz, "_get_limitador", lambda: limitador)
 
         await musicbrainz.lookup_by_isrc("GBAYE0000008")
 
-        sem_throttle_de_verdade.assert_awaited_once_with(1.0)
+        limitador.acquire.assert_awaited_once_with()
 
-    async def test_cache_hit_nao_dispara_throttle(
-        self, httpx_mock, sem_throttle_de_verdade
-    ):
+    async def test_cache_hit_nao_dispara_throttle(self, httpx_mock, monkeypatch):
         # Um hit de cache não faz requisição nenhuma -- não faz sentido
         # (nem deveria) throttlar algo que não chamou a rede.
         httpx_mock.add_response(json=_resposta_com_recording())
+        limitador = AsyncMock()
+        monkeypatch.setattr(musicbrainz, "_get_limitador", lambda: limitador)
 
         await musicbrainz.lookup_by_isrc("GBAYE0000009")
-        sem_throttle_de_verdade.reset_mock()
+        limitador.acquire.reset_mock()
 
         await musicbrainz.lookup_by_isrc("GBAYE0000009")
-        sem_throttle_de_verdade.assert_not_awaited()
+        limitador.acquire.assert_not_awaited()
 
 
 class TestCachePreenchidoEnquantoEsperaSemaphore:

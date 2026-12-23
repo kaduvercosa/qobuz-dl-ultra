@@ -210,6 +210,7 @@ def test_backup_redige_proxy_webhook_e_continuacao(tmp_path):
         assert segredo not in texto
     assert "quality = 27" in texto
 
+
 def test_backup_continuacao_chave_recuada_continua_legivel(tmp_path):
     # devin-ai no PR #93: chave sensível recuada 4 espaços + continuação
     # multilinha; o backup precisa continuar um INI legível.
@@ -226,6 +227,7 @@ def test_backup_continuacao_chave_recuada_continua_legivel(tmp_path):
     leitor = configparser.ConfigParser()
     leitor.read(destino, encoding="utf-8")
     assert leitor.get("qobuz", "quality") == "27"
+
 
 def test_backup_redige_segredo_com_dois_pontos(tmp_path):
     # devin-ai no PR #93: INI aceita ":" como separador.
