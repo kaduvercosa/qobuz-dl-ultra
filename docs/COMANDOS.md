@@ -897,7 +897,7 @@ Status e manutenção do catálogo local; `review` audita tags, capas, letras, t
 
 ## organize
 
-Reaplica folder_format/track_format aos arquivos existentes, sem rede; use --dry-run para revisar e --undo para restaurar a organização anterior.
+Reaplica folder_format/track_format aos arquivos existentes, sem rede; relacionados da faixa/álbum acompanham (desconhecido/lixo de sistema fica, com aviso), pasta esvaziada é removida; use --dry-run para revisar e --undo para restaurar a organização anterior.
 
 **Uso:** `qobuz-dl organize [opções] [PASTA]`
 

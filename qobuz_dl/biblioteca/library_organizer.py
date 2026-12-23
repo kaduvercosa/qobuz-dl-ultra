@@ -1,10 +1,25 @@
-"""Reaplica os formatos de pasta/faixa à biblioteca local, com dry-run e undo."""
+"""Reaplica os formatos de pasta/faixa à biblioteca local, com dry-run e undo.
+
+Relacionados da faixa (mesmo stem: ``.lrc``, ``.txt``, ``.missing.txt``,
+``.cue``, ``.log``, ``.nfo`` e capa da faixa, caixa-insensível) acompanham
+e são renomeados junto; relacionados do álbum conhecidos (capa,
+sentinela, report, booklet, tracklist, playlist) só acompanham quando a
+pasta inteira do álbum muda, preservando subpastas e ativos da pasta-pai
+no multi-disco. Desconhecido e lixo de SO (``.DS_Store``, ``Thumbs.db``,
+``.part``...) ficam no lugar, com aviso, mantendo a pasta. Pasta
+esvaziada por esta execução (e pais vazios até, sem incluir, a raiz) é
+removida com ``os.rmdir`` revalidado na hora; raiz, symlink e pasta
+vazia pré-existente alheia nunca são apagados. O journal registra
+movimentos e pastas removidas/criadas e o ``--undo`` recria a origem e
+limpa o destino vazio. Mesmo desenho do tidal-dl-ultra (PR #137).
+"""
 
 from __future__ import annotations
 
 import json
 import logging
 import os
+import shutil
 import tempfile
 import time
 import uuid
@@ -21,6 +36,7 @@ from ultra_core.biblioteca.nomes import (
     sufixo_qualidade,
     truncar_nome_faixa,
 )
+from ultra_core.biblioteca.scan import is_disc_folder
 from ultra_core.tags import NOMES_COM_VIRGULA_PADRAO, dividir_multi
 
 from qobuz_dl import ui
@@ -39,8 +55,105 @@ from qobuz_dl.qualidade_real import (
 logger = logging.getLogger(__name__)
 AUDIO_EXTENSIONS = (".flac", ".mp3")
 JOURNAL_DIRNAME = "organize_undo"
-SIDECAR_SUFFIXES = (".lrc", ".txt", ".missing.txt")
+# Relacionados da faixa: mesmo stem, renomeados junto (caixa-insensível).
+# ``.missing.txt`` vem antes de ``.txt`` para casar o sufixo mais longo.
+SIDECAR_SUFFIXES = (".missing.txt", ".lrc", ".txt", ".cue", ".log", ".nfo")
+# Capa da faixa: mesmo stem + imagem (``01. Um.jpg`` ao lado do áudio).
+_CAPA_FAIXA_EXTENSOES = (".jpg", ".jpeg", ".png", ".webp")
 _KEEP_RUNS = 5
+
+# Relacionados do álbum conhecidos pelo nome (caixa-insensível): só estes
+# acompanham a pasta quando ela muda inteira. O resto é desconhecido e
+# fica (decisão do Eduardo, 2026-12-23), com aviso mantendo a pasta.
+# Capas compartilhadas do álbum: nunca viram capa de faixa, mesmo se uma
+# faixa se chamar ``Cover.flac`` (devin tidal PR #137).
+_CAPAS_ALBUM_RESERVADAS = {
+    f"{nome}{ext}"
+    for nome in ("cover", "folder", "front", "back")
+    for ext in (".jpg", ".jpeg", ".png", ".webp")
+}
+_ALBUM_NOMES = _CAPAS_ALBUM_RESERVADAS | {
+    ".streamrip.json",
+    ".report.json",
+    "report.html",
+    "booklet.pdf",
+    "digital booklet.txt",
+    "tracklist.txt",
+}
+# Por extensão: arte do álbum, booklet, playlist e artefatos de rip que
+# não casaram com o stem de uma faixa (cue/log/nfo do álbum inteiro).
+_ALBUM_EXTENSOES = {
+    ".jpg",
+    ".jpeg",
+    ".png",
+    ".webp",
+    ".gif",
+    ".bmp",
+    ".pdf",
+    ".m3u",
+    ".m3u8",
+    ".cue",
+    ".log",
+    ".nfo",
+}
+# Subpastas de arte do álbum: o conteúdo conhecido preserva o caminho.
+_ALBUM_SUBPASTAS = {"scans", "scan", "artwork", "covers", "capa", "capas", "booklet"}
+# Lixo de SO/temporário: nunca acompanha; fica e mantém a pasta, com aviso.
+_LIXO_SO_NOMES = {
+    ".ds_store",
+    "thumbs.db",
+    "ehthumbs.db",
+    "ehthumbs_vista.db",
+    "desktop.ini",
+    ".directory",
+    ".spotlight-v100",
+    ".trashes",
+    ".fseventsd",
+    ".appledouble",
+    ".lsoverride",
+    "system volume information",
+    "$recycle.bin",
+    ".streamrip.json.tmp",
+}
+_LIXO_SO_SUFIXOS = (".part", ".tmp", ".crdownload", ".download")
+_LIXO_SO_PREFIXOS = (
+    "~tmp_",
+    ".~qobuz-organize-",
+    ".~qobuz-undo-",
+    ".~tidal-organize-",
+    ".~tidal-undo-",
+    "._",
+    ".trash-",
+)
+
+
+def _eh_lixo_so(nome: str) -> bool:
+    minusculo = nome.casefold()
+    return (
+        minusculo in _LIXO_SO_NOMES
+        or minusculo.endswith(_LIXO_SO_SUFIXOS)
+        or minusculo.startswith(_LIXO_SO_PREFIXOS)
+    )
+
+
+def _eh_relacionado_album(nome: str, relativo: str) -> bool:
+    """Arquivo conhecido do álbum (não da faixa) pelo nome/caminho relativo."""
+    minusculo = nome.casefold()
+    if (
+        minusculo in _ALBUM_NOMES
+        or minusculo.endswith(" - tracklist.txt")
+        # Faixa indisponível do álbum (sem áudio p/ casar o stem).
+        or minusculo.endswith(".missing.txt")
+    ):
+        return True
+    partes = [parte.casefold() for parte in relativo.split(os.sep)[:-1]]
+    if any(parte in _ALBUM_SUBPASTAS for parte in partes):
+        return os.path.splitext(minusculo)[1] in _ALBUM_EXTENSOES
+    # Na raiz do álbum ou numa subpasta de disco, a extensão conhecida basta;
+    # em subpasta qualquer, só nome conhecido (acima) acompanha.
+    if not partes or all(is_disc_folder(parte) for parte in partes):
+        return os.path.splitext(minusculo)[1] in _ALBUM_EXTENSOES
+    return False
 
 
 def _first(tags: dict, *keys: str, default: str = "") -> str:
@@ -371,6 +484,274 @@ def _formatted_destinations(
     return destination
 
 
+def _album_root(source: str) -> str:
+    """Pasta do álbum: o pai, se a faixa mora numa subpasta ``CD 01``."""
+    folder = os.path.dirname(source)
+    if is_disc_folder(os.path.basename(folder)):
+        return os.path.dirname(folder)
+    return folder
+
+
+def _relacionados_da_faixa(
+    source: str, destination: str, listagens: dict[str, list[str]]
+) -> tuple[list[tuple[str, str]], list[str]]:
+    """Sidecars do mesmo stem (caixa-insensível) e os que ficam (symlink).
+
+    Devolve ``([(origem, destino)], [origens que ficam])``. O sufixo
+    original (com a caixa dele) é preservado no destino.
+    """
+    pasta = os.path.dirname(source)
+    stem = os.path.splitext(os.path.basename(source))[0]
+    dest_stem = os.path.splitext(destination)[0]
+    sufixos = SIDECAR_SUFFIXES + _CAPA_FAIXA_EXTENSOES
+    if pasta not in listagens:
+        try:
+            listagens[pasta] = sorted(os.listdir(pasta))
+        except OSError:
+            listagens[pasta] = []
+    encontrados: list[tuple[str, str]] = []
+    ficam: list[str] = []
+    for nome in listagens[pasta]:
+        if nome.casefold() in _CAPAS_ALBUM_RESERVADAS:
+            continue  # capa do álbum, não da faixa (ex.: ``Cover.flac``)
+        # Sufixo pelo final: casefold pode mudar o comprimento (ß/ﬀ),
+        # então cortar pelo tamanho do stem erraria o resto.
+        resto = next(
+            (
+                nome[len(nome) - len(sufixo) :]
+                for sufixo in sufixos
+                if len(nome) > len(sufixo)
+                and nome.casefold().endswith(sufixo)
+                and nome[: len(nome) - len(sufixo)].casefold() == stem.casefold()
+            ),
+            None,
+        )
+        if resto is None:
+            continue
+        origem = os.path.join(pasta, nome)
+        if os.path.islink(origem) or not os.path.isfile(origem):
+            ficam.append(origem)
+            continue
+        destino = dest_stem + resto
+        if os.path.normcase(os.path.abspath(origem)) != os.path.normcase(
+            os.path.abspath(destino)
+        ):
+            encontrados.append((origem, destino))
+    return encontrados, ficam
+
+
+def _pastas_vazias_previstas(
+    root: str, moves: list[dict[str, str]], avisos: list[dict[str, str]]
+) -> tuple[list[str], list[dict[str, Any]]]:
+    """Pastas que esta execução esvaziaria e as mantidas com sobra.
+
+    Candidatas: pastas de origem dos movimentos e os pais até, sem
+    incluir, a raiz. Simula o que sobra em cada uma (saídas, chegadas e
+    subpastas removíveis de baixo para cima): vazia de verdade entra em
+    ``seriam_removidas``; sobrando só o que não acompanhou (desconhecido,
+    lixo de SO, álbum parcial, pasta vazia pré-existente), entra em
+    ``mantidas`` com o motivo. Pasta que continua com outro álbum ou
+    recebe destino novo não é nem removida nem "mantida com sobra".
+    Raiz e symlink nunca são removidos.
+    """
+    root_abs = os.path.abspath(root)
+
+    def dentro(pasta: str) -> bool:
+        try:
+            return (
+                os.path.commonpath((root_abs, pasta)) == root_abs and pasta != root_abs
+            )
+        except ValueError:
+            return False
+
+    candidatas: set[str] = set()
+    for item in moves:
+        origem_dir = os.path.dirname(item["source"])
+        if os.path.normcase(origem_dir) == os.path.normcase(
+            os.path.dirname(item["destination"])
+        ):
+            continue  # renomeação na mesma pasta não esvazia nada
+        pasta = origem_dir
+        while dentro(pasta):
+            candidatas.add(pasta)
+            pasta = os.path.dirname(pasta)
+    if not candidatas:
+        return [], []
+
+    fontes_aviso = {os.path.normcase(os.path.abspath(a["source"])) for a in avisos}
+    # Pastas de álbum que mudam parcialmente: o que ficar nelas é sobra.
+    raizes_album = {
+        os.path.normcase(_album_root(item["source"]))
+        for item in moves
+        if item.get("tipo") == "faixa"
+    }
+
+    def eh_sobra(caminho: str, mantidas: set[str], profundidade: int = 0) -> bool:
+        chave = os.path.normcase(os.path.abspath(caminho))
+        if chave in fontes_aviso or chave in mantidas:
+            return True
+        if os.path.islink(caminho) or _eh_lixo_so(os.path.basename(caminho)):
+            return True
+        if os.path.isdir(caminho):
+            try:
+                entradas = os.listdir(caminho)
+            except OSError:
+                return True
+            if not entradas:
+                return True  # vazia pré-existente alheia
+            # Subpasta que só tem sobra (ex.: Extras/desconhecido) é sobra.
+            return profundidade < 8 and all(
+                eh_sobra(os.path.join(caminho, nome), mantidas, profundidade + 1)
+                for nome in entradas
+            )
+        # Arquivo que ficou numa pasta de álbum que mudou (parcial/avisado).
+        pasta = os.path.dirname(caminho)
+        while True:
+            if os.path.normcase(pasta) in raizes_album:
+                return True
+            pai = os.path.dirname(pasta)
+            if pai == pasta or (
+                not dentro(pai) and os.path.normcase(pai) not in raizes_album
+            ):
+                return os.path.normcase(pasta) in raizes_album
+            pasta = pai
+
+    # Saídas/chegadas indexadas por pasta numa passagem só: sem isso a
+    # previsão é quadrática em bibliotecas grandes (devin tidal PR #137).
+    saidas: dict[str, set[str]] = {}
+    chegadas_por_pasta: dict[str, set[str]] = {}
+    for item in moves:
+        saidas.setdefault(os.path.dirname(item["source"]), set()).add(
+            os.path.basename(item["source"])
+        )
+        filho = item["destination"]
+        pai = os.path.dirname(filho)
+        while dentro(pai):
+            chegadas_por_pasta.setdefault(pai, set()).add(os.path.basename(filho))
+            filho, pai = pai, os.path.dirname(pai)
+
+    seriam: list[str] = []
+    mantidas: list[dict[str, Any]] = []
+    removiveis: set[str] = set()
+    mantidas_chaves: set[str] = set()
+    for pasta in sorted(candidatas, key=lambda p: p.count(os.sep), reverse=True):
+        if os.path.islink(pasta):
+            mantidas.append(
+                {
+                    "pasta": pasta,
+                    "motivo": "link simbólico nunca é apagado",
+                    "sobrou": [],
+                }
+            )
+            mantidas_chaves.add(os.path.normcase(pasta))
+            continue
+        try:
+            atuais = {nome: os.path.join(pasta, nome) for nome in os.listdir(pasta)}
+        except OSError:
+            continue
+        sobra = dict(atuais)
+        for nome in saidas.get(pasta, ()):
+            sobra.pop(nome, None)
+        for nome, caminho in list(sobra.items()):
+            if os.path.normcase(caminho) in removiveis:
+                del sobra[nome]
+        chegadas = chegadas_por_pasta.get(pasta, set())
+        for nome in chegadas:
+            sobra.setdefault(nome, os.path.join(pasta, nome))
+        if not sobra:
+            seriam.append(pasta)
+            removiveis.add(os.path.normcase(pasta))
+        elif not chegadas and all(
+            eh_sobra(caminho, mantidas_chaves) for caminho in sobra.values()
+        ):
+            nomes = sorted(sobra)
+            mantidas.append(
+                {
+                    "pasta": pasta,
+                    "motivo": "sobrou o que não acompanhou: "
+                    + ", ".join(nomes[:4])
+                    + ("…" if len(nomes) > 4 else ""),
+                    "sobrou": nomes,
+                }
+            )
+            mantidas_chaves.add(os.path.normcase(pasta))
+    return seriam, mantidas
+
+
+def _remover_pastas_vazias(
+    root: str, previstas: list[str]
+) -> tuple[list[str], list[dict[str, Any]]]:
+    """``os.rmdir`` revalidando na hora; sobrou algo, a pasta fica e é dita."""
+    root_abs = os.path.abspath(root)
+    removidas: list[str] = []
+    mantidas: list[dict[str, Any]] = []
+    for pasta in previstas:  # já vem de baixo para cima
+        if os.path.abspath(pasta) == root_abs or os.path.islink(pasta):
+            mantidas.append(
+                {
+                    "pasta": pasta,
+                    "motivo": "raiz/link simbólico nunca é apagado",
+                    "sobrou": [],
+                }
+            )
+            continue
+        try:
+            sobrou = sorted(os.listdir(pasta))
+        except FileNotFoundError:
+            continue  # já sumiu: nada a fazer
+        except OSError as exc:
+            mantidas.append(
+                {
+                    "pasta": pasta,
+                    "motivo": f"não foi possível conferir: {exc}",
+                    "sobrou": [],
+                }
+            )
+            continue
+        if sobrou:
+            mantidas.append(
+                {
+                    "pasta": pasta,
+                    "motivo": "sobrou o que não acompanhou: "
+                    + ", ".join(sobrou[:4])
+                    + ("…" if len(sobrou) > 4 else ""),
+                    "sobrou": sobrou,
+                }
+            )
+            continue
+        try:
+            os.rmdir(pasta)
+            removidas.append(pasta)
+        except OSError as exc:
+            mantidas.append(
+                {
+                    "pasta": pasta,
+                    "motivo": f"não foi possível apagar: {exc}",
+                    "sobrou": [],
+                }
+            )
+    return removidas, mantidas
+
+
+def _pastas_criadas_previstas(root: str, moves: list[dict[str, str]]) -> list[str]:
+    """Pastas de destino que ainda não existem (p/ journal e undo)."""
+    root_abs = os.path.abspath(root)
+    criadas: set[str] = set()
+    for item in moves:
+        pasta = os.path.dirname(item["destination"])
+        while pasta != root_abs:
+            try:
+                if os.path.commonpath((root_abs, pasta)) != root_abs:
+                    break
+            except ValueError:
+                break
+            if os.path.isdir(pasta):
+                break
+            criadas.add(pasta)
+            pasta = os.path.dirname(pasta)
+    return sorted(criadas, key=lambda p: p.count(os.sep), reverse=True)
+
+
 def _plan_moves(
     root: str,
     folder_format: str,
@@ -382,17 +763,25 @@ def _plan_moves(
     legacy_charmap: bool,
     include_playlists: bool,
     artists_with_comma: Any = (),
-) -> tuple[list[dict[str, str]], list[dict[str, str]], list[dict[str, Any]]]:
+) -> dict[str, Any]:
+    """Plano seguro: conflito/erro numa pasta bloqueia o álbum inteiro.
+
+    Cada movimento sai classificado em ``tipo``: ``faixa``,
+    ``relacionado_faixa`` ou ``relacionado_album``. Desconhecido/lixo de
+    SO não entra no plano: vira ``avisos`` e mantém a pasta.
+    """
     audio = _audio_files(root, include_playlists)
     planned: list[dict[str, str]] = []
     errors: list[dict[str, str]] = []
+    avisos: list[dict[str, str]] = []
     audit: dict[str, dict[str, Any]] = {}
-    companion_sources: set[str] = set()
-    failed_folders: set[str] = set()
-    folder_targets: dict[str, dict[str, Any]] = {}
-    audio_source_dirs = {
-        os.path.normcase(os.path.abspath(os.path.dirname(path))) for path in audio
-    }
+    blocked_roots: set[str] = set()
+    album_dirs: dict[str, set[str]] = {}
+    album_root_paths: dict[str, str] = {}
+    listagens: dict[str, list[str]] = {}
+
+    def key(path: str) -> str:
+        return os.path.normcase(os.path.abspath(path))
 
     # Primeira passada: attrs de todas as faixas, para a pasta de
     # cada álbum sair do AGREGADO real das faixas da pasta de origem
@@ -406,8 +795,8 @@ def _plan_moves(
             # A segunda passada relê e registra o erro no plano;
             # aqui só falta o agregado desta faixa.
             continue
-        _attrs_por_fonte[os.path.normcase(os.path.abspath(_fonte))] = _attrs
-        _pasta_chave = os.path.normcase(os.path.abspath(os.path.dirname(_fonte)))
+        _attrs_por_fonte[key(_fonte)] = _attrs
+        _pasta_chave = key(os.path.dirname(_fonte))
         _qualidades_por_pasta.setdefault(_pasta_chave, []).append(
             _attrs.get("_qualidade_real")
         )
@@ -418,8 +807,10 @@ def _plan_moves(
 
     for source in audio:
         source_dir = os.path.abspath(os.path.dirname(source))
-        source_dir_key = os.path.normcase(source_dir)
-        source_key = os.path.normcase(os.path.abspath(source))
+        source_dir_key = key(source_dir)
+        source_key = key(source)
+        root_key = key(_album_root(source))
+        album_root_paths.setdefault(root_key, _album_root(source))
         try:
             attrs = _attrs_por_fonte.get(source_key) or metadata_for_file(
                 source, artists_with_comma
@@ -455,20 +846,8 @@ def _plan_moves(
             album_dir = process_folder_format_with_subdirs(
                 folder_format, attrs_pasta, root, legacy_charmap=legacy_charmap
             )
-            folder_target = folder_targets.setdefault(
-                source_dir_key,
-                {
-                    "source_dir": source_dir,
-                    "album_dirs": {},
-                    "track_dirs": {},
-                },
-            )
-            folder_target["album_dirs"][os.path.normcase(album_dir)] = album_dir
-            destination_dir = os.path.dirname(destination)
-            folder_target["track_dirs"][os.path.normcase(destination_dir)] = (
-                destination_dir
-            )
-            changed = source_key != os.path.normcase(os.path.abspath(destination))
+            album_dirs.setdefault(root_key, set()).add(key(album_dir))
+            changed = source_key != key(destination)
             audit[source_key] = {
                 "source": source,
                 "destination": destination,
@@ -476,37 +855,38 @@ def _plan_moves(
                 "status": "changed" if changed else "unchanged",
             }
             if changed:
-                source_stem = os.path.splitext(source)[0]
                 planned.append(
                     {
                         "source": source,
                         "destination": destination,
-                        "_track_source": os.path.normcase(os.path.abspath(source_stem)),
-                        "_source_dir": source_dir_key,
+                        "tipo": "faixa",
+                        "_root": root_key,
+                        "_album_dir": album_dir,
                     }
                 )
-                dest_stem = os.path.splitext(destination)[0]
-                for suffix in SIDECAR_SUFFIXES:
-                    sidecar = source_stem + suffix
-                    if os.path.isfile(sidecar) and sidecar not in companion_sources:
-                        companion_sources.add(sidecar)
-                        sidecar_dest = dest_stem + suffix
-                        if os.path.normcase(
-                            os.path.abspath(sidecar)
-                        ) != os.path.normcase(os.path.abspath(sidecar_dest)):
-                            planned.append(
-                                {
-                                    "source": sidecar,
-                                    "destination": sidecar_dest,
-                                    "_track_source": os.path.normcase(
-                                        os.path.abspath(source_stem)
-                                    ),
-                                    "_source_dir": source_dir_key,
-                                }
-                            )
+                sidecars, ficam = _relacionados_da_faixa(source, destination, listagens)
+                for sidecar, sidecar_destino in sidecars:
+                    planned.append(
+                        {
+                            "source": sidecar,
+                            "destination": sidecar_destino,
+                            "tipo": "relacionado_faixa",
+                            "_root": root_key,
+                            "_album_dir": album_dir,
+                        }
+                    )
+                for sidecar in ficam:
+                    avisos.append(
+                        {
+                            "source": sidecar,
+                            "reason": "relacionado da faixa é link "
+                            "simbólico/pasta; ficou no lugar",
+                            "_root": root_key,
+                        }
+                    )
         except Exception as exc:
             logger.debug("Não foi possível planejar %s: %s", source, exc, exc_info=True)
-            failed_folders.add(source_dir_key)
+            blocked_roots.add(root_key)
             audit[source_key] = {
                 "source": source,
                 "destination": None,
@@ -516,154 +896,253 @@ def _plan_moves(
             }
             errors.append({"source": source, "reason": str(exc)})
 
-    planned_sources = {
-        os.path.normcase(os.path.abspath(item["source"])) for item in planned
+    # Relacionados do álbum: só acompanham se a pasta inteira muda para um
+    # destino único. Desconhecido/lixo de SO/symlink/álbum aninhado ficam,
+    # com aviso, mantendo a pasta (nunca são movidos nem apagados).
+    planned_sources = {key(item["source"]) for item in planned}
+    faixas_planejadas = {
+        key(item["source"]) for item in planned if item["tipo"] == "faixa"
     }
-    for source_dir_key, target in folder_targets.items():
-        source_dir = target["source_dir"]
-        if source_dir_key in failed_folders:
+    # Pastas (e ancestrais) que contêm áudio: detecta álbum aninhado.
+    pastas_com_audio: set[str] = set()
+    for source in audio:
+        pasta = os.path.dirname(source)
+        while True:
+            pastas_com_audio.add(key(pasta))
+            pai = os.path.dirname(pasta)
+            if pai == pasta:
+                break
+            pasta = pai
+    roots = {
+        item["_root"]: item["_album_dir"] for item in planned if item["tipo"] == "faixa"
+    }
+    for root_key, album_dir in roots.items():
+        if root_key in blocked_roots:
             continue
-        album_dirs = target["album_dirs"]
-        track_dirs = target["track_dirs"]
-        if len(album_dirs) != 1:
+        album_root = album_root_paths[root_key]
+        if len(album_dirs.get(root_key, set())) != 1:
             errors.append(
                 {
-                    "source": source_dir,
-                    "reason": "a pasta contém faixas de álbuns com destinos diferentes; arquivos acompanhantes não foram movidos",
+                    "source": album_root,
+                    "reason": "a pasta contém faixas de álbuns com destinos "
+                    "diferentes; relacionados do álbum não foram movidos",
                 }
             )
-            failed_folders.add(source_dir_key)
+            blocked_roots.add(root_key)
             continue
-        if len(track_dirs) == 1:
-            destination_base = next(iter(track_dirs.values()))
-        else:
-            destination_base = next(iter(album_dirs.values()))
-        if source_dir_key == os.path.normcase(os.path.abspath(destination_base)):
-            continue
-        if source_dir_key == os.path.normcase(os.path.abspath(root)):
-            has_root_assets = any(
-                entry.is_file()
-                and os.path.normcase(os.path.abspath(entry.path)) not in planned_sources
-                and not entry.name.lower().endswith(AUDIO_EXTENSIONS)
-                for entry in os.scandir(source_dir)
-            )
-            if has_root_assets:
-                errors.append(
+        if key(album_root) == key(album_dir):
+            continue  # só renomeia faixa: relacionados do álbum já estão lá
+        if key(album_root) == key(root):
+            extras = [
+                entrada.path
+                for entrada in os.scandir(album_root)
+                if key(entrada.path) not in planned_sources
+                and not entrada.name.lower().endswith(AUDIO_EXTENSIONS)
+            ]
+            if extras:
+                avisos.append(
                     {
-                        "source": source_dir,
-                        "reason": "arquivos extras na raiz da biblioteca não foram movidos por segurança",
+                        "source": album_root,
+                        "reason": "arquivos na raiz da biblioteca não "
+                        "acompanham o álbum (não dá para saber de qual "
+                        "álbum são); ficaram no lugar",
+                        "_root": root_key,
                     }
                 )
-                failed_folders.add(source_dir_key)
-                continue
-
-        # Inclui também dotfiles e arquivos dentro de subpastas. Subpastas que
-        # contêm outras faixas são processadas pelo grupo próprio dessas faixas.
-        for current_dir, directories, filenames in os.walk(source_dir):
-            if current_dir != source_dir:
-                current_key = os.path.normcase(os.path.abspath(current_dir))
-                if current_key in audio_source_dirs:
-                    directories[:] = []
-                    continue
-            directories[:] = [
-                name
-                for name in directories
-                if os.path.normcase(os.path.abspath(os.path.join(current_dir, name)))
-                not in audio_source_dirs
-            ]
-            for filename in filenames:
-                asset_source = os.path.abspath(os.path.join(current_dir, filename))
-                asset_key = os.path.normcase(asset_source)
-                if asset_key in planned_sources or filename.lower().endswith(
+            continue
+        # Álbum parcial: faixa deste álbum que fica (já certa/bloqueada)
+        # mantém os relacionados do álbum na pasta antiga.
+        ficam = [
+            source
+            for source in audio
+            if key(_album_root(source)) == root_key
+            and key(source) not in faixas_planejadas
+        ]
+        if ficam:
+            avisos.append(
+                {
+                    "source": album_root,
+                    "reason": f"a pasta não muda inteira ({len(ficam)} "
+                    "faixa(s) ficam); relacionados do álbum ficaram "
+                    "no lugar",
+                    "_root": root_key,
+                }
+            )
+            continue
+        for current, dirs, files in os.walk(album_root):
+            mantidas_dirs = []
+            for nome_dir in sorted(dirs):
+                caminho_dir = os.path.join(current, nome_dir)
+                if os.path.islink(caminho_dir):
+                    avisos.append(
+                        {
+                            "source": caminho_dir,
+                            "reason": "link simbólico ficou no lugar "
+                            "(nunca é movido nem apagado)",
+                            "_root": root_key,
+                        }
+                    )
+                elif nome_dir.startswith(".") or _eh_lixo_so(nome_dir):
+                    avisos.append(
+                        {
+                            "source": caminho_dir,
+                            "reason": "pasta oculta/de sistema ficou no "
+                            "lugar, mantendo a pasta do álbum",
+                            "_root": root_key,
+                        }
+                    )
+                elif (
+                    key(caminho_dir) in pastas_com_audio
+                    and not is_disc_folder(nome_dir)
+                    and nome_dir.casefold() not in _ALBUM_SUBPASTAS
+                ):
+                    avisos.append(
+                        {
+                            "source": caminho_dir,
+                            "reason": "álbum aninhado ficou no lugar "
+                            "(não é relacionado deste álbum)",
+                            "_root": root_key,
+                        }
+                    )
+                else:
+                    mantidas_dirs.append(nome_dir)
+            dirs[:] = mantidas_dirs
+            for name in sorted(files):
+                asset = os.path.abspath(os.path.join(current, name))
+                if key(asset) in planned_sources or name.lower().endswith(
                     AUDIO_EXTENSIONS
                 ):
                     continue
-                relative = os.path.relpath(asset_source, source_dir)
-                asset_destination = os.path.abspath(
-                    os.path.join(destination_base, relative)
-                )
-                if asset_key == os.path.normcase(asset_destination):
+                if os.path.islink(asset):
+                    avisos.append(
+                        {
+                            "source": asset,
+                            "reason": "link simbólico ficou no lugar "
+                            "(nunca é movido nem apagado)",
+                            "_root": root_key,
+                        }
+                    )
+                    continue
+                if _eh_lixo_so(name):
+                    avisos.append(
+                        {
+                            "source": asset,
+                            "reason": "lixo de sistema/temporário ficou "
+                            "no lugar, mantendo a pasta",
+                            "_root": root_key,
+                        }
+                    )
+                    continue
+                relative = os.path.relpath(asset, album_root)
+                if not _eh_relacionado_album(name, relative):
+                    avisos.append(
+                        {
+                            "source": asset,
+                            "reason": "arquivo desconhecido ficou no "
+                            "lugar, mantendo a pasta",
+                            "_root": root_key,
+                        }
+                    )
+                    continue
+                destino_relativo = relative
+                if multiple_disc_one_dir:
+                    # Álbum achatado: ativo guardado na subpasta do disco
+                    # acompanha para a raiz do álbum, sem recriar ``CD 01``
+                    # (colisão entre discos bloqueia, sem sobrescrever).
+                    partes = relative.split(os.sep)
+                    if len(partes) > 1 and is_disc_folder(partes[0]):
+                        destino_relativo = os.path.join(*partes[1:])
+                destination = os.path.abspath(os.path.join(album_dir, destino_relativo))
+                if key(asset) == key(destination):
                     continue
                 try:
-                    within_root = os.path.normcase(
+                    within_root = key(
                         os.path.commonpath(
-                            (
-                                os.path.realpath(root),
-                                os.path.realpath(asset_destination),
-                            )
+                            (os.path.realpath(root), os.path.realpath(destination))
                         )
-                    ) == os.path.normcase(os.path.realpath(root))
+                    ) == key(os.path.realpath(root))
                 except ValueError:
                     within_root = False
                 if not within_root:
                     errors.append(
                         {
-                            "source": asset_source,
-                            "reason": "o destino do arquivo acompanhante ficaria fora da biblioteca",
+                            "source": asset,
+                            "reason": "o destino do arquivo acompanhante "
+                            "ficaria fora da biblioteca",
                         }
                     )
-                    failed_folders.add(source_dir_key)
+                    blocked_roots.add(root_key)
                     continue
                 planned.append(
                     {
-                        "source": asset_source,
-                        "destination": asset_destination,
-                        "_track_source": asset_key,
-                        "_source_dir": source_dir_key,
+                        "source": asset,
+                        "destination": destination,
+                        "tipo": "relacionado_album",
+                        "_root": root_key,
+                        "_album_dir": album_dir,
                     }
                 )
-                planned_sources.add(asset_key)
+                planned_sources.add(key(asset))
 
-    source_keys = {
-        os.path.normcase(os.path.abspath(item["source"])) for item in planned
-    }
+    # Conflitos: dois arquivos para o mesmo destino (caixa-insensível, p/
+    # Windows/APFS), destino ocupado por quem não está no plano, ou a
+    # mesma origem planejada duas vezes. Bloqueia o álbum inteiro.
+    source_keys = {key(item["source"]).casefold() for item in planned}
     by_destination: dict[str, list[dict[str, str]]] = {}
     for item in planned:
-        key = os.path.normcase(os.path.abspath(item["destination"]))
-        by_destination.setdefault(key, []).append(item)
-    conflicted: set[int] = set()
-    for key, items in by_destination.items():
+        by_destination.setdefault(key(item["destination"]).casefold(), []).append(item)
+    by_source: dict[str, list[dict[str, str]]] = {}
+    for item in planned:
+        by_source.setdefault(key(item["source"]).casefold(), []).append(item)
+    for items in by_source.values():
         if len(items) > 1:
-            conflicted.update(id(item) for item in items)
             for item in items:
+                blocked_roots.add(item["_root"])
                 errors.append(
                     {
                         "source": item["source"],
-                        "reason": f"mais de um arquivo teria o destino '{item['destination']}'",
+                        "reason": "o mesmo arquivo acompanharia mais de "
+                        "uma faixa; álbum bloqueado",
                     }
                 )
-        destination = items[0]["destination"]
-        if os.path.exists(destination) and key not in source_keys:
-            conflicted.update(id(item) for item in items)
-            for item in items:
-                errors.append(
-                    {
-                        "source": item["source"],
-                        "reason": f"destino já existe: '{destination}'",
-                    }
-                )
-    blocked_tracks = {
-        item["_track_source"] for item in planned if id(item) in conflicted
-    }
-    blocked_folders = failed_folders | {
-        item["_source_dir"] for item in planned if id(item) in conflicted
-    }
+    for dest_key, items in by_destination.items():
+        conflict = len(items) > 1 or (
+            os.path.lexists(items[0]["destination"]) and dest_key not in source_keys
+        )
+        if not conflict:
+            continue
+        for item in items:
+            blocked_roots.add(item["_root"])
+            reason = (
+                f"mais de um arquivo teria o destino '{item['destination']}'"
+                if len(items) > 1
+                else f"destino já existe: '{item['destination']}'"
+            )
+            errors.append({"source": item["source"], "reason": reason})
+
+    safe = [
+        {k: v for k, v in item.items() if not k.startswith("_")}
+        for item in planned
+        if item["_root"] not in blocked_roots
+    ]
+    avisos_limpos = [
+        {k: v for k, v in aviso.items() if not k.startswith("_")}
+        for aviso in avisos
+        if aviso["_root"] not in blocked_roots
+    ]
     for record in audit.values():
-        source_dir_key = os.path.normcase(os.path.abspath(record["source_dir"]))
-        if source_dir_key in blocked_folders:
+        if (
+            key(_album_root(record["source"])) in blocked_roots
+            and record["status"] != "skipped"
+        ):
             record["status"] = "skipped"
             record.setdefault(
                 "reason",
                 "a pasta do álbum foi bloqueada para evitar movimentação parcial",
             )
-
-    known_error_sources = {
-        os.path.normcase(os.path.abspath(error["source"]))
-        for error in errors
-        if error["source"].lower().endswith(AUDIO_EXTENSIONS)
-    }
-    for source_key, record in audit.items():
-        if record["status"] == "skipped" and source_key not in known_error_sources:
+    known = {key(error["source"]) for error in errors}
+    for record in audit.values():
+        if record["status"] == "skipped" and key(record["source"]) not in known:
             errors.append(
                 {
                     "source": record["source"],
@@ -672,18 +1151,17 @@ def _plan_moves(
                     ),
                 }
             )
-    safe = []
-    for item in planned:
-        if (
-            id(item) in conflicted
-            or item["_track_source"] in blocked_tracks
-            or item["_source_dir"] in blocked_folders
-        ):
-            continue
-        safe.append(
-            {key: value for key, value in item.items() if not key.startswith("_")}
-        )
-    return safe, errors, list(audit.values())
+    seriam_removidas, pastas_mantidas = _pastas_vazias_previstas(
+        root, safe, avisos_limpos
+    )
+    return {
+        "moves": safe,
+        "errors": errors,
+        "audit": list(audit.values()),
+        "avisos": avisos_limpos,
+        "pastas_seriam_removidas": seriam_removidas,
+        "pastas_mantidas": pastas_mantidas,
+    }
 
 
 def _relative_label(root: str, path: str) -> str:
@@ -699,10 +1177,8 @@ def _group_moves(
     list[dict[str, str]],
     dict[tuple[str, str], dict[str, list[dict[str, str]]]],
 ]:
-    tracks = [
-        item for item in moves if item["source"].lower().endswith(AUDIO_EXTENSIONS)
-    ]
-    sidecars = [item for item in moves if item not in tracks]
+    tracks = [item for item in moves if item.get("tipo") == "faixa"]
+    sidecars = [item for item in moves if item.get("tipo") != "faixa"]
     grouped: dict[tuple[str, str], dict[str, list[dict[str, str]]]] = {}
     group_by_stem: dict[str, tuple[str, str]] = {}
 
@@ -713,30 +1189,34 @@ def _group_moves(
             _relative_label(root, source_dir),
             _relative_label(root, destination_dir),
         )
-        group = grouped.setdefault(key, {"tracks": [], "sidecars": []})
+        group = grouped.setdefault(key, {"tracks": [], "faixa": [], "album": []})
         group["tracks"].append(item)
         stem = os.path.splitext(item["source"])[0]
         group_by_stem[os.path.normcase(os.path.abspath(stem))] = key
 
     for item in sidecars:
         source = item["source"]
-        source_lower = source.lower()
-        stem = next(
-            (
-                source[: -len(suffix)]
-                for suffix in sorted(SIDECAR_SUFFIXES, key=len, reverse=True)
-                if source_lower.endswith(suffix)
-            ),
-            os.path.splitext(source)[0],
-        )
-        group_key = group_by_stem.get(os.path.normcase(os.path.abspath(stem)))
+        group_key = None
+        if item.get("tipo") == "relacionado_faixa":
+            source_lower = source.lower()
+            sufixos = SIDECAR_SUFFIXES + _CAPA_FAIXA_EXTENSOES
+            stem = next(
+                (
+                    source[: -len(suffix)]
+                    for suffix in sorted(sufixos, key=len, reverse=True)
+                    if source_lower.endswith(suffix)
+                ),
+                os.path.splitext(source)[0],
+            )
+            group_key = group_by_stem.get(os.path.normcase(os.path.abspath(stem)))
         if group_key is None:
             group_key = (
                 _relative_label(root, os.path.dirname(source)),
                 _relative_label(root, os.path.dirname(item["destination"])),
             )
-        group = grouped.setdefault(group_key, {"tracks": [], "sidecars": []})
-        group["sidecars"].append(item)
+        group = grouped.setdefault(group_key, {"tracks": [], "faixa": [], "album": []})
+        chave = "faixa" if item.get("tipo") == "relacionado_faixa" else "album"
+        group[chave].append(item)
 
     return tracks, sidecars, grouped
 
@@ -753,7 +1233,8 @@ def _print_move_groups(
             ui.Par(
                 "Faixas",
                 len(group["tracks"]),
-                f"{len(group['sidecars'])} arquivo(s) acompanhante(s)",
+                f"{len(group['faixa'])} relacionado(s) da faixa · "
+                f"{len(group['album'])} do álbum",
             )
         ]
         renamed = [
@@ -782,23 +1263,106 @@ def _print_move_groups(
         ap.emitir(ap.blocos_itens(blocos))
 
 
+def _emit_pastas_e_avisos(
+    root: str,
+    *,
+    pastas_removidas: list[str] | None = None,
+    titulo_removidas: str = "Pastas vazias removidas",
+    pastas_mantidas: list[dict[str, Any]] | None = None,
+    avisos: list[dict[str, str]] | None = None,
+) -> None:
+    """Seções de pastas vazias/mantidas e do que ficou, com o motivo."""
+    ap = ui.apresentacao()
+    if pastas_removidas:
+        ui.emit("")
+        ap.emitir(
+            ap.titulo_secao(titulo_removidas),
+            ap.lista([_relative_label(root, pasta) for pasta in pastas_removidas]),
+        )
+    if pastas_mantidas:
+        ui.emit("")
+        ap.emitir(ap.titulo_secao("Pastas mantidas com sobra"))
+        ui.emit("")
+        ap.emitir(
+            ap.blocos_itens(
+                [
+                    ui.BlocoItem(
+                        _relative_label(root, str(item["pasta"])),
+                        status="atencao",
+                        detalhes=[ui.Par("Motivo", str(item["motivo"]))],
+                    )
+                    for item in pastas_mantidas[:8]
+                ]
+            )
+        )
+        if len(pastas_mantidas) > 8:
+            ui.emit("")
+            ap.emitir(
+                ap.texto(
+                    f"… e mais {len(pastas_mantidas) - 8} pasta(s) mantida(s)",
+                    recuo=3,
+                )
+            )
+    if avisos:
+        ui.emit("")
+        ap.emitir(ap.titulo_secao("Ficam no lugar (avisos)"))
+        ui.emit("")
+        ap.emitir(
+            ap.blocos_itens(
+                [
+                    ui.BlocoItem(
+                        _relative_label(root, aviso["source"]),
+                        status="atencao",
+                        detalhes=[ui.Par("Motivo", aviso["reason"])],
+                    )
+                    for aviso in avisos[:8]
+                ]
+            )
+        )
+        if len(avisos) > 8:
+            ui.emit("")
+            ap.emitir(ap.texto(f"… e mais {len(avisos) - 8} aviso(s)", recuo=3))
+
+
 def _emit_dry_run(
-    root: str, moves: list[dict[str, str]], show_files: bool
+    root: str,
+    moves: list[dict[str, str]],
+    show_files: bool,
+    *,
+    avisos: list[dict[str, str]] | None = None,
+    pastas_seriam_removidas: list[str] | None = None,
+    pastas_mantidas: list[dict[str, Any]] | None = None,
 ) -> tuple[int, int]:
     tracks, sidecars, grouped = _group_moves(root, moves)
+    da_faixa = sum(item.get("tipo") == "relacionado_faixa" for item in moves)
+    do_album = sum(item.get("tipo") == "relacionado_album" for item in moves)
     ap = ui.apresentacao()
     ap.emitir(
         ap.titulo_secao("Prévia"),
         ap.pares(
             [
                 ui.Par("Faixas", len(tracks), "envolvidas na reorganização"),
-                ui.Par("Arquivos acompanhantes", len(sidecars), "envolvidos"),
+                ui.Par("Relacionados da faixa", da_faixa, "envolvidos"),
+                ui.Par("Relacionados do álbum", do_album, "envolvidos"),
+                ui.Par(
+                    "Pastas vazias que seriam removidas",
+                    len(pastas_seriam_removidas or []),
+                ),
+                ui.Par("Pastas mantidas com sobra", len(pastas_mantidas or [])),
+                ui.Par("Avisos (ficam no lugar)", len(avisos or [])),
             ]
         ),
     )
     if grouped:
         ui.emit("")
         _print_move_groups(grouped)
+    _emit_pastas_e_avisos(
+        root,
+        pastas_removidas=pastas_seriam_removidas,
+        titulo_removidas="Pastas vazias que seriam removidas",
+        pastas_mantidas=pastas_mantidas,
+        avisos=avisos,
+    )
     if show_files and moves:
         ui.emit("")
         ap.emitir(
@@ -886,10 +1450,17 @@ def list_runs(base_dir: str) -> list[dict[str, Any]]:
 
 
 def _move_no_replace(source: str, destination: str) -> None:
-    if os.path.exists(destination):
+    # lexists: symlink quebrado no destino está ocupado, nunca é trocado.
+    if os.path.lexists(destination):
         raise FileExistsError(destination)
     os.makedirs(os.path.dirname(destination), exist_ok=True)
-    os.rename(source, destination)
+    try:
+        os.rename(source, destination)
+    except OSError:
+        # Outro filesystem (NAS/USB): move sem sobrescrever.
+        if os.path.lexists(destination):
+            raise FileExistsError(destination) from None
+        shutil.move(source, destination)
 
 
 def _current_location(entry: dict[str, Any]) -> str | None:
@@ -910,7 +1481,7 @@ def _current_location(entry: dict[str, Any]) -> str | None:
             (entry.get("temp"), entry.get("source"), entry.get("destination"))
         )
     for candidate in candidates:
-        if candidate and os.path.exists(candidate):
+        if candidate and os.path.lexists(candidate):
             return candidate
     return None
 
@@ -944,12 +1515,16 @@ def _rollback_moves(
     for entry, current in active:
         source = entry["source"]
         source_key = os.path.normcase(os.path.abspath(source))
-        if os.path.exists(source) and source_key not in current_paths:
+        if os.path.lexists(source) and source_key not in current_paths:
             counts["conflict"] += 1
             continue
         safe.append((entry, current))
     if dry_run:
         counts["would_restore"] = len(safe)
+        counts["pastas_recriadas_seriam"] = len(journal.get("pastas_removidas") or [])
+        counts["pastas_destino_removidas_seriam"] = len(
+            journal.get("pastas_criadas") or []
+        )
         return dict(counts)
 
     # Primeira fase: liberar todos os caminhos originais (inclusive em ciclos).
@@ -969,7 +1544,7 @@ def _rollback_moves(
             continue
         undo_temp = entry.get("undo_temp")
         source = entry["source"]
-        if not isinstance(undo_temp, str) or not os.path.exists(undo_temp):
+        if not isinstance(undo_temp, str) or not os.path.lexists(undo_temp):
             counts["missing"] += 1
             continue
         try:
@@ -980,6 +1555,31 @@ def _rollback_moves(
         except OSError as exc:
             logger.warning("Não foi possível restaurar %s: %s", source, exc)
             counts["errors"] += 1
+    # Pastas: recria as de origem removidas e limpa as de destino criadas
+    # que ficaram vazias (revalidando; raiz/symlink/com sobra ficam).
+    # Journal antigo, sem os campos, não apaga pasta nenhuma.
+    recriadas = 0
+    for pasta in journal.get("pastas_removidas") or []:
+        if not isinstance(pasta, str) or os.path.islink(pasta):
+            continue
+        try:
+            os.makedirs(pasta, exist_ok=True)
+        except OSError:
+            continue
+        if os.path.isdir(pasta):
+            recriadas += 1
+    counts["pastas_recriadas"] = recriadas
+    raiz = journal.get("root")
+    criadas = [
+        pasta
+        for pasta in (journal.get("pastas_criadas") or [])
+        if isinstance(pasta, str)
+    ]
+    removidas_destino, _mantidas = _remover_pastas_vazias(
+        str(raiz) if isinstance(raiz, str) and raiz else os.sep,
+        sorted(criadas, key=lambda p: p.count(os.sep), reverse=True),
+    )
+    counts["pastas_destino_removidas"] = len(removidas_destino)
     journal["status"] = (
         "desfeita"
         if all(m.get("undo_state") == "undone" for m in moves)
@@ -1029,7 +1629,7 @@ def organize_directory(
     root = os.path.abspath(os.path.expanduser(root))
     if not os.path.isdir(root):
         raise NotADirectoryError(root)
-    moves, errors, audit = _plan_moves(
+    plano = _plan_moves(
         root,
         folder_format,
         track_format,
@@ -1040,16 +1640,21 @@ def organize_directory(
         include_playlists=include_playlists,
         artists_with_comma=artists_with_comma,
     )
-    track_count = sum(
-        item["source"].lower().endswith(AUDIO_EXTENSIONS) for item in moves
-    )
-    sidecar_count = len(moves) - track_count
+    moves: list[dict[str, str]] = plano["moves"]
+    errors: list[dict[str, str]] = plano["errors"]
+    audit: list[dict[str, Any]] = plano["audit"]
+    track_count = sum(item.get("tipo") == "faixa" for item in moves)
+    sidecars_faixa = sum(item.get("tipo") == "relacionado_faixa" for item in moves)
+    sidecars_album = sum(item.get("tipo") == "relacionado_album" for item in moves)
+    sidecar_count = sidecars_faixa + sidecars_album
     unchanged_tracks = [item for item in audit if item["status"] == "unchanged"]
     skipped_tracks = [item for item in audit if item["status"] == "skipped"]
-    report = {
+    report: dict[str, Any] = {
         "planned": len(moves),
         "tracks": track_count,
         "sidecars": sidecar_count,
+        "sidecars_faixa": sidecars_faixa,
+        "sidecars_album": sidecars_album,
         "total_tracks": len(audit),
         "unchanged_tracks": len(unchanged_tracks),
         "skipped_tracks": len(skipped_tracks),
@@ -1058,20 +1663,25 @@ def organize_directory(
         "changes": moves,
         "error_details": errors,
         "errors": len(errors),
+        "avisos": plano["avisos"],
+        "pastas_vazias_seriam_removidas": plano["pastas_seriam_removidas"],
+        "pastas_vazias_removidas": [],
+        "pastas_mantidas": plano["pastas_mantidas"],
+        "moved": 0,
+        "run_id": None,
     }
     if dry_run:
-        _emit_dry_run(root, moves, show_files)
-        return {
-            **report,
-            "moved": 0,
-            "run_id": None,
-        }
+        _emit_dry_run(
+            root,
+            moves,
+            show_files,
+            avisos=plano["avisos"],
+            pastas_seriam_removidas=plano["pastas_seriam_removidas"],
+            pastas_mantidas=plano["pastas_mantidas"],
+        )
+        return report
     if not moves:
-        return {
-            **report,
-            "moved": 0,
-            "run_id": None,
-        }
+        return report
 
     ui.step(
         f"Aplicando {track_count} faixa(s) e "
@@ -1095,11 +1705,17 @@ def organize_directory(
                 "undo_temp": None,
             }
         )
-    journal = {
+    journal: dict[str, Any] = {
         "root": root,
         "started": time.time(),
         "status": "em_andamento",
         "moves": entries,
+        # Pastas criadas pelos destinos e as vazias previstas/removidas:
+        # o undo recria a origem e limpa o destino vazio a partir daqui.
+        "pastas_criadas": _pastas_criadas_previstas(root, moves),
+        "pastas_seriam_removidas": plano["pastas_seriam_removidas"],
+        "pastas_removidas": [],
+        "pastas_mantidas": plano["pastas_mantidas"],
     }
     if run_dir:
         _save_journal(run_dir, journal)
@@ -1119,18 +1735,27 @@ def organize_directory(
             moved += 1
             if run_dir:
                 _save_journal(run_dir, journal)
+        # Só as esvaziadas por esta execução, revalidando na hora: sobrou
+        # qualquer coisa (desconhecido/lixo de SO incluído), fica e é dito.
+        removidas, mantidas_agora = _remover_pastas_vazias(
+            root, plano["pastas_seriam_removidas"]
+        )
+        mantidas = {str(item["pasta"]): item for item in plano["pastas_mantidas"]}
+        for item in mantidas_agora:
+            mantidas[str(item["pasta"])] = item
+        report["pastas_vazias_removidas"] = removidas
+        report["pastas_mantidas"] = list(mantidas.values())
+        journal["pastas_removidas"] = removidas
+        journal["pastas_mantidas"] = report["pastas_mantidas"]
         journal["status"] = "concluida"
         if run_dir:
             _save_journal(run_dir, journal)
     except BaseException:
-        if run_dir:
-            _rollback_moves(run_dir, journal)
-        else:
-            # Sem journal, ainda tentamos reverter as movimentações concluídas.
-            temp_journal = {"moves": entries, "status": "interrompida"}
-            for entry in entries:
-                entry["undo_state"] = None
-            _rollback_moves(None, temp_journal)
+        # Sem journal, ainda tentamos reverter as movimentações concluídas.
+        temp_journal = journal if run_dir else {**journal, "status": "interrompida"}
+        for entry in entries:
+            entry["undo_state"] = None
+        _rollback_moves(run_dir, temp_journal)
         raise
 
     if run_dir:
@@ -1144,16 +1769,12 @@ def organize_directory(
         )
         for old in old_runs[: max(0, len(old_runs) - _KEEP_RUNS)]:
             try:
-                import shutil
-
                 shutil.rmtree(os.path.join(base, old))
             except OSError:
                 logger.debug("Não foi possível remover journal antigo %s", old)
-    return {
-        **report,
-        "moved": moved,
-        "run_id": run_id,
-    }
+    report["moved"] = moved
+    report["run_id"] = run_id
+    return report
 
 
 def _emit_operation_summary(
@@ -1165,10 +1786,16 @@ def _emit_operation_summary(
         conclusao = "Simulação concluída; nenhum arquivo foi alterado."
         verb = "seriam movidas"
         companion_verb = "seriam movidos"
+        pastas_rotulo = "Pastas vazias que seriam removidas"
+        pastas_n = len(result.get("pastas_vazias_seriam_removidas") or [])
     else:
         conclusao = "Organização concluída."
         verb = "movidas"
         companion_verb = "movidos"
+        pastas_rotulo = "Pastas vazias removidas"
+        pastas_n = len(result.get("pastas_vazias_removidas") or [])
+    avisos = result.get("avisos") or []
+    mantidas = result.get("pastas_mantidas") or []
 
     def linha(
         rotulo: str, valor: int, tom: str, explicacao: str = ""
@@ -1188,10 +1815,18 @@ def _emit_operation_summary(
                 ),
                 linha(f"Faixas {verb}", result["tracks"], "verde"),
                 linha(
-                    f"Arquivos acompanhantes {companion_verb}",
-                    result["sidecars"],
+                    f"Relacionados da faixa {companion_verb}",
+                    result.get("sidecars_faixa", 0),
                     "cinza",
                 ),
+                linha(
+                    f"Relacionados do álbum {companion_verb}",
+                    result.get("sidecars_album", 0),
+                    "cinza",
+                ),
+                linha(pastas_rotulo, pastas_n, "verde"),
+                linha("Pastas mantidas com sobra", len(mantidas), "amarelo"),
+                linha("Avisos (ficam no lugar)", len(avisos), "amarelo"),
                 linha(
                     "Faixas sem alterações",
                     result["unchanged_tracks"],
@@ -1217,6 +1852,18 @@ def _emit_operation_summary(
                 ap.titulo_secao("Álbuns/pastas alterados"),
                 ap.texto("Nenhum.", recuo=3),
             )
+
+    _emit_pastas_e_avisos(
+        root,
+        pastas_removidas=(
+            result.get("pastas_vazias_seriam_removidas")
+            if dry_run
+            else result.get("pastas_vazias_removidas")
+        ),
+        titulo_removidas=pastas_rotulo,
+        pastas_mantidas=mantidas,
+        avisos=avisos,
+    )
 
     unchanged_by_folder: dict[str, int] = {}
     for record in result["unchanged"]:
@@ -1321,6 +1968,20 @@ def cmd_organize(
                     ui.LinhaResumo("Restaurados", result.get("restored", 0)),
                     ui.LinhaResumo(
                         "Seriam restaurados", result.get("would_restore", 0)
+                    ),
+                    ui.LinhaResumo(
+                        "Pastas de origem recriadas",
+                        result.get(
+                            "pastas_recriadas",
+                            result.get("pastas_recriadas_seriam", 0),
+                        ),
+                    ),
+                    ui.LinhaResumo(
+                        "Pastas de destino vazias removidas",
+                        result.get(
+                            "pastas_destino_removidas",
+                            result.get("pastas_destino_removidas_seriam", 0),
+                        ),
                     ),
                     ui.LinhaResumo("Conflitos", result.get("conflict", 0)),
                     ui.LinhaResumo("Ausentes", result.get("missing", 0)),
