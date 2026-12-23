@@ -100,7 +100,7 @@ EXEMPLOS = {
     ),
     "cleanup": ("cleanup [PASTA] [--apagar] [--idade HORAS]", "cleanup --apagar"),
     "fila": (
-        "fila [adicionar|listar|nome|repetir|limpar|baixar] [LINK ...]",
+        "fila [adicionar|listar|nome|repetir|limpar|baixar|remover] [LINK ...]",
         "fila baixar",
     ),
     "update": ("update [--check] [-y]", "update --check"),

@@ -1998,7 +1998,7 @@ _COMMAND_DESCRIPTIONS_PT = {
     "config": "Mostra e altera o config.ini sem abrir um editor: show, path, get CHAVE, set CHAVE VALOR (preserva comentários), reset (recria com todas as opções), completar (acrescenta as opções que faltam) e perfis. Credenciais ficam ocultas.",
     "duplicates": "Acha faixas repetidas e diz qual cópia fica; --mover leva as sobras para _duplicatas (sem apagar) e --desfazer devolve; --historico lista as faixas baixadas mais de uma vez; --por-isrc também junta a mesma gravação em lançamentos diferentes; --versoes só informa a mesma música em versões diferentes.",
     "cleanup": "Limpa temporários de download abandonados e pastas vazias. Simula por padrão; --apagar remove de verdade.",
-    "fila": "Fila de links do Atalho do iOS: adicionar, listar, nome, repetir, limpar e baixar (direto no terminal, o mesmo que dl @fila).",
+    "fila": "Fila única compartilhada (Qobuz + Tidal) do Atalho do iOS: adicionar, listar, nome, repetir, limpar, baixar e remover (direto no terminal, o mesmo que dl @fila).",
     "update": "Confere o PyPI e atualiza o programa pelo jeito certo (pip, pipx, Docker, a-Shell). --check só confere.",
     "completion": "Gera o autocompletar do shell (bash, zsh, fish, powershell) a partir dos comandos reais.",
     "hooks": "Exemplos de hooks (--on-complete/--on-finish) para PowerShell, CMD, bash/zsh e Termux, com os dados em variáveis QOBUZ_DL_*.",
@@ -2243,8 +2243,9 @@ def _pede_reset(argv: list) -> bool:
 
 
 async def _baixar_fontes(qobuz: Any, fontes: list[str]) -> Any:
-    """`dl`: baixa as URLs. `@fila` também esvazia a fila de links do Atalho
-    (`python3 -m qobuz_dl.fila adicionar LINK`), um link por vez.
+    """`dl`: baixa as URLs. `@fila` também esvazia a fila única compartilhada
+    (`python3 -m qobuz_dl.fila adicionar LINK`, Qobuz e Tidal), um link por
+    vez: Qobuz nativo, Tidal delegado ao dono, na ordem global.
 
     Devolve o `fila.Resultado` quando a fila foi consumida (None nos demais
     casos, inclusive quando a fila está ocupada por outro download); o
@@ -2264,6 +2265,9 @@ async def _baixar_fontes(qobuz: Any, fontes: list[str]) -> Any:
             ao_link=modo.definir_link if modo else None,
             problemas=modo.problemas if modo else None,
             ao_falhar=modo.registrar_link_falho if modo else None,
+            sessao_atalho=modo is not None,
+            ao_item=modo.definir_item if modo else None,
+            ao_item_fim=modo.finalizar_item if modo else None,
         )
     except _fila.FilaOcupada as exc:
         ui.warn(str(exc))
@@ -2801,6 +2805,7 @@ async def async_main() -> None:
             _fila.executar(
                 getattr(offline_args, "action", "listar"),
                 getattr(offline_args, "items", []),
+                perfil=getattr(offline_args, "perfil", None),
             )
         )
 

@@ -150,7 +150,7 @@ Baixa por URL de álbum, faixa, artista, gravadora ou playlist do Qobuz, ou um a
 
 | Opção | Valor | O que faz | Padrão |
 | :--- | :--- | :--- | :--- |
-| `URL_OU_ARQUIVO` | `URL_OU_ARQUIVO` | uma ou mais URLs (separadas por espaço) ou um arquivo de texto; @fila baixa também a fila de links do modo Atalho (python3 -m qobuz_dl.fila adicionar LINK) |  |
+| `URL_OU_ARQUIVO` | `URL_OU_ARQUIVO` | uma ou mais URLs (separadas por espaço) ou um arquivo de texto; @fila baixa também a fila única compartilhada do modo Atalho (python3 -m qobuz_dl.fila adicionar LINK; Qobuz e Tidal) |  |
 | `-b`, `--blacklist` | `ARQUIVO` | Caminho para um arquivo de texto contendo palavras-chave para ignorar (blacklist) |  |
 | `--filter-label` | `GRAVADORA` | Baixa só lançamentos desta gravadora (nome, ID numérico ou URL da gravadora no Qobuz) |  |
 | `--dry-run` |  | Simula o que seria baixado sem fazer o download de fato. |  |
@@ -1029,16 +1029,16 @@ Limpa temporários de download abandonados e pastas vazias. Simula por padrão; 
 
 ## fila
 
-Fila de links do Atalho do iOS: adicionar, listar, nome, repetir, limpar e baixar (direto no terminal, o mesmo que dl @fila).
+Fila única compartilhada (Qobuz + Tidal) do Atalho do iOS: adicionar, listar, nome, repetir, limpar, baixar e remover (direto no terminal, o mesmo que dl @fila).
 
-**Uso:** `qobuz-dl fila [adicionar|listar|nome|repetir|limpar|baixar] [LINK ...]`
+**Uso:** `qobuz-dl fila [adicionar|listar|nome|repetir|limpar|baixar|remover] [LINK ...]`
 
 **Saída diferente de 0:** 2 se falta o link (adicionar, nome), o argumento é inválido ou algum link adicionado não é do Qobuz; com baixar, 1 se algum link não baixou (ele fica em .falhou; 'fila repetir' devolve à fila) ou se a fila estava ocupada por outro download
 
 | Opção | Valor | O que faz | Padrão |
 | :--- | :--- | :--- | :--- |
-| `action` | `adicionar|listar|nome|repetir|limpar|baixar` | o que fazer (padrão: listar) | `listar` |
-| `LINK` | `LINK` | links do Qobuz (adicionar, nome, baixar) ou o que limpar (tudo, pendentes ou falhos) |  |
+| `action` | `adicionar|listar|nome|repetir|limpar|baixar|remover` | o que fazer (padrão: listar) | `listar` |
+| `LINK` | `LINK` | links do Qobuz/Tidal (adicionar, nome, baixar), o que limpar (tudo, pendentes ou falhos) ou posição/link p/ remover |  |
 | `--max-workers`, `--concurrency` | `N` | número máximo de downloads paralelos (padrão: 3; 1 = sequencial; também lê max_workers do config.ini) |  |
 | `--segment-workers` | `N` | threads usadas internamente no fallback de download segmentado |  |
 | `--download-parts` | `N` | conexões por arquivo de áudio inteiro (1 a 4; padrão: 1 -- uma só). Divide o arquivo em faixas de bytes; se o servidor não aceitar, volta sozinho para uma conexão. Com --max-workers > 1 o total de conexões é limitado |  |
