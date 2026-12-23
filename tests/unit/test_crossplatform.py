@@ -79,6 +79,9 @@ def test_backup_sem_segredos(tmp_path):
         encoding="utf-8",
     )
     destino = plat.backup_config_sem_segredos(str(config))
+    # Contrato daqui, mesmo com o núcleo 0.9.3 presente: nome ao lado
+    # do config (o backup do núcleo usa config-backup-<carimbo>.ini).
+    assert destino.endswith("config.ini.backup.ini")
     texto = open(destino, encoding="utf-8").read()
     assert "segredo" not in texto
     assert "<redacted>" in texto
@@ -154,6 +157,9 @@ def test_config_backup_e_library_export(tmp_path, monkeypatch):
 
 def test_ajustar_caminho_multibyte_nao_trava():
     # Caso do devin-ai: base longa + componente multibyte com ponto.
+    # Com o núcleo 0.9.3 presente isto travava a suíte inteira: o
+    # ajustar_caminho_total do núcleo não encolhe o componente e o
+    # laço nunca termina; a ponte usa a reserva local aqui.
     base = "C:\\" + "x" * 246
     caminho = plat.ajustar_caminho_total(
         base, "夜に駆ける.完全生産限定盤", sistema="win32"
