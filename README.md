@@ -540,7 +540,7 @@ Formato dos eventos, variáveis, segurança e limites: [`docs/EVENTOS_E_HOOKS.md
 
 ### 📲 Baixar por um Atalho do iOS (a-Shell "Execute Long Command")
 
-Com `--atalho`, o download roda no **Execute Long Command** do a-Shell e avisa cada etapa no banner do iOS. Passo a passo, fila de links e solução de problemas: [`docs/IOS_ATALHO.md`](docs/IOS_ATALHO.md).
+Com `--atalho`, o download roda no **Execute Long Command** do a-Shell e avisa cada etapa no banner do iOS em telas de até 32 caracteres (progresso como tela-casa a cada 2,5 s, nome cortado no meio, sequencial com faixa atual + %, paralelo agregado/em voo por fase; parcial com nome e motivo, resultado só em texto puro). Passo a passo, fila de links e solução de problemas: [`docs/IOS_ATALHO.md`](docs/IOS_ATALHO.md).
 
 **Fila única sem o Long Command:** a fila é compartilhada entre Qobuz, Tidal e `udl` — qualquer porta aceita link dos dois serviços. O Atalho só adiciona (`python3 -m qobuz_dl.fila adicionar "LINK"`, Qobuz ou Tidal) e você baixa direto no a-Shell, quando quiser, com `qobuz-dl fila baixar` (o mesmo que `qobuz-dl dl @fila`): esvazia tudo na ordem global, Qobuz nativo e Tidal delegado ao dono. `qobuz-dl fila` lista o que espera; `fila repetir`, `fila limpar` e `fila remover` gerenciam os itens.
 

@@ -3884,8 +3884,18 @@ async def async_main() -> None:
     # None (e custo zero) quando o comando não baixa ou nada foi configurado.
     _automacao = _hooks.preparar(arguments, config, section, _versao_pacote)
     # Modo Atalho do iOS (--atalho): banner de progresso + resumo em texto puro.
+    try:
+        _concorrencia = int(
+            getattr(arguments, "max_workers", None)
+            or config.get(section, "max_workers", fallback="3")
+        )
+    except (TypeError, ValueError):
+        _concorrencia = 0
     _modo_atalho = _atalho.preparar(
-        arguments, _versao_pacote, automacao_ativa=_automacao is not None
+        arguments,
+        _versao_pacote,
+        automacao_ativa=_automacao is not None,
+        concorrencia=_concorrencia,
     )
     _partida.parar()  # o modo completo assume o banner (ou não há banner)
     _sessao_ok = False

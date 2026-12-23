@@ -848,7 +848,21 @@ def preparar(
         return None
     events.reiniciar()
     if cfg.eventos_arquivo:
-        events.configurar(cfg.eventos_arquivo)
+        # Resultado do Atalho é só texto puro: NDJSON no stderr (`-`)
+        # vazaria para o resultado. Arquivo continua valendo; assinantes
+        # (hooks/Atalho) recebem os eventos do mesmo jeito.
+        atalho_ligado = bool(getattr(arguments, "atalho", False)) or (
+            str(
+                (ambiente if ambiente is not None else os.environ).get(
+                    "QOBUZ_DL_ATALHO", ""
+                )
+            )
+            .strip()
+            .lower()
+            in ("1", "true", "yes", "on", "sim", "s")
+        )
+        if not (atalho_ligado and cfg.eventos_arquivo.strip() == "-"):
+            events.configurar(cfg.eventos_arquivo)
     automacao = Automacao(cfg)
     automacao.iniciar()
     events.sessao_iniciada(comando, versao)

@@ -58,7 +58,7 @@ except ImportError:
 from qobuz_dl import rede, ui
 from qobuz_dl.api import musicbrainz
 from qobuz_dl.apple import links as apple_links
-from qobuz_dl.auxiliares import postprocess, vigia
+from qobuz_dl.auxiliares import events, postprocess, vigia
 from qobuz_dl.auxiliares.utils import (
     album_titulo_completo,
     classify_release_type,
@@ -401,8 +401,26 @@ def emit_progress_json(settings: Any, event: Any, **fields: Any) -> None:
     inglês (track_start etc.) são traduzidos aqui. Só emite algo se
     settings.progress_json estiver ligado.
     """
+    # Fase em voo p/ o banner do Atalho (mapa curto), mesmo sem
+    # --progress-json: é evento interno, nunca texto do resultado.
+    if event in ("faixa_iniciada", "track_start"):
+        events.fase(
+            numero=fields.get("indice") or fields.get("numero") or "",
+            item_id=fields.get("track_id") or "",
+            titulo=str(fields.get("titulo") or ""),
+            fase="baixando",
+        )
     if not getattr(settings, "progress_json", False):
         return
+    # Resultado do Atalho é só texto puro: JSON de progresso não vaza
+    # para o stdout que o Atalho devolve (o banner é o canal ao vivo).
+    try:
+        from qobuz_dl.auxiliares import atalho as _atalho
+
+        if _atalho.ativo() is not None:
+            return
+    except Exception:
+        pass
     import json as _json
 
     payload = {
@@ -4182,6 +4200,13 @@ class Download:
         # Qualidade real e snapshot do MESMO parse das tags: o probe
         # final abaixo só roda se ela vier desconhecida.
         _resultado_tags: dict = {}
+        events.fase(
+            root_dir,
+            track_no,
+            track_metadata.get("id") or "",
+            _get_title(track_metadata),
+            fase="tags",
+        )
         try:
             await loop.run_in_executor(
                 heavy_executor(getattr(self.settings, "max_workers", 1)),
@@ -4295,6 +4320,13 @@ class Download:
                             tqdm.write(linha)
                 return resultado_letras
 
+            events.fase(
+                root_dir,
+                track_no,
+                track_metadata.get("id") or "",
+                track_title,
+                fase="letra",
+            )
             resultado_letras = await ui.run_in_executor(
                 loop,
                 lyrics_executor(getattr(self.settings, "max_workers", 1)),
@@ -5556,6 +5588,15 @@ async def _get_cover_and_embed(
 
     if not precisa_salva and not precisa_embed:
         return _COVER_SOURCES.get(chave_origem)
+
+    events.fase(
+        str(dirn),
+        "",
+        "",
+        str(track_title or album or ""),
+        fase="capa",
+        detalhe="Consultando Apple · capa" if og_cover else "Buscando capa",
+    )
 
     _avisos_capa: set[str] = set()
 

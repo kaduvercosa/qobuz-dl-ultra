@@ -245,8 +245,12 @@ def posicao_sessao(ambiente: Any = None) -> tuple[int, int] | None:
 
 
 def link_curto(link: str, limite: int = 40) -> str:
-    """`play.qobuz.com/album/123` (sem esquema, cortado)."""
+    """`play.qobuz.com/album/123` (sem esquema/query/fragmento, cortado).
+
+    Query pode trazer token/código: nunca vai ao resultado do Atalho.
+    """
     texto = re.sub(r"^https?://", "", str(link).strip())
+    texto = texto.split("?")[0].split("#")[0]
     return texto if len(texto) <= limite else texto[: limite - 1] + "…"
 
 
@@ -629,6 +633,7 @@ class Item:
     perfil: str = ""  # perfil gravado no item ("" = padrão do dono)
     tentativas: int = 0
     flags: list[str] = field(default_factory=list)
+    nome_legivel: str = ""  # nome aprendido no download (nunca só o ID)
 
     @property
     def dono(self) -> str:
@@ -672,7 +677,7 @@ class Resultado:
     itens: list[ItemResultado] = field(default_factory=list)
 
 
-_CAMPOS_ITEM = ("programa", "perfil", "tentativas", "flags", "motivo")
+_CAMPOS_ITEM = ("programa", "perfil", "tentativas", "flags", "motivo", "nome")
 
 
 def _texto_item(
@@ -682,6 +687,7 @@ def _texto_item(
     tentativas: int = 0,
     flags: Iterable[str] = (),
     motivo: str = "",
+    nome: str = "",
 ) -> str:
     """Conteúdo do arquivo do item (formato igual nos três programas)."""
     linhas = [str(link).strip()]
@@ -697,6 +703,8 @@ def _texto_item(
         linhas.append("flags: " + json.dumps(lista_flags, ensure_ascii=False))
     if motivo:
         linhas.append("motivo: " + " ".join(str(motivo).split())[:200])
+    if nome:
+        linhas.append("nome: " + " ".join(str(nome).split())[:200])
     return "\n".join(linhas) + "\n"
 
 
@@ -712,6 +720,7 @@ def _ler_item_texto(texto: str) -> dict[str, Any] | None:
         "tentativas": 0,
         "flags": [],
         "motivo": "",
+        "nome": "",
     }
     for linha in linhas[1:]:
         texto_linha = linha.strip()
@@ -833,6 +842,7 @@ class Fila:
             perfil=dados["perfil"],
             tentativas=dados["tentativas"],
             flags=list(dados["flags"]),
+            nome_legivel=dados.get("nome", ""),
         )
 
     def _antes_de_ler(self) -> None:
@@ -966,6 +976,17 @@ class Fila:
         if chave[0] == PROGRAMA_LOCAL:
             return cache.get(f"{chave[1]}:{chave[2]}", "")
         return ""
+
+    def nome_no_cache(self, link: str) -> str:
+        """Só o cache compartilhado (sem rede, sem slug inventado)."""
+        chave = chave_geral(link)
+        return self._nome_no_cache(self.nomes(), chave) if chave else ""
+
+    def guardar_nome_do_link(self, link: str, nome: str) -> None:
+        """Grava no cache o nome aprendido (JSON do dono/download)."""
+        chave = chave_geral(link)
+        if chave and str(nome).strip():
+            self.guardar_nome(self._indice_nome(chave), str(nome).strip())
 
     def nome_do_link(
         self,
@@ -1246,21 +1267,26 @@ class Fila:
                     item.tentativas,
                     item.flags,
                     item.motivo,
+                    item.nome_legivel,
                 )
             )
         _com_retry_windows(functools.partial(os.replace, temporario, item.caminho))
 
-    def falhar(self, item: Item, motivo: str = "") -> None:
+    def falhar(self, item: Item, motivo: str = "", nome: str = "") -> None:
         try:
             item.tentativas += 1
             if motivo:
                 item.motivo = " ".join(motivo.split())[:200]
+            if nome:
+                item.nome_legivel = " ".join(str(nome).split())[:200]
             self._regravar(item)
             self._mover(item, SUFIXO_FALHOU, "falhou")
         except OSError:
             pass  # o arquivo sumiu: o link já não está na fila, não há o que marcar
 
-    def registrar_falho(self, link: str, motivo: str = "", perfil: str = "") -> None:
+    def registrar_falho(
+        self, link: str, motivo: str = "", perfil: str = "", nome: str = ""
+    ) -> None:
         """Link dado na linha de comando que falhou: `repetir` também o traz."""
         try:
             self._garantir()
@@ -1275,6 +1301,7 @@ class Fila:
                         perfil,
                         tentativas=1,
                         motivo=motivo,
+                        nome=nome,
                     )
                 )
             _com_retry_windows(
@@ -1456,6 +1483,7 @@ class Fila:
                             dados["tentativas"],
                             dados["flags"],
                             dados["motivo"] if sufixo == SUFIXO_FALHOU else "",
+                            dados.get("nome", ""),
                         )
                     )
                 _com_retry_windows(functools.partial(os.replace, temporario, destino))
@@ -1759,8 +1787,10 @@ async def delegar_item(
     """Roda o programa dono p/ um item; devolve o JSON dele (ou {}).
 
     Levanta ProgramaAusente (sem dono instalado) e RuntimeError com o
-    motivo quando o dono sai com erro. Ctrl+C/cancelamento mata o filho
-    e propaga, p/ o item voltar à fila.
+    motivo quando o dono sai com erro SEM resultado aproveitável.
+    Código 1 com JSON de itens = parcial (12/13 prontas): o JSON é lido
+    e agregado, nunca descartado em favor de `saiu com código 1`.
+    Ctrl+C/cancelamento mata o filho e propaga, p/ o item voltar à fila.
     """
     comando = comando_delegacao(
         item, sessao_atalho=sessao_atalho, extra_flags=extra_flags
@@ -1803,7 +1833,13 @@ async def delegar_item(
                 os.remove(arquivo_resultado)
             except OSError:
                 pass
-    if codigo != 0:
+    itens_dados = dados.get("itens")
+    aproveitavel = bool(
+        (isinstance(itens_dados, list) and itens_dados)
+        or dados.get("total")
+        or dados.get("faixas")
+    )
+    if codigo != 0 and not aproveitavel:
         detalhe = ""
         for linha in reversed(str(erro or "").splitlines()):
             if linha.strip():
@@ -1812,9 +1848,50 @@ async def delegar_item(
         raise RuntimeError(
             detalhe or f"{_INFO_PROGRAMA[item.dono]['nome']} saiu com código {codigo}"
         )
-    if dados.get("ok") is False:
+    if dados.get("ok") is False and not aproveitavel:
         raise RuntimeError("faixas com falha ou álbum incompleto")
+    if codigo != 0:
+        dados = {**dados, "ok": False, "codigo_saida": codigo}
     return dados
+
+
+def _nome_dos_dados(dados: dict[str, Any]) -> str:
+    """Nome do JSON do dono (item ou primeiro lançamento), ou ``""``."""
+    if dados.get("nome"):
+        return str(dados["nome"])
+    itens = dados.get("itens")
+    if isinstance(itens, list):
+        for item in itens:
+            if isinstance(item, dict) and item.get("nome"):
+                return str(item["nome"])
+    return ""
+
+
+def _motivo_dos_dados(dados: dict[str, Any]) -> str:
+    """Motivo curto do parcial/falha a partir do JSON do dono."""
+    if dados.get("ok") is not False and not int(dados.get("falhas") or 0):
+        return ""
+    total = int(dados.get("faixas") or dados.get("total") or 0)
+    falhas = int(dados.get("falhas") or 0)
+    detalhe = dados.get("falhas_detalhe")
+    if not (isinstance(detalhe, list) and detalhe):
+        itens = dados.get("itens")
+        if isinstance(itens, list):
+            for item in itens:
+                if isinstance(item, dict) and item.get("falhas_detalhe"):
+                    detalhe = item["falhas_detalhe"]
+                    break
+    motivo_faixa = ""
+    if isinstance(detalhe, list) and detalhe and isinstance(detalhe[0], dict):
+        motivo_faixa = str(
+            detalhe[0].get("motivo_curto") or detalhe[0].get("motivo") or ""
+        )
+    if total and falhas and total > falhas:
+        base = f"parcial: {total - falhas}/{total} prontas, {falhas} falha(s)"
+        return f"{base} ({motivo_faixa})" if motivo_faixa else base
+    if motivo_faixa:
+        return motivo_faixa
+    return "faixas com falha ou álbum incompleto"
 
 
 def _eh_ios() -> bool:
@@ -2089,6 +2166,8 @@ async def consumir(
                     else str(exc)
                 )
                 logger.warning("Falha ao baixar %s: %s", link_curto(link), exc)
+            if not motivo and dados:
+                motivo = _motivo_dos_dados(dados)
             if (
                 not motivo
                 and item_virtual.dono == PROGRAMA_LOCAL
@@ -2098,11 +2177,22 @@ async def consumir(
             ):
                 motivo = "faixas com falha ou álbum incompleto"
             chave = chave_geral(link)
+            # Nome, nesta ordem: JSON do dono -> cache da fila -> nome
+            # aprendido gravado no item -> slug (Qobuz). Nunca só o ID
+            # quando algum nome existe.
+            nome = (
+                _nome_dos_dados(dados)
+                or f.nome_no_cache(link)
+                or item_virtual.nome_legivel
+                or f.nome_do_link(link, rede=False)
+            )
+            if nome:
+                f.guardar_nome_do_link(link, nome)
             registro = ItemResultado(
                 link=link,
                 programa=item_virtual.dono,
                 tipo=chave[1] if chave else "",
-                nome=f.nome_do_link(link, rede=False),
+                nome=nome,
                 ok=not motivo,
                 motivo=motivo,
                 dados=dados,
@@ -2117,9 +2207,14 @@ async def consumir(
                 if item is not None and simulacao:
                     retidos.append(item)  # simulação não muda a fila
                 elif item is not None:
-                    f.falhar(item, motivo)
+                    f.falhar(item, registro.motivo or motivo, nome=registro.nome)
                 elif not simulacao:
-                    f.registrar_falho(link, motivo, perfil=item_virtual.perfil)
+                    f.registrar_falho(
+                        link,
+                        registro.motivo or motivo,
+                        perfil=item_virtual.perfil,
+                        nome=registro.nome,
+                    )
             elif item is not None:
                 if simulacao:
                     retidos.append(item)
@@ -2195,7 +2290,7 @@ def _comando_listar(fila: Fila) -> int:
     nomes = fila.nomes_dos_links(
         [item.link for item in todos], orcamento_s=LISTAR_ORCAMENTO_S
     )
-    nome_de = {id(item): nome for item, nome in zip(todos, nomes)}
+    nome_de = {id(item): nome or item.nome_legivel for item, nome in zip(todos, nomes)}
     for titulo, itens in (
         ("Baixando", andamento),
         ("Esperando", pendentes),
@@ -2248,7 +2343,7 @@ def _comando_remover(fila: Fila, alvo: str) -> int:
     if item is None:
         print(f"Nada removido: {alvo} não está esperando nem falhou na fila.")
         return 1
-    nome = fila.nome_do_link(item.link, rede=False)
+    nome = fila.nome_do_link(item.link, rede=False) or item.nome_legivel
     print(f"Removido da fila:\n{rotulo_com_nome(item.link, nome)}")
     return 0
 

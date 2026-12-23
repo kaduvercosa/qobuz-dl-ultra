@@ -490,30 +490,30 @@ def test_banner_mostra_a_tela_da_fila() -> None:
     agora = [100.0]
     a = _atalho_novo(relogio=lambda: agora[0])
     a.definir_link(3, 5, 2)
-    assert a.titulo() == "Fila: 2 esperando · link 3/5"  # ainda sem lançamento
+    assert a.titulo() == "Fila 3/5 · Lendo o link · 0 s"  # prefixo, sem lançamento
     events.lancamento_iniciado("/m/A", "Album", "Disco", "Artista", "1", 12)
     telas = []
     for _ in range(4):
         telas.append(a.titulo())
         agora[0] += atalho.ROTACAO_S
-    assert "Fila: 2 esperando · link 3/5" in telas
-    assert telas[0] == "[ ÁLBUM ] 1 · faixa 1/12"  # sem "/N": a fila mistura tipos
+    assert any(t.startswith("Fila 3/5 ·") for t in telas)
+    assert telas[0] == "Fila 3/5 · Álbum 0/12 · Artista"  # progresso-casa com prefixo
     events.desassinar(a.ao_evento)
 
 
 def test_tela_da_fila_sem_ninguem_esperando() -> None:
     a = _atalho_novo()
     a.definir_link(5, 5, 0)
-    assert a.titulo() == "Fila · link 5/5"
+    assert a.titulo() == "Fila 5/5 · Lendo o link · 0 s"
     events.desassinar(a.ao_evento)
 
 
 def test_esperados_deixa_de_valer_com_a_fila() -> None:
     a = _atalho_novo(esperados=3)
     events.lancamento_iniciado("/m/A", "Album", "A", "X", "1", 4)
-    assert a.titulo().startswith("[ ÁLBUM ] 1/3")
+    assert a.titulo().startswith("Álbum 1/3 ·")
     a.definir_link(1, 3, 2)
-    assert a.titulo().startswith("[ ÁLBUM ] 1 ·")
+    assert a.titulo().startswith("Fila 1/3 · Álbum 0/4")
     events.desassinar(a.ao_evento)
 
 

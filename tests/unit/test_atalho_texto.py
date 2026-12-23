@@ -115,7 +115,6 @@ def test_leve_adicionar_invalido_texto_codigo_2(capsys):
     assert fila.Fila().pendentes() == []
 
 
-@pytest.mark.xfail(strict=True, reason="vazamento: link_curto devolve ?code=SEGREDO123")
 def test_leve_adicionar_invalido_nao_vaza_query(capsys):
     fila.executar("adicionar", [INVALIDO_QUERY])
     assert_texto_puro(capsys.readouterr().out)
@@ -128,7 +127,6 @@ def test_leve_nome_valido_texto(capsys):
     assert "[ QOBUZ · ÁLBUM ] abc123" in saida.out
 
 
-@pytest.mark.xfail(strict=True, reason="vazamento: nome inválido devolve a query")
 def test_leve_nome_invalido_nao_vaza_query(capsys):
     fila.executar("nome", [INVALIDO_QUERY])
     assert_texto_puro(capsys.readouterr().out)
@@ -341,9 +339,6 @@ def test_delegar_item_erro_texto_sem_query(monkeypatch):
 # --- flags de JSON junto do Atalho --------------------------------------------
 
 
-@pytest.mark.xfail(
-    strict=True, reason="vazamento: progress_json imprime JSON sem guarda do Atalho"
-)
 def test_progress_json_nao_devolve_json_no_atalho(capsys):
     from qobuz_dl.downloads.downloader import emit_progress_json
 
@@ -359,9 +354,6 @@ def test_progress_json_nao_devolve_json_no_atalho(capsys):
     assert_texto_puro(capsys.readouterr().out)
 
 
-@pytest.mark.xfail(
-    strict=True, reason="vazamento: --events - grava NDJSON no stderr do resultado"
-)
 def test_events_stderr_nao_devolve_ndjson_no_atalho(capsys):
     config = configparser.ConfigParser(interpolation=None)
     config.read_dict({"qobuz": {}})
