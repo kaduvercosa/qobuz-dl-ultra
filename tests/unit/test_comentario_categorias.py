@@ -573,6 +573,18 @@ class TestAchadosDevinPr97:
         assert "Fonte: Qobuz" in novo
         assert "Qualidade: 24b/96kHz / Estéreo" in novo
 
+    def test_nota_com_servico_e_pipe_apos_campo_moderno_fica(self):
+        antigo = "Tipo: Álbum\nQobuz\t|\tTipo: trilha sonora"
+        assert comentario.forcar_ordem_canonica_comentario(antigo) == antigo
+
+    def test_cabecalho_legado_com_campo_vazio_entre_barras(self):
+        novo = comentario.forcar_ordem_canonica_comentario(
+            "Qobuz |  | 24b/96kHz | Estéreo | Trk ID: 1"
+        )
+        assert "Fonte: Qobuz" in novo
+        assert "Qualidade: 24b/96kHz / Estéreo" in novo
+        assert "Trk ID: 1" in novo
+
     def test_nota_apos_letra_sem_espaco_sobrevive_a_troca(self):
         novo = comentario.mesclar_comentario(
             "Letra:Qobuz (sync) | Minha nota", {"letra": "Qobuz (plain)"}

@@ -406,18 +406,30 @@ def _valores_entrada(comentario: Any) -> list[str]:
     return [str(comentario)]
 
 
-def _linha_tecnica_legada(linha: str) -> bool:
+def _linha_tecnica_legada(linha: str, *, primeira: bool = False) -> bool:
     """Linha que é sequência técnica legada, não nota em texto livre.
 
-    Começa com serviço conhecido sem rótulo ("Qobuz | 24b/96kHz |
-    ... | Faixa Qobuz: <URL>") ou com rótulo técnico conhecido.
-    Nota que começa em texto livre ("Favorita | Tipo: trilha") não
-    é partida no ``" | "``: o trecho após a barra é parte da nota,
-    não duplicata de slot a descartar.
+    Começa com rótulo técnico conhecido, ou com serviço conhecido
+    sem rótulo na posição inicial ("Qobuz | Faixa Qobuz: <URL>") ou
+    com estrutura de cabeçalho legado (serviço seguido de
+    qualidade/canais: "Qobuz | 24b/96kHz | ..."). Serviço solto
+    depois de campos modernos, sem essa estrutura ("Qobuz\\t|\\tTipo:
+    trilha" como nota), não basta: nota que começa em texto livre
+    ("Favorita | Tipo: trilha") também não é partida no ``" | "`` --
+    o trecho após a barra é parte da nota, não duplicata de slot a
+    descartar.
     """
-    primeiro = re.split(r"\s+\|\s+", linha, maxsplit=1)[0].strip()
+    partes = [
+        parte.strip() for parte in re.split(r"(?<=\s)\|(?=\s)", linha) if parte.strip()
+    ]
+    primeiro = partes[0] if partes else ""
     if _normalizar_rotulo(primeiro) in _SERVICOS_CONHECIDOS:
-        return True
+        if primeira:
+            return True
+        return len(partes) > 1 and bool(
+            _RE_QUALIDADE_LEGADA.match(partes[1])
+            or _normalizar_rotulo(partes[1]) in _CANAIS_LEGADOS
+        )
     casamento = _RE_LINHA_ROTULADA.match(primeiro)
     if not casamento:
         return False
@@ -456,10 +468,10 @@ def _segmentos_de_valor(texto: str, *, cabecalho_legado: bool = False) -> list[s
     else:
         trechos = [
             trecho
-            for linha in linhas
+            for indice, linha in enumerate(linhas)
             for trecho in (
                 _RE_CORTE_LEGADO.split(linha)
-                if _linha_tecnica_legada(linha)
+                if _linha_tecnica_legada(linha, primeira=indice == 0)
                 else [linha]
             )
         ]
@@ -479,8 +491,13 @@ _CANAIS_LEGADOS = {"mono", "estereo", "4.0", "5.1", "7.1"}
 
 
 def _partir_cabecalho_legado(segmento: str) -> list[str]:
+    # Lookaround sem consumir os espaços: campo vazio entre barras
+    # ("Qobuz |  | 24b/96kHz") é descartado pelo filtro, sem a barra
+    # restante grudar no trecho seguinte e rejeitar o cabeçalho.
     partes = [
-        parte.strip() for parte in re.split(r"\s+\|\s+", segmento) if parte.strip()
+        parte.strip()
+        for parte in re.split(r"(?<=\s)\|(?=\s)", segmento)
+        if parte.strip()
     ]
     if len(partes) < 2 or ":" in partes[0]:
         return [segmento]
