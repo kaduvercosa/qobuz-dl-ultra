@@ -1795,6 +1795,10 @@ async def _handle_commands(qobuz: QobuzDL, arguments: Any) -> None:
         or _eh_fila_baixar(arguments)
     ) and not _fila_so_delegados(arguments):
         if not await _garantir_assinatura_ativa(qobuz):
+            # Sessão delegada da fila: recusar a troca de credenciais não
+            # é sucesso — sem código != 0 o consumidor apagaria o pedido.
+            if os.environ.get("ULTRA_DL_FILA_SESSAO", "").strip() == "1":
+                sys.exit(1)
             return
 
     try:

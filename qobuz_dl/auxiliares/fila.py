@@ -62,6 +62,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -1564,6 +1565,55 @@ def _executavel_configurado(programa: str) -> str:
     return ""
 
 
+def _dividir_comando_windows(comando: str) -> list[str]:
+    """Divide comando configurado pelas regras de argv do Windows.
+
+    Aspas agrupam (inclusive no meio do argumento, ex.:
+    `--proxy="http://127.0.0.1:8080"`), barras invertidas só escapam
+    aspas (2n barras + aspa = n barras e fecha/abre grupo; 2n+1 = n
+    barras e aspa literal).
+    """
+    partes: list[str] = []
+    atual: list[str] = []
+    em_aspas = False
+    tem_token = False
+    i = 0
+    while i < len(comando):
+        c = comando[i]
+        if c == "\\":
+            j = i
+            while j < len(comando) and comando[j] == "\\":
+                j += 1
+            barras = j - i
+            if j < len(comando) and comando[j] == '"':
+                atual.append("\\" * (barras // 2))
+                if barras % 2:
+                    atual.append('"')
+                else:
+                    em_aspas = not em_aspas
+                i = j + 1
+            else:
+                atual.append("\\" * barras)
+                i = j
+            tem_token = True
+        elif c == '"':
+            em_aspas = not em_aspas
+            tem_token = True
+            i += 1
+        elif c.isspace() and not em_aspas:
+            if tem_token:
+                partes.append("".join(atual))
+                atual, tem_token = [], False
+            i += 1
+        else:
+            atual.append(c)
+            tem_token = True
+            i += 1
+    if tem_token:
+        partes.append("".join(atual))
+    return partes
+
+
 def resolver_programa(programa: str) -> list[str] | None:
     """Comando do programa dono, ou None se não instalado.
 
@@ -1575,10 +1625,13 @@ def resolver_programa(programa: str) -> list[str] | None:
     if explicito:
         try:
             # No Windows, shlex POSIX come as barras invertidas do caminho
-            # (C:\\...\\tdl.exe): lá a divisão é a do CMD, sem POSIX.
-            partes = shlex.split(explicito, posix=os.name != "nt")
-            if os.name == "nt":
-                partes = [parte.strip('"') for parte in partes]
+            # (C:\\...\\tdl.exe) e o não-POSIX não trata aspas no meio do
+            # argumento (--proxy="http://..."): parser de argv do Windows.
+            partes = (
+                _dividir_comando_windows(explicito)
+                if os.name == "nt"
+                else shlex.split(explicito)
+            )
         except ValueError:
             return None
         if partes and shutil.which(partes[0]):
@@ -1771,20 +1824,39 @@ async def _rodar_ios(
     os.makedirs(diretorio, exist_ok=True)
     arquivo_saida = os.path.join(diretorio, f".delegado-{uuid.uuid4().hex}.log")
     arquivo_erro = arquivo_saida + ".erro"
-    prefixo = " ".join(
-        f"{chave}={shlex.quote(valor)}"
+    variaveis = {
+        chave: valor
         for chave, valor in ambiente.items()
         if chave.startswith(("ULTRA_DL_", "QOBUZ_DL_PROFILE", "TIDAL_DL_PROFILE"))
+    }
+    # Perfil do padrão = variável vazia explícita: ausente herdaria o
+    # perfil nomeado do consumidor no shell do a-Shell.
+    for chave in ("QOBUZ_DL_PROFILE", "TIDAL_DL_PROFILE"):
+        variaveis.setdefault(chave, "")
+    prefixo = " ".join(
+        f"{chave}={shlex.quote(valor)}" for chave, valor in variaveis.items()
     )
     linha = " ".join(shlex.quote(parte) for parte in comando)
     if prefixo:
         linha = f"{prefixo} {linha}"
     if capturar:
         linha += f" > {shlex.quote(arquivo_saida)} 2> {shlex.quote(arquivo_erro)}"
+    # Renovador da marca `ativo` fora do laço bloqueado: a partida do
+    # delegado (login/índice) pode passar da validade da marca.
+    parar = threading.Event()
+
+    def _renovar() -> None:
+        fila_local = Fila(diretorio)
+        while not parar.wait(5.0):
+            fila_local.marcar_ativo()
+
+    renovador = threading.Thread(target=_renovar, daemon=True)
+    renovador.start()
     try:
         estado = os.system(linha)
-    except KeyboardInterrupt:
-        raise
+    finally:
+        parar.set()
+        renovador.join(timeout=1.0)
     codigo = (
         os.waitstatus_to_exitcode(estado)
         if hasattr(os, "waitstatus_to_exitcode")
@@ -1965,11 +2037,12 @@ async def consumir(
                         sessao_atalho=sessao_atalho,
                         extra_flags=restricoes_lista,
                     )
-                else:
-                    # Qobuz do perfil em vigor e fontes iniciais que não
-                    # são link (lista.txt etc.): baixador nativo, como
-                    # antes da fila única.
+                elif item_virtual.dono == PROGRAMA_LOCAL or os.path.isfile(link):
+                    # Qobuz do perfil em vigor e arquivo de lista inicial
+                    # (lista.txt): baixador nativo, como antes da fila única.
                     await baixar([link])
+                else:
+                    raise RuntimeError(f"link não reconhecido: {link_curto(link)}")
             except (asyncio.CancelledError, KeyboardInterrupt, SystemExit):
                 if item is not None:
                     f.devolver(item)  # não foi baixado: continua na fila

@@ -608,11 +608,10 @@ def test_consumir_iniciais_e_problemas(tmp_path):
             problemas=lambda: contador[0],
         )
     )
-    # Tidal delegou e falhou; fonte não-link (lista.txt) vai ao baixador
-    # nativo; Qobuz contou problema do contador.
+    # Tidal delegou e falhou; lixo é link inválido; Qobuz contou problema.
     assert resultado.links == 3
-    assert len(resultado.falharam) == 2
-    assert len(f.falhos()) == 2
+    assert len(resultado.falharam) == 3
+    assert len(f.falhos()) == 3
 
 
 def test_executar_uso_errado(tmp_path):
@@ -717,8 +716,10 @@ def test_dry_run_delega_restricao_e_nao_muda_fila(tmp_path):
     assert f.contar_pendentes() == 2  # simulação não conclui nem remove
 
 
-def test_lista_txt_com_fila_vai_ao_baixador_nativo(tmp_path):
-    f = fila.Fila(str(tmp_path))
+def test_lista_txt_com_fila_vai_ao_baixador_nativo(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "lista.txt").write_text(Q_ALBUM + "\n", encoding="utf-8")
+    f = fila.Fila(str(tmp_path / "fila"))
     f.adicionar(Q_ALBUM)
     chamadas: list[list[str]] = []
 
@@ -800,3 +801,50 @@ def test_fila_so_delegados_sem_sessao_qobuz(tmp_path, monkeypatch):
     assert cli._fila_so_delegados(args) is False
     args_lista = argparse.Namespace(command="dl", SOURCE=["lista.txt", "@fila"])
     assert cli._fila_so_delegados(args_lista) is False
+
+
+def test_dividir_comando_windows():
+    dividir = fila._dividir_comando_windows
+    assert dividir(r"C:\Program Files\tdl.exe dl") == [
+        r"C:\Program Files\tdl.exe",
+        "dl",
+    ] or dividir(r'"C:\Program Files\tdl.exe" dl') == [
+        r"C:\Program Files\tdl.exe",
+        "dl",
+    ]
+    assert dividir(r'qdl --proxy="http://127.0.0.1:8080"') == [
+        "qdl",
+        "--proxy=http://127.0.0.1:8080",
+    ]
+    assert dividir(r"C:\Users\eu\tdl.exe") == [r"C:\Users\eu\tdl.exe"]
+
+
+def test_ios_perfil_padrao_vazio_explicito(tmp_path, monkeypatch):
+    comandos: list[str] = []
+    monkeypatch.setattr(fila, "_eh_ios", lambda: True)
+    monkeypatch.setattr(fila.os, "system", lambda linha: comandos.append(linha) or 0)
+    monkeypatch.setattr(
+        fila, "resolver_programa", lambda programa: ["python3", "-m", "qobuz_dl"]
+    )
+    monkeypatch.setenv("QOBUZ_DL_PROFILE", "trabalho")
+    item = fila.Item(
+        "x.link",
+        str(tmp_path / "x.link"),
+        Q_ALBUM,
+        "andamento",
+        programa="qobuz",
+        perfil="",
+    )
+    _roda(fila.delegar_item(item, 1, 1, str(tmp_path)))
+    assert "QOBUZ_DL_PROFILE=''" in comandos[0]
+
+
+def test_fonte_inicial_invalida_falha(tmp_path):
+    f = fila.Fila(str(tmp_path))
+
+    async def baixar(links):  # pragma: no cover
+        raise AssertionError
+
+    resultado = _roda(fila.consumir(baixar, ["https://qobuz.com/"], fila=f))
+    assert resultado.falharam == ["https://qobuz.com/"]
+    assert len(f.falhos()) == 1
