@@ -40,6 +40,7 @@ from ultra_core.tags import (
 )
 
 from qobuz_dl.apple import links as apple_links
+from qobuz_dl.auxiliares.plataforma import mtime_assinatura_confiavel
 from qobuz_dl.auxiliares.utils import (
     classify_release_type,
     encontrar_binario,
@@ -1133,7 +1134,10 @@ def _image_dimensions(image_data: Any) -> Any:
 _COVER_COMPARE = threading.local()
 # Dimensões da capa candidata por assinatura (mtime+tamanho+inode):
 # a mesma capa do álbum é comparada faixa a faixa sem reler o arquivo
-# nem reabrir a imagem a cada vez.
+# nem reabrir a imagem a cada vez. Assinatura recente não vale (mtime
+# grosseiro do Windows/FAT repete o carimbo numa regravação rápida da
+# candidata, mesmo tamanho): relê até o mtime envelhecer -- ver
+# ``mtime_assinatura_confiavel``.
 _DIMS_CANDIDATA: dict[tuple[str, Any], Any] = {}
 _DIMS_TRAVA = threading.Lock()
 _SQUARE_TOLERANCE = 0.03  # 3% de diferença entre largura e altura ainda é "quadrada"
@@ -1171,8 +1175,9 @@ def should_replace_embedded_cover(filename: Any, candidate_path: Any) -> Any:
     try:
         assinatura = assinatura_arquivo(candidate_path)
         chave_dims = (os.path.abspath(str(candidate_path)), assinatura)
-        candidate_dimensions = None
-        if assinatura is not None:
+        # False = ainda não lido (miss ou assinatura recente demais).
+        candidate_dimensions: Any = False
+        if assinatura is not None and mtime_assinatura_confiavel(assinatura[0]):
             with _DIMS_TRAVA:
                 candidate_dimensions = _DIMS_CANDIDATA.get(chave_dims, False)
         if candidate_dimensions is False:

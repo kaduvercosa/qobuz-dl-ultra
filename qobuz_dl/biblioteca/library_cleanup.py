@@ -24,13 +24,16 @@ from __future__ import annotations
 
 import asyncio
 import os
+import stat
 import time
 from typing import Any, Optional
 
 from qobuz_dl import fileio, ui
-from qobuz_dl.biblioteca.inventario import Inventario, inventariar
 from qobuz_dl.biblioteca.inventario import (
-    temporarios_abandonados as _temporarios_do_inventario,
+    EntradaInventario,
+    Inventario,
+    entradas_temporarias_abandonadas,
+    inventariar,
 )
 
 IDADE_PADRAO_HORAS = 24.0
@@ -68,6 +71,32 @@ def _remover_pastas(pastas: list[str]) -> list[str]:
     return removidas
 
 
+def _remover_se_ainda_abandonado(
+    entrada: EntradaInventario, *, inicio: float, horas: float
+) -> bool:
+    """Apaga o temporário só se ele continua o mesmo da varredura.
+
+    Entre inventariar a árvore inteira e apagar, um download pode
+    retomar e voltar a escrever no ``.part``: ``lstat`` fresco logo
+    antes da remoção confere identidade (inode), tamanho, mtime e o
+    corte de idade original. Trocado, link ou retomado fica.
+    """
+    try:
+        atual = os.lstat(entrada.caminho)
+    except OSError:
+        return False
+    if stat.S_ISLNK(atual.st_mode) or not stat.S_ISREG(atual.st_mode):
+        return False
+    if entrada.inode and atual.st_ino != entrada.inode:
+        return False
+    if atual.st_size != entrada.tamanho or atual.st_mtime != entrada.mtime:
+        return False
+    corte = inicio - horas * 3600 if horas > 0 else inicio + 0.05
+    if atual.st_mtime > corte:
+        return False
+    return fileio.safe_remove(entrada.caminho)
+
+
 def _executar_limpeza(
     raiz: str, *, apagar: bool, horas: float
 ) -> tuple[list[str], list[str]]:
@@ -78,16 +107,20 @@ def _executar_limpeza(
     """
     inicio = time.time()
     inventario = inventariar(raiz)
-    candidatos = _temporarios_do_inventario(
+    candidatos = entradas_temporarias_abandonadas(
         inventario,
         max_age_seconds=horas * 3600,
         patterns=fileio.STALE_PATTERNS,
         inicio=inicio,
     )
     if apagar:
-        temporarios = [c for c in candidatos if fileio.safe_remove(c)]
+        temporarios = [
+            entrada.caminho
+            for entrada in candidatos
+            if _remover_se_ainda_abandonado(entrada, inicio=inicio, horas=horas)
+        ]
     else:
-        temporarios = candidatos
+        temporarios = [entrada.caminho for entrada in candidatos]
     # Em simulação os temporários ainda existem: conte-os como já removidos.
     vazias = pastas_vazias(raiz, ignorar=frozenset(temporarios), inventario=inventario)
     if apagar:

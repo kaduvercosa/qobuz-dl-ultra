@@ -38,6 +38,9 @@ class EntradaInventario:
     eh_link: bool = False
     tamanho: int = 0
     mtime: float = 0.0
+    # Identidade na varredura: quem apaga confere se o arquivo ainda é
+    # o mesmo (não foi trocado/retomado) antes de remover.
+    inode: int = 0
 
     @property
     def nome(self) -> str:
@@ -55,6 +58,10 @@ class Inventario:
     raiz: str
     entradas: list[EntradaInventario] = field(default_factory=list)
     erros: list[tuple[str, str]] = field(default_factory=list)
+    # Contagens de áudio agregadas por (extensões, profundidade):
+    # {pasta normalizada: total}. Inventário é retrato da varredura;
+    # quem mutar ``entradas`` depois deve montar outro inventário.
+    _contagens_audio: dict = field(default_factory=dict, repr=False, compare=False)
 
     # -- derivados ------------------------------------------------------
     def arquivos(self) -> list[EntradaInventario]:
@@ -149,21 +156,34 @@ class Inventario:
         Equivale ao ``count_audio_files`` da sentinela (pasta do álbum
         + ``Disc N/`` abaixo), sem varrer a pasta de novo: entrada sob
         pasta link não existe no inventário, porque link nunca é
-        seguido.
+        seguido. As contagens são agregadas UMA vez por (extensões,
+        profundidade) somando cada áudio à pasta dele e aos ancestrais
+        até a profundidade aceita: perguntar por álbum é O(1), não
+        reprocessar a biblioteca inteira por sentinela.
         """
-        base = os.path.abspath(pasta)
-        total = 0
-        for entrada in self.entradas:
-            if entrada.eh_pasta or entrada.eh_link:
-                continue
-            if os.path.splitext(entrada.nome)[1].lower() not in extensoes:
-                continue
-            relativo = os.path.relpath(entrada.caminho, base)
-            if relativo.startswith(".." + os.sep) or relativo == "..":
-                continue
-            if len(relativo.split(os.sep)) - 1 <= profundidade_max:
-                total += 1
-        return total
+        chave = (
+            frozenset(str(ext).lower() for ext in extensoes),
+            profundidade_max,
+        )
+        contagens = self._contagens_audio.get(chave)
+        if contagens is None:
+            contagens = {}
+            extensoes_norm = chave[0]
+            for entrada in self.entradas:
+                if entrada.eh_pasta or entrada.eh_link:
+                    continue
+                if os.path.splitext(entrada.nome)[1].lower() not in extensoes_norm:
+                    continue
+                ancestral = os.path.dirname(os.path.abspath(entrada.caminho))
+                for _ in range(profundidade_max + 1):
+                    normalizada = os.path.normcase(ancestral)
+                    contagens[normalizada] = contagens.get(normalizada, 0) + 1
+                    pai = os.path.dirname(ancestral)
+                    if pai == ancestral:
+                        break
+                    ancestral = pai
+            self._contagens_audio[chave] = contagens
+        return contagens.get(os.path.normcase(os.path.abspath(pasta)), 0)
 
 
 def inventariar(raiz: str | os.PathLike[str]) -> Inventario:
@@ -194,11 +214,13 @@ def inventariar(raiz: str | os.PathLike[str]) -> Inventario:
                 eh_pasta = False
             tamanho = 0
             mtime = 0.0
+            inode = 0
             if not eh_pasta:
                 try:
                     st = entrada.stat(follow_symlinks=False)
                     tamanho = st.st_size
                     mtime = st.st_mtime
+                    inode = st.st_ino
                 except OSError:
                     pass
             inventario.entradas.append(
@@ -208,6 +230,7 @@ def inventariar(raiz: str | os.PathLike[str]) -> Inventario:
                     eh_link=eh_link,
                     tamanho=tamanho,
                     mtime=mtime,
+                    inode=inode,
                 )
             )
             if eh_pasta and not eh_link:
@@ -217,28 +240,29 @@ def inventariar(raiz: str | os.PathLike[str]) -> Inventario:
     return inventario
 
 
-def temporarios_abandonados(
+def entradas_temporarias_abandonadas(
     inventario: Inventario,
     *,
     max_age_seconds: float,
     patterns: tuple,
     inicio: Optional[float] = None,
-) -> list[str]:
-    """Temporários velhos do inventário (mesma regra do ``fileio``).
+) -> list[EntradaInventario]:
+    """Entradas de temporários velhos do inventário (regra do ``fileio``).
 
     Só nomes que batem com ``patterns``, fora de link simbólico e
     parados há mais de ``max_age_seconds``; com idade zero, o que foi
     criado/modificado depois do início da varredura é download em
-    andamento e nunca entra. Devolve só os caminhos: quem apaga é o
-    chamador (``fileio.safe_remove``), para a decisão de apagar
-    continuar num lugar só.
+    andamento e nunca entra. Devolve as ENTRADAS (mtime/tamanho/inode
+    da varredura): quem apaga reconfere a identidade no disco antes
+    de remover, porque a varredura inteira separa a seleção da
+    remoção e um download pode ter retomado nesse meio-tempo.
     """
     import fnmatch
     import time
 
     comeco = time.time() if inicio is None else inicio
     corte = comeco - max_age_seconds
-    achados: list[str] = []
+    achados: list[EntradaInventario] = []
     for entrada in inventario.entradas:
         if entrada.eh_pasta or entrada.eh_link:
             continue
@@ -249,5 +273,24 @@ def temporarios_abandonados(
                 continue
         elif entrada.mtime > comeco + 0.05:
             continue
-        achados.append(entrada.caminho)
+        achados.append(entrada)
     return achados
+
+
+def temporarios_abandonados(
+    inventario: Inventario,
+    *,
+    max_age_seconds: float,
+    patterns: tuple,
+    inicio: Optional[float] = None,
+) -> list[str]:
+    """Caminhos dos temporários abandonados (ver a versão com entradas)."""
+    return [
+        entrada.caminho
+        for entrada in entradas_temporarias_abandonadas(
+            inventario,
+            max_age_seconds=max_age_seconds,
+            patterns=patterns,
+            inicio=inicio,
+        )
+    ]

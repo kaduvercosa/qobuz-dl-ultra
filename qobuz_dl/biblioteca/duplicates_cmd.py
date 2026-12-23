@@ -34,6 +34,7 @@ import inspect
 import json
 import os
 import shutil
+import unicodedata
 from typing import Any, Awaitable, Callable, Optional
 
 from qobuz_dl import historico, identidade, ui
@@ -79,35 +80,50 @@ def planejar(
     return sorted(plano, key=lambda item: item[0])
 
 
+def _chave_nome(nome: str) -> str:
+    """Chave de colisão de nome: NFC + casefold (composto == decomposto).
+
+    Volume insensível à normalização (APFS) resolve ``Café`` composto e
+    decomposto para a MESMA entrada; só ``casefold`` tratava os dois
+    como destinos distintos e o ``shutil.move`` sobrescrevia a cópia já
+    arquivada.
+    """
+    return unicodedata.normalize(
+        "NFC", unicodedata.normalize("NFC", str(nome)).casefold()
+    )
+
+
 class _DestinosLivres:
-    """Destinos livres em ``_duplicatas`` indexados (sem stat por candidato).
+    """Destinos livres em ``_duplicatas`` indexados.
 
     A pasta é listada UMA vez; cada nome reservado entra no índice, então
     alocar K destinos não é O(K²) de ``exists``. A regra de nome é a de
-    sempre: ``nome``, ``nome (2)``, ``nome (3)``... primeiro livre.
+    sempre: ``nome``, ``nome (2)``, ``nome (3)``... primeiro livre. O
+    candidato final ainda é conferido no sistema de arquivos
+    (``lexists``, 1 stat por destino): quem decide equivalência de
+    nomes é o volume, e destino ocupado nunca é sobrescrito.
     """
 
     def __init__(self, pasta: str) -> None:
         self.pasta = pasta
         try:
-            self._ocupados = {nome.casefold() for nome in os.listdir(pasta)}
+            self._ocupados = {_chave_nome(nome) for nome in os.listdir(pasta)}
         except OSError:
             self._ocupados = set()
         self._proximo: dict[str, int] = {}
 
     def reservar(self, nome: str) -> str:
         base, ext = os.path.splitext(nome)
-        if nome.casefold() not in self._ocupados:
-            self._ocupados.add(nome.casefold())
-            return os.path.join(self.pasta, nome)
-        n = self._proximo.get(nome.casefold(), 2)
-        while True:
+        chave = _chave_nome(nome)
+        candidato = nome
+        n = self._proximo.get(chave, 2)
+        while _chave_nome(candidato) in self._ocupados or os.path.lexists(
+            os.path.join(self.pasta, candidato)
+        ):
             candidato = f"{base} ({n}){ext}"
             n += 1
-            if candidato.casefold() not in self._ocupados:
-                break
-        self._proximo[nome.casefold()] = n
-        self._ocupados.add(candidato.casefold())
+        self._proximo[chave] = n
+        self._ocupados.add(_chave_nome(candidato))
         return os.path.join(self.pasta, candidato)
 
 
@@ -116,7 +132,7 @@ def _destino_livre(pasta: str, nome: str, ocupados: Optional[set[str]] = None) -
         return _DestinosLivres(pasta).reservar(nome)
     indice = _DestinosLivres.__new__(_DestinosLivres)
     indice.pasta = pasta
-    indice._ocupados = {str(n).casefold() for n in ocupados}
+    indice._ocupados = {_chave_nome(str(n)) for n in ocupados}
     indice._proximo = {}
     return indice.reservar(nome)
 
@@ -240,14 +256,14 @@ def desfazer_movimentos(diretorio: str) -> tuple[int, list[str]]:
     restantes: list[dict[str, str]] = []
     for item in diario:
         origem, destino = item.get("origem", ""), item.get("destino", "")
-        if not os.path.exists(destino):
-            if os.path.exists(origem):
+        if not os.path.lexists(destino):
+            if os.path.lexists(origem):
                 # Anotado mas nunca moveu (queda antes do move) ou já foi
                 # devolvido numa execução anterior: nada a fazer, sem aviso.
                 continue
             avisos.append(f"já não está em _duplicatas: {os.path.basename(destino)}")
             continue
-        if os.path.exists(origem):
+        if os.path.lexists(origem):
             avisos.append(f"o lugar original está ocupado: {origem}")
             restantes.append(item)
             continue
@@ -338,6 +354,16 @@ async def _buscar_grupos(
             brutas: list = []
             grupos = await buscar(diretorio, arquivos=arquivos, leituras_out=brutas)
             leituras = [identidade.LeituraFaixa(**bruta) for bruta in brutas]
+            if arquivos_isrc is not None:
+                # Escopo do ISRC exclui ``_duplicatas`` (como o
+                # ``listar_audio`` de sempre): cópia já arquivada não
+                # pode ser a "que fica" e tirar a última ativa da
+                # biblioteca. A assinatura de áudio mantém o escopo
+                # dela, sem filtro.
+                permitidos = set(arquivos_isrc)
+                leituras = [
+                    leitura for leitura in leituras if leitura.caminho in permitidos
+                ]
             return identidade.unir_grupos(grupos, identidade.agrupar_por_isrc(leituras))
     if arquivos is not None:
         grupos = await buscar(diretorio, arquivos=arquivos)

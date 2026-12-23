@@ -124,11 +124,34 @@ class TestFingerprintMp3:
         monkeypatch.setattr(
             sync,
             "SessaoArquivo",
-            _sessao_falsa(tags={"TITLE": ["Faixa MP3"]}, duracao=90, formato="mp3"),
+            _sessao_falsa(
+                tags={"TITLE": ["Faixa MP3"], "ARTIST": ["Artista"]},
+                duracao=90,
+                formato="mp3",
+            ),
         )
         duration, fp, _identidade = _compute_fingerprint("faixa.mp3")
         assert duration == 90
         assert fp.startswith("meta_hash:")
+
+    def test_mp3_sem_tags_nao_ganha_assinatura_so_pela_duracao(self, monkeypatch):
+        # MP3 válido sem ID3: tags vazias + duração agruparia qualquer
+        # faixa da mesma duração como duplicata.
+        monkeypatch.setattr(
+            sync, "SessaoArquivo", _sessao_falsa(tags={}, duracao=180, formato="mp3")
+        )
+        duration, fp, _identidade = _compute_fingerprint("faixa.mp3")
+        assert duration == 180
+        assert fp is None
+
+    def test_so_titulo_ou_so_artista_tambem_nao_assina(self, monkeypatch):
+        for tags in ({"TITLE": ["Intro"]}, {"ARTIST": ["Artista"]}):
+            monkeypatch.setattr(
+                sync,
+                "SessaoArquivo",
+                _sessao_falsa(tags=tags, duracao=180, formato="mp3"),
+            )
+            assert _compute_fingerprint("faixa.mp3")[1] is None
 
 
 # --------------------------------------------------------------------
@@ -156,13 +179,13 @@ class TestFingerprintFallbackGenerico:
         # ausente) baterem como a MESMA fingerprint.
         assert fp == "meta_hash:cafe tacvba|re|ojala que llueva cafe|240"
 
-    def test_tags_ausentes_viram_string_vazia_sem_lancar(self, monkeypatch):
+    def test_tags_ausentes_nao_assinam_sem_lancar(self, monkeypatch):
         monkeypatch.setattr(
             sync, "SessaoArquivo", _sessao_falsa(tags={}, duracao=30, formato="m4a")
         )
         duration, fp, _identidade = _compute_fingerprint("faixa.m4a")
         assert duration == 30
-        assert fp == "meta_hash:|||30"
+        assert fp is None
 
     def test_formato_fora_da_ponte_devolve_none(self):
         # .xyz não é formato da ponte: sem fingerprint, sem lançar.

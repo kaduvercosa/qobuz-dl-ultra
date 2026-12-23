@@ -1553,8 +1553,11 @@ async def _normalizar_offline(
                     sessao.salvar(padding=lambda info: 8192)
                 else:
                     metadata._aplicar_links_id3(audio, comentario, settings)
-                    versao = audio.version[1]
-                    sessao.salvar(v2_version=versao if versao in (3, 4) else 4)
+                    # Sem forçar a versão antiga do arquivo: a sessão
+                    # já escolheu v2.4 quando há campo multivalorado
+                    # (--multi-tags); salvar em v2.3 achataria os
+                    # valores num texto só.
+                    sessao.salvar()
                 leitura_final = sessao.leitura()
                 return {
                     "text": leitura_final.snapshot_texto or {},

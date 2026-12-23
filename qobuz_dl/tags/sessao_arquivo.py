@@ -1068,6 +1068,16 @@ class SessaoArquivo:
                     )
         return True
 
+    def _tem_frame_multivalorado(self) -> bool:
+        """Algum frame de texto com 2+ valores (só o ID3v2.4 guarda)."""
+        if self._id3 is None:
+            return False
+        for frame in self._id3.values():
+            valores = getattr(frame, "text", None)
+            if isinstance(valores, (list, tuple)) and len(valores) > 1:
+                return True
+        return False
+
     def salvar(
         self,
         *,
@@ -1089,6 +1099,15 @@ class SessaoArquivo:
         else:
             assert self._id3 is not None
             versao = v2_version or self._versao_id3 or 4
+            if v2_version is None and versao == 3 and self._tem_frame_multivalorado():
+                # Sem versão forçada por quem chama, v2.3 não tem texto
+                # multivalorado: o mutagen juntaria os valores num texto
+                # só. Preservar os valores manda mais que preservar a
+                # versão antiga do arquivo. Versão explícita é decisão
+                # de quem chama (ex.: download sem multi-tags grava
+                # v2.3 de propósito, IDs do MusicBrainz unidos por "/")
+                # e nunca é sobrescrita aqui.
+                versao = 4
             if self._audio is not None:
                 self._audio.save(self.caminho, v2_version=versao)
             else:

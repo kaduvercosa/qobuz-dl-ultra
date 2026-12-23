@@ -400,9 +400,17 @@ def _compute_fingerprint(filepath):
             )
 
         # # Último recurso: assinatura baseada em artista, álbum, título e duração normalizados.
+        # Sem título E artista não há identidade: MP3 sem ID3 (a sessão
+        # aceita o áudio e devolve tags vazias) agruparia com qualquer
+        # outra faixa da mesma duração em segundos e o --mover tiraria
+        # uma delas sem evidência nenhuma. Sem assinatura, o arquivo é
+        # pulado no agrupamento (a identidade segue para o --por-isrc).
+        artista_norm = norm(identidade[2])
+        titulo_norm = norm(identidade[1])
+        if not artista_norm or not titulo_norm:
+            return duration, None, identidade
         meta_fp = (
-            f"meta_hash:{norm(identidade[2])}|{norm(_tag('ALBUM'))}"
-            f"|{norm(identidade[1])}|{duration}"
+            f"meta_hash:{artista_norm}|{norm(_tag('ALBUM'))}|{titulo_norm}|{duration}"
         )
         return duration, meta_fp, identidade
 

@@ -44,8 +44,15 @@ def _cache_limpo():
 # ---------------------------------------------------------------------------
 # Cache de listagem de pasta
 # ---------------------------------------------------------------------------
+def _envelhecer(pasta):
+    """Mtime antigo: assinatura confiável (pasta recém-mexida relista)."""
+    antigo = time.time() - 60
+    os.utime(pasta, (antigo, antigo))
+
+
 def test_cache_pasta_relista_so_quando_assinatura_muda(tmp_path, monkeypatch):
     (tmp_path / "Artista").mkdir()
+    _envelhecer(tmp_path)
     chamadas = []
     scandir_real = os.scandir
 
@@ -71,8 +78,25 @@ def test_cache_pasta_relista_so_quando_assinatura_muda(tmp_path, monkeypatch):
     assert plataforma.nomes_pasta_cacheados(str(tmp_path / "nada")) is None
 
 
+def test_cache_pasta_recente_relista_e_enxerga_entrada_nova(tmp_path):
+    # Mtime grosseiro (Windows/FAT): criar entrada logo depois de
+    # listar pode não mudar a assinatura; pasta recém-mexida relista
+    # em vez de devolver a listagem velha (CI Windows do PR #99).
+    (tmp_path / "Artista").mkdir()
+    assert plataforma.nomes_pasta_cacheados(str(tmp_path)) == ("Artista",)
+    assinatura = os.stat(tmp_path)
+    (tmp_path / "Outro").mkdir()
+    # Simula o carimbo repetido: assinatura idêntica à da 1ª listagem.
+    os.utime(tmp_path, ns=(assinatura.st_atime_ns, assinatura.st_mtime_ns))
+    assert set(plataforma.nomes_pasta_cacheados(str(tmp_path))) == {
+        "Artista",
+        "Outro",
+    }
+
+
 def test_renderizar_formato_nao_relista_raiz_e_mantem_colisao(tmp_path, monkeypatch):
     (tmp_path / "artista").mkdir()
+    _envelhecer(tmp_path)
     chamadas = []
     scandir_real = os.scandir
 
@@ -95,6 +119,7 @@ def test_pasta_existente_do_album_uma_listagem_para_quatro_sufixos(
     tmp_path, monkeypatch
 ):
     (tmp_path / "Disco [FLAC 24]").mkdir()
+    _envelhecer(tmp_path)
     chamadas = []
     scandir_real = os.scandir
 

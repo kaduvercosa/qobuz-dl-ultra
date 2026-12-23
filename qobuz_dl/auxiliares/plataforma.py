@@ -31,6 +31,7 @@ import signal
 import subprocess
 import sys
 import threading
+import time
 import unicodedata
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from typing import Any
@@ -72,6 +73,7 @@ __all__ = [
     "exemplos_hooks",
     "invalidar_cache_pasta",
     "limpar_cache_pastas",
+    "mtime_assinatura_confiavel",
     "nomes_pasta_cacheados",
     "notificar",
     "pasta_downloads_padrao",
@@ -214,11 +216,33 @@ def chave_colisao(caminho: str) -> str:
 # cache por caminho, validada pela ASSINATURA da pasta (inode + mtime_ns
 # + tamanho): criar/apagar/renomear entrada muda a assinatura e a
 # próxima leitura relista. Quem cria/renomeia pasta neste processo pode
-# invalidar explicitamente (``invalidar_cache_pasta``), o que também
-# cobre sistemas de arquivos com mtime grosseiro. A assinatura é
+# invalidar explicitamente (``invalidar_cache_pasta``). A assinatura é
 # conferida antes E depois do ``scandir``: se a pasta mudou no meio da
 # listagem, o resultado não entra no cache.
+#
+# Assinatura RECENTE não é confiável ("racily clean", como no git): o
+# relógio do Windows avança em tiques de ~16 ms e o FAT grava mtime com
+# granularidade de 2 s, então criar uma entrada logo depois de listar
+# pode deixar o mtime idêntico e o cache devolveria a listagem velha
+# (foi o que quebrou o CI Windows do PR #99). Enquanto o mtime da pasta
+# tiver menos de 2 s, a listagem é refeita; passado isso, qualquer
+# mudança nova carimba um mtime necessariamente diferente. Pasta de
+# downloads/artista antiga (o caso comum) continua com 1 listagem só.
 # ---------------------------------------------------------------------------
+
+_JANELA_MTIME_NS = 2_000_000_000
+
+
+def mtime_assinatura_confiavel(mtime_ns: int, agora_ns: int | None = None) -> bool:
+    """True se um mtime já é velho o bastante para validar um cache.
+
+    Mtime recente (ou no futuro, relógio torto) pode se repetir numa
+    mudança feita logo em seguida em sistema de arquivos de mtime
+    grosseiro; nesse caso quem chama relê em vez de confiar.
+    """
+    agora = time.time_ns() if agora_ns is None else agora_ns
+    return agora - mtime_ns >= _JANELA_MTIME_NS
+
 
 _CACHE_PASTAS_MAX = 128
 _cache_pastas: dict[str, tuple[tuple[int, int, int], tuple[tuple[str, bool], ...]]] = {}
@@ -251,7 +275,11 @@ def entradas_pasta_cacheadas(
         return None
     with _cache_pastas_trava:
         guardado = _cache_pastas.get(chave)
-        if guardado is not None and guardado[0] == assinatura:
+        if (
+            guardado is not None
+            and guardado[0] == assinatura
+            and mtime_assinatura_confiavel(assinatura[1])
+        ):
             # Recência: move para o fim (despejo do mais antigo).
             _cache_pastas[chave] = _cache_pastas.pop(chave)
             return guardado[1]

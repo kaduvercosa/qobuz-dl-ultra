@@ -527,21 +527,34 @@ def _head_do_pending(run_dir: str, data: dict) -> Head:
 
 
 def _recover_pending(run_dir: str) -> bool:
-    """Se a execução foi interrompida no meio de gravações, guarda esses arquivos."""
+    """Se a execução foi interrompida no meio de gravações, guarda esses arquivos.
+
+    O pending é o ÚNICO backup até a recuperação entrar no diário: ele
+    só é apagado depois do ``_commit`` gravado (ou quando o arquivo
+    nem mudou). Falha na recuperação mantém o pending para a próxima
+    tentativa, em vez de descartar o backup em silêncio.
+    """
     journal = Journal(run_dir)
     recuperou = False
     for pending_path in journal.pending_paths():
+        resolvido = False
         try:
             with open(pending_path, encoding="utf-8") as handle:
                 data = json.load(handle)
             pre = _head_do_pending(run_dir, data)
             current = read_head(data["path"])
-            if current is not None and not current.mesmo_estado(pre):
+            if current is None:
+                # Arquivo sumiu/ilegível: sem como conferir, o backup
+                # fica (desfazer relata o arquivo ausente pelo diário
+                # quando ele existir lá).
+                continue
+            if not current.mesmo_estado(pre):
                 journal._commit(data["path"], pre, current)
                 recuperou = True
+            resolvido = True
         except Exception as exc:  # noqa: BLE001 -- pending ruim não trava o undo
             logger.debug("Não foi possível recuperar %s: %s", pending_path, exc)
-        finally:
+        if resolvido:
             try:
                 os.remove(pending_path)
             except OSError:

@@ -901,23 +901,35 @@ def medir_volume(caminho: str, timeout: int = 300) -> Optional[dict]:
     return medidas or None
 
 
+_RE_PICO_CANAL = re.compile(r"^lavfi\.r128\.true_peaks?_ch\d+$")
+
+
 def _volume_da_metadata(saida: str) -> Optional[dict]:
     """Volume do metadata do ebur128 (último frame), como o Summary.
 
-    ``lavfi.r128.I``/``LRA`` em LUFS/LU e ``true_peak`` linear
-    (0 = silêncio -> pico None, igual ao ``-inf`` do resumo).
+    ``lavfi.r128.I``/``LRA`` em LUFS/LU e pico linear (0 = silêncio ->
+    pico None, igual ao ``-inf`` do resumo). O pico global é
+    ``lavfi.r128.true_peak`` no ffmpeg novo e um por canal
+    (``true_peaks_ch0``/``ch1``...) no 4.4: vale o MAIOR entre todos
+    os quadros e canais, não só o do último quadro.
     """
     import math
 
     valores: dict[str, float] = {}
+    pico: Optional[float] = None
     for linha in (saida or "").splitlines():
         chave, sep, valor = linha.partition("=")
         if not sep or not chave.startswith("lavfi.r128."):
             continue
         try:
-            valores[chave] = float(valor)
+            numero = float(valor)
         except ValueError:
             continue
+        if not math.isfinite(numero):
+            continue
+        valores[chave] = numero
+        if chave == "lavfi.r128.true_peak" or _RE_PICO_CANAL.match(chave):
+            pico = numero if pico is None else max(pico, numero)
     if "lavfi.r128.I" not in valores:
         return None
     medidas: dict[str, Optional[float]] = {
@@ -925,7 +937,6 @@ def _volume_da_metadata(saida: str) -> Optional[dict]:
     }
     if "lavfi.r128.LRA" in valores:
         medidas["faixa_dinamica_lu"] = round(valores["lavfi.r128.LRA"], 1)
-    pico = valores.get("lavfi.r128.true_peak")
     if pico is not None:
         medidas["pico_dbfs"] = round(20 * math.log10(pico), 1) if pico > 0 else None
     return medidas
@@ -1006,6 +1017,13 @@ def completar(dados: dict) -> dict:
             if ok
             else erro or f"ffmpeg saiu com codigo {resultado.returncode}.",
         }
+        if ok and (volume is None or "pico_dbfs" not in volume):
+            # Decode íntegro mas sem quadro de metadata (áudio curto
+            # demais) ou sem pico: o resumo do ebur128 decide, num
+            # segundo passe só neste caso de borda.
+            resumo = medir_volume(caminho)
+            if resumo:
+                volume = {**(volume or {}), **resumo}
         dados["volume"] = volume
     dados["_ffmpeg_s"] = round(time.perf_counter() - inicio, 1)
     return dados
