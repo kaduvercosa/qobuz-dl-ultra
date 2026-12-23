@@ -685,7 +685,9 @@ def backup_config_sem_segredos(config_file: str, destino: str | None = None) -> 
             and not _opcao_conhecida
         ):
             fim = "\n" if linha.endswith("\n") else ""
-            saida.append(f"    <redacted>{fim}")
+            # Recuo maior que o da chave: com 4 espaços fixos, chave já
+            # recuada gerava backup que o leitor de INI rejeitava.
+            saida.append(f"{' ' * (indent_sensivel + 4)}<redacted>{fim}")
             continue
         continuacao_sensivel = False
         achou = re.match(r"^(\s*[^#;=\[][^=]*?)(\s*=\s*)(.*?)(\r?\n)?$", linha)
