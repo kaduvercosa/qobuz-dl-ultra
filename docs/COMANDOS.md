@@ -629,7 +629,7 @@ Mostra tudo de uma faixa local: dados técnicos, tags por assunto, painel `COMME
 | `--auditar` |  | com PASTA: confere se o nome da pasta e o comentário de cada arquivo batem com a qualidade real do áudio (só leitura; implica --resumo) |  |
 | `--json` |  | imprime só o JSON do relatório (para scripts); com PASTA, o resumo dela |  |
 | `--completo` |  | também decodifica o áudio inteiro (integridade) e mede volume e pico com o ffmpeg |  |
-| `--sem-espectro` |  | pula a análise espectral de autenticidade (bem mais rápido, ideal no celular) |  |
+| `--sem-espectro` |  | pula a análise espectral de autenticidade (bem mais rápido, ideal no celular); sem a flag, se o numpy/ffmpeg faltar ou o numpy instalado falhar no cálculo, o painel mostra o motivo e o restante do relatório sai normalmente |  |
 | `--comparar` |  | compara o ARQUIVO com o Qobuz e mostra o que o `tags` mudaria (simulação; precisa de login) |  |
 | `--abrir` | `DESTINO` | abre no app o link gravado no ARQUIVO: qobuz (faixa), album, artista, apple (faixa) ou apple-album; no a-Shell usa o comando `open` |  |
 | `-v`, `--verbose` |  | mostra mensagens de diagnóstico (nível DEBUG) |  |

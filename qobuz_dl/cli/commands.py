@@ -1733,7 +1733,7 @@ def inspect_args(subparsers: Any) -> Any:
         "--sem-espectro",
         dest="sem_espectro",
         action="store_true",
-        help="pula a análise espectral de autenticidade (bem mais rápido, ideal no celular)",
+        help="pula a análise espectral de autenticidade (bem mais rápido, ideal no celular); sem a flag, se o numpy/ffmpeg faltar ou o numpy instalado falhar no cálculo, o painel mostra o motivo e o restante do relatório sai normalmente",
     )
     inspect.add_argument(
         "--comparar",

@@ -544,6 +544,35 @@ def _extrair_tudo(caminho: Any) -> Any:
 def _checar_genuinidade(
     caminho: Any, sample_rate: Any, duracao_s: Any
 ) -> dict[str, Any]:
+    """Análise espectral opcional: falha dela nunca derruba o `inspect`.
+
+    Sem numpy/ffmpeg ela já degradava com motivo; mas um numpy instalado
+    e incompatível (visto no a-Shell: ``TypeError: descriptor '__name__'
+    for 'type' objects doesn't apply to
+    'numpy._ArrayFunctionDispatcher'`` no meio do cálculo) escapava e
+    matava o relatório inteiro. Qualquer exceção do cálculo vira o
+    mesmo ``disponivel=False`` com motivo em pt-BR -- arquivo, JSON e
+    ``--completo`` saem normalmente, só sem o veredito espectral.
+    """
+    try:
+        return _calcular_genuinidade(caminho, sample_rate, duracao_s)
+    except Exception as exc:  # noqa: BLE001 -- heurística opcional degrada
+        # Sem exc_info: em `inspect --json --verbose` o handler de log
+        # escreve no stdout e o traceback quebraria o JSON (devin #100).
+        logger.debug("análise espectral falhou: %s", exc)
+        return {
+            "disponivel": False,
+            "motivo": (
+                "Análise espectral indisponível: o 'numpy' instalado "
+                f"falhou na análise espectral ({type(exc).__name__}: "
+                f"{exc}). O restante do relatório não foi afetado."
+            ),
+        }
+
+
+def _calcular_genuinidade(
+    caminho: Any, sample_rate: Any, duracao_s: Any
+) -> dict[str, Any]:
     """
     Heurística de "isso é genuinamente lossless/hi-res, ou é upsample de
     uma fonte lossy disfarçado de FLAC/hi-res?": decodifica algumas
