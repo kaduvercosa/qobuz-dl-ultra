@@ -671,7 +671,7 @@ def backup_config_sem_segredos(config_file: str, destino: str | None = None) -> 
     for linha in linhas:
         # Continuação indentada de valor sensível (INI multilinha)
         # também é segredo: redige a linha inteira.
-        _chave_indentada = re.match(r"^\s*([A-Za-z0-9_.-]+)\s*=", linha)
+        _chave_indentada = re.match(r"^\s*([A-Za-z0-9_.-]+)\s*[:=]", linha)
         _opcao_conhecida = bool(
             _chave_indentada and _chave_indentada.group(1).lower() in _CHAVES_CONHECIDAS
         )
@@ -690,7 +690,12 @@ def backup_config_sem_segredos(config_file: str, destino: str | None = None) -> 
             saida.append(f"{' ' * (indent_sensivel + 4)}<redacted>{fim}")
             continue
         continuacao_sensivel = False
-        achou = re.match(r"^(\s*[^#;=\[][^=]*?)(\s*=\s*)(.*?)(\r?\n)?$", linha)
+        # INI aceita ":" como separador: segredo com dois-pontos também
+        # é redigido (devin-ai no PR #93), sem tocar em URL de valor
+        # não sensível -- a chave é o primeiro token da linha.
+        achou = re.match(
+            r"^(\s*[A-Za-z0-9_.-]+)(\s*[:=]\s*)(.*?)(\r?\n)?$", linha
+        )
         if achou and _SENSIVEL.search(achou.group(1)):
             continuacao_sensivel = True
             indent_sensivel = _indent
