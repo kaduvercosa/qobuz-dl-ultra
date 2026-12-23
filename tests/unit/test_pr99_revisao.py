@@ -1022,3 +1022,16 @@ async def test_mp3_eszett_nao_colapsa_com_ss(tmp_path):
     (tmp_path / "b.mp3").unlink()
     _mp3("b.mp3", "MAẞE")
     assert len(await sync.find_duplicate_tracks(str(tmp_path))) == 1
+
+
+async def test_mp3_sigma_final_grego_agrupa(tmp_path):
+    quadro = (b"\xff\xfb\x90\x00" + b"\x00" * 413) * 200
+    for nome, titulo in (("a.mp3", "ΦΩΣ.ΜΟΥ"), ("b.mp3", "φως.μου")):
+        caminho = tmp_path / nome
+        caminho.write_bytes(quadro)
+        tags = id3.ID3()
+        tags.add(id3.TIT2(encoding=3, text=[titulo]))
+        tags.add(id3.TPE1(encoding=3, text=["Artista"]))
+        tags.save(str(caminho), v2_version=4)
+
+    assert len(await sync.find_duplicate_tracks(str(tmp_path))) == 1

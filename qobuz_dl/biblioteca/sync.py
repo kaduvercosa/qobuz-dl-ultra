@@ -407,9 +407,13 @@ def _compute_fingerprint(filepath):
                 ):
                     continue  # diacrítico latino: transliteração
                 mantidos.append(caractere)
-            # lower(), não casefold(): casefold apaga a distinção
-            # alemã ß × ss ("Maße" != "Masse"); ẞ maiúsculo vira ß.
-            return unicodedata.normalize("NFC", "".join(mantidos)).lower().strip()
+            # casefold nos demais (sigma final grego ς == σ), mas ß/ẞ
+            # à parte: casefold apagaria a distinção alemã ß × ss
+            # ("Maße" != "Masse"); ẞ maiúsculo vira ß.
+            texto_nfc = unicodedata.normalize("NFC", "".join(mantidos))
+            return "".join(
+                c.lower() if c in "ßẞ" else c.casefold() for c in texto_nfc
+            ).strip()
 
         # # Último recurso: assinatura baseada em artista, álbum, título e duração normalizados.
         # Sem título E artista não há identidade: MP3 sem ID3 (a sessão
