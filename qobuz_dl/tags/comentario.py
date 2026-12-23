@@ -412,8 +412,9 @@ def _linha_tecnica_legada(linha: str, *, primeira: bool = False) -> bool:
     Começa com rótulo técnico conhecido, ou com serviço conhecido
     sem rótulo na posição inicial ("Qobuz | Faixa Qobuz: <URL>") ou
     com estrutura de cabeçalho legado (serviço seguido de
-    qualidade/canais: "Qobuz | 24b/96kHz | ..."). Serviço solto
-    depois de campos modernos, sem essa estrutura ("Qobuz\\t|\\tTipo:
+    qualidade/canais: "Qobuz | 24b/96kHz | ...") ou seguido de link
+    do mesmo serviço com URL ("Qobuz | Faixa Qobuz: <URL>"). Serviço
+    solto depois de campos modernos, sem essa estrutura ("Qobuz\\t|\\tTipo:
     trilha" como nota), não basta: nota que começa em texto livre
     ("Favorita | Tipo: trilha") também não é partida no ``" | "`` --
     o trecho após a barra é parte da nota, não duplicata de slot a
@@ -426,9 +427,32 @@ def _linha_tecnica_legada(linha: str, *, primeira: bool = False) -> bool:
     if _normalizar_rotulo(primeiro) in _SERVICOS_CONHECIDOS:
         if primeira:
             return True
-        return len(partes) > 1 and bool(
-            _RE_QUALIDADE_LEGADA.match(partes[1])
-            or _normalizar_rotulo(partes[1]) in _CANAIS_LEGADOS
+        if len(partes) <= 1:
+            return False
+        if _RE_QUALIDADE_LEGADA.match(partes[1]) or (
+            _normalizar_rotulo(partes[1]) in _CANAIS_LEGADOS
+        ):
+            return True
+        # "Qobuz | Faixa Qobuz: <URL>" depois de outro campo (valores
+        # de COMMENT reunidos no offline): link do mesmo serviço com
+        # URL é campo técnico; "Qobuz | Tipo: trilha" continua nota.
+        casamento_link = _RE_LINHA_ROTULADA.match(partes[1])
+        if not casamento_link:
+            return False
+        rotulo_link = casamento_link.group(1).strip()
+        valor_link = (casamento_link.group(2) or "").strip()
+        chave_link, servico_link = _classificar_rotulo(rotulo_link, valor_link)
+        return (
+            chave_link
+            in (
+                "faixa_servico",
+                "album_servico",
+                "artista_servico",
+                "faixa_apple",
+                "album_apple",
+            )
+            and valor_link.startswith(("http://", "https://"))
+            and _normalizar_rotulo(servico_link) == _normalizar_rotulo(primeiro)
         )
     casamento = _RE_LINHA_ROTULADA.match(primeiro)
     if not casamento:
