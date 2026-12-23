@@ -195,6 +195,67 @@ def test_ultima_linha_truncada_kill_no_append_e_ignorada(tmp_path, monkeypatch):
     assert (raiz / "velho-0" / "velha1.flac").is_file()
 
 
+def test_ultima_linha_cortada_em_caractere_multibyte(tmp_path, monkeypatch):
+    """Kill cortando um UTF-8 multibyte não some com a execução."""
+    _metadata_por_pasta(monkeypatch)
+    raiz = _biblioteca(tmp_path)
+    resultado = _organizar(raiz, tmp_path)
+    run_dir = _run_dir(tmp_path, resultado)
+
+    # Append interrompido no primeiro byte de "ú" (0xC3 0xBA).
+    with open(run_dir / "state.jsonl", "ab") as handle:
+        handle.write('{"status": "concluida", "pastas_removidas": ["/M'.encode())
+        handle.write("ú".encode("utf-8")[:1])
+
+    journal = organizer._ler_journal(str(run_dir))
+    assert journal["status"] == "concluida"
+    assert all(m["state"] == "done" for m in journal["moves"])
+    (rodada,) = organizer.list_runs(str(tmp_path / "config"))
+    assert rodada["status"] == "concluida"
+
+    desfeito = organizer.undo_run(str(tmp_path / "config"), resultado["run_id"])
+    assert desfeito["restored"] == resultado["moved"]
+    assert (raiz / "velho-0" / "velha1.flac").is_file()
+
+
+def test_append_apos_fragmento_nao_cola_primeiro_registro(tmp_path, monkeypatch):
+    """Undo após kill: o 1º registro novo não cola na linha truncada."""
+    _metadata_por_pasta(monkeypatch)
+    raiz = _biblioteca(tmp_path)
+    resultado = _organizar(raiz, tmp_path)
+    run_dir = _run_dir(tmp_path, resultado)
+    with open(run_dir / "state.jsonl", "a", encoding="utf-8") as handle:
+        handle.write('{"status": "concl')  # fragmento sem \n
+
+    # Undo interrompido logo após gravar o primeiro undo_staged:
+    # a releitura precisa enxergar o undo_temp gravado.
+    journal = organizer._ler_journal(str(run_dir))
+    escritor = organizer._JournalAppendOnly.existente(str(run_dir))
+    entry = journal["moves"][0]
+    entry["undo_state"] = "undo_staged"
+    entry["undo_temp"] = str(raiz / "velho-0" / ".~qobuz-undo-teste")
+    escritor.movimento(0, entry)
+    escritor.fechar()
+
+    relido = organizer._ler_journal(str(run_dir))
+    assert relido["moves"][0]["undo_state"] == "undo_staged"
+    assert relido["moves"][0]["undo_temp"] == entry["undo_temp"]
+
+
+def test_relacionado_de_faixa_com_stem_missing(tmp_path):
+    """Faixa.missing.flac leva Faixa.missing.txt como .txt (devin)."""
+    pasta = tmp_path / "album"
+    pasta.mkdir()
+    (pasta / "Faixa.missing.flac").write_bytes(b"x")
+    (pasta / "Faixa.missing.txt").write_text("x", encoding="utf-8")
+    indices: dict = {}
+    encontrados, ficam = organizer._relacionados_da_faixa(
+        str(pasta / "Faixa.missing.flac"), str(pasta / "Nova.flac"), indices
+    )
+    assert encontrados == [(str(pasta / "Faixa.missing.txt"), str(pasta / "Nova.txt"))]
+    assert ficam == []
+
+
 def test_crash_entre_mover_e_anexar_undo_acha_o_arquivo(tmp_path):
     """Estado gravado atrasado não perde o arquivo: a localização é
     conferida no disco (temp/origem/destino), não só pelo estado."""
@@ -382,9 +443,11 @@ def test_indice_relacionados_precedencia_e_casefold(tmp_path):
     (pasta / "01 - Um.cue").mkdir()  # pasta com nome de sidecar: fica
 
     indice = organizer._indice_relacionados(str(pasta))
-    # .missing.txt casa o sufixo longo: stem "01 - um", nunca
-    # "01 - um.missing" (precedência preservada).
-    assert "01 - um.missing" not in indice
+    # "01 - Um.missing.txt" tem duas interpretações, como na varredura
+    # antiga: sidecar de "01 - Um.flac" (.missing.txt, sufixo longo)
+    # e de "01 - Um.missing.flac" (.txt) -- a consulta pelo stem da
+    # faixa escolhe a certa (devin PR #98).
+    assert indice["01 - um.missing"] == [("01 - Um.missing.txt", ".txt", True)]
     entradas = indice["01 - um"]
     nomes = [nome for nome, _resto, _comum in entradas]
     assert nomes == [

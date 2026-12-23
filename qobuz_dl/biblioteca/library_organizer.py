@@ -609,16 +609,20 @@ def _indice_relacionados(
 
     Montado uma vez por pasta (``os.scandir``, tipo vindo da entrada):
     antes cada faixa varria a pasta inteira testando os 10 sufixos
-    contra cada nome. A precedência é a mesma de sempre -- sufixos na
-    ordem de ``SIDECAR_SUFFIXES + _CAPA_FAIXA_EXTENSOES``, ou seja
-    ``.missing.txt`` antes de ``.txt`` (sufixo mais longo casa
-    primeiro) -- e a chave é o stem em ``casefold``. O sufixo guardado
-    é o pedaço original do nome (com a caixa dele), cortado pelo
-    final: casefold pode mudar o comprimento (ß/ﬀ), então cortar pelo
-    tamanho do stem erraria o resto. Capa reservada do álbum nunca
-    entra (ex.: ``Cover.flac`` não ganha ``cover.jpg`` de faixa).
-    Symlink/pasta com nome de sidecar entra marcado como não-comum:
-    quem chama avisa que ficou, como antes.
+    contra cada nome. Cada nome entra em TODAS as interpretações
+    válidas dele -- ``Faixa.missing.txt`` é sidecar de ``Faixa.flac``
+    (sufixo ``.missing.txt``, o mais longo primeiro na consulta) e
+    também de ``Faixa.missing.flac`` (sufixo ``.txt``), como na
+    varredura antiga, que só casava o sufixo se o stem restante fosse
+    o da faixa; duas faixas reivindicando o mesmo arquivo continuam
+    caindo na detecção de origem duplicada do plano. A chave é o stem
+    em ``casefold`` e o sufixo guardado é o pedaço original do nome
+    (com a caixa dele), cortado pelo final: casefold pode mudar o
+    comprimento (ß/ﬀ), então cortar pelo tamanho do stem erraria o
+    resto. Capa reservada do álbum nunca entra (ex.: ``Cover.flac``
+    não ganha ``cover.jpg`` de faixa). Symlink/pasta com nome de
+    sidecar entra marcado como não-comum: quem chama avisa que ficou,
+    como antes.
     """
     sufixos = SIDECAR_SUFFIXES + _CAPA_FAIXA_EXTENSOES
     indice: dict[str, list[tuple[str, str, bool]]] = {}
@@ -632,19 +636,25 @@ def _indice_relacionados(
         dobrado = nome.casefold()
         if dobrado in _CAPAS_ALBUM_RESERVADAS:
             continue  # capa do álbum, não da faixa (ex.: ``Cover.flac``)
-        for sufixo in sufixos:
-            if len(nome) > len(sufixo) and dobrado.endswith(sufixo):
-                stem = nome[: len(nome) - len(sufixo)]
-                resto = nome[len(nome) - len(sufixo) :]
-                try:
-                    # Arquivo comum sem seguir link: symlink (válido ou
-                    # quebrado) e pasta ficam, como na varredura antiga
-                    # (``islink`` ou não-``isfile``).
-                    comum = entrada.is_file(follow_symlinks=False)
-                except OSError:
-                    comum = False
-                indice.setdefault(stem.casefold(), []).append((nome, resto, comum))
-                break
+        casamentos = [
+            sufixo
+            for sufixo in sufixos
+            if len(nome) > len(sufixo) and dobrado.endswith(sufixo)
+        ]
+        if not casamentos:
+            continue
+        try:
+            # Arquivo comum sem seguir link: symlink (válido ou
+            # quebrado) e pasta ficam, como na varredura antiga
+            # (``islink`` ou não-``isfile``). Uma vez por entrada,
+            # mesmo com duas interpretações do nome.
+            comum = entrada.is_file(follow_symlinks=False)
+        except OSError:
+            comum = False
+        for sufixo in casamentos:
+            stem = nome[: len(nome) - len(sufixo)]
+            resto = nome[len(nome) - len(sufixo) :]
+            indice.setdefault(stem.casefold(), []).append((nome, resto, comum))
     return indice
 
 
@@ -1852,6 +1862,7 @@ class _JournalAppendOnly:
     def __init__(self, run_dir: str | None, journal: dict[str, Any]) -> None:
         self._run_dir = run_dir
         self._handle: Any = None
+        self._precisa_quebra = False
         if run_dir is None:
             return
         _atomic_json(_journal_file(run_dir), journal)
@@ -1859,19 +1870,37 @@ class _JournalAppendOnly:
 
     @classmethod
     def existente(cls, run_dir: str | None) -> "_JournalAppendOnly":
-        """Escritor para journal já gravado (undo/reversão): só anexa."""
+        """Escritor para journal já gravado (undo/reversão): só anexa.
+
+        Se a última linha ficou truncada por kill/crash (sem ``\n``
+        no fim), o primeiro registro novo ganha uma quebra antes --
+        senão ele cola no fragmento, a leitura descarta a linha
+        inteira e o ``undo_temp`` gravado se perde (devin PR #98).
+        """
         escritor = cls.__new__(cls)
         escritor._run_dir = run_dir
-        escritor._handle = (
-            open(_state_file(run_dir), "a", encoding="utf-8")
-            if run_dir is not None
-            else None
-        )
+        escritor._handle = None
+        escritor._precisa_quebra = False
+        if run_dir is None:
+            return escritor
+        caminho = _state_file(run_dir)
+        try:
+            with open(caminho, "rb") as atual:
+                atual.seek(0, os.SEEK_END)
+                if atual.tell() > 0:
+                    atual.seek(-1, os.SEEK_END)
+                    escritor._precisa_quebra = atual.read(1) != b"\n"
+        except OSError:
+            pass  # ainda não existe (journal antigo): append cria
+        escritor._handle = open(caminho, "a", encoding="utf-8")
         return escritor
 
     def _anexar(self, registro: dict[str, Any]) -> None:
         if self._handle is None:
             return
+        if self._precisa_quebra:
+            self._handle.write("\n")
+            self._precisa_quebra = False
         self._handle.write(json.dumps(registro, ensure_ascii=False) + "\n")
         self._handle.flush()
         try:
@@ -1927,16 +1956,21 @@ def _ler_journal(run_dir: str) -> dict[str, Any]:
         moves = []
         journal["moves"] = moves
     try:
-        estado = open(_state_file(run_dir), encoding="utf-8")
+        # Binário: kill no meio do append pode cortar um caractere
+        # UTF-8 multibyte (ex.: caminho com "Música"); em modo texto a
+        # iteração lançaria UnicodeDecodeError e a execução inteira
+        # sumiria do --undo-list. Decodifica linha a linha, no mesmo
+        # tratamento de erro do parse (devin PR #98).
+        estado = open(_state_file(run_dir), "rb")
     except OSError:
         return journal  # journal antigo, sem state.jsonl
     with estado:
-        for linha in estado:
-            linha = linha.strip()
-            if not linha:
+        for linha_bytes in estado:
+            linha_bytes = linha_bytes.strip()
+            if not linha_bytes:
                 continue
             try:
-                registro = json.loads(linha)
+                registro = json.loads(linha_bytes.decode("utf-8"))
             except ValueError:
                 # Última linha truncada por kill/crash (ou lixo):
                 # ignora e segue -- as completas já foram aplicadas.
