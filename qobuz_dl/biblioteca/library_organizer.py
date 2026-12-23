@@ -11,7 +11,14 @@ esvaziada por esta execução (e pais vazios até, sem incluir, a raiz) é
 removida com ``os.rmdir`` revalidado na hora; raiz, symlink e pasta
 vazia pré-existente alheia nunca são apagados. O journal registra
 movimentos e pastas removidas/criadas e o ``--undo`` recria a origem e
-limpa o destino vazio. Mesmo desenho do tidal-dl-ultra (PR #137).
+limpa o destino vazio. Faixa que é link simbólico nunca é movida;
+link apontando para faixa que seria movida bloqueia o álbum para não
+quebrar o link (inclusive alvo com grafia diferente em volume que
+ignora caixa/NFC, confirmado pela identidade da entrada), salvo
+renomeação só de caixa. Ativo de subpasta de disco segue as faixas;
+subpasta com faixas de vários discos é ambígua e o ativo fica, com
+aviso. Entre volumes, link de diário legado é recriado como link.
+Mesmo desenho do tidal-dl-ultra (PRs #137/#139).
 """
 
 from __future__ import annotations
@@ -23,6 +30,7 @@ import os
 import shutil
 import tempfile
 import time
+import unicodedata
 import uuid
 from collections import Counter
 from pathlib import Path
@@ -809,7 +817,7 @@ def _plan_moves(
     # e destino de cada subpasta de disco, p/ os ativos dela seguirem as
     # faixas mesmo trocando o prefixo (``CD 01`` -> ``Disco 01``).
     fontes_por_raiz: dict[str, list[str]] = {}
-    destino_por_disco: dict[str, dict[str, str]] = {}
+    destino_por_disco: dict[str, dict[str, set[str]]] = {}
 
     def key(path: str) -> str:
         return os.path.normcase(os.path.abspath(path))
@@ -919,9 +927,9 @@ def _plan_moves(
                     os.path.dirname(destination), album_dir
                 )
                 if relativo_destino != ".":
-                    destino_por_disco.setdefault(root_key, {})[key(source_dir)] = (
-                        relativo_destino
-                    )
+                    destino_por_disco.setdefault(root_key, {}).setdefault(
+                        key(source_dir), set()
+                    ).add(relativo_destino)
             changed = source_key != key(destination)
             audit[source_key] = {
                 "source": source,
@@ -1122,11 +1130,29 @@ def _plan_moves(
                 destino_relativo = relative
                 partes_rel = relative.split(os.sep)
                 if len(partes_rel) > 1 and is_disc_folder(partes_rel[0]):
-                    disco_destino = destino_por_disco.get(root_key, {}).get(
-                        key(os.path.join(album_root, partes_rel[0]))
+                    discos_destino = destino_por_disco.get(root_key, {}).get(
+                        key(os.path.join(album_root, partes_rel[0])), set()
                     )
-                    if disco_destino:
-                        destino_relativo = os.path.join(disco_destino, *partes_rel[1:])
+                    if len(discos_destino) > 1:
+                        # Subpasta reúne faixas de vários discos: a ordem
+                        # dos nomes não diz de quem é o ativo; fica, com
+                        # aviso, em vez de ir para o CD errado (devin
+                        # tidal PR #139). No achatado (one_dir) o destino
+                        # é a raiz e este conjunto fica vazio.
+                        avisos.append(
+                            {
+                                "source": asset,
+                                "reason": "subpasta de disco reúne faixas de "
+                                "vários discos; relacionado ficou no lugar "
+                                "(não dá para saber o disco dele)",
+                                "_root": root_key,
+                            }
+                        )
+                        continue
+                    if discos_destino:
+                        destino_relativo = os.path.join(
+                            next(iter(discos_destino)), *partes_rel[1:]
+                        )
                 if multiple_disc_one_dir:
                     # Álbum achatado: ativo guardado na subpasta do disco
                     # acompanha para a raiz do álbum, sem recriar ``CD 01``
@@ -1168,14 +1194,65 @@ def _plan_moves(
 
     # Link preservado apontando para faixa que seria movida quebraria
     # com a mudança: bloqueia o álbum da faixa referenciada, sem tocar
-    # no link (devin PR #95). Relativo e absoluto caem no realpath.
+    # no link (devin PR #95). Relativo, absoluto e biblioteca acessada
+    # por link caem no realpath dos dois lados.
     faixas_por_origem = {
         key(os.path.realpath(item["source"])): item
         for item in planned
         if item["tipo"] == "faixa"
     }
+
+    # Índice por grafia dobrada: só candidatos com o mesmo caminho a
+    # menos da caixa/acento são conferidos, sem varrer todas as faixas
+    # por atalho (devin tidal PR #139).
+    def grafia(caminho: str) -> str:
+        # NFC + casefold: no APFS, acento composto e decomposto são a
+        # mesma entrada (devin tidal PR #139).
+        return unicodedata.normalize("NFC", key(caminho)).casefold()
+
+    faixas_por_grafia: dict[str, list[dict[str, str]]] = {}
+    for item in planned:
+        if item["tipo"] == "faixa":
+            faixas_por_grafia.setdefault(
+                grafia(os.path.realpath(item["source"])), []
+            ).append(item)
     for link in links_audio:
-        referenciada = faixas_por_origem.get(key(os.path.realpath(link)))
+        alvo = os.path.realpath(link)
+        referenciada = faixas_por_origem.get(key(alvo))
+        if referenciada is None:
+            # APFS que ignora caixa: o alvo pode ter grafia diferente da
+            # faixa e o realpath mantém a grafia do link. Só a mesma
+            # entrada (mesma pasta, nome a menos da caixa/acento)
+            # confirmada pela identidade bloqueia — hardlink em outra
+            # pasta/nome é outra entrada e continua válido se esta
+            # mover (devin tidal PR #139).
+            for item in faixas_por_grafia.get(grafia(alvo), []):
+                origem = os.path.realpath(item["source"])
+                if grafia(os.path.dirname(origem)) != grafia(os.path.dirname(alvo)):
+                    continue
+                if grafia(os.path.basename(origem)) != grafia(os.path.basename(alvo)):
+                    continue
+                try:
+                    # Mesma entrada, não só mesmo arquivo: pai tem que
+                    # ser o mesmo diretório e, em volume sensível à
+                    # caixa, o nome do alvo não pode existir como
+                    # entrada distinta da origem (hardlinks que só
+                    # diferem na caixa/acento — devin PR #96). No APFS
+                    # a listagem só traz a grafia guardada.
+                    if not os.path.samefile(
+                        os.path.dirname(alvo), os.path.dirname(origem)
+                    ):
+                        continue
+                    nome_alvo = os.path.basename(alvo)
+                    if nome_alvo != os.path.basename(
+                        origem
+                    ) and nome_alvo in os.listdir(os.path.dirname(origem)):
+                        continue
+                    if os.path.samefile(link, item["source"]):
+                        referenciada = item
+                        break
+                except OSError:
+                    continue
         if referenciada is None or _so_muda_caixa(
             referenciada["source"], referenciada["destination"]
         ):
@@ -1571,6 +1648,25 @@ def _move_no_replace(source: str, destination: str) -> None:
     except OSError as exc:
         if exc.errno != errno.EXDEV:
             raise
+    if os.path.islink(source):
+        # Link entre volumes (diário legado no undo/reversão): recria o
+        # link com o mesmo alvo, válido ou quebrado, sem seguir para
+        # cópia do alvo (devin tidal PR #139). Só apaga a origem já
+        # publicado.
+        os.symlink(os.readlink(source), destination)
+        try:
+            os.remove(source)
+        except OSError:
+            try:
+                os.remove(destination)
+            except OSError:
+                logger.warning(
+                    "Link publicado em %s e origem %s não removida",
+                    destination,
+                    source,
+                )
+            raise
+        return
     # Outro volume (NAS/USB): copia para temporário exclusivo no volume
     # de destino e só publica o nome final com a cópia integral — falha
     # no meio (sem espaço) não deixa faixa truncada bloqueando o destino
