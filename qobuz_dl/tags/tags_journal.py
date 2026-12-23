@@ -577,7 +577,7 @@ def _head_do_pending(run_dir: str, data: dict) -> Head:
     )
 
 
-def _recover_pending(run_dir: str) -> bool:
+def _recover_pending(run_dir: str, force: bool = False) -> bool:
     """Se a execução foi interrompida no meio de gravações, guarda esses arquivos.
 
     O pending é o ÚNICO backup até a recuperação entrar no diário: ele
@@ -605,6 +605,20 @@ def _recover_pending(run_dir: str) -> bool:
             # posições diferentes quando a gravação mudou o tamanho.
             esperado = data.get("audio_id") or _checksum_flac(pre)
             atual = _identidade_audio(data["path"], current)
+            if not esperado and not force and not current.mesmo_estado(pre):
+                # Backup legado sem identidade confirmável e arquivo
+                # já diferente do guardado: pode ser a faixa editada
+                # ou um substituto -- promover sem conferir
+                # escreveria o cabeçalho antigo num áudio alheio.
+                # Fica pendente; --force é a recuperação explícita.
+                logger.warning(
+                    "Backup pendente de %s sem identidade do áudio não "
+                    "recuperado automaticamente; backup mantido em %s "
+                    "(use --force para recuperar mesmo assim)",
+                    data["path"],
+                    pending_path,
+                )
+                continue
             if esperado and atual and esperado != atual:
                 # Outro áudio ocupa o caminho: promover o backup
                 # escreveria o cabeçalho da faixa antiga nele. O
@@ -722,7 +736,7 @@ def undo_run(
 
     run_dir = os.path.join(_runs_base(base_dir), chosen)
     if not dry_run:
-        _recover_pending(run_dir)
+        _recover_pending(run_dir, force=force)
     blobs_dir = os.path.join(run_dir, "blobs")
     result = {
         "run": chosen,

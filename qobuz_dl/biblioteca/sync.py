@@ -392,25 +392,22 @@ def _compute_fingerprint(filepath):
         def norm(texto):
             """Normalize track title for comparison.
 
-            Título/artista só com caracteres não-ASCII (japonês, por
-            exemplo) não pode virar vazio: vazio é o sinal de "sem
-            tags" que pula o arquivo, e as cópias nunca se achariam.
-            Quando o ASCII apaga tudo, vale a forma Unicode
-            normalizada (NFKC + casefold).
+            Uma sequência só: decompõe (NFKD), tira só o diacrítico
+            latino ("Café" == "Cafe") e recompõe (NFC). Letra, marca
+            e símbolo não latinos ficam: "春!"/"夏!", "はら"/"ばら"
+            e "★" não podem colapsar nem virar vazio -- vazio é o
+            sinal de "sem tags" que pula o arquivo no agrupamento.
             """
-            decomposto = unicodedata.normalize("NFKD", str(texto))
-            ascii_ = (
-                decomposto.encode("ASCII", "ignore").decode("utf-8").lower().strip()
-            )
-            # Letras sem decomposição ASCII (japonês, cirílico...)
-            # entram sempre, mesmo com pontuação/ASCII ao lado:
-            # "春!" e "夏!" não podem virar os dois só "!". Acento
-            # latino decompõe em letra ASCII + marca combinante, que
-            # não é alfanumérica -- "Café" e "Cafe" seguem iguais.
-            extras = "".join(
-                c for c in decomposto.casefold() if ord(c) > 127 and c.isalnum()
-            )
-            return ascii_ + extras
+            mantidos: list[str] = []
+            for caractere in unicodedata.normalize("NFKD", str(texto)):
+                if (
+                    unicodedata.combining(caractere)
+                    and mantidos
+                    and mantidos[-1].isascii()
+                ):
+                    continue  # diacrítico latino: transliteração
+                mantidos.append(caractere)
+            return unicodedata.normalize("NFC", "".join(mantidos)).casefold().strip()
 
         # # Último recurso: assinatura baseada em artista, álbum, título e duração normalizados.
         # Sem título E artista não há identidade: MP3 sem ID3 (a sessão

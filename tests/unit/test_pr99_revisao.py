@@ -955,5 +955,50 @@ def test_pending_legado_flac_sem_checksum_restaura(tmp_path):
         _flac_bytes(md5=bytes(16), artista=b"Depois com nome bem mais longo") + b"audio"
     )
 
-    assert tags_journal.undo_run(str(base))["restored"] == 1
+    # Sem identidade confirmável, só a recuperação explícita promove.
+    assert tags_journal.undo_run(str(base))["restored"] == 0
+    assert journal.pending_paths()
+    assert tags_journal.undo_run(str(base), force=True)["restored"] == 1
     assert caminho.read_bytes() == original
+
+
+async def test_mp3_marcas_japonesas_e_simbolo_na_assinatura(tmp_path):
+    quadro = (b"\xff\xfb\x90\x00" + b"\x00" * 413) * 200
+
+    def _mp3(nome, titulo):
+        caminho = tmp_path / nome
+        caminho.write_bytes(quadro)
+        tags = id3.ID3()
+        tags.add(id3.TIT2(encoding=3, text=[titulo]))
+        tags.add(id3.TPE1(encoding=3, text=["坂本龍一"]))
+        tags.save(str(caminho), v2_version=4)
+
+    _mp3("a.mp3", "はら")
+    _mp3("b.mp3", "ばら")
+    assert await sync.find_duplicate_tracks(str(tmp_path)) == {}
+
+    for caminho in tmp_path.glob("*.mp3"):
+        caminho.unlink()
+    _mp3("a.mp3", "★")
+    _mp3("b.mp3", "★")
+    grupos = await sync.find_duplicate_tracks(str(tmp_path))
+    assert len(grupos) == 1
+
+
+def test_pending_legado_sem_checksum_nao_sobrescreve_substituto(tmp_path):
+    base = tmp_path / "cfg"
+    base.mkdir()
+    journal = tags_journal.Journal.create(str(base), mode="both", root=str(tmp_path))
+    caminho = tmp_path / "a.flac"
+    caminho.write_bytes(_flac_bytes(md5=bytes(16), artista=b"Antes") + b"audio1")
+    assert journal.begin(str(caminho)) is True
+    pendente = journal.pending_paths()[0]
+    dados = json.loads(open(pendente, encoding="utf-8").read())
+    dados.pop("audio_id", None)
+    open(pendente, "w", encoding="utf-8").write(json.dumps(dados))
+
+    substituto = _flac_bytes(md5=b"\x02" * 16, artista=b"Outra") + b"audio2"
+    caminho.write_bytes(substituto)
+    assert tags_journal.undo_run(str(base))["restored"] == 0
+    assert caminho.read_bytes() == substituto
+    assert journal.pending_paths()
