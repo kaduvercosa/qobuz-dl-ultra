@@ -473,6 +473,11 @@ def _prontas_dos_dados(dados: Any) -> int:
         return 0
     if dados.get("prontas") is not None:
         return _inteiro(dados.get("prontas"))
+    itens = dados.get("itens")
+    if isinstance(itens, list) and any(
+        isinstance(i, dict) and i.get("prontas") is not None for i in itens
+    ):
+        return sum(_inteiro(i.get("prontas")) for i in itens if isinstance(i, dict))
     novas_puladas = _inteiro(dados.get("novas")) + _inteiro(dados.get("puladas"))
     if novas_puladas:
         return novas_puladas
@@ -1541,13 +1546,29 @@ class Atalho:
                 if isinstance(subitens, list) and subitens:
                     primeiro = subitens[0] if isinstance(subitens[0], dict) else {}
                     nome = nome or str(primeiro.get("nome") or "")
-                    for sub in subitens:
-                        if isinstance(sub, dict) and isinstance(
-                            sub.get("falhas_detalhe"), list
-                        ):
-                            falhas_detalhe.extend(
-                                d for d in sub["falhas_detalhe"] if isinstance(d, dict)
-                            )
+                    if not falhas_detalhe:
+                        # Raiz e itens trazem as MESMAS falhas no JSON do
+                        # delegado: escolher uma fonte, nunca concatenar.
+                        for sub in subitens:
+                            if isinstance(sub, dict) and isinstance(
+                                sub.get("falhas_detalhe"), list
+                            ):
+                                falhas_detalhe.extend(
+                                    d
+                                    for d in sub["falhas_detalhe"]
+                                    if isinstance(d, dict)
+                                )
+                vistos: set[tuple[str, str]] = set()
+                unicas: list[dict[str, Any]] = []
+                for detalhe in falhas_detalhe:
+                    chave = (
+                        str(detalhe.get("numero") or ""),
+                        str(detalhe.get("titulo") or ""),
+                    )
+                    if chave not in vistos:
+                        vistos.add(chave)
+                        unicas.append(detalhe)
+                falhas_detalhe = unicas
                 resultado.append(
                     {
                         "programa": programa,
@@ -1652,6 +1673,7 @@ class Atalho:
             "novas": novas,
             "puladas": puladas,
             "falhas": falhas,
+            "prontas": sum(_inteiro(i.get("prontas")) for i in itens),
             "parcial": any(i.get("parcial") for i in itens),
             "falhas_detalhe": [
                 detalhe for i in itens for detalhe in (i.get("falhas_detalhe") or [])
@@ -1849,6 +1871,7 @@ class Atalho:
             "novas": novas,
             "puladas": puladas,
             "falhas": falhas,
+            "prontas": prontas,
             "parcial": parcial,
             "falhas_detalhe": [
                 detalhe for lanc in lancs for detalhe in self._detalhe_falhas_lanc(lanc)

@@ -1430,11 +1430,9 @@ class Download:
                         if outcome == "existing"
                         else (
                             str(resultado_info.get("motivo") or "")
-                            or (
-                                "Faixa indisponível ou ignorada"
-                                if outcome == "skipped"
-                                else ""
-                            )
+                            or "Faixa indisponível ou ignorada"
+                            if outcome in ("skipped", "failed")
+                            else ""
                         )
                     )
 
@@ -3537,6 +3535,8 @@ class Download:
         ) -> None:
             if outcome_out is not None:
                 outcome_out["outcome"] = valor
+                if valor in ("downloaded", "existing"):
+                    outcome_out.pop("motivo", None)  # erro de tier anterior não fica
                 if caminho:
                     outcome_out["path"] = caminho
                 if isinstance(qualidade_real, QualidadeReal):

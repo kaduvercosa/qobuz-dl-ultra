@@ -472,3 +472,59 @@ def test_emit_progress_json_fase_interna_e_texto_puro(capsys):
     finally:
         atalho._ATIVO = None
     assert capsys.readouterr().out == ""
+
+
+def test_prontas_do_delegado_vem_dos_itens_e_sem_duplicar_falha(monkeypatch):
+    monkeypatch.setenv("QOBUZ_DL_PROFILE", "principal")
+    a = _novo()
+    item = fila.Item(
+        "",
+        "",
+        "https://www.qobuz.com/album/x/abc",
+        "andamento",
+        programa="qobuz",
+        perfil="outro",
+    )
+    a.definir_item(item, 1, 1, 0)
+    detalhe = [{"numero": "07", "titulo": "F7", "motivo_curto": "falha de rede"}]
+    # Formato real da sessão externa: prontas só no item (1 reaproveitada +
+    # 1 nova), falhas na raiz E no item.
+    dados_dono = {
+        "ok": False,
+        "programa": "qobuz",
+        "faixas": 3,
+        "novas": 1,
+        "puladas": 0,
+        "falhas": 1,
+        "parcial": True,
+        "falhas_detalhe": detalhe,
+        "itens": [
+            {
+                "programa": "qobuz",
+                "tipo": "album",
+                "nome": "X — Disco",
+                "ok": False,
+                "total": 3,
+                "novas": 1,
+                "puladas": 0,
+                "falhas": 1,
+                "prontas": 2,
+                "parcial": True,
+                "falhas_detalhe": detalhe,
+            }
+        ],
+    }
+    a.finalizar_item(
+        fila.ItemResultado(
+            link=item.link,
+            programa="qobuz",
+            tipo="album",
+            ok=False,
+            motivo="parcial: 2/3 prontas, 1 falha(s)",
+            dados=dados_dono,
+        )
+    )
+    texto, dados = a.resumo(ok=False)
+    assert "2/3 prontas" in texto
+    assert texto.count("falhou: 07 F7") == 1
+    assert dados["prontas"] == 2
