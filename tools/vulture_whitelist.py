@@ -10,3 +10,8 @@ AnyFormattedText  # noqa: F821
 
 # Constante histórica do ui, lida via globals() na tradução de cores.
 BG  # noqa: F821
+
+# Parâmetro de compatibilidade de tag_flac/tag_mp3: sem capa nova o
+# slot 06 antigo fica sempre (endereço fixo), então ele não decide
+# mais nada, mas chamadores antigos continuam passando o argumento.
+preserve_cover_info  # noqa: F821

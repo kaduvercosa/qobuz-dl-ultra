@@ -222,10 +222,11 @@ class TestTagFlacPreservaInfoDeCapa:
             in comentario.splitlines()
         )
 
-    def test_sem_o_parametro_o_comportamento_antigo_e_mantido(self, tmp_path):
-        # Downloads novos nao tem capa antiga para preservar.
+    def test_sem_o_parametro_a_capa_antiga_tambem_fica(self, tmp_path):
+        # Endereço fixo: sem capa nova, o slot 06 antigo fica onde
+        # estava -- vazio nunca apaga, com ou sem preserve_cover_info.
         comentario = self._gravar(tmp_path)
-        assert "Capa: Apple/iTunes" not in comentario
+        assert "Capa: Apple/iTunes" in comentario.splitlines()
 
     def test_sem_linhas_antigas_nao_inventa_nenhuma(self, tmp_path):
         origem = _flac_minimo(tmp_path / "a.flac")
@@ -347,11 +348,14 @@ class TestReplaceCoverOnlyMp3:
         imagens = [f for k, f in id3_falso.items() if k.startswith("APIC")]
         assert [i.data for i in imagens] == [b"jpg-novo"]
         comentario = id3_falso.getall("COMM")[0].text[0]
-        assert comentario.startswith("Qobuz | 24b/96kHz | Trk ID: 1")
+        # Endereço fixo: capa nova troca nos slots 06 no lugar e sai
+        # "Capa embutida:" -- nunca um "Cover:" novo no MP3.
+        assert "Cover:" not in comentario
+        assert "Capa embutida:" in comentario and "Solicitada: org" in comentario
         assert comentario.count("Capa:") == 1
-        assert comentario.endswith("Capa: Apple/iTunes")
+        assert "Capa: Apple/iTunes" in comentario
         assert "Capa: Qobuz" not in comentario
-        assert "Org: YES" in comentario
+        assert "Trk ID: 1" in comentario
         assert len(id3_falso.getall("COMM")) == 1
 
     def test_mantem_a_versao_do_id3_do_arquivo(self, monkeypatch, tmp_path):
@@ -367,7 +371,7 @@ class TestReplaceCoverOnlyMp3:
         id3_falso, audio, capa = self._preparar(monkeypatch, tmp_path, comentario=False)
         metadata.replace_cover_only(audio, capa, cover_source="Apple/iTunes")
         comentario = id3_falso.getall("COMM")[0].text[0]
-        assert comentario.startswith("Cover:")
+        assert comentario.startswith("Capa embutida:")
         assert comentario.endswith("Capa: Apple/iTunes")
 
     def test_falha_ao_embutir_restaura_a_capa_e_nao_salva(self, monkeypatch, tmp_path):
@@ -417,8 +421,12 @@ class TestTagMp3PreservaInfoDeCapa:
         assert "\nCover: 10 KiB (Req: org, Org: YES)" in comentario
         assert comentario.endswith("\nCapa: Apple/iTunes")
 
-    def test_sem_o_parametro_o_comportamento_antigo_e_mantido(self, tmp_path):
-        assert "Capa:" not in self._gravar(tmp_path)
+    def test_sem_o_parametro_a_capa_antiga_tambem_fica(self, tmp_path):
+        # Endereço fixo: sem capa nova, o slot 06 antigo fica onde
+        # estava -- vazio nunca apaga, com ou sem preserve_cover_info.
+        comentario = self._gravar(tmp_path)
+        assert "Cover: 10 KiB (Req: org, Org: YES)" in comentario
+        assert comentario.endswith("\nCapa: Apple/iTunes")
 
 
 # ---------------------------------------------------------------------------

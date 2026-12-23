@@ -190,3 +190,7 @@ Diga adeus a bibliotecas desorganizadas e downloads corrompidos. O baixador agor
 ## 🖥️ Cross-platform (a partir da 2.7.12)
 
 Fatia que entra na 2.7.12: Windows, macOS, Linux, iOS/a-Shell e Termux com as mesmas regras — orçamento de caminho (total 260 no Windows, componente em 255 bytes, colisão de caixa/NFC-NFD com sufixo ` (2)`), terminal UTF-8/VT no Windows, SIGTERM com a mesma limpeza do Ctrl+C (143), notificação de fim só opt-in (`dl --notificar`), `dl --abrir-pasta`, `completion powershell`, `hooks exemplos`, Termux com destino padrão em `~/storage/shared/Download/Qobuz Downloads`, `doctor` expandido, `config backup` sem segredos e `library exportar-favoritos` em JSON. CI em Ubuntu Python 3.10–3.15 e Windows 3.10/3.13 a cada PR/push; macOS 3.10/3.13 só no semanal/manual (decisão de 2026-12-22, fila escassa do GitHub). Detalhes em [`CROSS-PLATFORM.md`](CROSS-PLATFORM.md).
+
+## COMMENT com endereço fixo
+
+Cada linha do COMMENT mora num slot do registro de categorias 01 ORIGEM, 02 QUALIDADE, 03 FAIXA, 04 LINKS DO SERVIÇO, 05 LINKS EXTERNOS, 06 CAPA, 07 LETRA e 08 NOTAS. O cabeçalho da categoria aparece só no painel do `inspect` e no diff do `tags` (na tag vão as linhas de sempre, em ordem canônica, com a coluna de rótulos fixa); slot vazio colapsa e a nota do usuário fica sempre no fim. Sem valor novo, capa, letra, links Apple e nota antigos são mantidos; o `tags` retroativo força a ordem canônica mesmo quando só reordena. Formatos antigos (`Cover:`, MP3 separado por ` | `) são reconhecidos pelo slot.

@@ -25,7 +25,9 @@
 #   - novo link (outro serviço): acrescente uma linha em LINKS e gere o rótulo
 #     no COMMENT (`metadata._linhas_links_*`);
 #   - nome da tag (FLAC) ou descrição (MP3): LINKS;
-#   - extrair URL do COMMENT: `ultra_core.tags.links` (núcleo);
+#   - extrair URL do COMMENT: `ultra_core.tags.links` (núcleo), com a
+#     ponte de slots completando o legado que o núcleo publicado não
+#     reconhece (`Track Qobuz:`, `Álbum na Apple Music:`);
 #   - desligar: opção `no_link_tags` (`--no-link-tags`).
 # ==============================================================================
 from __future__ import annotations
@@ -36,6 +38,7 @@ from ultra_core.tags import VocabularioServico
 from ultra_core.tags import links as _links_nucleo
 
 from qobuz_dl.apple import links as apple_links
+from qobuz_dl.tags import comentario as _comentario
 
 # (rótulo da linha no COMMENT, campo no FLAC, descrição do frame WXXX no MP3)
 # Os nomes dizem "APP" no Qobuz porque são links open.qobuz.com (abrem direto no
@@ -92,6 +95,40 @@ def url_da_linha(linha: Any, prefixo: str) -> Optional[str]:
     return _links_nucleo.url_da_linha(linha, prefixo)
 
 
+# Slot do registro -> campo da tag de link (04/05).
+_CAMPOS_POR_SLOT = {
+    "faixa_servico": "QOBUZ_APP_TRACK_URL",
+    "album_servico": "QOBUZ_APP_ALBUM_URL",
+    "artista_servico": "QOBUZ_APP_ARTIST_URL",
+    "faixa_apple": "APPLE_MUSIC_TRACK_URL",
+    "album_apple": "APPLE_MUSIC_ALBUM_URL",
+}
+
+
 def urls_do_comentario(comentario: Any) -> dict[str, str]:
-    """{campo: url} dos links que o COMMENT tem (FLAC, MP3 ou formato antigo)."""
-    return _links_nucleo.urls_do_comentario(comentario, VOCABULARIO)
+    """{campo: url} dos links que o COMMENT tem (FLAC, MP3 ou formato antigo).
+
+    Derivadas sempre do COMMENT final, depois de ordenar. Com o
+    núcleo novo a extração dele já lê pelo slot (legado inclusive);
+    com o publicado, a ponte completa os slots 04/05 que ele não
+    reconhece -- sem deixar link de outro serviço (``Faixa Tidal:``)
+    alimentar a tag do Qobuz. Primeira ocorrência de cada slot vence.
+    """
+    urls = dict(_links_nucleo.urls_do_comentario(comentario, VOCABULARIO))
+    if _comentario.USANDO_NUCLEO:
+        return urls
+    for linha in _comentario.analisar_comentario(comentario):
+        campo = _CAMPOS_POR_SLOT.get(linha.slot)
+        if not campo or campo in urls:
+            continue
+        if linha.slot.endswith("_servico") and linha.servico_detectado not in (
+            "",
+            "Qobuz",
+        ):
+            continue
+        url = linha.valor.strip()
+        if url.startswith(("http://", "https://")) and not any(
+            c.isspace() for c in url
+        ):
+            urls[campo] = url
+    return urls
