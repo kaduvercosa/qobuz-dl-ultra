@@ -2020,8 +2020,16 @@ async def consumir(
                     "",
                     link,
                     "pendente",
-                    programa=chave[0] if chave else "",
-                    perfil=perfil_ambiente(chave[0]) if chave else "",
+                    programa=chave[0]
+                    if chave
+                    else (PROGRAMA_LOCAL if _eh_fonte_qobuz_relativa(link) else ""),
+                    perfil=perfil_ambiente(chave[0])
+                    if chave
+                    else (
+                        perfil_ambiente(PROGRAMA_LOCAL)
+                        if _eh_fonte_qobuz_relativa(link)
+                        else ""
+                    ),
                 )
             else:
                 item = f.reivindicar()

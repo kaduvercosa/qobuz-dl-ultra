@@ -864,3 +864,22 @@ def test_fonte_relativa_qobuz_e_nbsp_windows(tmp_path):
     assert chamadas == [["/us-en/artist/-/4242"]]
     assert resultado.falharam == []
     assert f.adicionar("/us-en/artist/-/4242").resultado == "invalido"
+
+
+def test_fonte_relativa_incompleta_registra_falho(tmp_path):
+    f = fila.Fila(str(tmp_path))
+    contador = [0]
+
+    async def baixar(links):
+        contador[0] += 1
+
+    resultado = _roda(
+        fila.consumir(
+            baixar,
+            ["/us-en/artist/-/4242"],
+            fila=f,
+            problemas=lambda: contador[0],
+        )
+    )
+    assert resultado.falharam == ["/us-en/artist/-/4242"]
+    assert len(f.falhos()) == 1
