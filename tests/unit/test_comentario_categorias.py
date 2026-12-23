@@ -530,3 +530,32 @@ class TestAchadosDevinPr97:
             "Faixa Qobuz: https://open.qobuz.com/track/2"
         )
         assert urls["QOBUZ_APP_TRACK_URL"].endswith("/track/1")
+
+    def test_cabecalho_legado_como_nota_apos_campos_modernos_fica(self):
+        antigo = (
+            "Fonte: Qobuz\n"
+            "Qualidade: FLAC 24-bit / 192 kHz / Estéreo\n"
+            "Tidal | 16b/44.1kHz | Estéreo"
+        )
+        novo = comentario.forcar_ordem_canonica_comentario(antigo)
+        assert novo == antigo
+
+    def test_link_legado_com_nota_em_outra_linha(self):
+        antigo = (
+            "Qobuz | 24b/96kHz | Estéreo"
+            " | Faixa Qobuz: https://open.qobuz.com/track/1\n"
+            "Minha nota"
+        )
+        urls = link_tags.urls_do_comentario(antigo)
+        assert urls["QOBUZ_APP_TRACK_URL"].endswith("/track/1")
+        novo = comentario.forcar_ordem_canonica_comentario(antigo)
+        assert "Fonte: Qobuz" in novo
+        assert "Qualidade: 24b/96kHz / Estéreo" in novo
+        assert "Faixa Qobuz: https://open.qobuz.com/track/1" in novo
+        assert novo.endswith("Minha nota")
+
+    def test_link_canonico_sem_espaco_apos_dois_pontos(self):
+        urls = link_tags.urls_do_comentario(
+            "Faixa Qobuz:https://open.qobuz.com/track/1"
+        )
+        assert urls["QOBUZ_APP_TRACK_URL"].endswith("/track/1")

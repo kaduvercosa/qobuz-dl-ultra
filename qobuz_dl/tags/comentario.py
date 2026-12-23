@@ -374,7 +374,9 @@ _ROTULOS_LEGADO = (
     r"Letra|Lyrics)"
 )
 _RE_CORTE_LEGADO = re.compile(rf"\s+\|\s+(?={_ROTULOS_LEGADO}:)", re.IGNORECASE)
-_RE_LINHA_ROTULADA = re.compile(r"^([^:/|]{1,48}?):(?:\s+(.*))?$", re.DOTALL)
+# Rótulo canônico também sem espaço após os dois-pontos
+# ("Faixa Qobuz:https://..."), como o núcleo publicado reconhece.
+_RE_LINHA_ROTULADA = re.compile(r"^([^:/|]{1,48}?):(?:\s*(.*))?$", re.DOTALL)
 _RE_NOTA_APOS_LINK = re.compile(
     r"^([^:/|]{1,48}?):\s+(https?://\S+)\s+\|\s+(.+)$", re.DOTALL
 )
@@ -404,35 +406,38 @@ def _valores_entrada(comentario: Any) -> list[str]:
     return [str(comentario)]
 
 
-def _segmentos_de_valor(texto: str) -> list[str]:
-    """Trechos de UM valor: linhas, ou o legado ``" | "`` de linha única.
+def _segmentos_de_valor(texto: str, *, cabecalho_legado: bool = False) -> list[str]:
+    """Trechos de UM valor: linhas e o legado ``" | "`` entre campos.
 
-    O ``" | "`` só parte diante de rótulo técnico conhecido: em
-    COMMENT multilinha as quebras já separam, e "Capa embutida:
+    O ``" | "`` só parte diante de rótulo técnico conhecido, também
+    numa linha de COMMENT multilinha (legado com nota em outra
+    linha: o link da linha antiga continua link); "Capa embutida:
     Apple | 3000x3000" é valor, não campo novo.
+
+    ``cabecalho_legado`` só na posição inicial do COMMENT: o
+    cabeçalho sem rótulos ("Qobuz | 24b/96kHz | Estéreo") vira os
+    campos canônicos que ele é (01 Fonte, 02 Qualidade com canais),
+    senão a normalização o jogava inteiro para as notas (08) e o
+    inspect deixava de separar fonte/qualidade/canais depois da
+    regravação. A mesma sequência depois de campos modernos, ou
+    extraída como nota, é nota do usuário e fica como está --
+    expandi-la a descartaria como duplicata de slot.
     """
     linhas = [
         linha.strip()
         for linha in texto.replace("\r\n", "\n").replace("\r", "\n").split("\n")
     ]
     linhas = [linha for linha in linhas if linha]
-    if len(linhas) <= 1:
-        bruto = linhas[0] if linhas else ""
-        trechos = _RE_CORTE_LEGADO.split(bruto) if bruto else []
-    else:
-        trechos = linhas
+    trechos = [trecho for linha in linhas for trecho in _RE_CORTE_LEGADO.split(linha)]
     segmentos: list[str] = []
     for trecho in trechos:
         segmentos.extend(_partir_nota_apos_campo(trecho.strip()))
-    # Cabeçalho legado sem rótulos ("Qobuz | 24b/96kHz | Estéreo")
-    # chega como um trecho só: vira os campos canônicos que ele é
-    # (01 Fonte, 02 Qualidade com canais), senão a normalização o
-    # jogava inteiro para as notas (08) e o inspect deixava de
-    # separar fonte/qualidade/canais depois da regravação.
-    expandidos: list[str] = []
-    for segmento in segmentos:
-        expandidos.extend(_partir_cabecalho_legado(segmento))
-    return [segmento for segmento in expandidos if segmento]
+    if cabecalho_legado and segmentos:
+        segmentos = [
+            *_partir_cabecalho_legado(segmentos[0]),
+            *segmentos[1:],
+        ]
+    return [segmento for segmento in segmentos if segmento]
 
 
 _RE_QUALIDADE_LEGADA = re.compile(r"^\d+b/[\d.,]+kHz$")
@@ -568,7 +573,7 @@ def _linha_de_segmento(
 def _reserva_analisar(comentario: Any) -> list[_LinhaReserva]:
     linhas: list[_LinhaReserva] = []
     for valor in _valores_entrada(comentario):
-        segmentos = _segmentos_de_valor(valor)
+        segmentos = _segmentos_de_valor(valor, cabecalho_legado=not linhas)
         for indice_segmento, segmento in enumerate(segmentos):
             # Serviço solto é fonte no primeiro trecho do COMMENT ou
             # no início de um valor independente legado de linha
@@ -891,7 +896,7 @@ def _normalizar_legado_pipe(antigo: Any) -> Any:
     multilinha de qualquer forma.
     """
     if isinstance(antigo, str) and "\n" not in antigo and " | " in antigo:
-        segmentos = _segmentos_de_valor(antigo)
+        segmentos = _segmentos_de_valor(antigo, cabecalho_legado=True)
         if len(segmentos) > 1:
             return "\n".join(segmentos)
     return antigo
