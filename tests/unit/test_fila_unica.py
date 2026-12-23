@@ -866,11 +866,14 @@ def test_fonte_relativa_qobuz_e_nbsp_windows(tmp_path):
     assert f.adicionar("/us-en/artist/-/4242").resultado == "invalido"
 
 
-def test_fonte_relativa_incompleta_registra_falho(tmp_path):
+def test_fonte_relativa_incompleta_registra_falho(tmp_path, monkeypatch):
+    monkeypatch.setenv("QOBUZ_DL_PROFILE", "casa")
     f = fila.Fila(str(tmp_path))
     contador = [0]
+    chamadas: list[list[str]] = []
 
     async def baixar(links):
+        chamadas.append(list(links))
         contador[0] += 1
 
     resultado = _roda(
@@ -882,4 +885,26 @@ def test_fonte_relativa_incompleta_registra_falho(tmp_path):
         )
     )
     assert resultado.falharam == ["/us-en/artist/-/4242"]
-    assert len(f.falhos()) == 1
+    falhos = f.falhos()
+    assert len(falhos) == 1
+    # Dono e perfil gravados: `repetir` recoloca e a próxima rodada
+    # reconhece o item como Qobuz do perfil casa (sessão exigida).
+    assert (falhos[0].dono, falhos[0].perfil) == ("qobuz", "casa")
+    assert f.repetir() == 1
+    pendentes = f.pendentes()
+    assert [(i.link, i.dono, i.perfil) for i in pendentes] == [
+        ("/us-en/artist/-/4242", "qobuz", "casa")
+    ]
+    # Consumido de novo pelo dono: de outro perfil, delega ao perfil
+    # gravado no item (casa), não ao perfil em vigor (trabalho).
+    monkeypatch.setenv("QOBUZ_DL_PROFILE", "trabalho")
+    delegados: list[str] = []
+
+    async def delegar(item, *args, **kwargs):
+        delegados.append(item.link)
+        return {}
+
+    resultado2 = _roda(fila.consumir(baixar, [], fila=f, delegar=delegar))
+    assert delegados == ["/us-en/artist/-/4242"]
+    assert resultado2.falharam == []
+    assert f.pendentes() == [] and f.falhos() == []

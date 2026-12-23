@@ -1270,7 +1270,8 @@ class Fila:
                 arquivo.write(
                     _texto_item(
                         str(link).strip(),
-                        programa_do_link(link),
+                        programa_do_link(link)
+                        or (PROGRAMA_LOCAL if _eh_fonte_qobuz_relativa(link) else ""),
                         perfil,
                         tentativas=1,
                         motivo=motivo,
