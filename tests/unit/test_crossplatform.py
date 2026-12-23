@@ -227,6 +227,19 @@ def test_backup_continuacao_chave_recuada_continua_legivel(tmp_path):
     leitor.read(destino, encoding="utf-8")
     assert leitor.get("qobuz", "quality") == "27"
 
+def test_backup_redige_segredo_com_dois_pontos(tmp_path):
+    # devin-ai no PR #93: INI aceita ":" como separador.
+    config = tmp_path / "config.ini"
+    config.write_text(
+        "[qobuz]\nuser_auth_token: segredo\nquality: 27\n",
+        encoding="utf-8",
+    )
+    destino = plat.backup_config_sem_segredos(str(config))
+    texto = open(destino, encoding="utf-8").read()
+    assert "segredo" not in texto
+    assert "<redacted>" in texto
+    assert "quality: 27" in texto
+
 
 def test_plataforma_variantes():
     assert plat.rotulo_dispositivo("termux") == "Android/Termux"
