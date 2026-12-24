@@ -610,15 +610,16 @@ async def _localizar(
         default=-1,
     )
     maior_registro = max((_rank(linha["quality"]) for linha in sumidas), default=-1)
-    # Pedido FLAC (rank>=1) ou destino explícito: cópia melhor manda.
-    # Pedido MP3: FLAC melhor não serve p/ reaproveitar álbum em MP3,
-    # então a correção do MP3 movido segue.
-    if (
-        (somente_dentro_de or minimo >= 1)
+    # Pedido FLAC (rank>=1) ou destino explícito: cópia melhor manda
+    # no retorno. Pedido MP3: FLAC melhor não serve p/ reaproveitar
+    # álbum em MP3. Nos dois casos o caminho da movida é corrigido no
+    # banco (separado da escolha): se a melhor falhar depois, a movida
+    # continua candidata.
+    prefere_melhor = (
+        (bool(somente_dentro_de) or minimo >= 1)
         and melhor_nivel >= minimo
         and melhor_nivel > maior_registro
-    ):
-        sumidas = []
+    )
     for linha in sumidas:
         for arq in arquivos:
             if _rank(
@@ -638,6 +639,8 @@ async def _localizar(
                     linha["quality"],
                     arq.caminho,
                 )
+                if prefere_melhor:
+                    break
                 return FaixaExistente(
                     arq.caminho,
                     int(linha["quality"]),
