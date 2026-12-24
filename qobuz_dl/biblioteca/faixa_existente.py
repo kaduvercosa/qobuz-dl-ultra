@@ -486,6 +486,7 @@ async def localizar_faixa_ja_baixada(
     consultar_maximo: Optional[ConsultarMaximo] = None,
     *,
     linhas: Optional[list] = None,
+    somente_dentro_de: Any = None,
 ) -> Optional[FaixaExistente]:
     """Cópia já baixada desta faixa (por ID) em qualidade >= a pedida, ou None.
 
@@ -504,6 +505,7 @@ async def localizar_faixa_ja_baixada(
             raiz_biblioteca,
             consultar_maximo,
             linhas=linhas,
+            somente_dentro_de=somente_dentro_de,
         )
     except Exception:
         logger.debug("Checagem de faixa já baixada falhou; baixando", exc_info=True)
@@ -518,6 +520,7 @@ async def _localizar(
     consultar_maximo: Optional[ConsultarMaximo] = None,
     *,
     linhas: Optional[list] = None,
+    somente_dentro_de: Any = None,
 ) -> Optional[FaixaExistente]:
     if not db_path or track_id in (None, ""):
         return None
@@ -531,11 +534,22 @@ async def _localizar(
         if linhas is not None
         else await asyncio.to_thread(linhas_da_faixa, str(db_path), track_id)
     )
+
+    def dentro(caminho: Any) -> bool:
+        if not somente_dentro_de or not caminho:
+            return True
+        raiz = os.path.abspath(str(somente_dentro_de))
+        try:
+            return os.path.commonpath([raiz, os.path.abspath(str(caminho))]) == raiz
+        except ValueError:  # outra unidade no Windows: fora do destino
+            return False
+
     candidatas = [
         linha
         for linha in linhas_banco
         if _rank(linha.get("quality")) >= minimo
         and (linha.get("status") in (None, "", "downloaded"))
+        and dentro(linha.get("saved_path"))
     ]
     candidatas.sort(key=lambda linha: _rank(linha.get("quality")), reverse=True)
 

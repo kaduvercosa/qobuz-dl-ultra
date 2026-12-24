@@ -499,7 +499,7 @@ class QobuzDLSettings:
             "default_folder": getattr(arguments, "directory", None)
             or valor_texto(config, section, "directory")
             or "QobuzDownloads",
-            "destino_explicito": bool(getattr(arguments, "directory", None)),
+            "destino_explicito": bool(getattr(arguments, "destino_explicito", False)),
             "default_quality": getattr(arguments, "quality", None)
             or valor_texto(config, section, "quality")
             or "27",

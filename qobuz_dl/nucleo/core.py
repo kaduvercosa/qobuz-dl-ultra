@@ -2203,6 +2203,12 @@ class QobuzDL:
                 self.quality,
                 self.directory,
                 consultar_maximo=self._maximo_da_faixa,
+                somente_dentro_de=(
+                    self.directory
+                    if getattr(self.settings, "destino_explicito", False)
+                    and not is_playlist
+                    else None
+                ),
             )
         if existente:
             _row = (str(item_id), existente.caminho, "downloaded", "track")
@@ -2220,11 +2226,14 @@ class QobuzDL:
             # dele não atende o pedido -- baixa na pasta pedida.
             caminho_existente = str(_row[1]) if len(_row) > 1 else ""
             raiz = os.path.abspath(str(self.directory))
-            if (
-                caminho_existente
-                and os.path.commonpath([raiz, os.path.abspath(caminho_existente)])
-                != raiz
-            ):
+            try:
+                dentro = (
+                    os.path.commonpath([raiz, os.path.abspath(caminho_existente)])
+                    == raiz
+                )
+            except ValueError:  # outra unidade no Windows: fora
+                dentro = False
+            if caminho_existente and not dentro:
                 existente = None
                 _row = None
         # Para faixas avulsas, o registro só é suficiente quando o arquivo

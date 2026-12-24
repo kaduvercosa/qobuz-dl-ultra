@@ -1229,15 +1229,25 @@ def add_conexao_args(parser: Any, suppress: bool = False) -> Any:
 # ----------------------------------------------------------------------------
 # Opções comuns de download
 # ----------------------------------------------------------------------------
+class _DestinoExplicito(argparse.Action):
+    """`-d` digitado marca destino_explicito (default do config não)."""
+
+    def __call__(self, parser, namespace, values, _option_string=None):  # type: ignore[no-untyped-def]
+        setattr(namespace, self.dest, values)
+        namespace.destino_explicito = True
+
+
 def add_common_arg(
     custom_parser: Any, default_folder: Any, default_quality: Any
 ) -> None:
     """Add common download arguments (quality, directory, formats, tags, etc.) to a subcommand parser."""
     custom_parser.paineis_extras = [PAINEL_CHAVES]
+    custom_parser.set_defaults(destino_explicito=False)
     custom_parser.add_argument(
         "-d",
         "--directory",
         metavar="PASTA",
+        action=_DestinoExplicito,
         default=default_folder,
         help=f'diretório para os downloads (padrão: "{default_folder}")',
     )
