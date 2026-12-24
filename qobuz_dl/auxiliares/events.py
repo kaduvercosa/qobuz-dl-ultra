@@ -16,7 +16,10 @@
 # `v` (versão do formato), `ts` (ISO 8601 em UTC) e `evento`. Eventos:
 #   sessao_iniciada     comando, versao
 #   lancamento_iniciado pasta, tipo, titulo, artista, id, faixas
-#   faixa               pasta, numero, id, titulo, artista, situacao, motivo, nova
+#   faixa               pasta, numero, id, titulo, artista, situacao, motivo,
+#                       motivo_curto, nova
+#   fase                pasta, numero, id, titulo, fase, detalhe (mapa curto
+#                       do Atalho: baixando/letra/capa/tags/esperando/...)
 #   lancamento_concluido pasta, tipo, titulo, artista, id, completo, resumo, ...
 #   sessao_concluida    ok, duracao_s, lancamentos, faixas_novas, faixas_falhas...
 # ==============================================================================
@@ -50,11 +53,89 @@ EVENTOS_CONHECIDOS = (
     "sessao_iniciada",
     "lancamento_iniciado",
     "faixa",
+    "fase",
     "lancamento_concluido",
     "sessao_concluida",
 )
 
+# Fases canônicas em voo (banner de 32 caracteres do Atalho e contagem por
+# fase no paralelo). Código curto e estável; o texto pt-BR mora no Atalho.
+FASES = (
+    "lendo",
+    "consultando",
+    "baixando",
+    "capa",
+    "letra",
+    "tags",
+    "convertendo",
+    "replaygain",
+    "verificando",
+    "esperando",
+    "pos",
+)
+
 _SITUACAO_CONCLUIDA = {"ok", "complete", "completo", "concluido"}
+
+
+def motivo_curto(texto: Any) -> str:
+    """Motivo de falha curto e em pt-BR, p/ banner/resumo/JSON interno.
+
+    Nunca devolve o texto cru inteiro (que pode trazer URL/query): causas
+    conhecidas viram frase curta; o resto é só a primeira frase, cortada.
+    """
+    bruto = " ".join(str(texto or "").split())
+    if not bruto or bruto.lower() in ("falha ou pulada", "falha", "erro"):
+        return ""  # genérico não é motivo: melhor omitir que inventar
+    baixo = bruto.lower()
+    if "429" in baixo or "rate limit" in baixo or "muitas requisi" in baixo:
+        return "limite de requisições (429)"
+    if any(
+        marca in baixo
+        for marca in ("timeout", "timed out", "tempo esgotado", "deadline")
+    ):
+        return "tempo esgotado (rede)"
+    if any(
+        marca in baixo
+        for marca in ("401", "403", "login", "sessão expir", "sessao expir", "token")
+    ):
+        return "login expirado"
+    if any(
+        marca in baixo
+        for marca in ("região", "regiao", "region", "country", "não disponível no")
+    ):
+        return "indisponível na região"
+    if "404" in baixo or "não encontrad" in baixo or "not found" in baixo:
+        return "não encontrado"
+    if any(
+        marca in baixo
+        for marca in ("indisponível", "indisponivel", "unavailable", "removido")
+    ):
+        return "indisponível"
+    if any(
+        marca in baixo
+        for marca in (
+            "connection",
+            "conexão",
+            "conexao",
+            "network",
+            "rede",
+            "dns",
+            "ssl",
+            "disconnected",
+            "reset by peer",
+        )
+    ):
+        return "falha de rede"
+    if any(marca in baixo for marca in ("disco", "disk", "no space", "permiss")):
+        return "falha ao gravar no disco"
+    if "qualidade" in baixo:
+        return "qualidade indisponível"
+    # Sem causa conhecida: primeira frase, sem URL/query e curta.
+    limpo = bruto.split("http")[0].strip(" :;-")
+    limpo = limpo.split(". ")[0].strip()
+    if len(limpo) > 48:
+        limpo = limpo[:47].rstrip() + "…"
+    return limpo
 
 
 def _agora() -> str:
@@ -273,7 +354,42 @@ def faixa(
         artista=artista if isinstance(artista, str) else str(artista or ""),
         situacao=estado,
         motivo=motivo or "",
+        motivo_curto=motivo_curto(motivo) if estado == "falha" else "",
         nova=nova,
+    )
+
+
+def fase(
+    pasta: str = "",
+    numero: Any = "",
+    item_id: Any = "",
+    titulo: str = "",
+    fase: str = "pos",
+    detalhe: str = "",
+    tentativa: int = 0,
+    tentativas: int = 0,
+    espera_s: float = 0.0,
+) -> None:
+    """Faixa/lançamento entrou numa fase em voo (baixando, letra, tags...).
+
+    É o que alimenta a contagem por fase do banner paralelo e a etapa de
+    mapa curto do sequencial -- sem depender da linha crua do terminal.
+    Fase desconhecida vira ``pos`` (genérica), nunca texto livre.
+    """
+    codigo = str(fase or "").strip().lower()
+    if codigo not in FASES:
+        codigo = "pos"
+    emitir(
+        "fase",
+        pasta=pasta,
+        numero=numero,
+        id=item_id,
+        titulo=titulo,
+        fase=codigo,
+        detalhe=" ".join(str(detalhe or "").split())[:80],
+        tentativa=max(0, int(tentativa or 0)),
+        tentativas=max(0, int(tentativas or 0)),
+        espera_s=max(0.0, float(espera_s or 0.0)),
     )
 
 
@@ -313,6 +429,7 @@ def lancamento_concluido(pasta: str, completo: bool, relatorio: dict[str, Any]) 
         url=ident.get("url", ""),
         completo=bool(completo),
         resumo=resumo,
+        falhas_detalhe=_falhas_do_relatorio(relatorio),
         faixas_novas=novas,
         qualidade={
             "formato": qualidade.get("formato", ""),
@@ -320,6 +437,38 @@ def lancamento_concluido(pasta: str, completo: bool, relatorio: dict[str, Any]) 
             "sampling_rate": qualidade.get("sampling_rate"),
         },
     )
+
+
+def _falhas_do_relatorio(relatorio: dict[str, Any]) -> list[dict[str, Any]]:
+    """Faixas que faltaram (número, título, motivo curto) do relatório.
+
+    É o que o resumo parcial do Atalho mostra; sem isto o consumidor da
+    fila só tinha o código de saída. Relatório antigo/sem faixas: [].
+    """
+    falhas: list[dict[str, Any]] = []
+    for faixa in relatorio.get("faixas") or []:
+        if not isinstance(faixa, dict):
+            continue
+        download = faixa.get("download") or {}
+        if not isinstance(download, dict):
+            continue
+        if _situacao(download.get("situacao")) != "falha":
+            continue
+        ident = faixa.get("identificacao") or {}
+        titulo = ""
+        if isinstance(ident, dict):
+            titulo = str(ident.get("titulo") or "")
+        motivo = str(download.get("motivo") or "")
+        falhas.append(
+            {
+                "numero": faixa.get("numero", ""),
+                "id": str(faixa.get("id") or ""),
+                "titulo": titulo or str(faixa.get("titulo") or ""),
+                "motivo": motivo,
+                "motivo_curto": motivo_curto(motivo),
+            }
+        )
+    return falhas
 
 
 def resumo_sessao() -> dict[str, Any]:

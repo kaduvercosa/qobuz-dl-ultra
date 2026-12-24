@@ -58,7 +58,7 @@ except ImportError:
 from qobuz_dl import rede, ui
 from qobuz_dl.api import musicbrainz
 from qobuz_dl.apple import links as apple_links
-from qobuz_dl.auxiliares import postprocess, vigia
+from qobuz_dl.auxiliares import events, postprocess, vigia
 from qobuz_dl.auxiliares.utils import (
     album_titulo_completo,
     classify_release_type,
@@ -401,8 +401,26 @@ def emit_progress_json(settings: Any, event: Any, **fields: Any) -> None:
     inglês (track_start etc.) são traduzidos aqui. Só emite algo se
     settings.progress_json estiver ligado.
     """
+    # Fase em voo p/ o banner do Atalho (mapa curto), mesmo sem
+    # --progress-json: é evento interno, nunca texto do resultado.
+    if event in ("faixa_iniciada", "track_start"):
+        events.fase(
+            numero=fields.get("indice") or fields.get("numero") or "",
+            item_id=fields.get("track_id") or "",
+            titulo=str(fields.get("titulo") or ""),
+            fase="baixando",
+        )
     if not getattr(settings, "progress_json", False):
         return
+    # Resultado do Atalho é só texto puro: JSON de progresso não vaza
+    # para o stdout que o Atalho devolve (o banner é o canal ao vivo).
+    try:
+        from qobuz_dl.auxiliares import atalho as _atalho
+
+        if _atalho.ativo() is not None:
+            return
+    except Exception:
+        pass
     import json as _json
 
     payload = {
@@ -1411,8 +1429,9 @@ class Download:
                         "Arquivo já existente"
                         if outcome == "existing"
                         else (
-                            "Faixa indisponível ou ignorada"
-                            if outcome == "skipped"
+                            str(resultado_info.get("motivo") or "")
+                            or "Faixa indisponível ou ignorada"
+                            if outcome in ("skipped", "failed")
                             else ""
                         )
                     )
@@ -3149,7 +3168,9 @@ class Download:
                     artista=artist,
                     artista_album=report_track_artist,
                     tipo_lancamento=report_track_tipo_lancamento,
-                    motivo="" if success else "Falha ou Pulada",
+                    motivo=""
+                    if success
+                    else str(_resultado_faixa.get("motivo") or "Falha ou Pulada"),
                     isrc=track_meta.get("isrc", ""),
                     compositor=_safe_get(track_meta, "composer", "name", default=""),
                     letras=letras_info,
@@ -3496,8 +3517,14 @@ class Download:
                 "qualidade_real",
                 "tier_entregue",
                 "fallback",
+                "motivo",
             ):
                 outcome_out.pop(_chave, None)
+
+        def _anotar_motivo(texto: Any) -> None:
+            """Causa da falha p/ relatório/resumo parcial (última vence)."""
+            if outcome_out is not None and str(texto or "").strip():
+                outcome_out["motivo"] = str(texto).strip()
 
         def _registrar_resultado(
             valor: str,
@@ -3508,6 +3535,8 @@ class Download:
         ) -> None:
             if outcome_out is not None:
                 outcome_out["outcome"] = valor
+                if valor in ("downloaded", "existing"):
+                    outcome_out.pop("motivo", None)  # erro de tier anterior não fica
                 if caminho:
                     outcome_out["path"] = caminho
                 if isinstance(qualidade_real, QualidadeReal):
@@ -3722,6 +3751,7 @@ class Download:
             track_url_dict["url"]
         except KeyError:
             ui.skip("Faixa nao disponivel para download")
+            _anotar_motivo("faixa indisponível para download")
             return False
 
         total_discs = album_or_track_metadata.get("media_count", 1)
@@ -3738,6 +3768,7 @@ class Download:
                 os.makedirs(root_dir, exist_ok=True)
             except OSError as e:
                 ui.error(f"Não foi possível criar a pasta '{root_dir}': {e}")
+                _anotar_motivo(f"falha ao criar a pasta: {e}")
                 return False
 
         filename = os.path.join(root_dir, f"~tmp_{tmp_count:02}.tmp")
@@ -4019,6 +4050,7 @@ class Download:
                                 _renovado = await _renovar_e_baixar()
                             except _PermanentDownloadError as _perm:
                                 ui.warn(f"Faixa indisponivel, pulando: {_perm}")
+                                _anotar_motivo(_perm)
                                 _registrar_resultado("skipped")
                                 return False
                             except LocalDownloadIOError as _local:
@@ -4027,6 +4059,7 @@ class Download:
                                     f"[{track_no}]: {_local} "
                                     f"(errno={_local.errno})"
                                 )
+                                _anotar_motivo(_local)
                                 return False
                             if _renovado:
                                 success = True
@@ -4034,6 +4067,7 @@ class Download:
                                 _stream_entregue = _renovado
                                 break
                         ui.warn(f"Faixa indisponivel, pulando: {e}")
+                        _anotar_motivo(e)
                         _registrar_resultado("skipped")
                         return False
                     except LocalDownloadIOError as e:
@@ -4041,6 +4075,7 @@ class Download:
                             f"Falha local de disco ao baixar a faixa [{track_no}]: "
                             f"{e} (errno={e.errno})"
                         )
+                        _anotar_motivo(e)
                         return False
                     except Exception as e:
                         # [FIX] Antes este bloco so' avisava sobre "bloqueio Akamai"
@@ -4061,6 +4096,7 @@ class Download:
                                 if abort_event.is_set():
                                     return False
                                 ui.warn(f"Faixa indisponivel, pulando: {_perm}")
+                                _anotar_motivo(_perm)
                                 _registrar_resultado("skipped")
                                 return False
                             except LocalDownloadIOError as _local:
@@ -4069,6 +4105,7 @@ class Download:
                                     f"[{track_no}]: {_local} "
                                     f"(errno={_local.errno})"
                                 )
+                                _anotar_motivo(_local)
                                 return False
                             if _renovado:
                                 success = True
@@ -4111,6 +4148,7 @@ class Download:
                                     f"da faixa [{track_no}]: {seg_e} "
                                     f"(errno={seg_e.errno})"
                                 )
+                                _anotar_motivo(seg_e)
                                 return False
                             except Exception as seg_e:
                                 # [FIX] Antes esse erro era engolido em silencio pelo
@@ -4123,6 +4161,7 @@ class Download:
                                     "Download segmentado falhou no tier "
                                     f"{TIER_NAMES.get(attempt_fmt, attempt_fmt)}: {seg_e}"
                                 )
+                                _anotar_motivo(seg_e)
                                 continue
                         else:
                             ui.error(
@@ -4136,11 +4175,13 @@ class Download:
                     f"Falha local de disco ao preparar a faixa [{track_no}]: "
                     f"{e} (errno={e.errno})"
                 )
+                _anotar_motivo(e)
                 return False
             except _PermanentDownloadError as e:
                 if abort_event.is_set():
                     return False
                 ui.warn(f"Faixa indisponível, pulando: {e}")
+                _anotar_motivo(e)
                 _registrar_resultado("skipped")
                 return False
             except Exception as e:
@@ -4151,6 +4192,7 @@ class Download:
                 ui.warn(
                     f"Falha no tier {TIER_NAMES.get(attempt_fmt, attempt_fmt)}: {e}"
                 )
+                _anotar_motivo(e)
                 continue
 
         if not success and not abort_event.is_set():
@@ -4182,6 +4224,13 @@ class Download:
         # Qualidade real e snapshot do MESMO parse das tags: o probe
         # final abaixo só roda se ela vier desconhecida.
         _resultado_tags: dict = {}
+        events.fase(
+            root_dir,
+            track_no,
+            track_metadata.get("id") or "",
+            _get_title(track_metadata),
+            fase="tags",
+        )
         try:
             await loop.run_in_executor(
                 heavy_executor(getattr(self.settings, "max_workers", 1)),
@@ -4202,6 +4251,7 @@ class Download:
             )
         except Exception as e:
             ui.error(f"Erro ao aplicar tags: {e}")
+            _anotar_motivo(f"erro ao aplicar tags: {e}")
             logger.debug("Falha ao aplicar tags", exc_info=True)
             return False
 
@@ -4295,6 +4345,13 @@ class Download:
                             tqdm.write(linha)
                 return resultado_letras
 
+            events.fase(
+                root_dir,
+                track_no,
+                track_metadata.get("id") or "",
+                track_title,
+                fase="letra",
+            )
             resultado_letras = await ui.run_in_executor(
                 loop,
                 lyrics_executor(getattr(self.settings, "max_workers", 1)),
@@ -5556,6 +5613,15 @@ async def _get_cover_and_embed(
 
     if not precisa_salva and not precisa_embed:
         return _COVER_SOURCES.get(chave_origem)
+
+    events.fase(
+        str(dirn),
+        "",
+        "",
+        str(track_title or album or ""),
+        fase="capa",
+        detalhe="Consultando Apple · capa" if og_cover else "Buscando capa",
+    )
 
     _avisos_capa: set[str] = set()
 

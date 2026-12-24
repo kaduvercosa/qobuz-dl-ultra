@@ -11,9 +11,14 @@
 #   assina os eventos de `events.py` (faixa, álbum, sessão), junta tudo num
 #   título e numa fração e chama `progress`.
 #
-#   O banner mostra ~30 caracteres e o iOS já escreve "N of M" embaixo; por isso
-#   o título gira a cada 3 s entre: andamento, etapa atual e nome do item. Uma
-#   falha fica parada ~8 s antes de o rodízio voltar.
+#   O banner tem UMA linha de título de 32 caracteres (o iOS já escreve
+#   "N of M" embaixo). Desenho aprovado (2026-12-23): toda tela <= 32,
+#   rotação de 2,5 s com o progresso como tela-casa (metade do tempo),
+#   prefixo só quando informa (`Fila 1/1`/`Álbum 1/1` fora), nome cortado
+#   no meio (artista e título dividem o orçamento), etapa de mapa curto
+#   conhecido (nunca a linha crua do terminal), sequencial mostra a faixa
+#   atual com % e paralelo mostra agregado/em voo por fase/última pronta.
+#   Falha (8 s), espera/retry e travamento preemptam a rotação na hora.
 #
 #   Ligado por `--atalho` (ou QOBUZ_DL_ATALHO=1). Desligado por padrão.
 #
@@ -62,16 +67,19 @@ import shlex
 import sys
 import threading
 import time
+import unicodedata
 from dataclasses import dataclass, field
 from typing import Any, Callable, Iterable, Mapping
 
-from qobuz_dl import _partida, events, progresso_bytes, ui, vigia
-from qobuz_dl.fila import (
+from qobuz_dl import ui
+from qobuz_dl.auxiliares import _partida, events, vigia
+from qobuz_dl.auxiliares.fila import (
     encerrar_andamento,
     link_curto,
     posicao_sessao,
     publicar_andamento,
 )
+from qobuz_dl.ui import progresso_bytes
 
 logger = logging.getLogger(__name__)
 
@@ -98,7 +106,7 @@ COMANDOS_DE_DOWNLOAD = frozenset(
 _VERDADEIRO = frozenset({"1", "true", "yes", "on", "sim", "s"})
 
 INTERVALO_S = 0.5  # no máximo 2 atualizações do banner por segundo
-ROTACAO_S = 3.0  # tempo de cada "tela" do título
+ROTACAO_S = 2.5  # tempo de cada "tela" do título (progresso é a tela-casa)
 AVISO_S = 8.0  # quanto tempo uma falha fica parada no banner
 TITULO_MAX = 32  # o banner do iOS corta em ~30 caracteres
 ETAPA_MAX = 32
@@ -259,6 +267,183 @@ def _curto(texto: str, limite: int) -> str:
     return texto if len(texto) <= limite else texto[: limite - 1].rstrip() + "…"
 
 
+def _aglomerados(texto: str) -> list[str]:
+    """Grafemas aproximados: base + combinantes/ZWJ/variação não se separam.
+
+    Cortar por code point puro partiria `e\u0301`, emoji com ZWJ e bandeiras
+    no meio; o orçamento continua sendo em caracteres (len), mas o corte
+    só acontece entre aglomerados.
+    """
+    grupos: list[str] = []
+    for caractere in texto:
+        if grupos and (
+            unicodedata.combining(caractere)
+            or caractere in ("\u200d", "\ufe0f")
+            or grupos[-1].endswith("\u200d")
+            or unicodedata.category(caractere) in ("Mn", "Me", "Mc")
+        ):
+            grupos[-1] += caractere
+        else:
+            grupos.append(caractere)
+    return grupos
+
+
+def _meio(texto: str, limite: int) -> str:
+    """Corta no MEIO com `…`: começo e fim sobrevivem (nunca só o começo)."""
+    texto = " ".join(str(texto).split())
+    if limite <= 0:
+        return ""
+    if len(texto) <= limite:
+        return texto
+    if limite == 1:
+        return "…"
+    orcamento = limite - 1  # a reticência
+    esquerda = (orcamento + 1) // 2
+    direita = orcamento - esquerda
+    grupos = _aglomerados(texto)
+    cabeca, usado = [], 0
+    for grupo in grupos:
+        if usado + len(grupo) > esquerda:
+            break
+        cabeca.append(grupo)
+        usado += len(grupo)
+    cauda, usado = [], 0
+    for grupo in reversed(grupos):
+        if usado + len(grupo) > direita:
+            break
+        cauda.append(grupo)
+        usado += len(grupo)
+    return "".join(cabeca).rstrip() + "…" + "".join(reversed(cauda)).lstrip()
+
+
+def nome_banner(artista: str, titulo: str, limite: int = TITULO_MAX) -> str:
+    """`Artista — Título` em <= limite, orçamento dividido entre as partes.
+
+    Artista longo não come o título (e vice-versa): cada parte corta no
+    meio. Parte curta cede o espaço que sobra para a outra.
+    """
+    artista = " ".join(str(artista or "").split())
+    titulo = " ".join(str(titulo or "").split())
+    if not artista or not titulo:
+        return _meio(artista or titulo, limite)
+    separador = " — "
+    disponivel = limite - len(separador)
+    if disponivel < 3:
+        return _meio(f"{artista}{separador}{titulo}", limite)
+    metade = disponivel // 2
+    orc_artista = min(len(artista), max(metade, disponivel - len(titulo)))
+    orc_titulo = disponivel - orc_artista
+    if len(titulo) < orc_titulo:
+        orc_artista = disponivel - len(titulo)
+        orc_titulo = len(titulo)
+    return f"{_meio(artista, orc_artista)}{separador}{_meio(titulo, orc_titulo)}"
+
+
+# Mapa curto de etapas: a linha crua do terminal nunca vai ao banner.
+# (padrão, fase, texto) -- a primeira que casar manda.
+_MAPA_ETAPA = (
+    (re.compile(r"nova tentativa em\s*(\d+)\s*s", re.I), "esperando", "Nova tentativa"),
+    (re.compile(r"aguardando\s*(\d+)\s*segundo", re.I), "esperando", "Aguardando"),
+    (
+        re.compile(r"tentativa\s*(\d+)\s*(?:/|de)\s*(\d+)", re.I),
+        "esperando",
+        "Tentando de novo",
+    ),
+    (
+        re.compile(r"\b429\b|rate.?limit|muitas requisi", re.I),
+        "esperando",
+        "⚠ Qobuz lento",
+    ),
+    (re.compile(r"apple.*capa|capa.*apple", re.I), "capa", "Consultando Apple · capa"),
+    (re.compile(r"letra|lyric", re.I), "letra", "Buscando letra"),
+    (
+        re.compile(r"gravando tags|aplicando tags|tags e capa", re.I),
+        "tags",
+        "Gravando tags",
+    ),
+    (re.compile(r"capa|cover", re.I), "capa", "Buscando capa"),
+    (re.compile(r"convert", re.I), "convertendo", "Convertendo"),
+    (re.compile(r"replaygain", re.I), "replaygain", "ReplayGain"),
+    (re.compile(r"integridade|verificando", re.I), "verificando", "Verificando áudio"),
+    (
+        re.compile(r"indexando a biblioteca", re.I),
+        "consultando",
+        "Indexando a biblioteca",
+    ),
+    (re.compile(r"entrando na conta|login", re.I), "consultando", "Entrando na conta"),
+    (re.compile(r"lendo o link", re.I), "lendo", "Lendo o link"),
+    (
+        re.compile(r"consultando|buscando.*qobuz|api do qobuz", re.I),
+        "consultando",
+        "Consultando o Qobuz",
+    ),
+    (re.compile(r"baixando|download", re.I), "baixando", "Baixando"),
+)
+
+_ROTULO_FASE = {
+    "lendo": "Lendo o link",
+    "consultando": "Consultando o Qobuz",
+    "baixando": "Baixando",
+    "capa": "Buscando capa",
+    "letra": "Buscando letra",
+    "tags": "Gravando tags",
+    "convertendo": "Convertendo",
+    "replaygain": "ReplayGain",
+    "verificando": "Verificando áudio",
+    "esperando": "Aguardando",
+    "pos": "Finalizando faixa",
+}
+# Rótulo da contagem em voo no paralelo: `4 baixando · 1 na letra`.
+_ROTULO_EM_VOO = {
+    "baixando": "baixando",
+    "letra": "na letra",
+    "capa": "na capa",
+    "tags": "nas tags",
+    "convertendo": "convertendo",
+    "replaygain": "no ReplayGain",
+    "verificando": "verificando",
+    "esperando": "esperando",
+    "consultando": "consultando",
+    "lendo": "lendo",
+    "pos": "finalizando",
+}
+
+
+def mapear_etapa(texto: Any) -> tuple[str, str, float] | None:
+    """(fase, texto curto, espera_s) da linha do terminal, ou None.
+
+    Mensagem desconhecida devolve None: quem chama mantém a fase genérica
+    anterior em vez de truncar texto cru no banner.
+    """
+    limpo = limpar_linha(texto, limite=200)
+    if not limpo:
+        return None
+    for padrao, fase, rotulo in _MAPA_ETAPA:
+        achado = padrao.search(limpo)
+        if achado is None:
+            continue
+        espera = 0.0
+        if fase == "esperando" and achado.groups():
+            try:
+                espera = float(achado.group(1))
+            except (TypeError, ValueError):
+                espera = 0.0
+            if "tentativa" in rotulo.lower() and len(achado.groups()) > 1:
+                rotulo = f"⚠ Qobuz lento · tenta {achado.group(1)}/{achado.group(2)}"
+        return fase, rotulo, espera
+    return None
+
+
+def _motivo_resumo(texto: Any) -> str:
+    """Motivo p/ o resumo: curto, pt-BR e nunca `saiu com código N`."""
+    bruto = " ".join(str(texto or "").split())
+    if not bruto:
+        return ""
+    if re.search(r"saiu com código\s*\d+", bruto, re.I):
+        return "falha ao baixar"
+    return events.motivo_curto(bruto) or bruto[:60]
+
+
 def _duracao_texto(segundos: float | None) -> str:
     if segundos is None or segundos < 0:
         return ""
@@ -280,6 +465,24 @@ def _inteiro(valor: Any) -> int:
         return int(valor)
     except (TypeError, ValueError):
         return 0
+
+
+def _prontas_dos_dados(dados: Any) -> int:
+    """Prontas do JSON do delegado: novas+puladas (ou total-falhas)."""
+    if not isinstance(dados, dict):
+        return 0
+    if dados.get("prontas") is not None:
+        return _inteiro(dados.get("prontas"))
+    itens = dados.get("itens")
+    if isinstance(itens, list) and any(
+        isinstance(i, dict) and i.get("prontas") is not None for i in itens
+    ):
+        return sum(_inteiro(i.get("prontas")) for i in itens if isinstance(i, dict))
+    novas_puladas = _inteiro(dados.get("novas")) + _inteiro(dados.get("puladas"))
+    if novas_puladas:
+        return novas_puladas
+    total = _inteiro(dados.get("faixas") or dados.get("total"))
+    return max(total - _inteiro(dados.get("falhas")), 0)
 
 
 def _plural(n: int, singular: str, plural: str) -> str:
@@ -315,6 +518,10 @@ class _Lancamento:
     resumo: dict[str, Any] = field(default_factory=dict)
     terminais: dict[str, str] = field(default_factory=dict)  # id da faixa -> situação
     falhas: dict[str, str] = field(default_factory=dict)  # id da faixa -> "03 Título"
+    # id da faixa -> {numero, titulo, motivo_curto} (resumo parcial/JSON)
+    falhas_detalhe: dict[str, dict[str, Any]] = field(default_factory=dict)
+    em_voo: dict[str, str] = field(default_factory=dict)  # id/número -> fase
+    ultima_pronta: str = ""  # "07 Título" da última que terminou bem
 
     @property
     def rotulo(self) -> str:
@@ -344,6 +551,7 @@ class Atalho:
         sessao_fila: tuple[int, int] | None = None,
         resultado_arquivo: str = "",
         emitir_resumo: bool = True,
+        concorrencia: int = 0,
     ) -> None:
         self.esperados = max(0, int(esperados))  # lançamentos prometidos pelos links
         self.faixas_esperadas = max(0, int(faixas_esperadas))
@@ -408,6 +616,17 @@ class Atalho:
         )
         self.emitir_resumo = emitir_resumo
         self._ativo_renovado_em = 0.0
+        # Sequencial x paralelo: concorrência configurada E em voo observado;
+        # com 1 em voo vale o desenho sequencial mesmo se a config permite mais.
+        self.concorrencia = max(0, int(concorrencia or 0))
+        self._paralelo_visto = False
+        self._fase_atual = ""
+        self._faixa_atual: dict[str, Any] = {}  # numero/titulo/fase em voo
+        self._ultima_pronta = ""  # "07 Título" (paralelo: rotulada como pronta)
+        self._espera_texto = ""
+        self._espera_fim = 0.0
+        self._lancs_inicio_link = 0  # agregado do banner é por link da fila
+        self._em_voo_sem_pasta: dict[str, str] = {}  # fase antes de haver pasta
         self.emite_sessao = False  # True quando nenhum hook abriu a sessão de eventos
 
     # -- eventos -----------------------------------------------------------
@@ -420,6 +639,8 @@ class Atalho:
                     self._lancamento_iniciado(ev)
                 elif nome == "faixa":
                     self._faixa(ev)
+                elif nome == "fase":
+                    self._fase(ev)
                 elif nome == "lancamento_concluido":
                     self._lancamento_concluido(ev)
                 elif nome == "sessao_concluida":
@@ -448,10 +669,73 @@ class Atalho:
         lanc.artista = str(ev.get("artista") or lanc.artista)
         lanc.faixas = max(lanc.faixas, int(ev.get("faixas") or 0))
         self._etapa = ""
+        if self._itens_fila and lanc.nome and not self._itens_fila[-1].get("nome"):
+            # Nome aprendido durante o download: vai p/ o item/resumo mesmo
+            # se o cache de nomes estava vazio (nunca só o ID).
+            self._itens_fila[-1]["nome"] = lanc.nome
 
     def _avisar(self, texto: str) -> None:
         self._aviso = texto
         self._aviso_ate = self._relogio() + AVISO_S
+
+    def _em_voo_total(self) -> int:
+        return sum(len(lanc.em_voo) for lanc in self._lancs.values()) + len(
+            self._em_voo_sem_pasta
+        )
+
+    def _paralelo(self) -> bool:
+        """Paralelo de verdade: >1 em voo agora (ou já visto nesta rodada
+        com concorrência > 1). Com 1 em voo, o desenho é o sequencial."""
+        em_voo = max(self._em_voo_total(), progresso_bytes.em_andamento())
+        if em_voo > 1:
+            self._paralelo_visto = True
+            return True
+        return self._paralelo_visto and self.concorrencia != 1
+
+    def _esperar(self, texto: str, espera_s: float = 0.0) -> None:
+        """Espera/retry preempta a rotação (com contagem, quando há prazo)."""
+        self._espera_texto = texto
+        self._espera_fim = self._relogio() + (espera_s if espera_s > 0 else AVISO_S)
+
+    def _fase(self, ev: Mapping[str, Any]) -> None:
+        fase = str(ev.get("fase") or "pos")
+        numero = str(ev.get("numero") or "").strip()
+        chave = str(ev.get("id") or numero or fase)
+        pasta = str(ev.get("pasta") or "")
+        if pasta:
+            lanc = self._obter(pasta)
+            if fase != "capa":
+                # A capa do álbum já foi buscada quando a faixa anda p/ a
+                # fase seguinte: não fica em voo p/ sempre (paralelo falso).
+                lanc.em_voo.pop("capa", None)
+            lanc.em_voo[chave] = fase
+            chave_pasta = lanc.chave
+        else:
+            # Faixa avulsa/playlist: a fase chega antes de a pasta existir.
+            # Não cria lançamento fictício (nunca terminaria e o resumo
+            # sairia ok=false); só conta em voo até o evento terminal.
+            self._em_voo_sem_pasta[chave] = fase
+            chave_pasta = ""
+        self._fase_atual = fase
+        self._faixa_atual = {
+            "numero": numero,
+            "titulo": str(ev.get("titulo") or ""),
+            "fase": fase,
+            "pasta": chave_pasta,
+        }
+        rotulo = _ROTULO_FASE.get(fase, "Finalizando faixa")
+        self._etapa = f"{rotulo} · faixa {numero.zfill(2)}" if numero else rotulo
+        if fase == "esperando":
+            tentativa = int(ev.get("tentativa") or 0)
+            tentativas = int(ev.get("tentativas") or 0)
+            espera = float(ev.get("espera_s") or 0.0)
+            if tentativa and tentativas:
+                texto = f"⚠ Qobuz lento · tenta {tentativa}/{tentativas}"
+            elif espera > 0:
+                texto = "Nova tentativa"
+            else:
+                texto = "⚠ Qobuz lento"
+            self._esperar(texto, espera)
 
     def _faixa(self, ev: Mapping[str, Any]) -> None:
         lanc = self._obter(str(ev.get("pasta") or ""))
@@ -460,19 +744,40 @@ class Atalho:
             return
         faixa_id = str(ev.get("id") or ev.get("numero") or "")
         numero = str(ev.get("numero") or "").strip()
+        titulo = str(ev.get("titulo") or "").strip()
         lanc.terminais[faixa_id] = situacao
+        lanc.em_voo.pop(faixa_id, None)
+        lanc.em_voo.pop("capa", None)
+        self._em_voo_sem_pasta.pop(faixa_id, None)
+        if numero:
+            lanc.em_voo.pop(numero, None)
+            self._em_voo_sem_pasta.pop(numero, None)
         if situacao == "falha":
-            titulo = str(ev.get("titulo") or "").strip()
             lanc.falhas[faixa_id] = f"{numero.zfill(2)} {titulo}".strip()
+            lanc.falhas_detalhe[faixa_id] = {
+                "numero": numero,
+                "titulo": titulo,
+                "motivo_curto": str(ev.get("motivo_curto") or "")
+                or events.motivo_curto(ev.get("motivo")),
+            }
+            if numero and lanc.faixas and numero.isdigit():
+                proxima = int(numero) + 1
+                segue = f"segue p/ {proxima:02d}" if proxima <= lanc.faixas else "segue"
+            else:
+                segue = "segue"
             self._avisar(
-                f"⚠ Faixa {numero} falhou · segue" if numero else "⚠ Faixa falhou"
+                f"⚠ {numero.zfill(2)} falhou · {segue}" if numero else "⚠ Faixa falhou"
             )
         else:
             lanc.falhas.pop(faixa_id, None)
+            lanc.falhas_detalhe.pop(faixa_id, None)
             if situacao == "pulada":
                 self._etapa = f"Faixa {numero} pulada" if numero else "Faixa pulada"
             else:
                 self._etapa = f"Faixa {numero} pronta" if numero else "Faixa pronta"
+                pronta = f"{numero.zfill(2)} {titulo}".strip()
+                lanc.ultima_pronta = pronta
+                self._ultima_pronta = pronta
 
     def _lancamento_concluido(self, ev: Mapping[str, Any]) -> None:
         lanc = self._obter(str(ev.get("pasta") or ""))
@@ -483,11 +788,31 @@ class Atalho:
         lanc.novas = int(ev.get("faixas_novas") or 0)
         lanc.resumo = dict(ev.get("resumo") or {})
         lanc.fim = self._relogio()
+        lanc.em_voo.clear()
+        for detalhe in ev.get("falhas_detalhe") or []:
+            if not isinstance(detalhe, dict):
+                continue
+            numero = str(detalhe.get("numero") or "").strip()
+            titulo = str(detalhe.get("titulo") or "").strip()
+            chave = str(detalhe.get("id") or numero or titulo)
+            if chave:
+                lanc.falhas.setdefault(chave, f"{numero.zfill(2)} {titulo}".strip())
+                lanc.falhas_detalhe[chave] = {
+                    "numero": numero,
+                    "titulo": titulo,
+                    "motivo_curto": str(detalhe.get("motivo_curto") or "")
+                    or events.motivo_curto(detalhe.get("motivo")),
+                }
         if lanc.completo:
             self._etapa = "Concluído"
         else:
-            incompleto = "incompleta" if lanc.rotulo != "Álbum" else "incompleto"
-            self._avisar(f"⚠ {lanc.rotulo} {incompleto}")
+            est = self._estatisticas(lanc)
+            prontas = est["prontas"]
+            if est["total"] and prontas > 0:
+                self._avisar(f"⚠ Parcial · {prontas}/{est['total']} prontas")
+            else:
+                incompleto = "incompleta" if lanc.rotulo != "Álbum" else "incompleto"
+                self._avisar(f"⚠ {lanc.rotulo} {incompleto}")
 
     # -- fila de links -----------------------------------------------------
     def definir_link(self, indice: int, total: int, espera: int) -> None:
@@ -498,6 +823,10 @@ class Atalho:
             self._fila_total = total
             self._fila_espera = espera
             self._etapa = ""
+            self._lancs_inicio_link = len(self._lancs)
+            self._paralelo_visto = False
+            self._ultima_pronta = ""
+            self._espera_texto = ""
             self._reiniciar_anel_locked()
 
     def _reiniciar_anel_locked(self) -> None:
@@ -527,6 +856,10 @@ class Atalho:
             self._fila_total = total
             self._fila_espera = espera
             self._etapa = ""
+            self._lancs_inicio_link = len(self._lancs)
+            self._paralelo_visto = False
+            self._ultima_pronta = ""
+            self._espera_texto = ""
             self._reiniciar_anel_locked()
             programa = str(getattr(item, "dono", "") or getattr(item, "programa", ""))
             self._itens_fila.append(
@@ -534,7 +867,7 @@ class Atalho:
                     "programa": programa or "qobuz",
                     "tipo": str(getattr(item, "tipo", "") or ""),
                     "link": str(getattr(item, "link", "") or ""),
-                    "nome": "",
+                    "nome": str(getattr(item, "nome_legivel", "") or ""),
                     "ok": True,
                     "motivo": "",
                     "dados": {},
@@ -546,6 +879,9 @@ class Atalho:
             self._banner_pausado = programa not in ("", "qobuz") or (
                 perfil_item != os.environ.get("QOBUZ_DL_PROFILE", "").strip()
             )
+            # Delegado (outro programa OU outro perfil Qobuz): o resumo vem
+            # do JSON dele, não dos lançamentos locais (que ficam vazios).
+            self._itens_fila[-1]["delegado"] = self._banner_pausado
 
     def finalizar_item(self, registro: Any) -> None:
         """Fecha o item atual com o resultado (nativo ou JSON do delegado)."""
@@ -560,6 +896,49 @@ class Atalho:
             dados = getattr(registro, "dados", None)
             if isinstance(dados, dict):
                 atual["dados"] = dados
+                if not atual["nome"]:
+                    subitens = dados.get("itens")
+                    if isinstance(subitens, list) and subitens:
+                        primeiro = subitens[0]
+                        if isinstance(primeiro, dict):
+                            atual["nome"] = str(primeiro.get("nome") or "")
+            if not atual["nome"]:
+                inicio = int(atual.get("lancs_inicio") or 0)
+                proprios = list(self._lancs.values())[inicio:]
+                if proprios and proprios[0].nome:
+                    atual["nome"] = proprios[0].nome
+            if atual["nome"] and not getattr(registro, "nome", ""):
+                try:
+                    registro.nome = atual["nome"]
+                except Exception:
+                    pass
+            if not atual["motivo"]:
+                inicio = int(atual.get("lancs_inicio") or 0)
+                proprios = list(self._lancs.values())[inicio:]
+                estat = [self._estatisticas(lanc) for lanc in proprios]
+                total = sum(e["total"] for e in estat)
+                falhas = sum(e["falhas"] for e in estat)
+                prontas = sum(e["prontas"] for e in estat)
+                if falhas:
+                    detalhe = [
+                        d for lanc in proprios for d in self._detalhe_falhas_lanc(lanc)
+                    ]
+                    motivo_faixa = (
+                        str(detalhe[0].get("motivo_curto") or "") if detalhe else ""
+                    )
+                    if prontas:
+                        atual["motivo"] = (
+                            f"parcial: {prontas}/{total} prontas, "
+                            f"{falhas} falha(s)"
+                            + (f" ({motivo_faixa})" if motivo_faixa else "")
+                        )
+                    elif motivo_faixa:
+                        atual["motivo"] = motivo_faixa
+                    try:
+                        if not getattr(registro, "motivo", ""):
+                            registro.motivo = atual["motivo"]
+                    except Exception:
+                        pass
             if getattr(registro, "programa", ""):
                 atual["programa"] = str(registro.programa)
             if getattr(registro, "tipo", ""):
@@ -590,12 +969,22 @@ class Atalho:
         return f"Fila · link {self._fila_indice}/{self._fila_total}"
 
     def espelhar(self, texto: Any) -> None:
-        """Recebe cada mensagem que o terminal mostraria (de qualquer thread)."""
+        """Recebe cada mensagem do terminal; só o mapa curto vai ao banner."""
         vigia.pulso()  # qualquer mensagem do programa é sinal de vida
-        limpo = limpar_linha(texto)
-        if limpo:
-            with self._trava:
-                self._etapa = limpo
+        mapeada = mapear_etapa(texto)
+        if mapeada is None:
+            return  # desconhecida: mantém a fase genérica, sem texto cru
+        fase, rotulo, espera = mapeada
+        with self._trava:
+            self._fase_atual = fase
+            numero = str(self._faixa_atual.get("numero") or "")
+            self._etapa = (
+                f"{rotulo} · faixa {numero.zfill(2)}"
+                if numero and fase in ("letra", "tags", "capa", "baixando")
+                else rotulo
+            )
+            if fase == "esperando":
+                self._esperar(rotulo, espera)
 
     # -- banner ------------------------------------------------------------
     @staticmethod
@@ -676,67 +1065,221 @@ class Atalho:
         self._anel_enviado = (n, m)
         return n, m
 
+    def _prefixo_fila(self) -> str:
+        """`Fila i/N · ` só quando informa (N > 1); `Fila 1/1` não gasta tela."""
+        if self.sessao_fila is not None:
+            indice, total = self.sessao_fila
+        elif self.fila_ativa:
+            indice, total = self._fila_indice, self._fila_total
+        else:
+            return ""
+        return f"Fila {indice}/{total} · " if total > 1 else ""
+
     def titulo(self) -> str:
-        """Título atual do banner (uma linha só: o `progress` não tem subtítulo)."""
+        """Título atual do banner: uma linha, <= 32 caracteres sempre."""
         with self._trava:
-            texto = self._titulo_locked()
-            if self.sessao_fila is not None:
-                indice, total = self.sessao_fila
-                texto = _curto(f"Fila {indice}/{total} · {texto}", TITULO_MAX)
-            return texto
+            prefixo = self._prefixo_fila()
+            texto = self._titulo_locked(TITULO_MAX - len(prefixo))
+            return _meio(prefixo + texto, TITULO_MAX) if prefixo else texto
+
+    def _lancs_do_link(self) -> list[_Lancamento]:
+        lancs = list(self._lancs.values())
+        if self.fila_ativa:
+            return lancs[self._lancs_inicio_link :] or lancs[-1:]
+        return lancs
+
+    def _agregado(self) -> tuple[int, int, int]:
+        """(prontas, total, falhas) do link atual."""
+        lancs = self._lancs_do_link()
+        prontas = sum(self._estatisticas(lanc)["prontas"] for lanc in lancs)
+        total = sum(max(lanc.faixas, len(lanc.terminais)) for lanc in lancs)
+        if self.faixas_esperadas and not self.fila_ativa:
+            total = max(total, self.faixas_esperadas)
+        falhas = sum(len(lanc.falhas) for lanc in lancs)
+        return prontas, total, falhas
+
+    def _tela_progresso(self, limite: int) -> str:
+        """Tela-casa: agregado real, sem `Álbum 1/1` e com falha visível."""
+        lancs = self._lancs_do_link()
+        prontas, total, falhas = self._agregado()
+        if falhas and total:
+            base = f"{prontas}/{total} prontas · ⚠ {falhas} " + (
+                "falha" if falhas == 1 else "falhas"
+            )
+            return _meio(base, limite)
+        if len(lancs) > 1:
+            rotulos = {lanc.rotulo for lanc in lancs}
+            nome = (
+                "álbuns"
+                if rotulos == {"Álbum"}
+                else "playlists"
+                if rotulos == {"Playlist"}
+                else "lançamentos"
+            )
+            base = f"{len(lancs)} {nome} · {prontas}/{total} faixas"
+            return base if len(base) <= limite else _meio(base, limite)
+        lanc = lancs[0] if lancs else self._lancs.get(self._atual)
+        if lanc is None:
+            return _meio("Qobuz · lendo o link", limite)
+        if lanc.rotulo == "Faixa" and total <= 1 and not self.faixas_esperadas:
+            base = "Faixa"
+        elif total:
+            base = f"{lanc.rotulo} {prontas}/{total}"
+        else:
+            base = lanc.rotulo
+        if self.esperados > 1 and not self.fila_ativa:
+            posicao = f"{lanc.rotulo} {lanc.indice}/{self.esperados}"
+            if total:
+                posicao += f" · {prontas}/{total}"
+            base = posicao
+        artista = lanc.artista or lanc.titulo
+        if artista and len(base) + 3 < limite:
+            return f"{base} · {_meio(artista, limite - len(base) - 3)}"
+        return _meio(base, limite)
 
     def _tela_andamento(self, lanc: _Lancamento) -> str:
-        tipo = etiqueta(lanc.rotulo)
-        if lanc.rotulo == "Faixa":
-            if self.faixas_esperadas:
-                feitas = sum(len(item.terminais) for item in self._lancs.values())
-                atual = min(feitas + 1, self.faixas_esperadas)
-                return f"{tipo} {atual}/{self.faixas_esperadas}"
-            return f"{tipo} {lanc.indice}"
-        cabecalho = f"{tipo} {lanc.indice}"
-        if self.esperados >= lanc.indice and not self.fila_ativa:
-            cabecalho += f"/{self.esperados}"
-        if not lanc.faixas:
-            return cabecalho
-        atual = min(len(lanc.terminais) + 1, lanc.faixas)
-        return f"{cabecalho} · faixa {atual}/{lanc.faixas}"
+        """Compat: tela de progresso (sem `[ ÁLBUM ] 1/1`)."""
+        return self._tela_progresso(TITULO_MAX)
 
-    def _titulo_locked(self) -> str:
+    def _tela_nome(self, limite: int, agora: float) -> str:
+        """Nome cortado no meio; vários ativos ciclam em ordem estável."""
+        lancs = [lanc for lanc in self._lancs_do_link() if lanc.nome]
+        if not lancs:
+            return ""
+        passo = self.rotacao if self.rotacao > 0 else 1.0
+        indice = int((agora - self._inicio) // passo) % len(lancs)
+        lanc = lancs[indice]
+        return nome_banner(lanc.artista, lanc.titulo or lanc.nome, limite)
+
+    def _tela_faixa_atual(self, limite: int) -> str:
+        """Sequencial: `07/13 · Título · 62%` (% só aqui, da faixa atual)."""
         lanc = self._lancs.get(self._atual)
         if lanc is None:
-            agora = self._relogio()
-            decorridos = max(int(agora - self._t0), 0)
-            lendo = f"Qobuz · {self.fase} · {decorridos - decorridos % 2} s"
-            if self.fila_ativa and self._fila_total and self.sessao_fila is None:
-                # Antes do 1º lançamento (a API ainda responde) o título alterna
-                # entre a fila e a etapa com os segundos, para não ficar parado.
-                passo = self.rotacao if self.rotacao > 0 else 0
-                vez = int((agora - self._inicio) // passo) % 2 if passo else 0
-                return self._tela_fila() if vez == 0 else lendo
-            return lendo
+            return ""
+        numero = str(self._faixa_atual.get("numero") or "").strip()
+        titulo = str(self._faixa_atual.get("titulo") or "").strip()
+        if not numero:
+            numero = str(min(len(lanc.terminais) + 1, lanc.faixas or 1))
+        total = lanc.faixas or self.faixas_esperadas or 1
+        cabeca = f"{numero.zfill(2)}/{total}"
+        fracoes = progresso_bytes.fracoes()
+        percentual = f" · {int(fracoes[0] * 100)}%" if len(fracoes) == 1 else ""
+        if titulo:
+            disponivel = limite - len(cabeca) - 3 - len(percentual)
+            if disponivel >= 4:
+                return f"{cabeca} · {_meio(titulo, disponivel)}{percentual}"
+        return _meio(f"{cabeca}{percentual}", limite)
+
+    def _tela_em_voo(self, limite: int) -> str:
+        """Paralelo: contagem por fase (`4 baixando · 1 na letra`)."""
+        contagem: dict[str, int] = {}
+        for lanc in self._lancs_do_link():
+            for fase in lanc.em_voo.values():
+                contagem[fase] = contagem.get(fase, 0) + 1
+        for fase in self._em_voo_sem_pasta.values():
+            contagem[fase] = contagem.get(fase, 0) + 1
+        baixando_bytes = progresso_bytes.em_andamento()
+        if baixando_bytes > contagem.get("baixando", 0):
+            contagem["baixando"] = baixando_bytes
+        ordem = (
+            "baixando",
+            "letra",
+            "capa",
+            "tags",
+            "esperando",
+            "convertendo",
+            "replaygain",
+            "verificando",
+            "consultando",
+            "pos",
+            "lendo",
+        )
+        partes = [
+            f"{contagem[fase]} {_ROTULO_EM_VOO[fase]}"
+            for fase in ordem
+            if contagem.get(fase)
+        ]
+        if not partes:
+            return ""
+        texto = " · ".join(partes)
+        while len(texto) > limite and len(partes) > 1:
+            partes.pop()  # degrada pela prioridade: sai a fase menos central
+            texto = " · ".join(partes)
+        return _meio(texto, limite)
+
+    def _tela_ultima_pronta(self, limite: int) -> str:
+        """Paralelo: última pronta rotulada como pronta, com o que falta."""
+        if not self._ultima_pronta:
+            return ""
+        prontas, total, falhas = self._agregado()
+        faltam = max(total - prontas - falhas, 0)
+        cauda = f" · falta {faltam}" if faltam == 1 else f" · faltam {faltam}"
+        if not faltam:
+            cauda = ""
+        disponivel = limite - 2 - len(cauda)
+        if disponivel < 4:
+            return _meio(f"✓ {self._ultima_pronta}", limite)
+        return f"✓ {_meio(self._ultima_pronta, disponivel)}{cauda}"
+
+    def _titulo_locked(self, limite: int = TITULO_MAX) -> str:
+        limite = max(8, limite)
         agora = self._relogio()
+        if self.travamento:
+            return _meio("⚠ Travou · sem sinal de vida", limite)
         if self._aviso and agora < self._aviso_ate:
-            return _curto(self._aviso, TITULO_MAX)  # falha: fica parada
-        telas = [self._tela_andamento(lanc)]
-        if self._etapa:
-            telas.append(self._etapa[:1].upper() + self._etapa[1:])
-        if lanc.nome:
-            telas.append(lanc.nome)
-        if self.fila_ativa and self._fila_total and self.sessao_fila is None:
-            telas.append(self._tela_fila())
+            return _meio(self._aviso, limite)  # falha: fica parada 8 s
+        if self._espera_texto and agora < self._espera_fim:
+            restante = int(self._espera_fim - agora + 0.999)
+            texto = self._espera_texto
+            if texto.startswith("Nova tentativa") or texto == "Aguardando":
+                texto = f"{texto} em {restante} s"
+            return _meio(texto, limite)
+        lanc = self._lancs.get(self._atual)
+        if lanc is None:
+            decorridos = max(int(agora - self._t0), 0)
+            segundos = decorridos - decorridos % 2
+            for lendo in (
+                f"Qobuz · {self.fase} · {segundos} s",
+                f"{self.fase.capitalize()} · {segundos} s",
+                self.fase.capitalize(),
+            ):
+                if len(lendo) <= limite:
+                    return lendo
+            return _meio(self.fase.capitalize(), limite)
+        progresso = self._tela_progresso(limite)
+        nome = self._tela_nome(limite, agora)
+        etapa = _meio(self._etapa, limite) if self._etapa else ""
+        if self._paralelo():
+            meio_telas = [
+                tela
+                for tela in (
+                    self._tela_em_voo(limite),
+                    self._tela_ultima_pronta(limite),
+                    nome,
+                )
+                if tela
+            ]
+        else:
+            meio_telas = [
+                tela for tela in (self._tela_faixa_atual(limite), nome, etapa) if tela
+            ]
+        if not meio_telas:
+            return progresso
+        # Progresso é a tela-casa: metade do tempo (prog, X, prog, Y...).
+        telas: list[str] = []
+        for tela in meio_telas:
+            telas.extend((progresso, tela))
         passo = self.rotacao if self.rotacao > 0 else 0
         indice = int((agora - self._inicio) // passo) % len(telas) if passo else 0
-        return _curto(telas[indice], TITULO_MAX)
+        return _meio(telas[indice], limite)
 
     def _enviar(self, forcar: bool = False) -> None:
         """Manda ao `progress` só o que mudou. Chamar só da thread do laço."""
         with self._trava:
             if self._banner_pausado and not forcar:
                 return  # o delegado é o dono do banner agora
-            titulo = self._titulo_locked()
-            if self.sessao_fila is not None:
-                indice, total = self.sessao_fila
-                titulo = _curto(f"Fila {indice}/{total} · {titulo}", TITULO_MAX)
+            prefixo = self._prefixo_fila()
+            titulo = prefixo + self._titulo_locked(TITULO_MAX - len(prefixo))
             fracao = self._anel_locked()
             atual = self._lancs.get(self._atual)
             nome = atual.nome if atual is not None else ""
@@ -856,11 +1399,21 @@ class Atalho:
         total = int(resumo.get("total") or 0) or max(lanc.faixas, len(lanc.terminais))
         avulsa_ok = lanc.rotulo == "Faixa" and lanc.completo is None and bool(terminais)
         bom = falhas == 0 and (lanc.completo is True or avulsa_ok)
+        # Prontas de verdade: baixadas agora + já no disco. Falha, pendente
+        # e nunca tentada não são prontas (o anel conta terminais, isto não).
+        prontas = max(novas + puladas, int(resumo.get("concluidas") or 0))
+        if resumo.get("pendentes") is not None and total:
+            prontas = min(
+                prontas, max(total - falhas - int(resumo.get("pendentes") or 0), 0)
+            )
+        if lanc.completo is True and not falhas:
+            prontas = max(prontas, total)
         return {
             "total": total,
             "novas": novas,
             "puladas": puladas,
             "falhas": falhas,
+            "prontas": min(prontas, total) if total else prontas,
             "bom": bom,
         }
 
@@ -884,14 +1437,36 @@ class Atalho:
         return " · ".join(p for p in partes if p)
 
     @staticmethod
-    def _linhas_falhas(falhas: list[str]) -> list[str]:
+    def _linhas_falhas(falhas: Any) -> list[str]:
+        """`falhou: 07 Título` + `motivo: tempo esgotado (rede)` por faixa."""
         recuo = RECUO * 2
-        linhas = [
-            f"{recuo}falhou: {_curto(n, NOME_MAX)}" for n in falhas[:FALHAS_POR_ALBUM]
-        ]
-        if len(falhas) > FALHAS_POR_ALBUM:
-            linhas.append(f"{recuo}… e mais {len(falhas) - FALHAS_POR_ALBUM}")
+        linhas: list[str] = []
+        lista = list(falhas or [])
+        for entrada in lista[:FALHAS_POR_ALBUM]:
+            if isinstance(entrada, dict):
+                numero = str(entrada.get("numero") or "").strip()
+                titulo = str(entrada.get("titulo") or "").strip()
+                nome = f"{numero.zfill(2)} {titulo}".strip() or "faixa"
+                motivo = _motivo_resumo(
+                    entrada.get("motivo_curto") or entrada.get("motivo")
+                )
+            else:
+                nome, motivo = str(entrada), ""
+            linhas.append(f"{recuo}falhou: {_curto(nome, NOME_MAX)}")
+            if motivo:
+                linhas.append(f"{recuo}motivo: {_curto(motivo, NOME_MAX)}")
+        if len(lista) > FALHAS_POR_ALBUM:
+            linhas.append(f"{recuo}… e mais {len(lista) - FALHAS_POR_ALBUM}")
         return linhas
+
+    @staticmethod
+    def _detalhe_falhas_lanc(lanc: _Lancamento) -> list[dict[str, Any]]:
+        if lanc.falhas_detalhe:
+            return list(lanc.falhas_detalhe.values())
+        return [
+            {"numero": "", "titulo": nome, "motivo_curto": ""}
+            for nome in lanc.falhas.values()
+        ]
 
     _ROTULOS_TIPO = {
         "album": "Álbum",
@@ -912,7 +1487,7 @@ class Atalho:
             dados = item.get("dados") or {}
             programa = str(item.get("programa") or "qobuz")
             tipo = str(item.get("tipo") or "")
-            if programa == "qobuz":
+            if programa == "qobuz" and not item.get("delegado"):
                 inicio = int(item.get("lancs_inicio") or 0)
                 # Lançamentos deste link: os criados desde o início dele,
                 # até o próximo item começar.
@@ -937,10 +1512,21 @@ class Atalho:
                         "novas": sum(e["novas"] for e in estat),
                         "puladas": sum(e["puladas"] for e in estat),
                         "falhas": sum(e["falhas"] for e in estat),
+                        "prontas": sum(e["prontas"] for e in estat),
+                        "parcial": (
+                            sum(e["prontas"] for e in estat) > 0
+                            and sum(e["falhas"] for e in estat) > 0
+                        ),
+                        "falhas_detalhe": [
+                            detalhe
+                            for lanc in proprios
+                            for detalhe in self._detalhe_falhas_lanc(lanc)
+                        ],
                         "lancamentos": [
                             {
                                 "nome": lanc.nome,
                                 "rotulo": lanc.rotulo,
+                                "falhas_detalhe": self._detalhe_falhas_lanc(lanc),
                                 **self._estatisticas(lanc),
                             }
                             for lanc in proprios
@@ -950,9 +1536,30 @@ class Atalho:
             else:
                 subitens = dados.get("itens") if isinstance(dados, dict) else None
                 nome = item.get("nome") or ""
+                falhas_detalhe: list[dict[str, Any]] = []
+                if isinstance(dados, dict) and isinstance(
+                    dados.get("falhas_detalhe"), list
+                ):
+                    falhas_detalhe = [
+                        d for d in dados["falhas_detalhe"] if isinstance(d, dict)
+                    ]
                 if isinstance(subitens, list) and subitens:
                     primeiro = subitens[0] if isinstance(subitens[0], dict) else {}
                     nome = nome or str(primeiro.get("nome") or "")
+                    if not falhas_detalhe:
+                        # Raiz e itens trazem as MESMAS falhas no JSON do
+                        # delegado: escolher uma fonte, nunca concatenar.
+                        for sub in subitens:
+                            if isinstance(sub, dict) and isinstance(
+                                sub.get("falhas_detalhe"), list
+                            ):
+                                falhas_detalhe.extend(
+                                    d
+                                    for d in sub["falhas_detalhe"]
+                                    if isinstance(d, dict)
+                                )
+                # Sem filtro por número/título: discos diferentes podem
+                # repetir os dois e são falhas distintas.
                 resultado.append(
                     {
                         "programa": programa,
@@ -973,6 +1580,19 @@ class Atalho:
                         "falhas": _inteiro(dados.get("falhas"))
                         if isinstance(dados, dict)
                         else 0,
+                        "prontas": _prontas_dos_dados(dados),
+                        "parcial": bool(
+                            isinstance(dados, dict)
+                            and (
+                                dados.get("parcial")
+                                or (
+                                    _inteiro(dados.get("faixas") or dados.get("total"))
+                                    > _inteiro(dados.get("falhas"))
+                                    > 0
+                                )
+                            )
+                        ),
+                        "falhas_detalhe": falhas_detalhe,
                         "lancamentos": subitens if isinstance(subitens, list) else [],
                     }
                 )
@@ -990,7 +1610,7 @@ class Atalho:
             with self._trava:
                 lancs = list(self._lancs.values())
             estat = [self._estatisticas(lanc) for lanc in lancs]
-            itens = [
+            itens: list[dict[str, Any]] = [
                 {
                     "programa": "qobuz",
                     "tipo": lancs[0].rotulo.lower() if lancs else "",
@@ -1003,8 +1623,23 @@ class Atalho:
                     "novas": sum(e["novas"] for e in estat),
                     "puladas": sum(e["puladas"] for e in estat),
                     "falhas": sum(e["falhas"] for e in estat),
+                    "prontas": sum(e["prontas"] for e in estat),
+                    "parcial": (
+                        sum(e["prontas"] for e in estat) > 0
+                        and sum(e["falhas"] for e in estat) > 0
+                    ),
+                    "falhas_detalhe": [
+                        detalhe
+                        for lanc in lancs
+                        for detalhe in self._detalhe_falhas_lanc(lanc)
+                    ],
                     "lancamentos": [
-                        {"nome": lanc.nome, "rotulo": lanc.rotulo, **e}
+                        {
+                            "nome": lanc.nome,
+                            "rotulo": lanc.rotulo,
+                            "falhas_detalhe": self._detalhe_falhas_lanc(lanc),
+                            **e,
+                        }
                         for lanc, e in zip(lancs, estat)
                     ],
                 }
@@ -1029,6 +1664,11 @@ class Atalho:
             "novas": novas,
             "puladas": puladas,
             "falhas": falhas,
+            "prontas": sum(_inteiro(i.get("prontas")) for i in itens),
+            "parcial": any(i.get("parcial") for i in itens),
+            "falhas_detalhe": [
+                detalhe for i in itens for detalhe in (i.get("falhas_detalhe") or [])
+            ],
             "itens": [
                 {
                     "programa": i["programa"],
@@ -1040,6 +1680,10 @@ class Atalho:
                     "novas": i["novas"],
                     "puladas": i["puladas"],
                     "falhas": i["falhas"],
+                    "prontas": _inteiro(i.get("prontas")),
+                    "parcial": bool(i.get("parcial")),
+                    "motivo_curto": _motivo_resumo(i.get("motivo")),
+                    "falhas_detalhe": i.get("falhas_detalhe") or [],
                 }
                 for i in itens
             ],
@@ -1055,8 +1699,12 @@ class Atalho:
             return json.dumps(dados, ensure_ascii=False, separators=(",", ":")), dados
         duracao = self._relogio() - self._inicio
         tempo = _duracao_texto(duracao)
+        parcial = any(i.get("parcial") for i in itens)
+        prontas = sum(_inteiro(i.get("prontas")) for i in itens)
         if interrompida:
             status = "Interrompido"
+        elif parcial:
+            status = f"{MARCA_ATENCAO} Parcial · {prontas}/{faixas} faixas"
         elif falhas:
             status = f"Concluído com {_plural(falhas, 'falha', 'falhas')}"
         elif not todos_ok:
@@ -1068,7 +1716,10 @@ class Atalho:
             totais.append(_plural(puladas, "pulada", "puladas"))
         if falhas:
             totais.append(_plural(falhas, "falha", "falhas"))
-        cabeca = [" · ".join(p for p in (status, tempo) if p), " · ".join(totais)]
+        cabeca = [
+            status if parcial else " · ".join(p for p in (status, tempo) if p),
+            " · ".join(totais),
+        ]
         if self.travamento:
             cabeca.append(f"{MARCA_ATENCAO} {self.travamento}")
         texto_fila = _plural(self._fila_indice, "link", "links")
@@ -1083,9 +1734,19 @@ class Atalho:
             )
             linhas = [f"[ {str(item['programa']).upper()} · {rotulo_tipo.upper()} ]"]
             marca = MARCA_OK if item["ok"] else MARCA_ATENCAO
-            nome = _curto(str(item["nome"] or link_curto(str(item["link"]))), NOME_MAX)
+            nome_bruto = str(item["nome"] or "")
+            if not nome_bruto:
+                # Só então o ID, com tipo e programa (nunca o ID sozinho).
+                ident = str(item["link"]).rstrip("/").rsplit("/", 1)[-1]
+                ident = ident.split("?")[0].split("#")[0]
+                nome_bruto = f"{rotulo_tipo} {ident}" if ident else rotulo_tipo
+            nome = _curto(nome_bruto, NOME_MAX)
             linhas.append(f"{marca} {nome}")
             partes = []
+            if item.get("parcial") and item["total"]:
+                partes.append(
+                    f"{_inteiro(item.get('prontas'))}/{_inteiro(item['total'])} prontas"
+                )
             if item["falhas"] or item["puladas"]:
                 partes.append(_plural(_inteiro(item["novas"]), "nova", "novas"))
                 if item["puladas"]:
@@ -1096,10 +1757,13 @@ class Atalho:
                     partes.append(_plural(_inteiro(item["falhas"]), "falha", "falhas"))
             elif item["total"]:
                 partes.append(_plural(_inteiro(item["total"]), "faixa", "faixas"))
-            if item["motivo"] and not item["ok"]:
-                partes.append(_curto(str(item["motivo"]), 60))
             if partes:
                 linhas.append(RECUO + " · ".join(partes))
+            linhas.extend(self._linhas_falhas(item.get("falhas_detalhe") or []))
+            if item["motivo"] and not item["ok"] and not item.get("falhas_detalhe"):
+                motivo = _motivo_resumo(item["motivo"])
+                if motivo:
+                    linhas.append(f"{RECUO * 2}motivo: {_curto(motivo, NOME_MAX)}")
             blocos.append("\n".join(linhas))
         if falharam:
             bloco = [etiqueta("Links que falharam")]
@@ -1110,6 +1774,10 @@ class Atalho:
             bloco.append(f'{RECUO}volta à fila com "repetir"')
             blocos.append("\n".join(bloco))
         partes_texto = ["\n".join(cabeca), *blocos]
+        if parcial or falharam:
+            partes_texto.append(
+                "repetir baixa só a que faltou; as prontas são puladas."
+            )
         if self.com_json:
             partes_texto.append(
                 json.dumps(dados, ensure_ascii=False, separators=(",", ":"))
@@ -1156,7 +1824,7 @@ class Atalho:
             linhas = [etiqueta(plural if len(itens) > 1 else rotulo)]
             if rotulo == "Faixa":
                 est_g = [estat[id(i)] for i in itens]
-                nomes = [n for i in itens for n in i.falhas.values()]
+                nomes = [d for i in itens for d in self._detalhe_falhas_lanc(i)]
                 total_g = sum(e["total"] for e in est_g)
                 novas_g = sum(e["novas"] for e in est_g)
                 puladas_g = sum(e["puladas"] for e in est_g)
@@ -1177,18 +1845,46 @@ class Atalho:
                     marca = MARCA_OK if est["bom"] else MARCA_ATENCAO
                     linhas.append(f"{marca} {_curto(lanc.nome, NOME_MAX)}")
                     linhas.append(RECUO + self._detalhe(lanc, est))
-                    linhas.extend(self._linhas_falhas(list(lanc.falhas.values())))
+                    linhas.extend(self._linhas_falhas(self._detalhe_falhas_lanc(lanc)))
             blocos.append("\n".join(linhas))
 
         duracao = sessao.get("duracao_s")
         if not isinstance(duracao, (int, float)):
             duracao = self._relogio() - self._inicio
         tempo = _duracao_texto(float(duracao))
+        prontas = sum(e["prontas"] for e in estat.values())
+        parcial = prontas > 0 and falhas > 0
         dados: dict[str, Any] = {
             "ok": bool(ok and lancs and todos_ok and not interrompida),
+            "programa": "qobuz",
             "albuns": len(lancs),
+            "faixas": faixas,
             "novas": novas,
+            "puladas": puladas,
             "falhas": falhas,
+            "prontas": prontas,
+            "parcial": parcial,
+            "falhas_detalhe": [
+                detalhe for lanc in lancs for detalhe in self._detalhe_falhas_lanc(lanc)
+            ],
+            "itens": [
+                {
+                    "programa": "qobuz",
+                    "tipo": lanc.rotulo.lower(),
+                    "nome": lanc.nome,
+                    "ok": estat[id(lanc)]["bom"],
+                    "total": estat[id(lanc)]["total"],
+                    "novas": estat[id(lanc)]["novas"],
+                    "puladas": estat[id(lanc)]["puladas"],
+                    "falhas": estat[id(lanc)]["falhas"],
+                    "prontas": estat[id(lanc)]["prontas"],
+                    "parcial": (
+                        estat[id(lanc)]["prontas"] > 0 and estat[id(lanc)]["falhas"] > 0
+                    ),
+                    "falhas_detalhe": self._detalhe_falhas_lanc(lanc),
+                }
+                for lanc in lancs
+            ],
         }
         if self.fila_ativa:
             dados["fila"] = {"links": self._fila_indice, "falharam": len(falharam)}
@@ -1199,6 +1895,8 @@ class Atalho:
         else:
             if interrompida:
                 status = "Interrompido"
+            elif parcial:
+                status = f"{MARCA_ATENCAO} Parcial · {prontas}/{faixas} faixas"
             elif falhas:
                 status = f"Concluído com {_plural(falhas, 'falha', 'falhas')}"
             elif not todos_ok:
@@ -1210,7 +1908,10 @@ class Atalho:
                 totais.append(_plural(puladas, "pulada", "puladas"))
             if falhas:
                 totais.append(_plural(falhas, "falha", "falhas"))
-            cabeca = [" · ".join(p for p in (status, tempo) if p), " · ".join(totais)]
+            cabeca = [
+                status if parcial else " · ".join(p for p in (status, tempo) if p),
+                " · ".join(totais),
+            ]
         if self.travamento:
             cabeca.append(f"{MARCA_ATENCAO} {self.travamento}")
         if self.fila_ativa:
@@ -1257,6 +1958,7 @@ def preparar(
     versao: str = "",
     ambiente: Mapping[str, str] | None = None,
     automacao_ativa: bool = False,
+    concorrencia: int = 0,
 ) -> Atalho | None:
     """Liga o modo atalho. Devolve None (e não custa nada) quando desligado.
 
@@ -1276,6 +1978,7 @@ def preparar(
         faixas_esperadas=faixas_esperadas_de_fontes(fontes),
         com_json=bool(getattr(arguments, "atalho_json", False)) or so_resultado,
         emitir_resumo=not so_resultado or aplicavel(arguments, ambiente),
+        concorrencia=concorrencia or int(getattr(arguments, "max_workers", 0) or 0),
     )
     if not automacao_ativa:
         events.reiniciar()
@@ -1388,12 +2091,26 @@ async def simular(
                 )
                 await asyncio.sleep(pausa)
             for numero in range(1, faixas + 1):
+                events.fase(
+                    pasta,
+                    numero,
+                    f"teste{n}-{numero}",
+                    f"{titulo} {numero}",
+                    fase="baixando",
+                )
                 atalho.espelhar(f"  ├─ Baixando: {titulo} {numero}")
                 chave_bytes = f"{pasta}/{numero}"
                 for passo in range(1, 5):  # bytes chegando: o anel anda na faixa
                     progresso_bytes.registrar(chave_bytes, passo * 25, 100)
                     await asyncio.sleep(pausa / 4)
                 progresso_bytes.concluir(chave_bytes)
+                events.fase(
+                    pasta,
+                    numero,
+                    f"teste{n}-{numero}",
+                    f"{titulo} {numero}",
+                    fase="tags",
+                )
                 atalho.espelhar(f"  ├─ Gravando tags e capa: {numero}")
                 await asyncio.sleep(pausa)
                 if tipo == "faixa":

@@ -68,6 +68,16 @@ def em_andamento() -> int:
         return len(_faixas)
 
 
+def fracoes() -> list[float]:
+    """Fração (0 a <1) de cada faixa baixando agora, maior primeiro.
+
+    O sequencial mostra o % da faixa atual (a única em voo); o paralelo
+    usa só a contagem -- % de uma faixa só enganaria no agregado.
+    """
+    with _trava:
+        return sorted((_fracao(b, t) for b, t in _faixas.values()), reverse=True)
+
+
 def reiniciar() -> None:
     """Esquece tudo (início de uma sessão e testes)."""
     with _trava:
