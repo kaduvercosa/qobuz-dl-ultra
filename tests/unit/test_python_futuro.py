@@ -231,14 +231,42 @@ def test_dependabot_labels_existem_e_estao_listadas():
     As referências tinham saído em 2026-12-20 porque as labels
     não existiam; com elas criadas (cores/descrições consistentes
     nos três repositórios), os dois blocos voltam a listá-las em
-    paridade com tidal/ultra-core, sem perder a exclusão do
-    constraints-ashell.txt.
+    paridade com tidal/ultra-core, sem perder a exclusão do par
+    a-Shell (constraints + requirements que o referencia).
     """
     texto = (RAIZ / ".github" / "dependabot.yml").read_text(encoding="utf-8")
     assert texto.count('- "dependencies"') == 2
     assert '- "github-actions"' in texto
     assert '- "python"' in texto
-    assert 'exclude-paths:\n      - "constraints-ashell.txt"' in texto
+    assert (
+        'exclude-paths:\n      - "constraints-ashell.txt"'
+        '\n      - "requirements-ashell.txt"'
+    ) in texto
+
+
+def test_dependabot_nao_exclui_arquivo_referenciado_sem_excluir_quem_referencia():
+    """Regressão do run dinâmico pip que falhava (2026-12-24).
+
+    requirements-ashell.txt referencia constraints-ashell.txt via -c;
+    excluir só o referenciado faz o Dependabot abortar a atualização
+    inteira ("references excluded file"), então quem referencia um
+    arquivo excluído também precisa estar excluído.
+    """
+    texto = (RAIZ / ".github" / "dependabot.yml").read_text(encoding="utf-8")
+    excluidos = {
+        linha.strip().removeprefix("- ").strip('"')
+        for linha in texto.splitlines()
+        if linha.strip().startswith('- "') and linha.strip().endswith('.txt"')
+    }
+    for manifesto in RAIZ.glob("requirements*.txt"):
+        for linha in manifesto.read_text(encoding="utf-8").splitlines():
+            partes = linha.split()
+            if len(partes) == 2 and partes[0] in {"-c", "--constraint"}:
+                if partes[1] in excluidos:
+                    assert manifesto.name in excluidos, (
+                        f"{manifesto.name} referencia {partes[1]} excluído "
+                        "sem estar excluído: o Dependabot aborta"
+                    )
 
 
 def test_ruff_plw1514_ligado_de_verdade():
