@@ -2514,6 +2514,17 @@ def instrucao_instalacao(programa: str) -> str:
     )
 
 
+# Flags guardadas que não baixam nada: ajuda/versão saem com código 0
+# sem resultado e simulação/tag-only não concluem o pedido. Item com
+# uma delas vira falho com instrução, nunca some da fila como sucesso.
+FLAGS_QUE_NAO_BAIXAM = ("--help", "-h", "--version", "-V", "--dry-run", "--tag-only")
+
+
+def flag_que_nao_baixa(flags: Iterable[str]) -> str:
+    """A primeira flag guardada que impede o download, ou ``""``."""
+    return next((f for f in flags if f in FLAGS_QUE_NAO_BAIXAM), "")
+
+
 def comando_delegacao(
     item: Item, *, sessao_atalho: bool = True, extra_flags: Iterable[str] = ()
 ) -> list[str]:
@@ -2973,14 +2984,26 @@ async def consumir(
             motivo = ""
             dados: dict[str, Any] = {}
             try:
+                bloqueada = flag_que_nao_baixa(item_virtual.flags)
+                if bloqueada:
+                    raise RuntimeError(
+                        f"flag {bloqueada} do item não baixa: remova a flag "
+                        "e rode `qobuz-dl retry` de novo"
+                    )
                 if item_virtual.dono == "tidal" or (
                     item_virtual.dono == PROGRAMA_LOCAL
                     and item is not None
-                    and item_virtual.perfil != perfil_ambiente(PROGRAMA_LOCAL)
+                    and (
+                        item_virtual.perfil != perfil_ambiente(PROGRAMA_LOCAL)
+                        or item_virtual.flags
+                    )
                 ):
-                    # Outro programa, ou o próprio com outro perfil
+                    # Outro programa, o próprio com outro perfil
                     # (inclusive item do padrão consumido por perfil
-                    # nomeado): quem baixa é o dono, com o perfil do item.
+                    # nomeado) ou item com flags guardadas: quem baixa é
+                    # o dono, com o perfil e as flags do item -- a sessão
+                    # nativa não reaplica qualidade/pasta/opções do item,
+                    # então delegar é o que garante o pedido como feito.
                     dados = await delegar_efetivo(
                         item_virtual,
                         resultado.links,
@@ -3408,9 +3431,11 @@ def _aviso_sem_nome() -> str:
     return f"\n\nSem o nome: {motivo}" if motivo else ""
 
 
-# Opções do próprio `adicionar` (não são flags guardadas): as globais/de
-# rede do programa e o `--simular`. Qualquer outra flag depois do primeiro
-# link é flag de download guardada no item, como no `udl fila adicionar`.
+# Opções do próprio `adicionar` (não são flags guardadas): `--simular`,
+# `--perfil`, `--proxy` e as de saída do Atalho/terminal. Opções de
+# download/rede (`--max-workers` etc.) só são do comando antes do link;
+# depois do link são flags guardadas no item, como no `udl fila
+# adicionar` -- senão o ajuste pedido some sem aviso.
 _OPCOES_ADICIONAR_SEM_VALOR = frozenset(
     {
         "--simular",
@@ -3422,11 +3447,9 @@ _OPCOES_ADICIONAR_SEM_VALOR = frozenset(
         "--verbose",
     }
 )
-_OPCOES_ADICIONAR_COM_VALOR = frozenset(
+_OPCOES_ADICIONAR_COM_VALOR = frozenset({"--perfil", "--profile", "--proxy"})
+_OPCOES_DOWNLOAD_COM_VALOR = frozenset(
     {
-        "--perfil",
-        "--profile",
-        "--proxy",
         "--max-workers",
         "--concurrency",
         "--segment-workers",
@@ -3448,8 +3471,10 @@ def separar_adicionar(
     primeira flag de download; depois dela, tudo é flag guardada no item
     (o valor de uma flag pode parecer link e não vira item). As opções
     do próprio comando (`--simular`, `--perfil NOME`, `--proxy URL`,
-    `--atalho`, rede/saída) são reconhecidas antes dessa fronteira, e o
-    `--simular` vale em qualquer posição antes do `--`. `-h`/`--help`
+    `--atalho`/saída) são reconhecidas antes dessa fronteira, e o
+    `--simular` vale em qualquer posição antes do `--`. Opção de
+    download/rede com valor (`--max-workers N` etc.) depois do link é
+    flag guardada, não opção do adicionar. `-h`/`--help`
     antes do primeiro link é pedido de ajuda (fica nas opções); depois
     do link é flag guardada. Flag desconhecida antes de qualquer link
     fica nas opções, p/ o argparse recusar com uso errado (código 2) em
@@ -3484,6 +3509,21 @@ def separar_adicionar(
             opcoes.append(arg)
             i += 1
         elif arg in _OPCOES_ADICIONAR_COM_VALOR:
+            opcoes.extend(args[i : i + 2])
+            i += 2
+        elif nome in _OPCOES_DOWNLOAD_COM_VALOR and links:
+            # Depois do link é ajuste do download do item: guarda a
+            # flag e o valor (ou a forma --flag=valor) no item.
+            if "=" in arg:
+                guardadas.append(arg)
+                i += 1
+            else:
+                guardadas.extend(args[i : i + 2])
+                i += 2
+        elif nome in _OPCOES_DOWNLOAD_COM_VALOR and "=" in arg:
+            opcoes.append(arg)
+            i += 1
+        elif arg in _OPCOES_DOWNLOAD_COM_VALOR:
             opcoes.extend(args[i : i + 2])
             i += 2
         elif arg.startswith("-") and arg != "-":
@@ -3921,13 +3961,18 @@ def main(argv: list[str] | None = None) -> int:
             else:
                 resto_opcoes.append(opcoes[i])
                 i += 1
+        # Perfil depois da ação entra logo antes dela (depois do
+        # --perfil global original): a última ocorrência vence no
+        # argparse, igual ao comando principal.
+        prefixo = bruto[:indice_acao]
+        if perfil_opcao is not None:
+            prefixo = [*prefixo, "--perfil", perfil_opcao]
         bruto = [
-            *bruto[: indice_acao + 1],
+            *prefixo,
+            bruto[indice_acao],
             *links,
             *resto_opcoes,
         ]
-        if perfil_opcao is not None:
-            bruto = ["--perfil", perfil_opcao, *bruto]
     args = parser.parse_args(bruto)
     fila = Fila(args.dir)
     if args.acao in ("adicionar", "add", "nome"):

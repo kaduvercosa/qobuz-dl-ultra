@@ -171,3 +171,68 @@ def test_porta_leve_simular_e_flags(capsys):
     assert fila.main(["adicionar", FAIXA, "--help"]) == 0
     flags = {i.link: i.flags for i in fila.Fila().pendentes()}
     assert flags[FAIXA] == ["--help"]
+
+
+# --- achados do devin (PR #107) ----------------------------------------------
+def test_opcao_de_rede_depois_do_link_e_flag_guardada(monkeypatch, capsys):
+    assert _rodar(monkeypatch, "adicionar", ALBUM, "--max-workers", "1") == 0
+    capsys.readouterr()
+    (item,) = fila.Fila().pendentes()
+    assert item.flags == ["--max-workers", "1"]
+    links, opcoes, guardadas = fila.separar_adicionar(
+        ["--max-workers", "1", ALBUM, "--segment-workers=2"]
+    )
+    assert links == [ALBUM] and "--max-workers" in opcoes
+    assert guardadas == ["--segment-workers=2"]
+
+
+def test_porta_leve_perfil_depois_da_acao_vence(capsys):
+    assert (
+        fila.main(["--perfil", "casa", "adicionar", ALBUM, "--perfil", "trabalho"]) == 0
+    )
+    capsys.readouterr()
+    (item,) = fila.Fila().pendentes()
+    assert item.perfil == "trabalho"
+    assert (
+        fila.main(["--profile", "casa", "adicionar", FAIXA, "--profile=trabalho"]) == 0
+    )
+    perfis = {i.link: i.perfil for i in fila.Fila().pendentes()}
+    assert perfis[FAIXA] == "trabalho"
+
+
+def test_consumir_item_nativo_com_flags_delega_ao_dono():
+    f = fila.Fila()
+    f.adicionar(ALBUM, flags=["-q", "5", "-d", "/musicas/teste"])
+    chamadas = []
+
+    async def baixar(links):
+        chamadas.append(("nativo", links))
+
+    async def delegar(item, indice, total, diretorio, sessao_atalho=False, **kw):
+        chamadas.append(("delegado", item.link, list(item.flags)))
+        return {"ok": True, "total": 1, "novas": 1, "falhas": 0}
+
+    resultado = asyncio.run(fila.consumir(baixar, fila=f, delegar=delegar))
+    assert resultado.falharam == []
+    assert chamadas == [("delegado", ALBUM, ["-q", "5", "-d", "/musicas/teste"])]
+    assert f.contar_pendentes() == 0
+
+
+@pytest.mark.parametrize("flag", ["--help", "--dry-run", "--version"])
+def test_consumir_flag_que_nao_baixa_vira_falho(flag):
+    f = fila.Fila()
+    f.adicionar(ALBUM, perfil="trabalho", flags=[flag])
+    chamadas = []
+
+    async def baixar(links):
+        chamadas.append(links)
+
+    async def delegar(item, indice, total, diretorio, sessao_atalho=False, **kw):
+        chamadas.append(item.link)
+        return {"ok": True, "total": 1, "novas": 1, "falhas": 0}
+
+    resultado = asyncio.run(fila.consumir(baixar, fila=f, delegar=delegar))
+    assert chamadas == []
+    assert resultado.falharam == [ALBUM]
+    (falho,) = f.falhos()
+    assert flag in falho.motivo

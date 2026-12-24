@@ -2424,51 +2424,25 @@ async def _retry_fila(qobuz: Any, arguments: Any) -> int:
         comeco = _time.monotonic()
         nome_conhecido = fila_obj.nome_do_item(item)
         flags_item = list(item.flags)
-        bloqueada = next(
-            (f for f in flags_item if f in ("--help", "-h", "--version", "-V")), None
-        )
+        bloqueada = _fila.flag_que_nao_baixa(flags_item)
         if bloqueada:
             raise RuntimeError(
                 f"flag {bloqueada} do item não baixa: remova a flag e rode `qobuz-dl retry` de novo"
             )
-        sem_baixar = next(
-            (f for f in flags_item if f in ("--dry-run", "--tag-only")), None
-        )
-        if sem_baixar:
-            raise RuntimeError(
-                f"flag {sem_baixar} do item não conclui sem baixar: "
-                "remova a flag e rode `qobuz-dl retry` de novo"
-            )
         dados: dict[str, Any] = {}
         motivo = ""
         try:
-            if item.dono == "qobuz" and item.perfil == perfil_ativo:
+            if item.dono == "qobuz" and item.perfil == perfil_ativo and not flags_item:
+                # Com flags guardadas quem baixa é o dono (delegado,
+                # mesmo perfil): a sessão nativa não reaplica
+                # qualidade/pasta/opções do item.
                 login_falhou = str(getattr(qobuz, "_login_falhou", "") or "")
                 if login_falhou:
                     raise RuntimeError(
                         f"login expirado/ausente no Qobuz ({login_falhou}): "
                         "rode `qobuz-dl login` e depois `qobuz-dl retry`"
                     )
-                destino_item = ""
-                for indice, flag in enumerate(flags_item):
-                    if flag in ("-d", "--directory") and indice + 1 < len(flags_item):
-                        destino_item = flags_item[indice + 1]
-                    elif flag.startswith(("-d=", "--directory=")):
-                        destino_item = flag.split("=", 1)[1]
-                destino_antes = getattr(qobuz, "directory", "")
-                ajustes = getattr(qobuz, "settings", None)
-                raiz_antes = getattr(ajustes, "library_root", None)
-                if destino_item:
-                    qobuz.directory = destino_item
-                    if ajustes is not None:
-                        ajustes.library_root = destino_item
-                try:
-                    await qobuz.download_list_of_urls([item.link])
-                finally:
-                    if destino_item:
-                        qobuz.directory = destino_antes
-                        if ajustes is not None:
-                            ajustes.library_root = raiz_antes
+                await qobuz.download_list_of_urls([item.link])
                 detalhe_nativo = coletor.detalhe_link()
                 if not (
                     detalhe_nativo.get("total")

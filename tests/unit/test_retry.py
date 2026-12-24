@@ -668,28 +668,29 @@ def test_devin_retry_sem_eventos_continua_falho(qobuz_falso, capsys):
     assert [i.link for i in fila.Fila().falhos()] == [Q1]
 
 
-def test_devin_retry_respeita_destino_gravado_no_item(qobuz_falso, tmp_path, capsys):
+def test_devin_retry_respeita_destino_gravado_no_item(
+    qobuz_falso, tmp_path, capsys, monkeypatch
+):
+    """Item com flags delega ao dono: destino/qualidade do item valem."""
     f = fila.Fila()
     item = _falho(f, Q1)
     destino = str(tmp_path / "viagem")
     item.flags = ["-d", destino]
     f._regravar(item)
-    qobuz_falso.cenarios[Q1] = (1, 12, [])
     qobuz = qobuz_falso()
     qobuz.directory = str(tmp_path / "padrao")
-    vistos = []
-    original = qobuz.download_list_of_urls
+    delegados = []
 
-    async def espiao(urls):
-        vistos.append(qobuz.directory)
-        await original(urls)
+    async def delegar(item_, posicao, total, diretorio, sessao_atalho=True, modo=""):
+        delegados.append((item_.link, list(item_.flags)))
+        return {"ok": True, "total": 13, "novas": 1, "falhas": 0}
 
-    qobuz.download_list_of_urls = espiao
+    monkeypatch.setattr(fila, "delegar_item", delegar)
     codigo = asyncio.run(cli._retry_fila(qobuz, _args_retry()))
     capsys.readouterr()
     assert codigo == 0
-    assert vistos == [destino]
-    assert qobuz.directory == str(tmp_path / "padrao")  # restaurado
+    assert delegados == [(Q1, ["-d", destino])]
+    assert qobuz.directory == str(tmp_path / "padrao")  # sessão intacta
 
 
 def test_devin_retry_n_sem_falha_codigo_2(qobuz_falso, capsys, tmp_path):
@@ -778,28 +779,29 @@ def test_devin_fila_retry_operando_invalido_nao_baixa(qobuz_falso, capsys):
     assert len(fila.Fila().falhos()) == 1
 
 
-def test_devin_retry_destino_troca_library_root_junto(qobuz_falso, tmp_path, capsys):
+def test_devin_retry_destino_troca_library_root_junto(
+    qobuz_falso, tmp_path, capsys, monkeypatch
+):
+    """Delegado com -d: library_root da sessão não muda (filho resolve)."""
     f = fila.Fila()
     item = _falho(f, Q1)
     destino = str(tmp_path / "viagem")
-    item.flags = ["-d", destino]
+    item.flags = ["-d", destino, "-q", "5"]
     f._regravar(item)
-    qobuz_falso.cenarios[Q1] = (1, 12, [])
     qobuz = qobuz_falso()
     qobuz.directory = str(tmp_path / "padrao")
     qobuz.settings = SimpleNamespace(library_root=str(tmp_path / "padrao"))
-    vistos = []
-    original = qobuz.download_list_of_urls
+    delegados = []
 
-    async def espiao(urls):
-        vistos.append((qobuz.directory, qobuz.settings.library_root))
-        await original(urls)
+    async def delegar(item_, posicao, total, diretorio, sessao_atalho=True, modo=""):
+        delegados.append(list(item_.flags))
+        return {"ok": True, "total": 13, "novas": 1, "falhas": 0}
 
-    qobuz.download_list_of_urls = espiao
+    monkeypatch.setattr(fila, "delegar_item", delegar)
     codigo = asyncio.run(cli._retry_fila(qobuz, _args_retry()))
     capsys.readouterr()
     assert codigo == 0
-    assert vistos == [(destino, destino)]
+    assert delegados == [["-d", destino, "-q", "5"]]
     assert qobuz.settings.library_root == str(tmp_path / "padrao")
 
 
