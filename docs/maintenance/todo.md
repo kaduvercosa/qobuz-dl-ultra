@@ -15,10 +15,10 @@
 
 ## Pendências manuais do dono (2026-12-22)
 
-- [ ] Colar `docs/ci-colavel/tests.yml` por cima de `.github/workflows/tests.yml` (ffmpeg só no Ubuntu/Python 3.12; conferir run com passo de ffmpeg só nesse job), `docs/ci-colavel/canary.yaml` em `.github/workflows/canary.yaml` e `docs/ci-colavel/arm64-semanal.yml` em `.github/workflows/arm64-semanal.yml`, conferindo um run verde de cada pelo botão manual (estado em `docs/ci-colavel/README.md`).
-- [ ] Rodar Actions → Publicar wiki → Run workflow (branch `wiki-publicacao-temp` atualizada, 17 páginas) e conferir a wiki ao vivo.
+- [x] Colar `docs/ci-colavel/tests.yml` por cima de `.github/workflows/tests.yml` (ffmpeg só no Ubuntu/Python 3.12; conferir run com passo de ffmpeg só nesse job), `docs/ci-colavel/canary.yaml` em `.github/workflows/canary.yaml` e `docs/ci-colavel/arm64-semanal.yml` em `.github/workflows/arm64-semanal.yml`, conferindo um run verde de cada pelo botão manual (estado em `docs/ci-colavel/README.md`). **Resolvido em 2026-12-24:** workflows aplicados e rodados; conferência da `master` em `docs/ci-colavel/README.md` mostra todos os modelos byte a byte idênticos aos ativos e nenhum aguardando colagem.
+- [x] Rodar Actions → Publicar wiki → Run workflow (branch `wiki-publicacao-temp` atualizada, 17 páginas) e conferir a wiki ao vivo. **Resolvido em 2026-12-24:** wiki publicada e conferida ao vivo.
 - [ ] Validação em aparelho/conta real: toque em link segmentado no iPhone/a-Shell, Windows/macOS/Termux reais e conta Qobuz real.
-- [ ] Conferir o PyPI da 2.7.12: a tag e a release `v2.7.12` já foram criadas em 2026-12-22 a partir do commit `4450998`; as tags `v2.7.10` e `v2.7.11` estão queimadas (imutáveis, sem release) e não devem ser recriadas. Se o PyPI ainda não mostrar a 2.7.12, investigar o workflow de publicação da release, sem criar tag nova.
+- [x] Conferir o PyPI da 2.7.12: a tag e a release `v2.7.12` já foram criadas em 2026-12-22 a partir do commit `4450998`; as tags `v2.7.10` e `v2.7.11` estão queimadas (imutáveis, sem release) e não devem ser recriadas. Se o PyPI ainda não mostrar a 2.7.12, investigar o workflow de publicação da release, sem criar tag nova. **Resolvido:** PyPI 2.7.12 confirmado publicado (conferido em 2026-12-22; segue a versão instalada enquanto a `master` não é lançada).
 
 ## Concluído recentemente
 

@@ -66,6 +66,13 @@ roda `ruff check --select I --fix` (ordena os imports),
 `ruff check . --fix` e `ruff format .`, e commita o resultado na
 branch de onde foi disparado.
 
+Versão do Ruff alinhada (2026-12-24): o extra `dev-full` pede
+`ruff>=0.17.8`, o `.pre-commit-config.yaml` fixa a rev `v0.17.8`
+do `ruff-pre-commit` com os hooks `ruff-check` (`args: [--fix]`)
+e `ruff-format`, e o CI instala o Ruff atual sem pin (provado
+v0.17.8 na mesma data). No a-Shell nada muda: lá é só o
+`requirements-dev.txt` (extra `dev`, sem ruff).
+
 ## 4. No a-Shell (iPhone/iPad)
 
 O Eduardo testa os programas ultra pelo a-Shell (Python 3.13 no aparelho
