@@ -99,6 +99,10 @@ _CAPAS_ALBUM_RESERVADAS = {
 _ALBUM_NOMES = _CAPAS_ALBUM_RESERVADAS | {
     ".streamrip.json",
     ".report.json",
+    # Diário do relatório (ultra-core 0.10): progresso de álbum
+    # incompleto mora aqui até o finalize; sem ele o retry trata
+    # faixa concluída como pendente.
+    ".report.json.journal",
     "report.html",
     "booklet.pdf",
     "digital booklet.txt",

@@ -891,6 +891,23 @@ class SessaoArquivo:
             letra_fonte = (
                 _primeiro(tags_nucleo.get("LYRICS_SOURCE")) or ""
             ).strip() or None
+            if lida.formato == "mp3" and (letra_fonte is None or not letra_texto):
+                # MP3 guarda a origem na descrição do USLT, que o
+                # leitor do núcleo não entrega: sem ela o
+                # --refazer-pausas sobrescreveria letra de outro
+                # provedor. Recupera direto do ID3.
+                try:
+                    id3_mp3 = id3.ID3(self.caminho)
+                except Exception:  # noqa: BLE001 -- sem ID3, segue sem fonte
+                    id3_mp3 = None
+                if id3_mp3 is not None:
+                    for frame in id3_mp3.getall("USLT"):
+                        if frame.text:
+                            letra_texto = letra_texto or str(frame.text)
+                            letra_fonte = letra_fonte or (
+                                str(getattr(frame, "desc", "") or "").strip() or None
+                            )
+                            break
             return LeituraArquivo(
                 caminho=lida.caminho,
                 formato=lida.formato,

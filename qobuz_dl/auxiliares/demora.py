@@ -912,7 +912,27 @@ def configurar_demora(**kwargs: Any) -> VigiaDemora:
         if not hasattr(vigia.config, chave):
             raise TypeError(f"configuração de demora desconhecida: {chave}")
         setattr(vigia.config, chave, valor)
-    _sincronizar_nucleo(kwargs)
+    # Sincroniza o EFETIVO (ambiente QOBUZ_DL_DEMORA já calculado no
+    # vigia local), não só os kwargs: o núcleo não lê essa variável
+    # e off/quiet/atalho precisam valer nas esperas dele também.
+    efetivo = {
+        chave: getattr(vigia.config, chave)
+        for chave in (
+            "accent",
+            "largura",
+            "tty",
+            "cor",
+            "unicode",
+            "quiet",
+            "json_modo",
+            "atalho",
+            "ativo",
+            "escrever",
+            "eventos",
+        )
+        if hasattr(vigia.config, chave)
+    }
+    _sincronizar_nucleo(efetivo)
     return vigia
 
 

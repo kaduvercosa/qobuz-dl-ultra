@@ -135,6 +135,10 @@ def test_ponte_mp3_tags_letra_capa_um_save(tmp_path, monkeypatch):
     leitura = ler_arquivo_cacheado(caminho, VOCABULARIO)
     assert leitura.tags["TITLE"] == ["Oi"]
     assert leitura.letra_texto == "[00:01.00]ola"
+    # Origem do MP3 mora na descrição do USLT: leitura delegada
+    # recupera (sem ela o --refazer-pausas sobrescreveria letra
+    # de outro provedor).
+    assert leitura.letra_fonte == "Qobuz"
     assert leitura.capa == b"\xff\xd8\xff\xe0capa"
 
 
