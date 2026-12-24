@@ -21,8 +21,6 @@ jobs:
     timeout-minutes: 30
     env:
       QOBUZ_REQUIRE_REAL_TOOLS: "0"
-      PYTHONUTF8: "1"
-      PYTHONIOENCODING: "utf-8"
     steps:
       - name: Checkout do código
         uses: actions/checkout@v7
