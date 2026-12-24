@@ -12,7 +12,6 @@ problema estrutural do `process_track` antes da extração).
 """
 
 import os
-import shutil
 import subprocess
 from types import SimpleNamespace
 
@@ -275,23 +274,30 @@ class TestEncontrarBinario:
         utils._BINARIOS_CHECADOS.clear()
         utils._BINARIOS_CHECADOS.update(original)
 
-    def test_encontrado_no_path_e_cacheado(self, monkeypatch):
-        chamadas = []
+    def test_encontrado_no_path_e_cacheado(self, monkeypatch, tmp_path):
+        import os
 
-        def fake_which(nome, path=None):
-            chamadas.append((nome, path))
-            # PATH sanitizado (sem cwd) chega como string, nunca None.
-            return "/usr/bin/ffmpeg" if path else None
+        from qobuz_dl.auxiliares import ffmpeg as _ffmpeg
 
-        monkeypatch.setattr(shutil, "which", fake_which)
+        _ffmpeg.limpar_caches()
+        bin_dir = tmp_path / "bin"
+        bin_dir.mkdir()
+        nome = "ffmpeg.exe" if os.name == "nt" else "ffmpeg"
+        esperado = bin_dir / nome
+        esperado.write_text("#!/bin/sh\n", encoding="utf-8")
+        esperado.chmod(0o755)
+        monkeypatch.setenv("PATH", str(bin_dir))
+        monkeypatch.delenv("APPDIR", raising=False)
 
-        assert utils.encontrar_binario("ffmpeg") == "/usr/bin/ffmpeg"
-        assert utils.encontrar_binario("ffmpeg") == "/usr/bin/ffmpeg"
-        # segunda chamada veio do cache -- shutil.which só roda uma vez
-        assert len(chamadas) == 1
+        assert utils.encontrar_binario("ffmpeg") == str(esperado)
+        monkeypatch.setenv("PATH", str(tmp_path / "vazio"))
+        # segunda chamada veio do cache -- nenhuma varredura nova
+        assert utils.encontrar_binario("ffmpeg") == str(esperado)
+        _ffmpeg.limpar_caches()
 
-    def test_nao_encontrado_em_lugar_nenhum_devolve_none(self, monkeypatch):
-        monkeypatch.setattr(shutil, "which", lambda nome, path=None: None)
+    def test_nao_encontrado_em_lugar_nenhum_devolve_none(self, monkeypatch, tmp_path):
+        monkeypatch.setenv("PATH", str(tmp_path / "vazio"))
+        monkeypatch.delenv("APPDIR", raising=False)
 
         assert utils.encontrar_binario("binario-que-nao-existe") is None
 

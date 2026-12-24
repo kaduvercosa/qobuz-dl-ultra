@@ -21,9 +21,11 @@ Regras (auditoria de 2026-12-24):
   pasta atual são ignoradas -- nunca se executa um ``ffmpeg`` (nem
   ``./bin/ffmpeg``) que apareceu na pasta onde o programa foi aberto.
   ``$APPDIR`` só vale absoluto e definido (sem ele, nada de ``bin``
-  relativo ao cwd). No Windows, ``.exe``/``.com`` vencem
-  ``.bat``/``.cmd`` independente do PATHEXT, e batch roda via
-  ``cmd.exe /c`` com argv em lista (nunca shell com texto montado).
+  relativo ao cwd). A varredura é manual (sem ``shutil.which``, que
+  no Windows/Python 3.10 antepõe o cwd mesmo com ``path=``). No
+  Windows só ``.exe``/``.com`` valem: wrapper ``.bat``/``.cmd`` é
+  recusado (rodaria via ``cmd.exe``, com injeção por nome de arquivo
+  e kill que não alcança o filho).
 * ``~/Documents/bin/ffmpeg.wasm`` (a-Shell) é invisível ao Python:
   nunca é executado daqui. Se ele existe, o aviso diz isso; havendo
   ffmpeg nativo, o nativo tem prioridade e o wasm é ignorado.
@@ -45,7 +47,6 @@ import importlib
 import logging
 import os
 import re
-import shutil
 import subprocess
 import sys
 from dataclasses import dataclass, field
@@ -129,18 +130,41 @@ def _cauda(texto: str | bytes | None, teto: int = TETO_STDERR) -> str:
 # ---------------------------------------------------------------------------
 # Explícito registrado (flag --ffmpeg-location) e config.ini
 # ---------------------------------------------------------------------------
-_explicito_registrado: Optional[str] = None
+_explicito_registrado: Optional[str] = None  # --ffmpeg-location (flag)
+_explicito_config: Optional[str] = None  # settings/config (abaixo do env)
 _cache_resolucao: dict[Any, InfoFFmpeg] = {}
 _cache_sonda: dict[Any, SondaFFmpeg] = {}
 
 
-def definir_local_explicito(valor: Optional[str]) -> None:
-    """Registra o ``--ffmpeg-location`` da linha de comando (ou limpa)."""
-    global _explicito_registrado
+def definir_local_explicito(valor: Optional[str], *, origem: str = "flag") -> None:
+    """Registra um ffmpeg_location explícito (ou limpa os dois).
+
+    ``origem="flag"`` (``--ffmpeg-location``) manda em tudo;
+    ``origem="config"`` (settings/config.ini) fica abaixo das
+    variáveis de ambiente -- a ordem documentada é flag > env >
+    config, venha o valor de onde vier.
+    """
+    global _explicito_registrado, _explicito_config
     novo = (valor or "").strip() or None
-    if novo != _explicito_registrado:
+    if novo is None:
+        mudou = _explicito_registrado is not None or _explicito_config is not None
+        _explicito_registrado = None
+        _explicito_config = None
+    elif origem == "config":
+        mudou = novo != _explicito_config
+        _explicito_config = novo
+    else:
+        mudou = novo != _explicito_registrado
         _explicito_registrado = novo
+    if mudou:
         limpar_caches()
+        # O cache por nome de utils.encontrar_binario também vence:
+        # sem isto, a checagem inicial memorizava o ffmpeg do env e
+        # o remux usava outro caminho que o da verificação.
+        utils_mod = sys.modules.get("qobuz_dl.auxiliares.utils")
+        cache = getattr(utils_mod, "_BINARIOS_CHECADOS", None)
+        if isinstance(cache, dict):
+            cache.clear()
 
 
 def limpar_caches() -> None:
@@ -191,6 +215,8 @@ def _explicito_efetivo(explicito: Optional[str]) -> Optional[str]:
         valor = os.environ.get(env, "").strip()
         if valor:
             return valor
+    if _explicito_config:
+        return _explicito_config
     return _local_do_config()
 
 
@@ -202,19 +228,15 @@ def _eh_windows() -> bool:
 
 
 def _nomes_candidatos(nome: str) -> list[str]:
-    """Nomes a tentar, em ordem de preferência (exe antes de batch)."""
+    """Nomes a tentar, em ordem de preferência.
+
+    No Windows só ``.exe``/``.com``: ``.bat``/``.cmd`` (e demais
+    scripts do PATHEXT) rodariam via ``cmd.exe`` -- injeção por nome
+    de arquivo e kill sem alcançar o processo filho.
+    """
     if not _eh_windows() or os.path.splitext(nome)[1]:
         return [nome]
-    pathext = [
-        ext.strip().lower()
-        for ext in os.environ.get("PATHEXT", ".COM;.EXE;.BAT;.CMD").split(";")
-        if ext.strip()
-    ]
-    # .exe/.com sempre antes de .bat/.cmd (batch é o mais fácil de
-    # plantar e o que exige cmd.exe); o resto do PATHEXT vem depois.
-    preferidas = [".exe", ".com"]
-    resto = [e for e in pathext if e not in preferidas]
-    return [nome + ext for ext in preferidas + resto] + [nome]
+    return [nome + ".exe", nome + ".com"]
 
 
 def _path_sanitizado() -> str:
@@ -236,14 +258,25 @@ def _path_sanitizado() -> str:
 
 
 def _which_seguro(nome: str, path: Optional[str] = None) -> Optional[str]:
-    """``shutil.which`` só em pastas absolutas e fora do cwd."""
+    """Varredura manual só em pastas absolutas e fora do cwd.
+
+    Sem ``shutil.which``: no Windows/Python 3.10 ele antepõe a pasta
+    atual mesmo recebendo ``path=``, e descartar essa resposta fazia
+    o resolvedor pular o executável legítimo do PATH.
+    """
     busca = _path_sanitizado() if path is None else path
     if not busca:
         return None
+    pastas = [
+        pasta for pasta in busca.split(os.pathsep) if pasta and os.path.isabs(pasta)
+    ]
     for candidato in _nomes_candidatos(nome):
-        achado = shutil.which(candidato, path=busca)
-        if achado and os.path.isabs(achado) and not achado.lower().endswith(".wasm"):
-            return achado
+        for pasta in pastas:
+            achado = os.path.join(pasta, candidato)
+            if achado.lower().endswith(".wasm"):
+                continue
+            if os.path.isfile(achado) and (_eh_windows() or os.access(achado, os.X_OK)):
+                return achado
     return None
 
 
@@ -258,6 +291,11 @@ def _executavel(caminho: str) -> bool:
 def _resolver_explicito(valor: str) -> tuple[Optional[str], Optional[str]]:
     """(caminho, erro) de um ffmpeg_location estilo yt-dlp."""
     expandido = os.path.expandvars(os.path.expanduser(valor.strip().strip('"')))
+    if expandido.lower().endswith((".bat", ".cmd")):
+        return None, (
+            f"ffmpeg_location aponta para um wrapper batch ({expandido}), "
+            "recusado por segurança (cmd.exe); aponte para o ffmpeg.exe"
+        )
     if expandido.lower().endswith(".wasm"):
         return None, (
             f"ffmpeg_location aponta para um .wasm ({expandido}), que o "
@@ -268,6 +306,15 @@ def _resolver_explicito(valor: str) -> tuple[Optional[str], Optional[str]]:
         achado = _which_seguro("ffmpeg", path=absoluto)
         if achado:
             return achado, None
+        if any(
+            os.path.isfile(os.path.join(absoluto, nome))
+            for nome in ("ffmpeg.bat", "ffmpeg.cmd")
+        ):
+            return None, (
+                f"ffmpeg_location: em {absoluto} só há wrapper "
+                "ffmpeg.bat/.cmd, recusado por segurança (cmd.exe); "
+                "aponte para a pasta do ffmpeg.exe"
+            )
         return None, f"ffmpeg_location: nenhum ffmpeg executável em {absoluto}"
     if os.path.isfile(absoluto):
         base = os.path.splitext(os.path.basename(absoluto))[0].lower()
@@ -445,10 +492,10 @@ def resolver_binario(
 # Execução (argv em lista, -nostdin, teto de stderr, timeout/kill)
 # ---------------------------------------------------------------------------
 def argv_para(caminho: str, args: Sequence[str]) -> list[str]:
-    """Argv completo; batch do Windows roda via ``cmd.exe /c``."""
-    if _eh_windows() and caminho.lower().endswith((".bat", ".cmd")):
-        cmd = os.environ.get("COMSPEC", "cmd.exe")
-        return [cmd, "/c", caminho, *args]
+    """Argv completo em lista (nunca shell, nunca ``cmd.exe``).
+
+    Wrapper ``.bat``/``.cmd`` nem chega aqui: a descoberta o recusa.
+    """
     return [caminho, *args]
 
 
@@ -510,8 +557,9 @@ def executar_sync(
             "execucao", f"não foi possível executar o ffmpeg ({caminho}): {exc}"
         ) from exc
     resultado.stderr = _cauda(resultado.stderr)
-    if capturar_stdout:
-        resultado.stdout = (resultado.stdout or "")[: 1024 * 1024]
+    # stdout sem teto: o metadata do ebur128 cresce com a duração da
+    # faixa e truncar o prefixo falsearia volume/pico de faixa longa.
+    # Quem chama decide o que guardar; o stderr é que tem teto.
     return resultado
 
 
@@ -524,28 +572,30 @@ def _parse_versao(saida: str) -> Optional[str]:
 
 
 def _parse_features(saidas: dict[str, str]) -> frozenset[str]:
+    # Formatos variam por versão: ffmpeg novo lista "  E  flac" e
+    # " .. ebur128"; o 4.4 lista "  E flac" e " ... ebur128". Os
+    # parsers aceitam os dois (linhas de legenda têm "=" no nome).
     features: set[str] = set()
     for linha in (saidas.get("muxers") or "").splitlines():
-        # " DE  flac ..." / "  E  mp4 ..." (D=demuxer, E=muxer)
-        achou = re.match(r"\s([D ])([E ])[d ]\s+(\S+)\s", linha)
-        if achou and achou.group(3) != "=":
-            if achou.group(2) == "E":
-                features.add(f"muxer:{achou.group(3)}")
-            if achou.group(1) == "D":
-                features.add(f"demuxer:{achou.group(3)}")
+        achou = re.match(r"\s*([DE]{1,2})\s+(\S+)\s", linha)
+        if achou and achou.group(2) != "=":
+            if "E" in achou.group(1):
+                features.add(f"muxer:{achou.group(2)}")
+            if "D" in achou.group(1):
+                features.add(f"demuxer:{achou.group(2)}")
     for linha in (saidas.get("demuxers") or "").splitlines():
-        achou = re.match(r"\sD\s+(\S+)\s", linha)
+        achou = re.match(r"\s*D\s+(\S+)\s", linha)
         if achou and achou.group(1) != "=":
             # Nome composto: "mov,mp4,m4a,3gp,..." são vários demuxers.
             for nome in achou.group(1).split(","):
                 if nome:
                     features.add(f"demuxer:{nome}")
     for linha in (saidas.get("filters") or "").splitlines():
-        achou = re.match(r"\s[TS. ]{2}\s(\S+)\s", linha)
+        achou = re.match(r"\s*[TSC.]{2,3}\s+(\S+)\s", linha)
         if achou and achou.group(1) != "=":
             features.add(f"filter:{achou.group(1)}")
     for linha in (saidas.get("encoders") or "").splitlines():
-        achou = re.match(r"\s[VAS][.A-Z]{5}\s(\S+)\s", linha)
+        achou = re.match(r"\s*[VAS][.A-Z]{5}\s+(\S+)\s", linha)
         if achou and achou.group(1) != "=":
             features.add(f"encoder:{achou.group(1)}")
     return frozenset(features)

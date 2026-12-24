@@ -331,7 +331,7 @@ class QobuzDLSettings:
             # integridade, inspect, capa), não só o download.
             from qobuz_dl.auxiliares.ffmpeg import definir_local_explicito
 
-            definir_local_explicito(self.ffmpeg_location)
+            definir_local_explicito(self.ffmpeg_location, origem="config")
         self.progress_json = kwargs.get("progress_json", False)
         # Chaves canônicas ligadas no lote 2 (antes sem efeito aqui):
         # progress_bar=false/--no-progress desliga as barras tqdm;

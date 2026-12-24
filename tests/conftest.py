@@ -206,7 +206,8 @@ def sem_binarios(monkeypatch):
     _ffmpeg.limpar_caches()
     monkeypatch.delenv("FFMPEG_LOCATION", raising=False)
     monkeypatch.delenv("QOBUZ_FFMPEG_LOCATION", raising=False)
-    monkeypatch.setattr(utils.shutil, "which", lambda *a, **k: None)
+    monkeypatch.setenv("PATH", "")
+    monkeypatch.delenv("APPDIR", raising=False)
     monkeypatch.setattr(utils, "_DIRS_EXTRA", [])
     yield
     utils._BINARIOS_CHECADOS.clear()

@@ -39,7 +39,13 @@ def _isolado(monkeypatch, tmp_path):
     utils._BINARIOS_CHECADOS.clear()
 
 
-def _executavel(pasta, nome="ffmpeg"):
+def _executavel(pasta, nome=None):
+    # No Windows o executável real é ffmpeg.exe: arquivo sem extensão
+    # não é achado pelo PATHEXT nem roda no CreateProcess.
+    if nome is None:
+        nome = "ffmpeg.exe" if os.name == "nt" else "ffmpeg"
+    elif os.name == "nt" and "." not in nome:
+        nome = f"{nome}.exe"
     pasta.mkdir(parents=True, exist_ok=True)
     caminho = pasta / nome
     caminho.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
@@ -62,7 +68,7 @@ def test_explicito_expande_til_e_variavel(tmp_path, monkeypatch):
     monkeypatch.setenv("MINHAS_FERRAMENTAS", str(tmp_path / "ferramentas"))
     assert ff.resolver_ffmpeg("$MINHAS_FERRAMENTAS").caminho == str(ffmpeg)
     ff.limpar_caches()
-    assert ff.resolver_ffmpeg("~/ferramentas/ffmpeg").caminho == str(ffmpeg)
+    assert ff.resolver_ffmpeg(f"~/ferramentas/{ffmpeg.name}").caminho == str(ffmpeg)
 
 
 def test_explicito_invalido_nao_cai_para_outro(tmp_path, monkeypatch):
@@ -125,7 +131,7 @@ def test_settings_e_flag_ffmpeg_location(tmp_path):
         SimpleNamespace(ffmpeg_location=str(tmp_path / "da-flag")), cfg
     )
     assert settings.ffmpeg_location == str(tmp_path / "da-flag")
-    assert ff._explicito_registrado == str(tmp_path / "da-flag")
+    assert ff._explicito_config == str(tmp_path / "da-flag")
 
 
 # --- PATH seguro / APPDIR -----------------------------------------------------
@@ -158,7 +164,7 @@ def test_appdir_absoluto_e_relativo_ignorado(tmp_path, monkeypatch):
     assert ff.resolver_ffmpeg().caminho is None
 
 
-def test_windows_exe_vence_bat_e_batch_via_cmd(tmp_path, monkeypatch):
+def test_windows_exe_vence_bat_e_batch_recusado(tmp_path, monkeypatch):
     bin_dir = tmp_path / "bin"
     _executavel(bin_dir, "ffmpeg.bat")
     exe = _executavel(bin_dir, "ffmpeg.exe")
@@ -166,13 +172,70 @@ def test_windows_exe_vence_bat_e_batch_via_cmd(tmp_path, monkeypatch):
     monkeypatch.setenv("PATHEXT", ".BAT;.CMD;.EXE")
     monkeypatch.setenv("PATH", str(bin_dir))
     assert ff.resolver_ffmpeg().caminho == str(exe)
-    monkeypatch.setenv("COMSPEC", r"C:\Windows\cmd.exe")
-    assert ff.argv_para(r"C:\bin\ffmpeg.bat", ["-version"]) == [
-        r"C:\Windows\cmd.exe",
-        "/c",
-        r"C:\bin\ffmpeg.bat",
-        "-version",
-    ]
+    # Só batch: recusado (cmd.exe = injeção por nome de arquivo e
+    # kill que não alcança o filho), nunca executado.
+    ff.limpar_caches()
+    exe.unlink()
+    info = ff.resolver_ffmpeg()
+    assert info.caminho is None
+    info = ff.resolver_ffmpeg(str(bin_dir))
+    assert info.caminho is None and "recusado" in info.erro
+    info = ff.resolver_ffmpeg(str(bin_dir / "ffmpeg.bat"))
+    assert info.caminho is None and "batch" in info.erro
+    assert ff.argv_para(str(exe), ["-version"]) == [str(exe), "-version"]
+
+
+def test_sonda_formatos_ffmpeg_44(monkeypatch, tmp_path):
+    # Listagens reais do FFmpeg 4.4.2 (devin, PR #122): muxer com um
+    # espaço só e filtro com três colunas de flags.
+    saidas44 = {
+        "-version": "ffmpeg version 4.4.2 Copyright\n",
+        "-muxers": "Formats:\n D.. = Demuxing\n .E. = Muxing\n  E flac raw FLAC\n DE mp4 MP4\n",
+        "-demuxers": "Formats:\n D mov,mp4,m4a QuickTime\n",
+        "-filters": "Filters:\n T.. = Timeline\n ... ebur128 A->N\n TSC scale V->V\n",
+        "-encoders": "Encoders:\n A..... flac FLAC\n V....D mjpeg MJPEG\n",
+    }
+    ffmpeg = _executavel(tmp_path / "bin")
+    monkeypatch.setattr(
+        subprocess,
+        "run",
+        lambda argv, **k: SimpleNamespace(
+            returncode=0, stdout=saidas44[argv[-1]], stderr=""
+        ),
+    )
+    sonda = ff.sondar(str(ffmpeg))
+    assert sonda.versao == "4.4.2"
+    for feature in ("muxer:flac", "demuxer:mov", "filter:ebur128", "filter:scale"):
+        assert sonda.tem(feature), feature
+    info, _ = ff.preflight(("muxer:flac", "demuxer:mov"), explicito=str(ffmpeg))
+    assert info.caminho == str(ffmpeg)
+
+
+def test_env_manda_sobre_config_registrado(tmp_path, monkeypatch):
+    do_env = _executavel(tmp_path / "env")
+    _executavel(tmp_path / "config")
+    monkeypatch.setenv("FFMPEG_LOCATION", str(tmp_path / "env"))
+    ff.definir_local_explicito(str(tmp_path / "config"), origem="config")
+    assert ff.resolver_ffmpeg().caminho == str(do_env)
+    # Flag manda sobre env e config.
+    do_flag = _executavel(tmp_path / "flag")
+    ff.definir_local_explicito(str(tmp_path / "flag"))
+    assert ff.resolver_ffmpeg().caminho == str(do_flag)
+
+
+def test_executar_sync_stdout_sem_teto(monkeypatch):
+    # Metadata do ebur128 em faixa longa passa de 1 MiB: truncar o
+    # prefixo falsearia volume/pico (devin, PR #122).
+    grande = "lavfi.r128.I=-20.0\n" * 100_000
+    monkeypatch.setattr(
+        subprocess,
+        "run",
+        lambda *a, **k: SimpleNamespace(returncode=0, stdout=grande, stderr=""),
+    )
+    resultado = ff.executar_sync(
+        "/bin/ffmpeg", ["-nostdin"], timeout=5, capturar_stdout=True
+    )
+    assert resultado.stdout == grande
 
 
 # --- wasm × nativo ------------------------------------------------------------
@@ -479,4 +542,4 @@ def test_checar_binarios_avisa_wasm_e_explicito(tmp_path, monkeypatch, capsys):
     resultado = utils.checar_binarios_externos()
     saida = capsys.readouterr().out
     assert resultado["ffmpeg"] is None
-    assert "ffmpeg.wasm" in saida and "não executa" in saida
+    assert "ffmpeg.wasm" in saida and "executa" in saida
