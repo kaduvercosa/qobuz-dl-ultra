@@ -610,7 +610,14 @@ async def _localizar(
         default=-1,
     )
     maior_registro = max((_rank(linha["quality"]) for linha in sumidas), default=-1)
-    if somente_dentro_de and melhor_nivel >= minimo and melhor_nivel > maior_registro:
+    # Pedido FLAC (rank>=1) ou destino explícito: cópia melhor manda.
+    # Pedido MP3: FLAC melhor não serve p/ reaproveitar álbum em MP3,
+    # então a correção do MP3 movido segue.
+    if (
+        (somente_dentro_de or minimo >= 1)
+        and melhor_nivel >= minimo
+        and melhor_nivel > maior_registro
+    ):
         sumidas = []
     for linha in sumidas:
         for arq in arquivos:
