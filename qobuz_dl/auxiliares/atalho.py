@@ -51,9 +51,11 @@
 # intermediários não vazam p/ stdout/stderr -- o progresso ao vivo é o
 # banner. No fim sai UM resumo em texto puro: status e totais na primeira
 # linha (é o que a notificação mostra), depois blocos por tipo entre
-# colchetes ([ ÁLBUM ], [ PLAYLIST ], [ FAIXAS AVULSAS ]). A linha JSON só
-# sai com `--atalho-json`. Erro fatal antes de haver resumo (login, uso
-# errado) continua sendo o resultado, em vez de resultado vazio.
+# colchetes ([ ÁLBUM ], [ PLAYLIST ], [ FAIXAS AVULSAS ], [ VÍDEO ]), cada
+# item nomeado `Artista — Título` (playlist: o nome dela) -- faixa avulsa
+# também, uma a uma, nunca só a contagem agregada. A linha JSON só sai com
+# `--atalho-json`. Erro fatal antes de haver resumo (login, uso errado)
+# continua sendo o resultado, em vez de resultado vazio.
 #
 # Teste sem baixar nada:  python3 -m qobuz_dl.atalho
 # ==============================================================================
@@ -134,7 +136,19 @@ _PREFIXO_TAG = re.compile(r"^\[[^\]]{1,3}\]\s*")
 _LINK_CONHECIDO = re.compile(r"/(album|track|playlist)/", re.IGNORECASE)
 
 _SITUACOES_FINAIS = frozenset({"concluido", "pulada", "falha"})
-_ROTULOS = {"playlist": "Playlist", "faixa": "Faixa"}
+_ROTULOS = {
+    "album": "Álbum",
+    "álbum": "Álbum",
+    "playlist": "Playlist",
+    "faixa": "Faixa",
+    "track": "Faixa",
+    "video": "Vídeo",
+    "vídeo": "Vídeo",
+    "artist": "Artista",
+    "artista": "Artista",
+    "label": "Gravadora",
+    "gravadora": "Gravadora",
+}
 
 # Marcas do resumo final (texto puro; o banner já usa o mesmo ⚠).
 MARCA_OK = "✓"
@@ -218,7 +232,8 @@ def adicionar_args(parser: Any) -> None:
         help=(
             "modo Atalho do iOS (a-Shell 'Execute Long Command'): avisa cada etapa "
             "no banner do iOS e devolve só o resumo total da fila em texto puro "
-            "no fim (sem barra/aviso/log intermediário)"
+            "no fim, cada item nomeado Artista — Título "
+            "(sem barra/aviso/log intermediário)"
         ),
     )
     grupo.add_argument(
@@ -510,6 +525,65 @@ def _plural(n: int, singular: str, plural: str) -> str:
     return f"{n} {singular if n == 1 else plural}"
 
 
+def _eh_video(tipo: Any) -> bool:
+    return str(tipo or "").strip().lower() in ("video", "vídeo")
+
+
+def _contagem_itens(faixas: int, videos: int) -> str:
+    """`3 faixas`, `1 vídeo`, `3 faixas · 1 vídeo` (vídeo nunca é faixa)."""
+    partes = []
+    if faixas or not videos:
+        partes.append(_plural(faixas, "faixa", "faixas"))
+    if videos:
+        partes.append(_plural(videos, "vídeo", "vídeos"))
+    return " · ".join(partes)
+
+
+def _prontas_de(prontas: int, faixas: int, videos: int) -> str:
+    """`2/3 faixas`, `0/1 vídeos`, misto `2/4 itens`."""
+    total = faixas + videos
+    if videos and not faixas:
+        return f"{prontas}/{total} vídeos"
+    if videos:
+        return f"{prontas}/{total} itens"
+    return f"{prontas}/{total} faixas"
+
+
+def _totais_texto(
+    novas: int,
+    novas_videos: int,
+    puladas: int,
+    puladas_videos: int,
+    falhas: int,
+    *,
+    retry: bool = False,
+) -> str:
+    """Linha de totais com gênero certo: faixa nova/pulada, vídeo novo/pulado."""
+    partes = []
+    novas_faixas = novas - novas_videos
+    if novas_faixas or (not novas_videos and not puladas_videos):
+        partes.append(_plural(novas_faixas, "nova", "novas"))
+    if novas_videos or (puladas_videos and not novas_faixas):
+        partes.append(_plural(novas_videos, "novo", "novos"))
+    puladas_faixas = puladas - puladas_videos
+    if retry:
+        total_puladas = puladas
+        if total_puladas:
+            partes.append(
+                f"{total_puladas} já estava"
+                if total_puladas == 1
+                else f"{total_puladas} já estavam"
+            )
+    else:
+        if puladas_faixas:
+            partes.append(_plural(puladas_faixas, "pulada", "puladas"))
+        if puladas_videos:
+            partes.append(_plural(puladas_videos, "pulado", "pulados"))
+    if falhas:
+        partes.append(_plural(falhas, "falha", "falhas"))
+    return " · ".join(partes)
+
+
 def etiqueta(tipo: str) -> str:
     """O tipo entre colchetes, em maiúsculas: ``[ ÁLBUM ]``, ``[ PLAYLIST ]``."""
     return f"[ {' '.join(str(tipo).split()).upper()} ]"
@@ -538,6 +612,11 @@ class _Lancamento:
     novas: int = 0
     resumo: dict[str, Any] = field(default_factory=dict)
     terminais: dict[str, str] = field(default_factory=dict)  # id da faixa -> situação
+    # id da faixa -> {numero, titulo, artista, situacao, nova}: faixa avulsa
+    # mora na pasta do álbum (cabeçalho do relatório é o álbum) e várias
+    # avulsas do mesmo álbum dividem a pasta -- o nome/resultado de cada
+    # uma vem do evento da faixa, nunca do cabeçalho.
+    faixas_nome: dict[str, dict[str, Any]] = field(default_factory=dict)
     falhas: dict[str, str] = field(default_factory=dict)  # id da faixa -> "03 Título"
     # id da faixa -> {numero, titulo, motivo_curto} (resumo parcial/JSON)
     falhas_detalhe: dict[str, dict[str, Any]] = field(default_factory=dict)
@@ -550,6 +629,13 @@ class _Lancamento:
 
     @property
     def nome(self) -> str:
+        if self.rotulo in ("Faixa", "Vídeo") and self.faixas_nome:
+            primeira = next(iter(self.faixas_nome.values()))
+            artista = str(primeira.get("artista") or self.artista)
+            titulo = str(primeira.get("titulo") or "")
+            partes = [p for p in (artista, titulo) if p]
+            if partes:
+                return " — ".join(partes)
         partes = [p for p in (self.artista, self.titulo) if p]
         return " — ".join(partes) if partes else os.path.basename(self.pasta)
 
@@ -696,13 +782,22 @@ class Atalho:
     def _lancamento_iniciado(self, ev: Mapping[str, Any]) -> None:
         lanc = self._obter(str(ev.get("pasta") or ""))
         lanc.tipo = str(ev.get("tipo") or lanc.tipo)
-        lanc.titulo = str(ev.get("titulo") or lanc.titulo)
-        lanc.artista = str(ev.get("artista") or lanc.artista)
+        if not (lanc.rotulo in ("Faixa", "Vídeo") and lanc.faixas_nome):
+            # Faixa avulsa: título/artista daqui são o cabeçalho da pasta
+            # (o álbum), não a faixa -- nunca sobrescrevem o nome dela.
+            lanc.titulo = str(ev.get("titulo") or lanc.titulo)
+            lanc.artista = str(ev.get("artista") or lanc.artista)
         lanc.faixas = max(lanc.faixas, int(ev.get("faixas") or 0))
         self._etapa = ""
-        if self._itens_fila and lanc.nome and not self._itens_fila[-1].get("nome"):
+        if (
+            self._itens_fila
+            and lanc.nome
+            and not self._itens_fila[-1].get("nome")
+            and (lanc.rotulo not in ("Faixa", "Vídeo") or lanc.faixas_nome)
+        ):
             # Nome aprendido durante o download: vai p/ o item/resumo mesmo
-            # se o cache de nomes estava vazio (nunca só o ID).
+            # se o cache de nomes estava vazio (nunca só o ID). Faixa
+            # avulsa espera o evento da faixa (cabeçalho é o álbum).
             self._itens_fila[-1]["nome"] = lanc.nome
 
     def _avisar(self, texto: str) -> None:
@@ -782,6 +877,45 @@ class Atalho:
         faixa_id = str(ev.get("id") or ev.get("numero") or "")
         numero = str(ev.get("numero") or "").strip()
         titulo = str(ev.get("titulo") or "").strip()
+        artista = str(ev.get("artista") or "").strip()
+        tipo_item = (
+            str(self._itens_fila[-1].get("tipo") or "").lower()
+            if self._itens_fila
+            else ""
+        )
+        # Item atual álbum/playlist manda: pasta reaproveitada de faixa
+        # avulsa anterior não transforma faixa do álbum em avulsa nem
+        # troca o nome do item pelo da última faixa.
+        avulsa = tipo_item in ("track", "faixa", "video", "vídeo") or (
+            not tipo_item and (lanc.rotulo in ("Faixa", "Vídeo") or not lanc.tipo)
+        )
+        if tipo_item in ("album", "álbum", "playlist"):
+            lanc.tipo = tipo_item
+        if avulsa:
+            # Faixa avulsa/vídeo: o nome do item é o da própria faixa.
+            # O cabeçalho da pasta é o álbum (título/artista do relatório),
+            # então o evento da faixa sobrescreve, não só preenche vazio;
+            # álbum/playlist não trocam o nome pelo de uma faixa deles.
+            # Por id: várias avulsas do mesmo álbum dividem a pasta e cada
+            # uma guarda nome/resultado próprios p/ o resumo.
+            if faixa_id:
+                lanc.faixas_nome[faixa_id] = {
+                    "numero": numero,
+                    "titulo": titulo,
+                    "artista": artista,
+                    "situacao": situacao,
+                    "nova": bool(ev.get("nova", situacao == "concluido")),
+                }
+            if titulo:
+                lanc.titulo = titulo
+            if artista:
+                lanc.artista = artista
+            if self._itens_fila and titulo:
+                nome_faixa = " — ".join(
+                    p for p in (artista or lanc.artista, titulo) if p
+                )
+                if nome_faixa:
+                    self._itens_fila[-1]["nome"] = nome_faixa
         lanc.terminais[faixa_id] = situacao
         lanc.em_voo.pop(faixa_id, None)
         lanc.em_voo.pop("capa", None)
@@ -818,9 +952,15 @@ class Atalho:
 
     def _lancamento_concluido(self, ev: Mapping[str, Any]) -> None:
         lanc = self._obter(str(ev.get("pasta") or ""))
-        lanc.titulo = str(ev.get("titulo") or lanc.titulo)
-        lanc.artista = str(ev.get("artista") or lanc.artista)
         lanc.tipo = str(ev.get("tipo") or lanc.tipo)
+        if lanc.rotulo in ("Faixa", "Vídeo") and lanc.faixas_nome:
+            # Cabeçalho do relatório é o álbum: não sobrescreve o nome da
+            # faixa avulsa já aprendido do evento dela (artista só de
+            # reserva, quando a faixa não trouxe).
+            lanc.artista = lanc.artista or str(ev.get("artista") or "")
+        else:
+            lanc.titulo = str(ev.get("titulo") or lanc.titulo)
+            lanc.artista = str(ev.get("artista") or lanc.artista)
         lanc.completo = bool(ev.get("completo"))
         lanc.novas = int(ev.get("faixas_novas") or 0)
         lanc.resumo = dict(ev.get("resumo") or {})
@@ -832,8 +972,21 @@ class Atalho:
             numero = str(detalhe.get("numero") or "").strip()
             titulo = str(detalhe.get("titulo") or "").strip()
             chave = str(detalhe.get("id") or numero or titulo)
-            if chave:
+            if chave and chave in lanc.terminais:
+                # Só falha da sessão atual: relatório persistente da
+                # pasta traz falhas antigas de faixas não pedidas agora.
                 lanc.falhas.setdefault(chave, f"{numero.zfill(2)} {titulo}".strip())
+                if lanc.rotulo in ("Faixa", "Vídeo") and titulo:
+                    lanc.faixas_nome.setdefault(
+                        chave,
+                        {
+                            "numero": numero,
+                            "titulo": titulo,
+                            "artista": lanc.artista,
+                            "situacao": "falha",
+                            "nova": False,
+                        },
+                    )
                 lanc.falhas_detalhe[chave] = {
                     "numero": numero,
                     "titulo": titulo,
@@ -1592,6 +1745,33 @@ class Atalho:
         """Contagens de um lançamento (do relatório, ou das faixas vistas)."""
         terminais = list(lanc.terminais.values())
         resumo = lanc.resumo
+        if lanc.rotulo in ("Faixa", "Vídeo") and lanc.faixas_nome:
+            # Avulsa(s) da sessão: relatório da pasta é persistente e
+            # traz faixas/falhas antigas não pedidas agora -- conta só
+            # as identificadas nesta sessão, por id.
+            entradas = list(lanc.faixas_nome.values())
+            falhas = sum(1 for e in entradas if e.get("situacao") == "falha")
+            puladas = sum(
+                1
+                for e in entradas
+                if e.get("situacao") == "pulada"
+                or (e.get("situacao") == "concluido" and not e.get("nova", True))
+            )
+            novas = sum(
+                1
+                for e in entradas
+                if e.get("situacao") == "concluido" and e.get("nova", True)
+            )
+            total = len(entradas)
+            prontas = total - falhas
+            return {
+                "total": total,
+                "novas": novas,
+                "puladas": puladas,
+                "falhas": falhas,
+                "prontas": prontas,
+                "bom": falhas == 0 and prontas == total,
+            }
         falhas = max(len(lanc.falhas), int(resumo.get("falhas") or 0))
         puladas = int(resumo.get("puladas") or 0) or terminais.count("pulada")
         if lanc.completo is None:
@@ -1599,7 +1779,11 @@ class Atalho:
         else:
             novas = lanc.novas
         total = int(resumo.get("total") or 0) or max(lanc.faixas, len(lanc.terminais))
-        avulsa_ok = lanc.rotulo == "Faixa" and lanc.completo is None and bool(terminais)
+        avulsa_ok = (
+            lanc.rotulo in ("Faixa", "Vídeo")
+            and lanc.completo is None
+            and bool(terminais)
+        )
         bom = falhas == 0 and (lanc.completo is True or avulsa_ok)
         # Prontas de verdade: baixadas agora + já no disco. Falha, pendente
         # e nunca tentada não são prontas (o anel conta terminais, isto não).
@@ -1621,12 +1805,24 @@ class Atalho:
 
     def _detalhe(self, lanc: _Lancamento, est: Mapping[str, Any]) -> str:
         partes: list[str]
-        if lanc.completo is None and lanc.rotulo != "Faixa":
+        sem_terminal = not (
+            est["novas"] or est["puladas"] or est["falhas"] or est["prontas"]
+        )
+        if lanc.completo is None and (
+            lanc.rotulo not in ("Faixa", "Vídeo") or sem_terminal
+        ):
             partes = ["não terminou"]
             if est["falhas"]:
                 partes.append(_plural(est["falhas"], "falha", "falhas"))
         elif est["falhas"] or est["puladas"]:
-            partes = [_plural(est["novas"], "nova", "novas")]
+            video = lanc.rotulo == "Vídeo"
+            partes = [
+                _plural(
+                    est["novas"],
+                    "novo" if video else "nova",
+                    "novos" if video else "novas",
+                )
+            ]
             if est["puladas"]:
                 if self.modo_retry:
                     partes.append(
@@ -1635,11 +1831,24 @@ class Atalho:
                         else f"{est['puladas']} já estavam"
                     )
                 else:
-                    partes.append(_plural(est["puladas"], "pulada", "puladas"))
+                    partes.append(
+                        _plural(
+                            est["puladas"],
+                            "pulado" if video else "pulada",
+                            "pulados" if video else "puladas",
+                        )
+                    )
             if est["falhas"]:
                 partes.append(_plural(est["falhas"], "falha", "falhas"))
         else:
-            partes = [_plural(est["total"], "faixa", "faixas")]
+            video = lanc.rotulo == "Vídeo"
+            partes = [
+                _plural(
+                    est["total"],
+                    "vídeo" if video else "faixa",
+                    "vídeos" if video else "faixas",
+                )
+            ]
         if lanc.fim is not None:
             partes.append(_duracao_texto(lanc.fim - lanc.inicio))
         return " · ".join(p for p in partes if p)
@@ -1717,8 +1926,23 @@ class Atalho:
                         and all(e["bom"] for e in estat),
                         "motivo": item.get("motivo", ""),
                         "total": sum(e["total"] for e in estat),
+                        "videos": sum(
+                            e["total"]
+                            for lanc, e in zip(proprios, estat)
+                            if lanc.rotulo == "Vídeo"
+                        ),
                         "novas": sum(e["novas"] for e in estat),
+                        "novas_videos": sum(
+                            e["novas"]
+                            for lanc, e in zip(proprios, estat)
+                            if lanc.rotulo == "Vídeo"
+                        ),
                         "puladas": sum(e["puladas"] for e in estat),
+                        "puladas_videos": sum(
+                            e["puladas"]
+                            for lanc, e in zip(proprios, estat)
+                            if lanc.rotulo == "Vídeo"
+                        ),
                         "falhas": sum(e["falhas"] for e in estat),
                         "prontas": sum(e["prontas"] for e in estat),
                         "parcial": (
@@ -1766,6 +1990,50 @@ class Atalho:
                                     for d in sub["falhas_detalhe"]
                                     if isinstance(d, dict)
                                 )
+                # Vídeo nunca conta como faixa: campo do dono, subitem
+                # vídeo (álbum/playlist misto) ou o próprio tipo do link.
+                total_item = (
+                    _inteiro(dados.get("faixas") or dados.get("total"))
+                    if isinstance(dados, dict)
+                    else 0
+                )
+                videos_item = (
+                    _inteiro(dados.get("videos")) if isinstance(dados, dict) else 0
+                )
+                novas_videos_item = (
+                    _inteiro(dados.get("novas_videos"))
+                    if isinstance(dados, dict)
+                    else 0
+                )
+                puladas_videos_item = (
+                    _inteiro(dados.get("puladas_videos"))
+                    if isinstance(dados, dict)
+                    else 0
+                )
+                if not videos_item and isinstance(subitens, list):
+                    videos_item = sum(
+                        _inteiro(sub.get("total"))
+                        for sub in subitens
+                        if isinstance(sub, dict) and _eh_video(sub.get("tipo"))
+                    )
+                    novas_videos_item = sum(
+                        _inteiro(sub.get("novas"))
+                        for sub in subitens
+                        if isinstance(sub, dict) and _eh_video(sub.get("tipo"))
+                    )
+                    puladas_videos_item = sum(
+                        _inteiro(sub.get("puladas"))
+                        for sub in subitens
+                        if isinstance(sub, dict) and _eh_video(sub.get("tipo"))
+                    )
+                if _eh_video(tipo) and not videos_item:
+                    videos_item = total_item
+                    novas_videos_item = (
+                        _inteiro(dados.get("novas")) if isinstance(dados, dict) else 0
+                    )
+                    puladas_videos_item = (
+                        _inteiro(dados.get("puladas")) if isinstance(dados, dict) else 0
+                    )
                 # Sem filtro por número/título: discos diferentes podem
                 # repetir os dois e são falhas distintas.
                 resultado.append(
@@ -1776,15 +2044,16 @@ class Atalho:
                         "nome": nome,
                         "ok": bool(item.get("ok", True)),
                         "motivo": item.get("motivo", ""),
-                        "total": _inteiro(dados.get("faixas") or dados.get("total"))
-                        if isinstance(dados, dict)
-                        else 0,
+                        "total": total_item,
+                        "videos": videos_item,
                         "novas": _inteiro(dados.get("novas"))
                         if isinstance(dados, dict)
                         else 0,
+                        "novas_videos": novas_videos_item,
                         "puladas": _inteiro(dados.get("puladas"))
                         if isinstance(dados, dict)
                         else 0,
+                        "puladas_videos": puladas_videos_item,
                         "falhas": _inteiro(dados.get("falhas"))
                         if isinstance(dados, dict)
                         else 0,
@@ -1828,8 +2097,23 @@ class Atalho:
                     and all(e["bom"] for e in estat),
                     "motivo": "",
                     "total": sum(e["total"] for e in estat),
+                    "videos": sum(
+                        e["total"]
+                        for lanc, e in zip(lancs, estat)
+                        if lanc.rotulo == "Vídeo"
+                    ),
                     "novas": sum(e["novas"] for e in estat),
+                    "novas_videos": sum(
+                        e["novas"]
+                        for lanc, e in zip(lancs, estat)
+                        if lanc.rotulo == "Vídeo"
+                    ),
                     "puladas": sum(e["puladas"] for e in estat),
+                    "puladas_videos": sum(
+                        e["puladas"]
+                        for lanc, e in zip(lancs, estat)
+                        if lanc.rotulo == "Vídeo"
+                    ),
                     "falhas": sum(e["falhas"] for e in estat),
                     "prontas": sum(e["prontas"] for e in estat),
                     "parcial": (
@@ -1859,6 +2143,9 @@ class Atalho:
         novas = sum(_inteiro(i["novas"]) for i in itens)
         puladas = sum(_inteiro(i["puladas"]) for i in itens)
         faixas = sum(_inteiro(i["total"]) for i in itens)
+        videos = sum(_inteiro(i.get("videos")) for i in itens)
+        novas_videos = sum(_inteiro(i.get("novas_videos")) for i in itens)
+        puladas_videos = sum(_inteiro(i.get("puladas_videos")) for i in itens)
         todos_ok = all(i["ok"] for i in itens) and not falharam
         dados: dict[str, Any] = {
             # Completo real (13/13, sem falha) vence código de saída 1.
@@ -1870,8 +2157,11 @@ class Atalho:
                 for i in itens
             ),
             "faixas": faixas,
+            "videos": videos,
             "novas": novas,
+            "novas_videos": novas_videos,
             "puladas": puladas,
+            "puladas_videos": puladas_videos,
             "falhas": falhas,
             "prontas": sum(_inteiro(i.get("prontas")) for i in itens),
             "parcial": any(i.get("parcial") for i in itens),
@@ -1886,8 +2176,11 @@ class Atalho:
                     "nome": i["nome"],
                     "ok": i["ok"],
                     "total": i["total"],
+                    "videos": _inteiro(i.get("videos")),
                     "novas": i["novas"],
+                    "novas_videos": _inteiro(i.get("novas_videos")),
                     "puladas": i["puladas"],
+                    "puladas_videos": _inteiro(i.get("puladas_videos")),
                     "falhas": i["falhas"],
                     "prontas": _inteiro(i.get("prontas")),
                     "parcial": bool(i.get("parcial")),
@@ -1917,37 +2210,40 @@ class Atalho:
                 else "Interrompido"
             )
         elif self.modo_retry and not falhas and todos_ok and faixas:
-            status = f"{MARCA_OK} Retry · {faixas}/{faixas} faixas"
+            status = (
+                f"{MARCA_OK} Retry · {_prontas_de(faixas, faixas - videos, videos)}"
+            )
         elif self.modo_retry and parcial:
-            status = f"{MARCA_ATENCAO} Retry parcial · {prontas}/{faixas} faixas"
+            status = (
+                f"{MARCA_ATENCAO} Retry parcial · "
+                f"{_prontas_de(prontas, faixas - videos, videos)}"
+            )
         elif self.modo_retry and not todos_ok:
             status = (
-                f"{MARCA_ATENCAO} Retry · {prontas}/{faixas} faixas"
+                f"{MARCA_ATENCAO} Retry · {_prontas_de(prontas, faixas - videos, videos)}"
                 if faixas
                 else f"{MARCA_ATENCAO} Retry · 0 de {len(itens)} link(s) completos"
             )
         elif parcial:
-            status = f"{MARCA_ATENCAO} Parcial · {prontas}/{faixas} faixas"
+            status = f"{MARCA_ATENCAO} Parcial · {_prontas_de(prontas, faixas - videos, videos)}"
         elif falhas:
             status = f"Concluído com {_plural(falhas, 'falha', 'falhas')}"
         elif not todos_ok:
             status = "Concluído com pendências"
         else:
-            status = f"Concluído · {_plural(faixas, 'faixa', 'faixas')}"
-        totais = [_plural(novas, "nova", "novas")]
-        if puladas:
-            totais.append(
-                (f"{puladas} já estava" if puladas == 1 else f"{puladas} já estavam")
-                if self.modo_retry
-                else _plural(puladas, "pulada", "puladas")
-            )
-        if falhas:
-            totais.append(_plural(falhas, "falha", "falhas"))
+            status = f"Concluído · {_contagem_itens(faixas - videos, videos)}"
         cabeca = [
             status
             if parcial or self.modo_retry
             else " · ".join(p for p in (status, tempo) if p),
-            " · ".join(totais),
+            _totais_texto(
+                novas,
+                novas_videos,
+                puladas,
+                puladas_videos,
+                falhas,
+                retry=self.modo_retry,
+            ),
         ]
         if self.travamento:
             cabeca.append(f"{MARCA_ATENCAO} {self.travamento}")
@@ -1969,7 +2265,8 @@ class Atalho:
                 ident = str(item["link"]).rstrip("/").rsplit("/", 1)[-1]
                 ident = ident.split("?")[0].split("#")[0]
                 nome_bruto = f"{rotulo_tipo} {ident}" if ident else rotulo_tipo
-            nome = _curto(nome_bruto, NOME_MAX)
+            # Orçamento dividido: artista longo não come o título.
+            nome = encurtar_nome(nome_bruto, NOME_MAX)
             linhas.append(f"{marca} {nome}")
             partes = []
             if item.get("parcial") and item["total"]:
@@ -1977,18 +2274,23 @@ class Atalho:
                     f"{_inteiro(item.get('prontas'))}/{_inteiro(item['total'])} prontas"
                 )
             if item["falhas"] or item["puladas"]:
-                partes.append(_plural(_inteiro(item["novas"]), "nova", "novas"))
-                if item["puladas"]:
-                    pul = _inteiro(item["puladas"])
-                    partes.append(
-                        (f"{pul} já estava" if pul == 1 else f"{pul} já estavam")
-                        if self.modo_retry
-                        else _plural(pul, "pulada", "puladas")
+                partes.append(
+                    _totais_texto(
+                        _inteiro(item["novas"]),
+                        _inteiro(item.get("novas_videos")),
+                        _inteiro(item["puladas"]),
+                        _inteiro(item.get("puladas_videos")),
+                        _inteiro(item["falhas"]),
+                        retry=self.modo_retry,
                     )
-                if item["falhas"]:
-                    partes.append(_plural(_inteiro(item["falhas"]), "falha", "falhas"))
+                )
             elif item["total"]:
-                partes.append(_plural(_inteiro(item["total"]), "faixa", "faixas"))
+                partes.append(
+                    _contagem_itens(
+                        _inteiro(item["total"]) - _inteiro(item.get("videos")),
+                        _inteiro(item.get("videos")),
+                    )
+                )
             if partes:
                 linhas.append(RECUO + " · ".join(partes))
             linhas.extend(self._linhas_falhas(item.get("falhas_detalhe") or []))
@@ -2026,13 +2328,86 @@ class Atalho:
             )
         return "\n\n".join(partes_texto), dados
 
+    @staticmethod
+    def _nome_da_faixa(lanc: _Lancamento, faixa: Mapping[str, Any]) -> str:
+        artista = str(faixa.get("artista") or lanc.artista)
+        titulo = str(faixa.get("titulo") or "")
+        partes = [p for p in (artista, titulo) if p]
+        return " — ".join(partes) if partes else lanc.nome
+
+    @staticmethod
+    def _detalhe_da_faixa(faixa: Mapping[str, Any], video: bool = False) -> str:
+        situacao = str(faixa.get("situacao") or "")
+        if situacao == "falha":
+            return "1 falha"
+        if situacao == "pulada":
+            return "1 pulado" if video else "1 pulada"
+        if faixa.get("nova", True):
+            return "1 novo" if video else "1 nova"
+        return "já estava"
+
+    def _itens_classico(
+        self, lancs: list[_Lancamento], estat: Mapping[int, Mapping[str, Any]]
+    ) -> list[dict[str, Any]]:
+        """Itens do JSON clássico: faixa avulsa expande por faixa (mesma
+        pasta do álbum pode guardar várias, cada uma com nome próprio)."""
+        itens: list[dict[str, Any]] = []
+        for lanc in lancs:
+            est = estat[id(lanc)]
+            if lanc.rotulo in ("Faixa", "Vídeo") and len(lanc.faixas_nome) > 1:
+                for faixa_id, faixa in lanc.faixas_nome.items():
+                    situacao = str(faixa.get("situacao") or "")
+                    nova = bool(faixa.get("nova", situacao == "concluido"))
+                    itens.append(
+                        {
+                            "programa": "qobuz",
+                            "tipo": lanc.rotulo.lower(),
+                            "nome": self._nome_da_faixa(lanc, faixa),
+                            "ok": situacao != "falha",
+                            "total": 1,
+                            "novas": int(situacao == "concluido" and nova),
+                            "puladas": int(
+                                situacao == "pulada"
+                                or (situacao == "concluido" and not nova)
+                            ),
+                            "falhas": int(situacao == "falha"),
+                            "prontas": int(situacao != "falha"),
+                            "parcial": False,
+                            "falhas_detalhe": [
+                                d
+                                for chave, d in lanc.falhas_detalhe.items()
+                                if chave == faixa_id
+                            ],
+                        }
+                    )
+                continue
+            itens.append(
+                {
+                    "programa": "qobuz",
+                    "tipo": lanc.rotulo.lower(),
+                    "nome": lanc.nome,
+                    "ok": est["bom"],
+                    "total": est["total"],
+                    "novas": est["novas"],
+                    "puladas": est["puladas"],
+                    "falhas": est["falhas"],
+                    "prontas": est["prontas"],
+                    "parcial": est["prontas"] > 0 and est["falhas"] > 0,
+                    "falhas_detalhe": self._detalhe_falhas_lanc(lanc),
+                }
+            )
+        return itens
+
     def _resumo_classico(
         self, ok: bool, interrompida: bool = False
     ) -> tuple[str, dict[str, Any]]:
         """(texto puro, dados) do fim da sessão.
 
         Primeira linha: status e tempo (é o que a notificação mostra). Depois,
-        os totais e um bloco por tipo: álbuns, playlists e faixas avulsas.
+        os totais e um bloco por tipo: álbuns, playlists, faixas avulsas e
+        vídeos. Cada item sai nomeado (`Artista — Título`; playlist, o nome
+        dela), um a um -- faixa avulsa nunca vira só a contagem agregada,
+        em sucesso, parcial, falha ou já existia.
         """
         interrompida = interrompida or bool(self.travamento)
         with self._trava:
@@ -2042,52 +2417,80 @@ class Atalho:
             "Álbum": [],
             "Playlist": [],
             "Faixa": [],
+            "Vídeo": [],
         }
         for lanc in lancs:
             grupos.setdefault(lanc.rotulo, []).append(lanc)
         estat = {id(lanc): self._estatisticas(lanc) for lanc in lancs}
 
         faixas = sum(e["total"] for e in estat.values())
+        videos = sum(
+            estat[id(lanc)]["total"] for lanc in lancs if lanc.rotulo == "Vídeo"
+        )
         novas = sum(e["novas"] for e in estat.values())
+        novas_videos = sum(
+            estat[id(lanc)]["novas"] for lanc in lancs if lanc.rotulo == "Vídeo"
+        )
         puladas = sum(e["puladas"] for e in estat.values())
+        puladas_videos = sum(
+            estat[id(lanc)]["puladas"] for lanc in lancs if lanc.rotulo == "Vídeo"
+        )
         falhas = sum(e["falhas"] for e in estat.values())
         falharam = list(self._fila_falharam)
         todos_ok = all(e["bom"] for e in estat.values()) and not falharam
 
         blocos: list[str] = []
-        for rotulo, plural in (
+        ordem = [
             ("Álbum", "Álbuns"),
             ("Playlist", "Playlists"),
             ("Faixa", "Faixas avulsas"),
-        ):
+            ("Vídeo", "Vídeos"),
+        ]
+        ordem += [(rotulo, rotulo) for rotulo in grupos if rotulo not in dict(ordem)]
+        for rotulo, plural in ordem:
             itens = grupos.get(rotulo) or []
             if not itens:
                 continue
-            linhas = [etiqueta(plural if len(itens) > 1 else rotulo)]
-            if rotulo == "Faixa":
-                est_g = [estat[id(i)] for i in itens]
-                nomes = [d for i in itens for d in self._detalhe_falhas_lanc(i)]
-                total_g = sum(e["total"] for e in est_g)
-                novas_g = sum(e["novas"] for e in est_g)
-                puladas_g = sum(e["puladas"] for e in est_g)
-                falhas_g = sum(e["falhas"] for e in est_g)
-                partes = [_plural(total_g, "faixa", "faixas")]
-                if falhas_g or puladas_g:
-                    partes = [_plural(novas_g, "nova", "novas")]
-                    if puladas_g:
-                        partes.append(_plural(puladas_g, "pulada", "puladas"))
-                    if falhas_g:
-                        partes.append(_plural(falhas_g, "falha", "falhas"))
-                marca = MARCA_OK if all(e["bom"] for e in est_g) else MARCA_ATENCAO
-                linhas.append(f"{marca} " + " · ".join(partes))
-                linhas.extend(self._linhas_falhas(nomes))
-            else:
-                for lanc in itens:
-                    est = estat[id(lanc)]
-                    marca = MARCA_OK if est["bom"] else MARCA_ATENCAO
-                    linhas.append(f"{marca} {_curto(lanc.nome, NOME_MAX)}")
-                    linhas.append(RECUO + self._detalhe(lanc, est))
-                    linhas.extend(self._linhas_falhas(self._detalhe_falhas_lanc(lanc)))
+            entradas = sum(
+                len(lanc.faixas_nome)
+                if rotulo in ("Faixa", "Vídeo") and len(lanc.faixas_nome) > 1
+                else 1
+                for lanc in itens
+            )
+            linhas = [etiqueta(plural if entradas > 1 else rotulo)]
+            for lanc in itens:
+                est = estat[id(lanc)]
+                if rotulo in ("Faixa", "Vídeo") and len(lanc.faixas_nome) > 1:
+                    # Várias avulsas na pasta do álbum: uma linha nomeada
+                    # por faixa, com o resultado dela (nunca uma só).
+                    lista = list(lanc.faixas_nome.items())
+                    for posicao, (faixa_id, faixa) in enumerate(lista):
+                        marca = (
+                            MARCA_ATENCAO
+                            if faixa.get("situacao") == "falha"
+                            else MARCA_OK
+                        )
+                        nome = self._nome_da_faixa(lanc, faixa)
+                        linhas.append(f"{marca} {encurtar_nome(nome, NOME_MAX)}")
+                        detalhe = self._detalhe_da_faixa(faixa, rotulo == "Vídeo")
+                        if posicao == len(lista) - 1 and lanc.fim is not None:
+                            detalhe += f" · {_duracao_texto(lanc.fim - lanc.inicio)}"
+                        linhas.append(RECUO + detalhe)
+                        linhas.extend(
+                            self._linhas_falhas(
+                                [
+                                    d
+                                    for chave, d in lanc.falhas_detalhe.items()
+                                    if chave == faixa_id
+                                ]
+                            )
+                        )
+                    continue
+                marca = MARCA_OK if est["bom"] else MARCA_ATENCAO
+                # Orçamento dividido: artista longo não come o título.
+                linhas.append(f"{marca} {encurtar_nome(lanc.nome, NOME_MAX)}")
+                linhas.append(RECUO + self._detalhe(lanc, est))
+                linhas.extend(self._linhas_falhas(self._detalhe_falhas_lanc(lanc)))
             blocos.append("\n".join(linhas))
 
         duracao = sessao.get("duracao_s")
@@ -2101,32 +2504,18 @@ class Atalho:
             "programa": "qobuz",
             "albuns": len(lancs),
             "faixas": faixas,
+            "videos": videos,
             "novas": novas,
+            "novas_videos": novas_videos,
             "puladas": puladas,
+            "puladas_videos": puladas_videos,
             "falhas": falhas,
             "prontas": prontas,
             "parcial": parcial,
             "falhas_detalhe": [
                 detalhe for lanc in lancs for detalhe in self._detalhe_falhas_lanc(lanc)
             ],
-            "itens": [
-                {
-                    "programa": "qobuz",
-                    "tipo": lanc.rotulo.lower(),
-                    "nome": lanc.nome,
-                    "ok": estat[id(lanc)]["bom"],
-                    "total": estat[id(lanc)]["total"],
-                    "novas": estat[id(lanc)]["novas"],
-                    "puladas": estat[id(lanc)]["puladas"],
-                    "falhas": estat[id(lanc)]["falhas"],
-                    "prontas": estat[id(lanc)]["prontas"],
-                    "parcial": (
-                        estat[id(lanc)]["prontas"] > 0 and estat[id(lanc)]["falhas"] > 0
-                    ),
-                    "falhas_detalhe": self._detalhe_falhas_lanc(lanc),
-                }
-                for lanc in lancs
-            ],
+            "itens": self._itens_classico(lancs, estat),
         }
         if self.fila_ativa:
             dados["fila"] = {"links": self._fila_indice, "falharam": len(falharam)}
@@ -2138,21 +2527,19 @@ class Atalho:
             if interrompida:
                 status = "Interrompido"
             elif parcial:
-                status = f"{MARCA_ATENCAO} Parcial · {prontas}/{faixas} faixas"
+                status = (
+                    f"{MARCA_ATENCAO} Parcial · "
+                    f"{_prontas_de(prontas, faixas - videos, videos)}"
+                )
             elif falhas:
                 status = f"Concluído com {_plural(falhas, 'falha', 'falhas')}"
             elif not todos_ok:
                 status = "Concluído com pendências"
             else:
-                status = f"Concluído · {_plural(faixas, 'faixa', 'faixas')}"
-            totais = [_plural(novas, "nova", "novas")]
-            if puladas:
-                totais.append(_plural(puladas, "pulada", "puladas"))
-            if falhas:
-                totais.append(_plural(falhas, "falha", "falhas"))
+                status = f"Concluído · {_contagem_itens(faixas - videos, videos)}"
             cabeca = [
                 status if parcial else " · ".join(p for p in (status, tempo) if p),
-                " · ".join(totais),
+                _totais_texto(novas, novas_videos, puladas, puladas_videos, falhas),
             ]
         if self.travamento:
             cabeca.append(f"{MARCA_ATENCAO} {self.travamento}")

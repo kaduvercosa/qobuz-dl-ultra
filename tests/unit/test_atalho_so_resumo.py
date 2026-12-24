@@ -117,6 +117,8 @@ def test_faixa_avulsa_sequencial_so_resumo(monkeypatch, capsys):
     assert "algo intermediário" not in saida.out
     assert saida.out.startswith("Concluído · 1 faixa")
     assert "[ FAIXA ]" in saida.out
+    assert "✓ Artista — Faixa" in saida.out
+    assert "✓ 1 faixa" not in saida.out
 
 
 @pytest.mark.parametrize("paralelo", [False, True])
@@ -153,15 +155,16 @@ def test_barra_segmentos_video_desligada():
 
 
 @pytest.mark.parametrize(
-    ("tipo", "rotulo"),
+    ("tipo", "rotulo", "nomes"),
     [
-        ("Album", "[ ÁLBUM ]"),
-        ("playlist", "[ PLAYLIST ]"),
-        ("faixa", "[ FAIXA ]"),
-        ("video", None),
+        ("Album", "[ ÁLBUM ]", ["✓ Artista — Título"]),
+        ("playlist", "[ PLAYLIST ]", ["✓ Artista — Título"]),
+        # 2 faixas/vídeos na mesma pasta: bloco no plural, um nome por item.
+        ("faixa", "[ FAIXAS AVULSAS ]", ["✓ Artista — Um", "✓ Artista — Dois"]),
+        ("video", "[ VÍDEOS ]", ["✓ Artista — Um", "✓ Artista — Dois"]),
     ],
 )
-def test_todos_tipos_so_resumo(capsys, tipo, rotulo):
+def test_todos_tipos_so_resumo(capsys, tipo, rotulo, nomes):
     modo = atalho.Atalho(executar=lambda c: 0, silenciar_saida=True)
     events.assinar(modo.ao_evento)
     modo.iniciar()
@@ -193,8 +196,9 @@ def test_todos_tipos_so_resumo(capsys, tipo, rotulo):
     saida = capsys.readouterr()
     _sem_vazamento(saida)
     assert saida.out.startswith("Concluído")
-    if rotulo:
-        assert rotulo in saida.out
+    assert rotulo in saida.out
+    for nome in nomes:
+        assert nome in saida.out
 
 
 @pytest.mark.parametrize("modo_retry", [False, True])
@@ -446,3 +450,807 @@ def test_assistente_pendente_cita_o_perfil_selecionado(capsys):
         )
     saida = capsys.readouterr()
     assert "rode qobuz-dl --perfil casa uma vez" in saida.out
+
+
+# --- nome sempre no resumo: Artista — Título ---------------------------------
+#
+# Fotos do Eduardo (2026-12-24): faixa avulsa direto com
+# `python3 -m qobuz_dl dl --atalho "LINK"` devolveu só
+# "Concluído · 1 faixa · 10 s / 1 nova / [ FAIXA ] ✓ 1 faixa", sem
+# "Holly Humberstone — London Is Lonely" -- e o mesmo direto qobuz/tidal
+# `dl --atalho` com "[ FAIXA ] ✓ 1 faixa", sem "The Kid LAROI — SLEEP".
+# O resumo clássico agregava as
+# faixas avulsas em contagem e nunca imprimia o nome. Matriz abaixo captura
+# stdout+stderr finais em faixa/álbum/playlist/vídeo x
+# sucesso/parcial/falha/já existia e nas portas direto/fila/retry/delegado.
+
+
+def _relatorio(tipo, titulo, artista, *, total=1, novas=1, puladas=0, falhas=0):
+    return {
+        "tipo": tipo,
+        "identificacao": {"titulo": titulo, "artista": artista},
+        "progresso": {
+            "resumo": {
+                "total": total,
+                "concluidas": novas,
+                "puladas": puladas,
+                "falhas": falhas,
+                "pendentes": 0,
+            }
+        },
+    }
+
+
+def test_direto_foto_the_kid_laroi_sleep_sucesso_nomeado(capsys):
+    # Caso exato da foto: direto `dl --atalho`, faixa avulsa com sucesso,
+    # final era "[ FAIXA ] ✓ 1 faixa" sem "The Kid LAROI — SLEEP".
+    modo = atalho.Atalho(executar=lambda c: 0, silenciar_saida=True)
+    events.assinar(modo.ao_evento)
+    modo.iniciar()
+    try:
+        ui.warn("Reconectando segmento 1")
+        logging.getLogger("teste").warning("log intermediário")
+        events.lancamento_iniciado(
+            "/tmp/SLEEP", "faixa", "SLEEP", "The Kid LAROI", "1", 1
+        )
+        events.faixa("/tmp/SLEEP", 1, "1", "SLEEP", "The Kid LAROI", "concluido")
+        events.lancamento_concluido(
+            "/tmp/SLEEP", True, _relatorio("faixa", "SLEEP", "The Kid LAROI")
+        )
+    finally:
+        events.desassinar(modo.ao_evento)
+    modo.finalizar(True)
+    saida = capsys.readouterr()
+    _sem_vazamento(saida)
+    assert "{" not in saida.out
+    linhas = saida.out.splitlines()
+    assert linhas[0].startswith("Concluído · 1 faixa")
+    assert linhas[1] == "1 nova"
+    assert "[ FAIXA ]" in linhas
+    assert "✓ The Kid LAROI — SLEEP" in linhas
+    assert "✓ 1 faixa" not in linhas
+
+
+@pytest.mark.parametrize(
+    ("tipo", "titulo", "artista", "rotulo", "nome"),
+    [
+        (
+            "faixa",
+            "London Is Lonely",
+            "Holly Humberstone",
+            "[ FAIXA ]",
+            "Holly Humberstone — London Is Lonely",
+        ),
+        ("Album", "Disco", "Artista", "[ ÁLBUM ]", "Artista — Disco"),
+        ("playlist", "Minha Playlist", "", "[ PLAYLIST ]", "Minha Playlist"),
+        ("video", "Clipe", "Artista", "[ VÍDEO ]", "Artista — Clipe"),
+    ],
+)
+@pytest.mark.parametrize(
+    ("situacao", "completo", "contagens", "marca"),
+    [
+        ("concluido", True, {"novas": 1}, "✓"),
+        ("pulada", True, {"novas": 0, "puladas": 1}, "✓"),
+        ("falha", False, {"novas": 0, "falhas": 1}, "⚠"),
+    ],
+)
+def test_direto_nome_em_todo_tipo_e_desfecho(
+    capsys, tipo, titulo, artista, rotulo, nome, situacao, completo, contagens, marca
+):
+    modo = atalho.Atalho(executar=lambda c: 0, silenciar_saida=True)
+    events.assinar(modo.ao_evento)
+    modo.iniciar()
+    try:
+        ui.warn("Reconectando segmento 1")
+        logging.getLogger("teste").warning("log intermediário")
+        events.lancamento_iniciado("/tmp/Item", tipo, titulo, artista, "9", 1)
+        events.faixa(
+            "/tmp/Item",
+            1,
+            "9-1",
+            titulo,
+            artista,
+            situacao,
+            "tempo esgotado" if situacao == "falha" else "",
+        )
+        events.lancamento_concluido(
+            "/tmp/Item", completo, _relatorio(tipo, titulo, artista, **contagens)
+        )
+    finally:
+        events.desassinar(modo.ao_evento)
+    modo.finalizar(completo)
+    saida = capsys.readouterr()
+    _sem_vazamento(saida)
+    assert "{" not in saida.out  # JSON só com --atalho-json
+    assert rotulo in saida.out
+    assert f"{marca} {nome}" in saida.out
+    if situacao == "pulada":
+        assert ("1 pulado" if tipo == "video" else "1 pulada") in saida.out
+    if situacao == "falha":
+        assert "falhou:" in saida.out
+
+
+def test_direto_faixa_nome_da_faixa_nao_do_album(capsys):
+    # Fluxo real: faixa avulsa mora na pasta do álbum e o cabeçalho do
+    # relatório (iniciado/concluído) traz o título do ÁLBUM; o nome do
+    # resumo é o da faixa, do evento dela.
+    modo = atalho.Atalho(executar=lambda c: 0, silenciar_saida=True)
+    events.assinar(modo.ao_evento)
+    modo.iniciar()
+    try:
+        events.lancamento_iniciado(
+            "/tmp/Fireworks",
+            "faixa",
+            "Fireworks & Rollerblades",
+            "Benson Boone",
+            "album1",
+            1,
+        )
+        events.faixa(
+            "/tmp/Fireworks",
+            1,
+            "faixa1",
+            "Be Someone",
+            "Benson Boone",
+            "concluido",
+        )
+        events.lancamento_concluido(
+            "/tmp/Fireworks",
+            True,
+            _relatorio("faixa", "Fireworks & Rollerblades", "Benson Boone"),
+        )
+    finally:
+        events.desassinar(modo.ao_evento)
+    modo.finalizar(True)
+    saida = capsys.readouterr()
+    _sem_vazamento(saida)
+    assert "✓ Benson Boone — Be Someone" in saida.out
+    assert "Fireworks & Rollerblades" not in saida.out
+
+
+def test_direto_duas_faixas_mesma_pasta_cada_uma_nomeada(capsys):
+    # Dois links de faixa do mesmo álbum dividem a pasta: uma linha
+    # nomeada por faixa, com o resultado de cada uma.
+    modo = atalho.Atalho(executar=lambda c: 0, silenciar_saida=True)
+    events.assinar(modo.ao_evento)
+    modo.iniciar()
+    try:
+        for faixa_id, titulo, situacao in (
+            ("faixa1", "Be Someone", "concluido"),
+            ("faixa2", "Beautiful Things", "falha"),
+        ):
+            events.lancamento_iniciado(
+                "/tmp/Fireworks",
+                "faixa",
+                "Fireworks & Rollerblades",
+                "Benson Boone",
+                "album1",
+                1,
+            )
+            events.faixa(
+                "/tmp/Fireworks",
+                1,
+                faixa_id,
+                titulo,
+                "Benson Boone",
+                situacao,
+                "rede" if situacao == "falha" else "",
+            )
+            events.lancamento_concluido(
+                "/tmp/Fireworks",
+                situacao != "falha",
+                _relatorio(
+                    "faixa",
+                    "Fireworks & Rollerblades",
+                    "Benson Boone",
+                    total=2,
+                    novas=1,
+                    falhas=int(situacao == "falha"),
+                ),
+            )
+    finally:
+        events.desassinar(modo.ao_evento)
+    modo.finalizar(False)
+    saida = capsys.readouterr()
+    _sem_vazamento(saida)
+    assert "[ FAIXAS AVULSAS ]" in saida.out
+    assert "✓ Benson Boone — Be Someone" in saida.out
+    assert "⚠ Benson Boone — Beautiful Things" in saida.out
+    assert "Fireworks & Rollerblades" not in saida.out
+    _, dados = modo.resumo(False)
+    assert [i["nome"] for i in dados["itens"]] == [
+        "Benson Boone — Be Someone",
+        "Benson Boone — Beautiful Things",
+    ]
+
+
+def test_direto_varias_faixas_avulsas_cada_uma_nomeada(capsys):
+    modo = atalho.Atalho(executar=lambda c: 0, silenciar_saida=True)
+    events.assinar(modo.ao_evento)
+    modo.iniciar()
+    try:
+        for n, situacao in enumerate(("concluido", "pulada", "falha"), start=1):
+            pasta = f"/tmp/Avulsa {n}"
+            events.lancamento_iniciado(
+                pasta, "faixa", f"Faixa {n}", "Artista", str(n), 1
+            )
+            events.faixa(
+                pasta,
+                1,
+                str(n),
+                f"Faixa {n}",
+                "Artista",
+                situacao,
+                "rede" if situacao == "falha" else "",
+            )
+            events.lancamento_concluido(
+                pasta,
+                situacao != "falha",
+                _relatorio(
+                    "faixa",
+                    f"Faixa {n}",
+                    "Artista",
+                    novas=int(situacao == "concluido"),
+                    puladas=int(situacao == "pulada"),
+                    falhas=int(situacao == "falha"),
+                ),
+            )
+    finally:
+        events.desassinar(modo.ao_evento)
+    modo.finalizar(False)
+    saida = capsys.readouterr()
+    _sem_vazamento(saida)
+    assert "[ FAIXAS AVULSAS ]" in saida.out
+    assert "✓ Artista — Faixa 1" in saida.out
+    assert "✓ Artista — Faixa 2" in saida.out
+    assert "⚠ Artista — Faixa 3" in saida.out
+    assert "✓ 3 faixas" not in saida.out
+
+
+@pytest.mark.parametrize("tipo", ["Album", "playlist"])
+def test_direto_parcial_nomeado(capsys, tipo):
+    titulo, artista = (
+        ("Disco", "Artista") if tipo == "Album" else ("Minha Playlist", "")
+    )
+    nome = f"{artista} — {titulo}" if artista else titulo
+    modo = atalho.Atalho(executar=lambda c: 0, silenciar_saida=True)
+    events.assinar(modo.ao_evento)
+    modo.iniciar()
+    try:
+        events.lancamento_iniciado("/tmp/Item", tipo, titulo, artista, "9", 2)
+        events.faixa("/tmp/Item", 1, "9-1", "Um", artista, "concluido")
+        events.faixa("/tmp/Item", 2, "9-2", "Dois", artista, "falha", "rede")
+        events.lancamento_concluido(
+            "/tmp/Item",
+            False,
+            _relatorio(tipo, titulo, artista, total=2, novas=1, falhas=1),
+        )
+    finally:
+        events.desassinar(modo.ao_evento)
+    modo.finalizar(False)
+    saida = capsys.readouterr()
+    _sem_vazamento(saida)
+    assert "Parcial" in saida.out
+    assert f"⚠ {nome}" in saida.out
+
+
+def test_direto_nome_longo_artista_e_titulo_sobrevivem(capsys):
+    modo = atalho.Atalho(executar=lambda c: 0, silenciar_saida=True)
+    events.assinar(modo.ao_evento)
+    modo.iniciar()
+    try:
+        events.lancamento_iniciado(
+            "/tmp/Item", "faixa", "Título " + "x" * 60, "Artista " + "y" * 60, "9", 1
+        )
+        events.faixa("/tmp/Item", 1, "9", "Título", "Artista", "concluido")
+        events.lancamento_concluido(
+            "/tmp/Item",
+            True,
+            _relatorio("faixa", "Título " + "x" * 60, "Artista " + "y" * 60),
+        )
+    finally:
+        events.desassinar(modo.ao_evento)
+    modo.finalizar(True)
+    saida = capsys.readouterr()
+    _sem_vazamento(saida)
+    linha = next(l for l in saida.out.splitlines() if l.startswith("✓ "))
+    assert "Artista" in linha and " — " in linha and "Título" in linha
+
+
+def _item_fila(link, programa, nome):
+    return fila.Item(
+        nome="item.link",
+        caminho="/tmp/item.link",
+        link=link,
+        estado="pendente",
+        programa=programa,
+        nome_legivel=nome,
+    )
+
+
+@pytest.mark.parametrize(
+    ("link", "programa", "nome", "rotulo", "ok", "dados"),
+    [
+        (
+            "https://open.qobuz.com/track/777",
+            "qobuz",
+            "Holly Humberstone — London Is Lonely",
+            "[ QOBUZ · FAIXA ]",
+            True,
+            {},
+        ),
+        (
+            "https://open.qobuz.com/track/777",
+            "qobuz",
+            "Holly Humberstone — London Is Lonely",
+            "[ QOBUZ · FAIXA ]",
+            False,
+            {},
+        ),
+        (
+            "https://tidal.com/browse/video/123",
+            "tidal",
+            "Artista — Clipe",
+            "[ TIDAL · VÍDEO ]",
+            True,
+            {
+                "ok": True,
+                "faixas": 1,
+                "novas": 0,
+                "puladas": 1,
+                "falhas": 0,
+                "itens": [
+                    {
+                        "nome": "Artista — Clipe",
+                        "tipo": "video",
+                        "total": 1,
+                        "novas": 0,
+                        "puladas": 1,
+                        "falhas": 0,
+                        "prontas": 1,
+                    }
+                ],
+            },
+        ),
+        (
+            "https://tidal.com/browse/track/456",
+            "tidal",
+            "Artista — Faixa",
+            "[ TIDAL · FAIXA ]",
+            False,
+            {
+                "ok": False,
+                "faixas": 1,
+                "novas": 0,
+                "puladas": 0,
+                "falhas": 1,
+                "itens": [
+                    {
+                        "nome": "Artista — Faixa",
+                        "tipo": "track",
+                        "total": 1,
+                        "novas": 0,
+                        "puladas": 0,
+                        "falhas": 1,
+                        "prontas": 0,
+                        "falhas_detalhe": [
+                            {
+                                "numero": "1",
+                                "titulo": "Faixa",
+                                "motivo_curto": "falha de rede",
+                            }
+                        ],
+                    }
+                ],
+            },
+        ),
+    ],
+)
+def test_fila_baixar_nome_nativo_e_delegado(
+    capsys, link, programa, nome, rotulo, ok, dados
+):
+    modo = atalho.Atalho(executar=lambda c: 0, silenciar_saida=True)
+    modo.iniciar()
+    item = _item_fila(link, programa, nome)
+    modo.definir_item(item, 1, 1, 0, nome=nome)
+    if programa == "qobuz":
+        # Nativo: o nome também é aprendido dos eventos do download.
+        events.assinar(modo.ao_evento)
+        try:
+            events.lancamento_iniciado(
+                "/tmp/London",
+                "faixa",
+                "London Is Lonely",
+                "Holly Humberstone",
+                "777",
+                1,
+            )
+            situacao = "concluido" if ok else "falha"
+            events.faixa(
+                "/tmp/London",
+                1,
+                "777",
+                "London Is Lonely",
+                "Holly Humberstone",
+                situacao,
+                "" if ok else "rede",
+            )
+            events.lancamento_concluido(
+                "/tmp/London",
+                ok,
+                _relatorio(
+                    "faixa",
+                    "London Is Lonely",
+                    "Holly Humberstone",
+                    novas=int(ok),
+                    falhas=int(not ok),
+                ),
+            )
+        finally:
+            events.desassinar(modo.ao_evento)
+    modo.finalizar_item(
+        fila.ItemResultado(
+            link=link,
+            programa=programa,
+            nome=nome,
+            ok=ok,
+            motivo="" if ok else "falha de rede",
+            dados=dados,
+        )
+    )
+    modo.finalizar(ok)
+    saida = capsys.readouterr()
+    _sem_vazamento(saida)
+    assert rotulo in saida.out
+    assert nome in saida.out
+    if dados and dados.get("puladas"):
+        assert ("1 pulado" if "video" in link else "1 pulada") in saida.out
+
+
+@pytest.mark.parametrize(
+    ("ok", "puladas", "esperado"),
+    [(True, 0, "1 nova"), (True, 1, "1 já estava"), (False, 0, "1 falha")],
+)
+def test_retry_nome_da_faixa(capsys, ok, puladas, esperado):
+    nome = "Holly Humberstone — London Is Lonely"
+    modo = atalho.Atalho(executar=lambda c: 0, silenciar_saida=True, modo_retry=True)
+    modo.iniciar()
+    item = _item_fila("https://open.qobuz.com/track/777", "qobuz", nome)
+    modo.definir_item(item, 1, 1, 0, retry=True, nome=nome, falta=1)
+    events.assinar(modo.ao_evento)
+    try:
+        events.lancamento_iniciado(
+            "/tmp/London", "faixa", "London Is Lonely", "Holly Humberstone", "777", 1
+        )
+        situacao = "falha" if not ok else ("pulada" if puladas else "concluido")
+        events.faixa(
+            "/tmp/London",
+            1,
+            "777",
+            "London Is Lonely",
+            "Holly Humberstone",
+            situacao,
+            "rede" if not ok else "",
+        )
+        events.lancamento_concluido(
+            "/tmp/London",
+            ok,
+            _relatorio(
+                "faixa",
+                "London Is Lonely",
+                "Holly Humberstone",
+                novas=int(ok and not puladas),
+                puladas=puladas,
+                falhas=int(not ok),
+            ),
+        )
+    finally:
+        events.desassinar(modo.ao_evento)
+    modo.finalizar_item(
+        fila.ItemResultado(
+            link=item.link,
+            programa="qobuz",
+            nome=nome,
+            ok=ok,
+            motivo="" if ok else "falha de rede",
+        )
+    )
+    modo.finalizar(ok)
+    saida = capsys.readouterr()
+    _sem_vazamento(saida)
+    assert "Retry" in saida.out
+    assert nome in saida.out
+    assert esperado in saida.out
+
+
+def test_delegado_sessao_externa_json_com_nome_da_faixa():
+    # udl/fila delegando p/ o Qobuz: o resumo do link é suprimido e o
+    # consumidor agrega pelo JSON interno -- o nome vai nele.
+    import json as _json
+
+    modo = atalho.Atalho(executar=lambda c: 0, sessao_fila=(1, 1))
+    events.assinar(modo.ao_evento)
+    try:
+        events.lancamento_iniciado(
+            "/tmp/London", "faixa", "London Is Lonely", "Holly Humberstone", "777", 1
+        )
+        events.faixa(
+            "/tmp/London",
+            1,
+            "777",
+            "London Is Lonely",
+            "Holly Humberstone",
+            "concluido",
+        )
+        events.lancamento_concluido(
+            "/tmp/London",
+            True,
+            _relatorio("faixa", "London Is Lonely", "Holly Humberstone"),
+        )
+    finally:
+        events.desassinar(modo.ao_evento)
+    texto, dados = modo.resumo(True)
+    assert _json.loads(texto) == dados
+    assert dados["itens"][0]["nome"] == "Holly Humberstone — London Is Lonely"
+    assert dados["itens"][0]["tipo"] == "faixa"
+
+
+def test_adicionar_confirma_com_nome_da_faixa(tmp_path, capsys):
+    pasta = str(tmp_path / "fila")
+    fila.Fila(pasta).guardar_nome_do_link(
+        "https://open.qobuz.com/track/777", "Holly Humberstone — London Is Lonely"
+    )
+    codigo = fila.main(
+        ["--dir", pasta, "adicionar", "https://open.qobuz.com/track/777"]
+    )
+    saida = capsys.readouterr()
+    assert codigo == 0
+    assert "[ QOBUZ · FAIXA ] Holly Humberstone — London Is Lonely" in saida.out
+    assert saida.err == ""
+
+
+def test_video_contagem_nunca_como_faixa_fila_e_retry(capsys):
+    # Vídeo delegado: cabeçalho/totais/detalhe dizem vídeo/novo, nunca
+    # faixa/nova -- na fila e no retry.
+    dados = {
+        "ok": True,
+        "faixas": 1,
+        "novas": 1,
+        "puladas": 0,
+        "falhas": 0,
+        "itens": [
+            {
+                "nome": "Artista — Clipe",
+                "tipo": "video",
+                "total": 1,
+                "novas": 1,
+                "puladas": 0,
+                "falhas": 0,
+                "prontas": 1,
+            }
+        ],
+    }
+    for retry in (False, True):
+        modo = atalho.Atalho(
+            executar=lambda c: 0, silenciar_saida=True, modo_retry=retry
+        )
+        item = fila.Item(
+            nome="x.link",
+            caminho="/tmp/x.link",
+            link="https://tidal.com/browse/video/123",
+            estado="pendente",
+            programa="tidal",
+            nome_legivel="Artista — Clipe",
+        )
+        modo.definir_item(item, 1, 1, 0, retry=retry, nome="Artista — Clipe")
+        modo.finalizar_item(
+            fila.ItemResultado(
+                link=item.link,
+                programa="tidal",
+                nome="Artista — Clipe",
+                ok=True,
+                dados=dados,
+            )
+        )
+        modo.finalizar(True)
+        saida = capsys.readouterr()
+        _sem_vazamento(saida)
+        assert "✓ Artista — Clipe" in saida.out
+        assert "1 faixa" not in saida.out
+        assert "1 nova" not in saida.out
+        if retry:
+            assert "Retry · 1/1 vídeos" in saida.out
+        else:
+            assert saida.out.startswith("Concluído · 1 vídeo")
+        assert "1 novo" in saida.out
+
+
+def test_video_misto_album_contagem_separada(capsys):
+    # Álbum delegado com vídeo dentro (subitem vídeo): faixas e vídeos
+    # contam separados no cabeçalho e nos totais.
+    modo = atalho.Atalho(executar=lambda c: 0, silenciar_saida=True)
+    item = fila.Item(
+        nome="x.link",
+        caminho="/tmp/x.link",
+        link="https://tidal.com/browse/album/123",
+        estado="pendente",
+        programa="tidal",
+        nome_legivel="Artista — Disco",
+    )
+    modo.definir_item(item, 1, 1, 0, nome="Artista — Disco")
+    modo.finalizar_item(
+        fila.ItemResultado(
+            link=item.link,
+            programa="tidal",
+            nome="Artista — Disco",
+            ok=True,
+            dados={
+                "ok": True,
+                "faixas": 3,
+                "novas": 3,
+                "puladas": 0,
+                "falhas": 0,
+                "itens": [
+                    {
+                        "nome": "Artista — Disco",
+                        "tipo": "album",
+                        "total": 2,
+                        "novas": 2,
+                        "puladas": 0,
+                        "falhas": 0,
+                        "prontas": 2,
+                    },
+                    {
+                        "nome": "Artista — Clipe",
+                        "tipo": "video",
+                        "total": 1,
+                        "novas": 1,
+                        "puladas": 0,
+                        "falhas": 0,
+                        "prontas": 1,
+                    },
+                ],
+            },
+        )
+    )
+    modo.finalizar(True)
+    saida = capsys.readouterr()
+    _sem_vazamento(saida)
+    assert saida.out.startswith("Concluído · 2 faixas · 1 vídeo")
+    assert "2 novas · 1 novo" in saida.out
+
+
+def test_album_depois_de_faixa_mesma_pasta_nome_do_album(capsys):
+    # Faixa avulsa e depois o álbum dela na mesma pasta: faixa do álbum
+    # não vira avulsa nem troca o nome do item do álbum.
+    modo = atalho.Atalho(executar=lambda c: 0, silenciar_saida=True)
+    events.assinar(modo.ao_evento)
+    modo.iniciar()
+    try:
+        faixa_item = fila.Item(
+            nome="a.link",
+            caminho="/tmp/a.link",
+            link="https://open.qobuz.com/track/1",
+            estado="pendente",
+            programa="qobuz",
+        )
+        modo.definir_item(faixa_item, 1, 2, 1, nome="Benson Boone — Be Someone")
+        events.lancamento_iniciado(
+            "/tmp/Fireworks",
+            "faixa",
+            "Fireworks & Rollerblades",
+            "Benson Boone",
+            "album1",
+            1,
+        )
+        events.faixa(
+            "/tmp/Fireworks",
+            1,
+            "faixa1",
+            "Be Someone",
+            "Benson Boone",
+            "concluido",
+        )
+        modo.finalizar_item(
+            fila.ItemResultado(
+                link=faixa_item.link,
+                programa="qobuz",
+                nome="Benson Boone — Be Someone",
+                ok=True,
+            )
+        )
+        album_item = fila.Item(
+            nome="b.link",
+            caminho="/tmp/b.link",
+            link="https://open.qobuz.com/album/album1",
+            estado="pendente",
+            programa="qobuz",
+        )
+        modo.definir_item(
+            album_item, 2, 2, 0, nome="Benson Boone — Fireworks & Rollerblades"
+        )
+        events.faixa(
+            "/tmp/Fireworks",
+            2,
+            "faixa2",
+            "Beautiful Things",
+            "Benson Boone",
+            "concluido",
+        )
+        modo.finalizar_item(
+            fila.ItemResultado(
+                link=album_item.link,
+                programa="qobuz",
+                nome="Benson Boone — Fireworks & Rollerblades",
+                ok=True,
+            )
+        )
+    finally:
+        events.desassinar(modo.ao_evento)
+    modo.finalizar(True)
+    saida = capsys.readouterr()
+    _sem_vazamento(saida)
+    assert "✓ Benson Boone — Fireworks & Rollerblades" in saida.out
+    assert saida.out.count("Beautiful Things") == 0
+
+
+def test_falha_antiga_da_pasta_nao_vira_item_da_sessao(capsys):
+    # Relatório persistente com falha antiga (faixa A) + pedido atual
+    # só da faixa B: resumo lista só B, sem parcial fantasma.
+    modo = atalho.Atalho(executar=lambda c: 0, silenciar_saida=True)
+    events.assinar(modo.ao_evento)
+    modo.iniciar()
+    try:
+        events.lancamento_iniciado(
+            "/tmp/Disco", "faixa", "Disco", "Artista", "album1", 1
+        )
+        events.faixa("/tmp/Disco", 2, "faixaB", "B", "Artista", "concluido")
+        relatorio = _relatorio("faixa", "Disco", "Artista", total=2, novas=1)
+        relatorio["progresso"]["resumo"]["falhas"] = 1
+        relatorio["faixas"] = [
+            {
+                "numero": 1,
+                "id": "faixaA",
+                "identificacao": {"titulo": "A"},
+                "download": {"situacao": "falha", "motivo": "rede"},
+            }
+        ]
+        events.lancamento_concluido("/tmp/Disco", True, relatorio)
+    finally:
+        events.desassinar(modo.ao_evento)
+    modo.finalizar(True)
+    saida = capsys.readouterr()
+    _sem_vazamento(saida)
+    assert "✓ Artista — B" in saida.out
+    assert "Artista — A" not in saida.out
+    assert "falhou:" not in saida.out
+    assert saida.out.startswith("Concluído · 1 faixa")
+
+
+def test_reaproveitada_conta_como_pulada_no_total(capsys):
+    # Evento real de arquivo existente: concluido com nova=False.
+    modo = atalho.Atalho(executar=lambda c: 0, silenciar_saida=True)
+    events.assinar(modo.ao_evento)
+    modo.iniciar()
+    try:
+        events.lancamento_iniciado("/tmp/Disco", "faixa", "Disco", "Artista", "a1", 1)
+        events.faixa(
+            "/tmp/Disco",
+            1,
+            "f1",
+            "Um",
+            "Artista",
+            "concluido",
+            "Arquivo já existente",
+        )
+        events.faixa("/tmp/Disco", 2, "f2", "Dois", "Artista", "concluido")
+        events.lancamento_concluido(
+            "/tmp/Disco", True, _relatorio("faixa", "Disco", "Artista", total=2)
+        )
+    finally:
+        events.desassinar(modo.ao_evento)
+    modo.finalizar(True)
+    saida = capsys.readouterr()
+    _sem_vazamento(saida)
+    assert "1 nova · 1 pulada" in saida.out
+    assert "já estava" in saida.out

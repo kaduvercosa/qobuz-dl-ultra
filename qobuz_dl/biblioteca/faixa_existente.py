@@ -486,6 +486,7 @@ async def localizar_faixa_ja_baixada(
     consultar_maximo: Optional[ConsultarMaximo] = None,
     *,
     linhas: Optional[list] = None,
+    somente_dentro_de: Any = None,
 ) -> Optional[FaixaExistente]:
     """Cópia já baixada desta faixa (por ID) em qualidade >= a pedida, ou None.
 
@@ -504,6 +505,7 @@ async def localizar_faixa_ja_baixada(
             raiz_biblioteca,
             consultar_maximo,
             linhas=linhas,
+            somente_dentro_de=somente_dentro_de,
         )
     except Exception:
         logger.debug("Checagem de faixa já baixada falhou; baixando", exc_info=True)
@@ -518,6 +520,7 @@ async def _localizar(
     consultar_maximo: Optional[ConsultarMaximo] = None,
     *,
     linhas: Optional[list] = None,
+    somente_dentro_de: Any = None,
 ) -> Optional[FaixaExistente]:
     if not db_path or track_id in (None, ""):
         return None
@@ -531,11 +534,22 @@ async def _localizar(
         if linhas is not None
         else await asyncio.to_thread(linhas_da_faixa, str(db_path), track_id)
     )
+
+    def dentro(caminho: Any) -> bool:
+        if not somente_dentro_de or not caminho:
+            return True
+        raiz = os.path.abspath(str(somente_dentro_de))
+        try:
+            return os.path.commonpath([raiz, os.path.abspath(str(caminho))]) == raiz
+        except ValueError:  # outra unidade no Windows: fora do destino
+            return False
+
     candidatas = [
         linha
         for linha in linhas_banco
         if _rank(linha.get("quality")) >= minimo
         and (linha.get("status") in (None, "", "downloaded"))
+        and dentro(linha.get("saved_path"))
     ]
     candidatas.sort(key=lambda linha: _rank(linha.get("quality")), reverse=True)
 
@@ -555,6 +569,23 @@ async def _localizar(
         if estado == AUSENTE:
             sumidas.append(linha)
 
+    if somente_dentro_de:
+        # Registro fora do destino cujo arquivo sumiu de lá pode ter
+        # sido movido p/ dentro dele: entra nas sumidas p/ correção só
+        # do caminho (recadastro apagaria artista/álbum/data).
+        for linha in linhas_banco:
+            if (
+                _rank(linha.get("quality")) >= minimo
+                and linha.get("status") in (None, "", "downloaded")
+                and not dentro(linha.get("saved_path"))
+            ):
+                caminho = str(linha.get("saved_path") or "")
+                estado = await asyncio.to_thread(
+                    _conferir_arquivo, caminho, track_id, linha
+                )
+                if estado == AUSENTE:
+                    sumidas.append(linha)
+
     if not raiz_biblioteca:
         return None
     arquivos = await arquivos_da_faixa(db_path, track_id, raiz_biblioteca)
@@ -562,8 +593,41 @@ async def _localizar(
         return None
 
     # Registro cujo arquivo sumiu do caminho: ele foi movido/renomeado?
+    # Cópia de qualidade MAIOR que a do registro não é a movida (segue
+    # p/ cadastro pela qualidade real); igual/menor pode ser a mesma
+    # (registro guarda o tier pedido, arquivo pode ser o máximo real).
+    # Se há cópia melhor que atende ao pedido, ela manda: não encerra
+    # a busca corrigindo o caminho da cópia inferior movida.
+    melhor_nivel = max(
+        (
+            _rank(
+                indice_biblioteca.nivel_de_qualidade(
+                    arq.formato, arq.bits, arq.taxa_khz
+                )
+            )
+            for arq in arquivos
+        ),
+        default=-1,
+    )
+    maior_registro = max((_rank(linha["quality"]) for linha in sumidas), default=-1)
+    # Pedido FLAC (rank>=1) ou destino explícito: cópia melhor manda
+    # no retorno. Pedido MP3: FLAC melhor não serve p/ reaproveitar
+    # álbum em MP3. Nos dois casos o caminho da movida é corrigido no
+    # banco (separado da escolha): se a melhor falhar depois, a movida
+    # continua candidata.
+    prefere_melhor = (
+        (bool(somente_dentro_de) or minimo >= 1)
+        and melhor_nivel >= minimo
+        and melhor_nivel > maior_registro
+    )
     for linha in sumidas:
         for arq in arquivos:
+            if _rank(
+                indice_biblioteca.nivel_de_qualidade(
+                    arq.formato, arq.bits, arq.taxa_khz
+                )
+            ) > _rank(linha["quality"]):
+                continue
             estado = await asyncio.to_thread(
                 _conferir_arquivo, arq.caminho, track_id, linha
             )
@@ -575,6 +639,8 @@ async def _localizar(
                     linha["quality"],
                     arq.caminho,
                 )
+                if prefere_melhor:
+                    break
                 return FaixaExistente(
                     arq.caminho,
                     int(linha["quality"]),

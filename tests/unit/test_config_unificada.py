@@ -138,3 +138,23 @@ def test_wizard_accent_personalizada_e_recomeco(monkeypatch):
     respostas = iter(["9", "abc", "10,20,30", "n", "", ""])
     monkeypatch.setattr("builtins.input", lambda _p="": next(respostas))
     assert cli._pick_accent_color() == "95;168;211"
+
+
+def test_destino_explicito_so_com_flag_directory():
+    # Parser real preenche directory com o config: só -d digitado marca.
+    from qobuz_dl.commands import qobuz_dl_args
+
+    parser = qobuz_dl_args(default_folder="Musicas")
+    sem_flag = parser.parse_args(["dl", "https://open.qobuz.com/track/1"])
+    assert sem_flag.directory == "Musicas"
+    assert sem_flag.destino_explicito is False
+    com_flag = parser.parse_args(
+        ["dl", "-d", "/viagem", "https://open.qobuz.com/track/1"]
+    )
+    assert com_flag.destino_explicito is True
+    assert (
+        _settings(
+            "[qobuz]\ndirectory = Musicas\n", destino_explicito=True
+        ).destino_explicito
+        is True
+    )

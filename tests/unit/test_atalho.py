@@ -440,7 +440,11 @@ def test_resumo_comeca_pelo_status_e_agrupa_por_tipo() -> None:
     assert "⚠ Minha Playlist" in linhas
     assert "    falhou: 03 Três" in linhas
     assert "    falhou: 04 Quatro" in linhas
-    assert "✓ 3 faixas" in linhas
+    # Faixa avulsa sai nomeada, uma a uma -- nunca só a contagem agregada.
+    assert "✓ Art — S1" in linhas
+    assert "✓ Art — S2" in linhas
+    assert "✓ Art — S3" in linhas
+    assert "✓ 3 faixas" not in linhas
     assert "\x1b" not in texto  # texto puro
     assert dados["falhas"] == 2
     assert dados["ok"] is False
@@ -489,7 +493,8 @@ def test_resumo_de_uma_faixa_avulsa_usa_o_tipo_no_singular() -> None:
     linhas = texto.splitlines()
     assert "[ FAIXA ]" in linhas
     assert "[ FAIXAS AVULSAS ]" not in linhas
-    assert "✓ 1 faixa" in linhas
+    assert "✓ Art — S" in linhas
+    assert "✓ 1 faixa" not in linhas
 
 
 def test_resumo_alinha_detalhes_sob_o_nome_e_separa_blocos_por_linha_vazia() -> None:
