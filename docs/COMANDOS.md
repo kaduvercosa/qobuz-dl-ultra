@@ -132,7 +132,7 @@ Busca interativa: procura faixas/álbuns e escolhe o que baixar na hora.
 | `--webhook` | `URL` | envia os eventos concluídos por POST (JSON) para esta URL |  |
 | `--ntfy` | `TOPICO_OU_URL` | notifica no ntfy (tópico, ou URL do seu servidor) ao fim da sessão |  |
 | `--rescan` | `SERVIDORES` | pede ao servidor de música que reescaneie a biblioteca se baixou arquivo novo: navidrome, subsonic, plex, jellyfin (separe com vírgula) |  |
-| `--atalho` |  | modo Atalho do iOS (a-Shell 'Execute Long Command'): avisa cada etapa no banner do iOS e devolve só o resumo total da fila em texto puro no fim (sem barra/aviso/log intermediário) |  |
+| `--atalho` |  | modo Atalho do iOS (a-Shell 'Execute Long Command'): avisa cada etapa no banner do iOS e devolve só o resumo total da fila em texto puro no fim, cada item nomeado Artista — Título (sem barra/aviso/log intermediário) |  |
 | `--atalho-json` |  | com --atalho: acrescenta ao resumo final uma linha JSON ({"ok":true,"albuns":3,"novas":35,"falhas":0}) para o Atalho ler |  |
 | `-v`, `--verbose` |  | mostra mensagens de diagnóstico (nível DEBUG) |  |
 | `--quiet` |  | mostra apenas avisos e erros, sem barra de progresso (bom para cron/scripts) |  |
@@ -238,7 +238,7 @@ Baixa por URL de álbum, faixa, artista, gravadora ou playlist do Qobuz, ou um a
 | `--webhook` | `URL` | envia os eventos concluídos por POST (JSON) para esta URL |  |
 | `--ntfy` | `TOPICO_OU_URL` | notifica no ntfy (tópico, ou URL do seu servidor) ao fim da sessão |  |
 | `--rescan` | `SERVIDORES` | pede ao servidor de música que reescaneie a biblioteca se baixou arquivo novo: navidrome, subsonic, plex, jellyfin (separe com vírgula) |  |
-| `--atalho` |  | modo Atalho do iOS (a-Shell 'Execute Long Command'): avisa cada etapa no banner do iOS e devolve só o resumo total da fila em texto puro no fim (sem barra/aviso/log intermediário) |  |
+| `--atalho` |  | modo Atalho do iOS (a-Shell 'Execute Long Command'): avisa cada etapa no banner do iOS e devolve só o resumo total da fila em texto puro no fim, cada item nomeado Artista — Título (sem barra/aviso/log intermediário) |  |
 | `--atalho-json` |  | com --atalho: acrescenta ao resumo final uma linha JSON ({"ok":true,"albuns":3,"novas":35,"falhas":0}) para o Atalho ler |  |
 | `-v`, `--verbose` |  | mostra mensagens de diagnóstico (nível DEBUG) |  |
 | `--quiet` |  | mostra apenas avisos e erros, sem barra de progresso (bom para cron/scripts) |  |
@@ -417,7 +417,7 @@ Baixa os N primeiros resultados de uma busca no Qobuz, sem passar URL.
 | `--webhook` | `URL` | envia os eventos concluídos por POST (JSON) para esta URL |  |
 | `--ntfy` | `TOPICO_OU_URL` | notifica no ntfy (tópico, ou URL do seu servidor) ao fim da sessão |  |
 | `--rescan` | `SERVIDORES` | pede ao servidor de música que reescaneie a biblioteca se baixou arquivo novo: navidrome, subsonic, plex, jellyfin (separe com vírgula) |  |
-| `--atalho` |  | modo Atalho do iOS (a-Shell 'Execute Long Command'): avisa cada etapa no banner do iOS e devolve só o resumo total da fila em texto puro no fim (sem barra/aviso/log intermediário) |  |
+| `--atalho` |  | modo Atalho do iOS (a-Shell 'Execute Long Command'): avisa cada etapa no banner do iOS e devolve só o resumo total da fila em texto puro no fim, cada item nomeado Artista — Título (sem barra/aviso/log intermediário) |  |
 | `--atalho-json` |  | com --atalho: acrescenta ao resumo final uma linha JSON ({"ok":true,"albuns":3,"novas":35,"falhas":0}) para o Atalho ler |  |
 | `-v`, `--verbose` |  | mostra mensagens de diagnóstico (nível DEBUG) |  |
 | `--quiet` |  | mostra apenas avisos e erros, sem barra de progresso (bom para cron/scripts) |  |
@@ -587,7 +587,7 @@ Sincroniza uma pasta local com uma playlist do Qobuz (baixa o que falta, remove 
 | `--webhook` | `URL` | envia os eventos concluídos por POST (JSON) para esta URL |  |
 | `--ntfy` | `TOPICO_OU_URL` | notifica no ntfy (tópico, ou URL do seu servidor) ao fim da sessão |  |
 | `--rescan` | `SERVIDORES` | pede ao servidor de música que reescaneie a biblioteca se baixou arquivo novo: navidrome, subsonic, plex, jellyfin (separe com vírgula) |  |
-| `--atalho` |  | modo Atalho do iOS (a-Shell 'Execute Long Command'): avisa cada etapa no banner do iOS e devolve só o resumo total da fila em texto puro no fim (sem barra/aviso/log intermediário) |  |
+| `--atalho` |  | modo Atalho do iOS (a-Shell 'Execute Long Command'): avisa cada etapa no banner do iOS e devolve só o resumo total da fila em texto puro no fim, cada item nomeado Artista — Título (sem barra/aviso/log intermediário) |  |
 | `--atalho-json` |  | com --atalho: acrescenta ao resumo final uma linha JSON ({"ok":true,"albuns":3,"novas":35,"falhas":0}) para o Atalho ler |  |
 | `-v`, `--verbose` |  | mostra mensagens de diagnóstico (nível DEBUG) |  |
 | `--quiet` |  | mostra apenas avisos e erros, sem barra de progresso (bom para cron/scripts) |  |
@@ -695,7 +695,7 @@ baixa de novo só o que faltou/falhou na fila (retry N, --simular; sem falho, re
 | :--- | :--- | :--- | :--- |
 | `N|PASTA` | `N|PASTA` | N = só o N-ésimo falho da fila; PASTA = álbuns já baixados (sentinela); sem nada: falhos da fila, ou a pasta de downloads |  |
 | `--simular` |  | lista os falhos que o retry tentaria, sem baixar nem mexer na fila |  |
-| `--atalho` |  | modo Atalho do iOS (a-Shell 'Execute Long Command'): avisa cada etapa no banner do iOS e devolve só o resumo total da fila em texto puro no fim (sem barra/aviso/log intermediário) |  |
+| `--atalho` |  | modo Atalho do iOS (a-Shell 'Execute Long Command'): avisa cada etapa no banner do iOS e devolve só o resumo total da fila em texto puro no fim, cada item nomeado Artista — Título (sem barra/aviso/log intermediário) |  |
 | `--atalho-json` |  | com --atalho: acrescenta ao resumo final uma linha JSON ({"ok":true,"albuns":3,"novas":35,"falhas":0}) para o Atalho ler |  |
 | `-v`, `--verbose` |  | mostra mensagens de diagnóstico (nível DEBUG) |  |
 | `--quiet` |  | mostra apenas avisos e erros, sem barra de progresso (bom para cron/scripts) |  |
@@ -802,7 +802,7 @@ Sincroniza os favoritos da conta com o catálogo local (novos/removidos) e baixa
 | `--webhook` | `URL` | envia os eventos concluídos por POST (JSON) para esta URL |  |
 | `--ntfy` | `TOPICO_OU_URL` | notifica no ntfy (tópico, ou URL do seu servidor) ao fim da sessão |  |
 | `--rescan` | `SERVIDORES` | pede ao servidor de música que reescaneie a biblioteca se baixou arquivo novo: navidrome, subsonic, plex, jellyfin (separe com vírgula) |  |
-| `--atalho` |  | modo Atalho do iOS (a-Shell 'Execute Long Command'): avisa cada etapa no banner do iOS e devolve só o resumo total da fila em texto puro no fim (sem barra/aviso/log intermediário) |  |
+| `--atalho` |  | modo Atalho do iOS (a-Shell 'Execute Long Command'): avisa cada etapa no banner do iOS e devolve só o resumo total da fila em texto puro no fim, cada item nomeado Artista — Título (sem barra/aviso/log intermediário) |  |
 | `--atalho-json` |  | com --atalho: acrescenta ao resumo final uma linha JSON ({"ok":true,"albuns":3,"novas":35,"falhas":0}) para o Atalho ler |  |
 | `-v`, `--verbose` |  | mostra mensagens de diagnóstico (nível DEBUG) |  |
 | `--quiet` |  | mostra apenas avisos e erros, sem barra de progresso (bom para cron/scripts) |  |
@@ -1049,7 +1049,7 @@ Fila única compartilhada (Qobuz + Tidal) do Atalho do iOS: adicionar, listar, n
 | `--segment-workers` | `N` | threads usadas internamente no fallback de download segmentado |  |
 | `--download-parts` | `N` | conexões por arquivo de áudio inteiro (1 a 4; padrão: 1 -- uma só). Divide o arquivo em faixas de bytes; se o servidor não aceitar, volta sozinho para uma conexão. Com --max-workers > 1 o total de conexões é limitado |  |
 | `--simular` |  | com 'adicionar': mostra o que entraria, sem gravar nem consultar o nome; com 'retry': lista o que tentaria, sem baixar nem mexer na fila |  |
-| `--atalho` |  | modo Atalho do iOS (a-Shell 'Execute Long Command'): avisa cada etapa no banner do iOS e devolve só o resumo total da fila em texto puro no fim (sem barra/aviso/log intermediário) |  |
+| `--atalho` |  | modo Atalho do iOS (a-Shell 'Execute Long Command'): avisa cada etapa no banner do iOS e devolve só o resumo total da fila em texto puro no fim, cada item nomeado Artista — Título (sem barra/aviso/log intermediário) |  |
 | `--atalho-json` |  | com --atalho: acrescenta ao resumo final uma linha JSON ({"ok":true,"albuns":3,"novas":35,"falhas":0}) para o Atalho ler |  |
 | `-v`, `--verbose` |  | mostra mensagens de diagnóstico (nível DEBUG) |  |
 | `--quiet` |  | mostra apenas avisos e erros, sem barra de progresso (bom para cron/scripts) |  |
@@ -1077,7 +1077,7 @@ atalho p/ fila adicionar: coloca links do Qobuz/Tidal na fila única e confirma 
 | `--segment-workers` | `N` | threads usadas internamente no fallback de download segmentado |  |
 | `--download-parts` | `N` | conexões por arquivo de áudio inteiro (1 a 4; padrão: 1 -- uma só). Divide o arquivo em faixas de bytes; se o servidor não aceitar, volta sozinho para uma conexão. Com --max-workers > 1 o total de conexões é limitado |  |
 | `--simular` |  | mostra o que entraria, sem gravar nem consultar o nome |  |
-| `--atalho` |  | modo Atalho do iOS (a-Shell 'Execute Long Command'): avisa cada etapa no banner do iOS e devolve só o resumo total da fila em texto puro no fim (sem barra/aviso/log intermediário) |  |
+| `--atalho` |  | modo Atalho do iOS (a-Shell 'Execute Long Command'): avisa cada etapa no banner do iOS e devolve só o resumo total da fila em texto puro no fim, cada item nomeado Artista — Título (sem barra/aviso/log intermediário) |  |
 | `--atalho-json` |  | com --atalho: acrescenta ao resumo final uma linha JSON ({"ok":true,"albuns":3,"novas":35,"falhas":0}) para o Atalho ler |  |
 | `-v`, `--verbose` |  | mostra mensagens de diagnóstico (nível DEBUG) |  |
 | `--quiet` |  | mostra apenas avisos e erros, sem barra de progresso (bom para cron/scripts) |  |

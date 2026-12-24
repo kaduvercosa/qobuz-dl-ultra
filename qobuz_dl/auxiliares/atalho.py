@@ -51,9 +51,11 @@
 # intermediários não vazam p/ stdout/stderr -- o progresso ao vivo é o
 # banner. No fim sai UM resumo em texto puro: status e totais na primeira
 # linha (é o que a notificação mostra), depois blocos por tipo entre
-# colchetes ([ ÁLBUM ], [ PLAYLIST ], [ FAIXAS AVULSAS ]). A linha JSON só
-# sai com `--atalho-json`. Erro fatal antes de haver resumo (login, uso
-# errado) continua sendo o resultado, em vez de resultado vazio.
+# colchetes ([ ÁLBUM ], [ PLAYLIST ], [ FAIXAS AVULSAS ], [ VÍDEO ]), cada
+# item nomeado `Artista — Título` (playlist: o nome dela) -- faixa avulsa
+# também, uma a uma, nunca só a contagem agregada. A linha JSON só sai com
+# `--atalho-json`. Erro fatal antes de haver resumo (login, uso errado)
+# continua sendo o resultado, em vez de resultado vazio.
 #
 # Teste sem baixar nada:  python3 -m qobuz_dl.atalho
 # ==============================================================================
@@ -134,7 +136,19 @@ _PREFIXO_TAG = re.compile(r"^\[[^\]]{1,3}\]\s*")
 _LINK_CONHECIDO = re.compile(r"/(album|track|playlist)/", re.IGNORECASE)
 
 _SITUACOES_FINAIS = frozenset({"concluido", "pulada", "falha"})
-_ROTULOS = {"playlist": "Playlist", "faixa": "Faixa"}
+_ROTULOS = {
+    "album": "Álbum",
+    "álbum": "Álbum",
+    "playlist": "Playlist",
+    "faixa": "Faixa",
+    "track": "Faixa",
+    "video": "Vídeo",
+    "vídeo": "Vídeo",
+    "artist": "Artista",
+    "artista": "Artista",
+    "label": "Gravadora",
+    "gravadora": "Gravadora",
+}
 
 # Marcas do resumo final (texto puro; o banner já usa o mesmo ⚠).
 MARCA_OK = "✓"
@@ -218,7 +232,8 @@ def adicionar_args(parser: Any) -> None:
         help=(
             "modo Atalho do iOS (a-Shell 'Execute Long Command'): avisa cada etapa "
             "no banner do iOS e devolve só o resumo total da fila em texto puro "
-            "no fim (sem barra/aviso/log intermediário)"
+            "no fim, cada item nomeado Artista — Título "
+            "(sem barra/aviso/log intermediário)"
         ),
     )
     grupo.add_argument(
@@ -782,6 +797,13 @@ class Atalho:
         faixa_id = str(ev.get("id") or ev.get("numero") or "")
         numero = str(ev.get("numero") or "").strip()
         titulo = str(ev.get("titulo") or "").strip()
+        if lanc.rotulo in ("Faixa", "Vídeo") or not lanc.tipo:
+            # Faixa avulsa/vídeo: o nome do item é o da própria faixa.
+            # Aprender aqui cobre falha/já existia sem lançamento anunciado
+            # (ou anunciado sem artista/título); álbum/playlist não trocam
+            # o nome do lançamento pelo nome de uma faixa dele.
+            lanc.titulo = lanc.titulo or titulo
+            lanc.artista = lanc.artista or str(ev.get("artista") or "").strip()
         lanc.terminais[faixa_id] = situacao
         lanc.em_voo.pop(faixa_id, None)
         lanc.em_voo.pop("capa", None)
@@ -1621,7 +1643,10 @@ class Atalho:
 
     def _detalhe(self, lanc: _Lancamento, est: Mapping[str, Any]) -> str:
         partes: list[str]
-        if lanc.completo is None and lanc.rotulo != "Faixa":
+        sem_terminal = not (
+            est["novas"] or est["puladas"] or est["falhas"] or est["prontas"]
+        )
+        if lanc.completo is None and (lanc.rotulo != "Faixa" or sem_terminal):
             partes = ["não terminou"]
             if est["falhas"]:
                 partes.append(_plural(est["falhas"], "falha", "falhas"))
@@ -1969,7 +1994,8 @@ class Atalho:
                 ident = str(item["link"]).rstrip("/").rsplit("/", 1)[-1]
                 ident = ident.split("?")[0].split("#")[0]
                 nome_bruto = f"{rotulo_tipo} {ident}" if ident else rotulo_tipo
-            nome = _curto(nome_bruto, NOME_MAX)
+            # Orçamento dividido: artista longo não come o título.
+            nome = encurtar_nome(nome_bruto, NOME_MAX)
             linhas.append(f"{marca} {nome}")
             partes = []
             if item.get("parcial") and item["total"]:
@@ -2032,7 +2058,10 @@ class Atalho:
         """(texto puro, dados) do fim da sessão.
 
         Primeira linha: status e tempo (é o que a notificação mostra). Depois,
-        os totais e um bloco por tipo: álbuns, playlists e faixas avulsas.
+        os totais e um bloco por tipo: álbuns, playlists, faixas avulsas e
+        vídeos. Cada item sai nomeado (`Artista — Título`; playlist, o nome
+        dela), um a um -- faixa avulsa nunca vira só a contagem agregada,
+        em sucesso, parcial, falha ou já existia.
         """
         interrompida = interrompida or bool(self.travamento)
         with self._trava:
@@ -2042,6 +2071,7 @@ class Atalho:
             "Álbum": [],
             "Playlist": [],
             "Faixa": [],
+            "Vídeo": [],
         }
         for lanc in lancs:
             grupos.setdefault(lanc.rotulo, []).append(lanc)
@@ -2055,39 +2085,25 @@ class Atalho:
         todos_ok = all(e["bom"] for e in estat.values()) and not falharam
 
         blocos: list[str] = []
-        for rotulo, plural in (
+        ordem = [
             ("Álbum", "Álbuns"),
             ("Playlist", "Playlists"),
             ("Faixa", "Faixas avulsas"),
-        ):
+            ("Vídeo", "Vídeos"),
+        ]
+        ordem += [(rotulo, rotulo) for rotulo in grupos if rotulo not in dict(ordem)]
+        for rotulo, plural in ordem:
             itens = grupos.get(rotulo) or []
             if not itens:
                 continue
             linhas = [etiqueta(plural if len(itens) > 1 else rotulo)]
-            if rotulo == "Faixa":
-                est_g = [estat[id(i)] for i in itens]
-                nomes = [d for i in itens for d in self._detalhe_falhas_lanc(i)]
-                total_g = sum(e["total"] for e in est_g)
-                novas_g = sum(e["novas"] for e in est_g)
-                puladas_g = sum(e["puladas"] for e in est_g)
-                falhas_g = sum(e["falhas"] for e in est_g)
-                partes = [_plural(total_g, "faixa", "faixas")]
-                if falhas_g or puladas_g:
-                    partes = [_plural(novas_g, "nova", "novas")]
-                    if puladas_g:
-                        partes.append(_plural(puladas_g, "pulada", "puladas"))
-                    if falhas_g:
-                        partes.append(_plural(falhas_g, "falha", "falhas"))
-                marca = MARCA_OK if all(e["bom"] for e in est_g) else MARCA_ATENCAO
-                linhas.append(f"{marca} " + " · ".join(partes))
-                linhas.extend(self._linhas_falhas(nomes))
-            else:
-                for lanc in itens:
-                    est = estat[id(lanc)]
-                    marca = MARCA_OK if est["bom"] else MARCA_ATENCAO
-                    linhas.append(f"{marca} {_curto(lanc.nome, NOME_MAX)}")
-                    linhas.append(RECUO + self._detalhe(lanc, est))
-                    linhas.extend(self._linhas_falhas(self._detalhe_falhas_lanc(lanc)))
+            for lanc in itens:
+                est = estat[id(lanc)]
+                marca = MARCA_OK if est["bom"] else MARCA_ATENCAO
+                # Orçamento dividido: artista longo não come o título.
+                linhas.append(f"{marca} {encurtar_nome(lanc.nome, NOME_MAX)}")
+                linhas.append(RECUO + self._detalhe(lanc, est))
+                linhas.extend(self._linhas_falhas(self._detalhe_falhas_lanc(lanc)))
             blocos.append("\n".join(linhas))
 
         duracao = sessao.get("duracao_s")

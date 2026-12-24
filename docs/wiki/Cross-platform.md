@@ -140,3 +140,7 @@ manual uma vez.
 ## Aviso de demora (master, não lançado; PyPI 2.7.12)
 
 Nenhuma espera fica muda: linha viva aos 5 s, espera conhecida ≥ 4 s imediata, permanente aos 30 s e ≤ 1/min, resumo final, agregado no paralelo e `sem dados há Xs` na barra. Sem thread nova (a-Shell), tela estreita abreviada, JSON só com evento em stderr, `--quiet` até 60 s, Atalho só com o batimento de 32 caracteres. Nunca token/URL com código.
+
+## Resumo do Atalho sempre nomeado (master, não lançado; PyPI 2.7.12)
+
+O texto final do `--atalho` nomeia cada item `Artista — Título` (playlist: o nome dela) — faixa avulsa direto (`dl --atalho "LINK"`), álbum, playlist e vídeo delegado, fila `adicionar`/`baixar`, `retry` e delegado pelo `udl`, em sucesso, parcial, falha ou já existia. Faixa avulsa nunca sai só como contagem agregada (`✓ 1 faixa`); nome longo divide o orçamento entre artista e título. Só o resumo total em texto puro volta ao Atalho (sem barra/log/JSON/ANSI vazando); o banner ao vivo de 32 caracteres não muda.

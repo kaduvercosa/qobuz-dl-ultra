@@ -18,25 +18,29 @@ python3 -m qobuz_dl.atalho
 
 - **Banner (32 caracteres):** o iOS mostra só um título de até 32 caracteres e, embaixo, o `N of M` do anel. Toda tela cabe em 32 (conferido por teste de propriedade, inclusive nomes longos/Unicode) e gira a cada 2,5 s com o **progresso como tela-casa** (metade do tempo): progresso → nome/etapa → progresso… Prefixo só quando informa: `Fila 2/5 ·` entra, `Fila 1/1` e `Álbum 1/1` saem. O nome (`Artista — Título`) corta **no meio** das duas partes, sem o artista comer o título. A etapa vem de um mapa curto conhecido (`Lendo o link`, `Consultando Apple · capa`, `Buscando letra · faixa 07`, `Gravando tags`), nunca da linha crua do terminal. No **sequencial** aparece a faixa atual com o % dela (`07/13 · Hootie Frutti · 62%`); no **paralelo** não há "a atual": mostra o agregado (`12/13 prontas · ⚠ 1 falha`), o em voo por fase (`4 baixando · 1 na letra`) e a última pronta rotulada (`✓ 07 Hootie Frutti · faltam 5`), sem % de uma faixa só. Falha (`⚠ 07 falhou · segue p/ 08`) fica parada por cerca de 8 s; espera/retry (`Nova tentativa em 18 s`, `⚠ Qobuz lento · tenta 2/5`) e travamento preemptam a rotação na hora.
 - **Álbum, playlist, faixa e lote de faixas:** o total do álbum e o da playlist são conhecidos antes de baixar (a playlist é anunciada antes da 1ª faixa). Se todos os links forem de faixa, o total é o número de links. Na playlist "como álbuns" (`playlist_as_albums`) o total vai sendo descoberto faixa a faixa.
-- **Texto no fim:** o Execute Long Command só devolve a saída quando termina. No modo atalho o resultado devolvido é **só o resumo total da fila**, independente do tipo de conteúdo (faixa avulsa, álbum, playlist ou vídeo, sequencial ou paralelo, sucesso, parcial, falha ou retry): barra de progresso tqdm, aviso, erro e log intermediários não vazam para o texto final (stdout/stderr) -- o progresso ao vivo é o banner. `--progress-json` e `--events -` também não entram no resultado (arquivo de eventos continua valendo). Erro fatal antes de haver resumo (login expirado, uso errado) continua sendo o resultado, em vez de resultado vazio. O resumo começa pelo status e pelos totais (é o que a notificação mostra) e segue com um bloco por tipo, com o tipo entre colchetes (`[ ÁLBUM ]`, `[ PLAYLIST ]`, `[ FAIXA ]` ou `[ FAIXAS AVULSAS ]`; no plural quando há mais de um). Cada item leva `✓` (tudo certo) ou `⚠` (falha ou pendência), os detalhes alinhados logo abaixo e as faixas que falharam. Links da fila que não baixaram aparecem em `[ LINKS QUE FALHARAM ]`. O banner não usa colchetes (`Álbum 12/13 · Artista`). Mostre com **Show Notification** ou **Show Result**.
+- **Texto no fim:** o Execute Long Command só devolve a saída quando termina. No modo atalho o resultado devolvido é **só o resumo total da fila**, independente do tipo de conteúdo (faixa avulsa, álbum, playlist ou vídeo, sequencial ou paralelo, sucesso, parcial, falha ou retry): barra de progresso tqdm, aviso, erro e log intermediários não vazam para o texto final (stdout/stderr) -- o progresso ao vivo é o banner. `--progress-json` e `--events -` também não entram no resultado (arquivo de eventos continua valendo). Erro fatal antes de haver resumo (login expirado, uso errado) continua sendo o resultado, em vez de resultado vazio. O resumo começa pelo status e pelos totais (é o que a notificação mostra) e segue com um bloco por tipo, com o tipo entre colchetes (`[ ÁLBUM ]`, `[ PLAYLIST ]`, `[ FAIXA ]`, `[ FAIXAS AVULSAS ]` ou `[ VÍDEO ]`; no plural quando há mais de um). **Cada item sai nomeado `Artista — Título`** (playlist: o nome dela), um a um — faixa avulsa direto (`dl --atalho "LINK"`), álbum, playlist e vídeo delegado, na fila (`adicionar`/`baixar`), no `retry` e no delegado pelo `udl`, em sucesso, parcial, falha ou já existia; faixa avulsa nunca sai só como contagem agregada (`✓ 1 faixa`/`✓ 3 faixas`). Nome longo corta no meio dividindo o orçamento entre artista e título, sem um comer o outro. **(master, ainda não lançado; PyPI segue 2.7.12.)** Cada item leva `✓` (tudo certo) ou `⚠` (falha ou pendência), os detalhes alinhados logo abaixo e as faixas que falharam. Links da fila que não baixaram aparecem em `[ LINKS QUE FALHARAM ]`. O banner não usa colchetes (`Álbum 12/13 · Artista`). Mostre com **Show Notification** ou **Show Result**.
 
   Exemplo do resumo final:
 
   ```text
-  ⚠ Parcial · 12/13 faixas
-  12 novas · 1 falha
+  ⚠ Parcial · 14/15 faixas
+  13 novas · 1 pulada · 1 falha
 
   [ ÁLBUM ]
   ⚠ Artista A — Primeiro álbum
-    12/13 prontas · 12 novas · 1 falha
+    12 novas · 1 falha · 42 s
       falhou: 07 Nome da faixa
       motivo: tempo esgotado (rede)
 
-  rode `qobuz-dl retry`: baixa só a que faltou; as prontas são puladas.
-
   [ FAIXAS AVULSAS ]
-  ✓ 2 faixas
+  ✓ Holly Humberstone — London Is Lonely
+    1 faixa · 10 s
+  ✓ Artista B — Outra faixa
+    0 novas · 1 pulada · 2 s
   ```
+
+  Faixa avulsa sozinha sai igual, no singular: `[ FAIXA ]` e
+  `✓ Holly Humberstone — London Is Lonely`, com `1 faixa · 10 s` embaixo.
 - **`--atalho-json`:** acrescenta no fim uma linha JSON para o Atalho decidir o que fazer, com `parcial`, `itens` (nome, total, novas, puladas, falhas, `falhas_detalhe` com número/título/motivo curto por faixa). Fica desligado por padrão porque o resultado do Atalho é só texto puro. O JSON entre programas (delegação da fila) é canal interno capturado: código de saída 1 com itens é **parcial**, lido e agregado com nome e motivo — nunca `saiu com código 1` nem só o ID. O nome vem, nesta ordem, do JSON do dono, do cache `nomes.json`, do nome aprendido durante o download (gravado no item `.falhou` e no cache) e só então do ID com tipo/programa e motivo ao lado.
 - **Parar:** o iOS roda um comando longo por vez e o botão de parar só atua entre comandos. Com todos os links num comando, ele não interrompe no meio; para poder parar entre álbuns, use um Execute Long Command por link (o banner recomeça a cada link).
 - **Fila única compartilhada (acrescentar com um download rodando):** o iOS só roda um Long Command por vez, mas um Atalho rápido (**Execute Command**) pode gravar links numa fila que o comando em andamento lê sozinho. É **uma fila só** para Qobuz, Tidal e `udl`: qualquer porta aceita link dos dois serviços (`python3 -m qobuz_dl.fila adicionar "LINK_DO_TIDAL"` entra igual), listar/repetir/limpar/remover enxergam os mesmos itens e quem baixa esvazia tudo na ordem global de chegada — link do Qobuz nativamente, link do Tidal delegando ao tidal-dl-ultra. Um Atalho único serve aos dois serviços, por qualquer porta.
