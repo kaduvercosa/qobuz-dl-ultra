@@ -723,3 +723,25 @@ def test_barra_postfix_durante_pausa_sem_bytes(monkeypatch):
     throttle.somar(1024, forcar=True)  # byte volta: postfix some no flush
     throttle.atualizar_postfix()
     assert barra.postfixes[-1] == ""
+
+
+def test_postfix_respeita_desligado_e_quiet():
+    import time as _time
+
+    reiniciar_demora_para_testes()
+    try:
+        agora = _time.monotonic()
+        assert postfix_sem_dados(agora - 12, agora=agora) == "sem dados há 12s"
+        configurar_demora(ativo=False)
+        assert postfix_sem_dados(agora - 12, agora=agora) == ""
+        configurar_demora(ativo=True, quiet=True)
+        assert postfix_sem_dados(agora - 12, agora=agora) == ""
+        assert postfix_sem_dados(agora - 70, agora=agora) == "sem dados há 1min10s"
+    finally:
+        reiniciar_demora_para_testes()
+
+
+def test_host_porta_invalida_nao_levanta():
+    from qobuz_dl.auxiliares import hooks
+
+    assert hooks._host("https://exemplo.com:abc/hook") == "<host inválido>"

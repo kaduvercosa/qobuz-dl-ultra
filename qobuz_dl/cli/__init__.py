@@ -3226,6 +3226,7 @@ _OPERACOES_DEMORA = {
     "lyrics": "buscando letras",
     "sync": "sincronizando",
     "sync-favorites": "sincronizando favoritos",
+    "sf": "sincronizando favoritos",
     "sync-playlist": "sincronizando playlist",
     "import-playlist": "importando playlist",
     "export-playlist": "exportando playlist",
@@ -3323,7 +3324,7 @@ async def async_main() -> None:
     # modo; o vigia do comando não gera permanente por ela (a espera
     # conhecida interna mostra a contagem).
     aguardando = comando in _AGUARDA_USUARIO or (
-        comando == "sync-favorites"
+        comando in ("sync-favorites", "sf")
         and any(arg == "--every" or arg.startswith("--every=") for arg in argv)
     )
     try:

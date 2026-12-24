@@ -408,15 +408,15 @@ def _host(url: str) -> str:
     """Só o host, para mensagens: a URL inteira pode carregar token."""
     try:
         partes = urlparse(url)
-        _ = partes.port
-        _ = partes.hostname
+        porta = partes.port
+        hostname = partes.hostname
     except ValueError:
         return "<host inválido>"
     # hostname/porta, nunca netloc: netloc carrega usuário:senha@ do
     # webhook e o aviso de demora mostraria a credencial no terminal.
-    if not partes.hostname:
+    if not hostname:
         return "<host inválido>"
-    return f"{partes.hostname}:{partes.port}" if partes.port else partes.hostname
+    return f"{hostname}:{porta}" if porta is not None else hostname
 
 
 # ----------------------------------------------------------------------------

@@ -578,3 +578,16 @@ def test_falhas_mesmo_numero_e_titulo_nao_somem(monkeypatch):
     texto, dados = a.resumo(ok=False)
     assert texto.count("falhou: 01 Intro") == 2
     assert len(dados["itens"][0]["falhas_detalhe"]) == 2
+
+
+def test_espera_retry_sem_identidade_contagem_sem_fantasma():
+    agora = [100.0]
+    a = _novo(relogio=lambda: agora[0])
+    events.lancamento_iniciado("/m/A", "Album", "WILD", "KATSEYE", "1", 13)
+    # Retry do download direto: fase esperando sem pasta/id/número.
+    events.fase(fase="esperando", tentativa=2, tentativas=5, espera_s=20)
+    assert a.titulo() == "⚠ Qobuz lento · tenta 2/5 · 20 s"
+    agora[0] += 5
+    assert a.titulo() == "⚠ Qobuz lento · tenta 2/5 · 15 s"
+    assert a._em_voo_sem_pasta == {}  # sem faixa fantasma em voo
+    assert a._paralelo() is False

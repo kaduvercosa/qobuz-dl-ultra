@@ -945,9 +945,13 @@ def postfix_sem_dados(
     """Postfix da barra sem bytes há >= 5 s (``sem dados há Xs``) ou ``""``."""
     if ultimo_byte_em is None:
         return ""
+    config = vigia_padrao().config
+    if not config.ativo or config.atalho or config.json_modo:
+        return ""  # desligado/Atalho/JSON: barra sem aviso de demora
     instante = time.monotonic() if agora is None else float(agora)
     sem = instante - float(ultimo_byte_em)
-    if sem < LIMIAR_LINHA_VIVA_S:
+    limiar = config.limiar_quiet if config.quiet else LIMIAR_LINHA_VIVA_S
+    if sem < limiar:
         return ""
     return f"sem dados há {_duracao(sem)}"
 

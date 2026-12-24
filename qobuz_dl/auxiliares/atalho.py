@@ -647,6 +647,7 @@ class Atalho:
         self._ultima_pronta = ""  # "07 Título" (paralelo: rotulada como pronta)
         self._espera_texto = ""
         self._espera_fim = 0.0
+        self._espera_com_prazo = False
         self._lancs_inicio_link = 0  # agregado do banner é por link da fila
         self._em_voo_sem_pasta: dict[str, str] = {}  # fase antes de haver pasta
         self.emite_sessao = False  # True quando nenhum hook abriu a sessão de eventos
@@ -717,6 +718,7 @@ class Atalho:
     def _esperar(self, texto: str, espera_s: float = 0.0) -> None:
         """Espera/retry preempta a rotação (com contagem, quando há prazo)."""
         self._espera_texto = texto
+        self._espera_com_prazo = espera_s > 0
         self._espera_fim = self._relogio() + (espera_s if espera_s > 0 else AVISO_S)
 
     def _fase(self, ev: Mapping[str, Any]) -> None:
@@ -732,6 +734,11 @@ class Atalho:
                 lanc.em_voo.pop("capa", None)
             lanc.em_voo[chave] = fase
             chave_pasta = lanc.chave
+        elif fase == "esperando" and not (ev.get("id") or numero):
+            # Espera de retry sem identidade da faixa: só a contagem
+            # regressiva; entrar em voo criaria faixa fantasma que a
+            # conclusão nunca remove (paralelo falso no sequencial).
+            chave_pasta = ""
         else:
             # Faixa avulsa/playlist: a fase chega antes de a pasta existir.
             # Não cria lançamento fictício (nunca terminaria e o resumo
@@ -1357,6 +1364,9 @@ class Atalho:
             texto = self._espera_texto
             if texto.startswith("Nova tentativa") or texto == "Aguardando":
                 texto = f"{texto} em {restante} s"
+            elif self._espera_com_prazo and restante > 0:
+                # "⚠ Qobuz lento · tenta 2/5 · 20 s": tentativa E prazo.
+                texto = f"{texto} · {restante} s"
             return _meio(texto, limite)
         lanc = self._lancs.get(self._atual)
         if lanc is None:
