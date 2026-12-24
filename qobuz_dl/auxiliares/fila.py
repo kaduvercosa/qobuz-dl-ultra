@@ -2878,8 +2878,8 @@ def _flags_da_falha(
         destino_nativo
         and item.dono == PROGRAMA_LOCAL
         and item.perfil == perfil_ambiente(PROGRAMA_LOCAL)
-        and "-d" not in flags
-        and "--directory" not in flags
+        and not tem_destino_guardado(flags)
+        and not tem_destino_guardado(item.flags)
     ):
         flags += ["-d", destino_nativo]
     return flags

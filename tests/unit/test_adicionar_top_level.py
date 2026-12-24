@@ -301,3 +301,21 @@ def test_destino_colado_no_item_nao_e_sobrescrito():
     )
     assert resultado.falharam == []
     assert extras_vistos == [[]]
+
+
+def test_falha_nao_sobrescreve_destino_do_item():
+    f = fila.Fila()
+    f.adicionar(ALBUM, flags=["-d/musicas/viagem"])
+
+    async def baixar(links):
+        raise AssertionError("nativo não devia baixar item com flags")
+
+    async def delegar(item, indice, total, diretorio, sessao_atalho=False, **kw):
+        return {"ok": False, "total": 13, "novas": 12, "falhas": 1}
+
+    resultado = asyncio.run(
+        fila.consumir(baixar, fila=f, delegar=delegar, destino_nativo="/musicas/padrao")
+    )
+    assert resultado.falharam == [ALBUM]
+    (falho,) = f.falhos()
+    assert list(falho.flags) == ["-d/musicas/viagem"]
