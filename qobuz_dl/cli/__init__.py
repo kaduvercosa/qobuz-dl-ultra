@@ -2532,7 +2532,10 @@ async def _retry_fila(qobuz: Any, arguments: Any) -> int:
         duracoes[id(item)] = _time.monotonic() - comeco
 
     def ao_link(item: Any, posicao: int, total: int) -> None:
-        nome = fila_obj.nome_do_item(item)
+        # Cache vazio + link sem trecho legível (entrou por outra porta):
+        # pergunta ao dono com prazo curto e grava em `nomes.json`, p/ o
+        # banner/resumo mostrarem `Artista — Título`, não só a posição.
+        nome = fila_obj.nome_do_item(item, rede=True)
         falta = _fila.falta_conhecida(item)
         coletor.definir_item(
             item, posicao, total, total - posicao, retry=True, nome=nome, falta=falta

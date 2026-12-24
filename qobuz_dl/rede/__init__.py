@@ -137,12 +137,18 @@ class LimitadorBanda:
 
 
 _limitador: Optional[LimitadorBanda] = None
+_configurado = False  # o CLI ja aplicou proxy/limite (nao e so import)
 
 
 def definir_limite(bytes_por_s: Optional[int]) -> None:
     """Liga (ou, com None, desliga) o limite global de banda."""
     global _limitador
     _limitador = LimitadorBanda(bytes_por_s) if bytes_por_s else None
+
+
+def configurado() -> bool:
+    """True depois que o CLI aplicou proxy/limite via `configurar`."""
+    return _configurado
 
 
 def limite_atual() -> Optional[int]:
@@ -248,4 +254,6 @@ def configurar(
         bruto = limite_config
     taxa = interpretar_taxa(bruto)
     definir_limite(taxa)
+    global _configurado
+    _configurado = True
     return {"proxy": url, "taxa": taxa}
