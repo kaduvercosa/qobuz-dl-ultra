@@ -74,9 +74,29 @@ async def test_download_list_tracks_paralelo(monkeypatch):
 
     async def download_from_id(item_id, *args, **kwargs):
         calls.append(item_id)
+        app.settings.pl_itens.append(
+            {
+                "titulo": item_id,
+                "pasta": f"/tmp/pasta-{item_id}",
+                "album_id": f"alb-{item_id}",
+                "status": "ok",
+            }
+        )
+        if item_id == "1":
+            # Amostra pulada do mesmo álbum, sem pasta: não fecha completo.
+            app.settings.pl_itens.append(
+                {"titulo": "x", "pasta": None, "album_id": "alb-1", "status": "failed"}
+            )
         return True
 
     app.download_from_id = download_from_id
+    app.settings.pl_itens = []
+    finalizados = []
+
+    async def finalize(pasta, completo=None):
+        finalizados.append((pasta, completo))
+
+    monkeypatch.setattr(core.postprocess, "finalize_report", finalize)
 
     await core.QobuzDL.download_list_of_urls(
         app,
@@ -87,6 +107,9 @@ async def test_download_list_tracks_paralelo(monkeypatch):
     )
 
     assert sorted(calls) == ["1", "2"]
+    # Lote paralelo fecha o relatório de cada pasta (senão o
+    # .report.json fica só no diário do núcleo 0.10).
+    assert sorted(finalizados) == [("/tmp/pasta-1", False), ("/tmp/pasta-2", True)]
 
 
 async def test_download_playlist_paralelo(monkeypatch):

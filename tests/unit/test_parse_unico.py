@@ -135,24 +135,33 @@ def test_ponte_mp3_tags_letra_capa_um_save(tmp_path, monkeypatch):
     leitura = ler_arquivo_cacheado(caminho, VOCABULARIO)
     assert leitura.tags["TITLE"] == ["Oi"]
     assert leitura.letra_texto == "[00:01.00]ola"
+    # Origem do MP3 mora na descrição do USLT: leitura delegada
+    # recupera (sem ela o --refazer-pausas sobrescreveria letra
+    # de outro provedor).
+    assert leitura.letra_fonte == "Qobuz"
     assert leitura.capa == b"\xff\xd8\xff\xe0capa"
 
 
 def test_cache_por_assinatura_sem_reparse_e_invalida_ao_gravar(tmp_path, monkeypatch):
     caminho = _flac_minimo(tmp_path / "a.flac")
     monkeypatch.setattr(sessao_arquivo, "FLAC", _FlacContado)
+    # Leitura delegada abre pelo FLAC do núcleo 0.10: conta lá também.
+    from ultra_core.tags import escrita as _escrita_nucleo
+
+    monkeypatch.setattr(_escrita_nucleo, "FLAC", _FlacContado)
     _FlacContado.aberturas = 0
 
     primeira = ler_arquivo_cacheado(caminho, VOCABULARIO)
     segunda = ler_arquivo_cacheado(caminho, VOCABULARIO)
     assert primeira is segunda
-    assert _FlacContado.aberturas == 1
+    # 2 aberturas por leitura delegada: núcleo + todas as capas.
+    assert _FlacContado.aberturas == 2
 
     # Assinatura mudou (mtime): relê.
     stat = os.stat(caminho)
     os.utime(caminho, ns=(stat.st_atime_ns, stat.st_mtime_ns + 1_000_000))
     ler_arquivo_cacheado(caminho, VOCABULARIO)
-    assert _FlacContado.aberturas == 2
+    assert _FlacContado.aberturas == 4
 
     # Gravar pela ponte invalida: próxima leitura vê o novo título.
     gravar_tags_e_letra(caminho, {"TITLE": "Novo"}, vocabulario=VOCABULARIO)
@@ -338,3 +347,29 @@ async def test_duplicates_fingerprint_devolve_identidade_do_mesmo_parse(tmp_path
     assert identidade[0] == "BRXXX0000001"
     assert identidade[1] == "Oi"
     assert identidade[2] == "Alguém"
+
+
+def test_leitura_delegada_todas_capas_e_par_uslt(tmp_path):
+    """Capas: todas, não só a primeira; USLT: texto+origem do mesmo."""
+    from mutagen.flac import Picture
+
+    caminho = _flac_minimo(tmp_path / "a.flac")
+    audio = FLAC(caminho)
+    for dados in (b"\xff\xd8\xff\xe0pequena", b"\xff\xd8\xff\xe0maior-aqui"):
+        pic = Picture()
+        pic.type = 3
+        pic.mime = "image/jpeg"
+        pic.data = dados
+        audio.add_picture(pic)
+    audio.save()
+    leitura = ler_arquivo_cacheado(caminho, VOCABULARIO)
+    assert len(leitura.capas) == 2
+
+    mp3 = _mp3_minimo(tmp_path / "b.mp3")
+    tags = id3.ID3(mp3)
+    tags.add(id3.USLT(encoding=3, lang="por", desc="Qobuz", text="[00:01.00]um"))
+    tags.add(id3.USLT(encoding=3, lang="eng", desc="LRCLIB", text="[00:02.00]two"))
+    tags.save(mp3)
+    leitura_mp3 = ler_arquivo_cacheado(mp3, VOCABULARIO)
+    assert leitura_mp3.letra_texto == "[00:01.00]um"
+    assert leitura_mp3.letra_fonte == "Qobuz"

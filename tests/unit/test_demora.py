@@ -496,7 +496,7 @@ def test_resumo_emitido_e_eventos():
 def test_ponte_reserva_sem_nucleo_e_env(monkeypatch):
     from qobuz_dl.auxiliares import demora
 
-    # Núcleo instalado (0.9.4) não tem demora: reserva local vale.
+    # Vigia do núcleo 0.10.0 fora do contrato: reserva local vale.
     assert demora.USANDO_NUCLEO is False
     monkeypatch.setenv("QOBUZ_DL_DEMORA", "quiet")
     reiniciar_demora_para_testes()
@@ -653,6 +653,16 @@ def test_cli_respeita_ambiente_e_q_e_qualidade(monkeypatch):
         vigia = _configurar_demora_da_cli(["dl", "URL"])
         assert vigia.config.json_modo is True
         assert vigia.config.eventos is not None
+        monkeypatch.setenv("QOBUZ_DL_DEMORA", "off")
+        vigia = _configurar_demora_da_cli(["dl", "URL"])
+        assert vigia.config.ativo is False
+        # O vigia do núcleo (esperas da rede) também desliga: a
+        # ponte sincroniza o efetivo, não só os kwargs da CLI.
+        from ultra_core import demora as _demora_nucleo
+
+        assert _demora_nucleo.vigia_padrao().config.ativo is False
+        # Sem callback no núcleo: fechamento dele ignora ativo.
+        assert _demora_nucleo.vigia_padrao().config.eventos is None
         monkeypatch.delenv("QOBUZ_DL_DEMORA")
         vigia = _configurar_demora_da_cli(["dl", "-q", "27", "URL"])
         assert vigia.config.quiet is False  # -q é qualidade

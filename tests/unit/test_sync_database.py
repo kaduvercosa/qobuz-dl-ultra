@@ -39,6 +39,10 @@ def _ambiente(monkeypatch):
     _FAKE_TAGS.clear()
     monkeypatch.setattr(sync, "FLAC", _FakeFLAC)
     monkeypatch.setattr(sync, "ID3", _FakeID3)
+    # Estes testes travam o caminho direto FLAC/ID3: sem leitura
+    # cacheada (o núcleo 0.10 lê o .mp3 vazio e devolve tags vazias,
+    # sem cair no dublê de frames).
+    monkeypatch.setattr(sync, "leitura_cacheada_ou_none", lambda *a, **k: None)
     monkeypatch.setattr(sync.asyncio, "sleep", AsyncMock())
     registro = AsyncMock()
     monkeypatch.setattr(sync, "registrar_downloads_lote_async", registro)

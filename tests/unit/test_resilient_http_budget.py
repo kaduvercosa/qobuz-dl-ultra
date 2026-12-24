@@ -69,7 +69,7 @@ def test_cooldown_curto_ainda_e_esperado(monkeypatch):
         resposta = rh.request_sync(cliente, "GET", URL)
 
     assert resposta.status_code == 200
-    assert len(dormiu) == 1 and dormiu[0] == pytest.approx(2.0, abs=0.01)
+    assert dormiu and sum(dormiu) == pytest.approx(2.0, abs=0.05)  # fatias de 1 s
 
 
 def test_sem_orcamento_continua_esperando_o_cooldown_inteiro(monkeypatch):
@@ -80,7 +80,7 @@ def test_sem_orcamento_continua_esperando_o_cooldown_inteiro(monkeypatch):
     resposta = rh.request_sync(cliente, "GET", URL)
 
     assert resposta.status_code == 200
-    assert len(dormiu) == 1 and dormiu[0] > 5  # comportamento de sempre
+    assert dormiu and sum(dormiu) > 5  # cooldown inteiro, em fatias de 1 s
 
 
 def test_prazo_esgotado_levanta_antes_de_tentar(monkeypatch):

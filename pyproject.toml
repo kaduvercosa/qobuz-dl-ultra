@@ -37,16 +37,17 @@ classifiers = [
 
 dependencies = [
     # Núcleo compartilhado com o tidal-dl-ultra (letras, tags/metadados,
-    # biblioteca, UI/config unificadas e o pool de workers com
-    # backpressure, com o contrato de cancelamento da 0.9.1); Python
-    # puro, instala no a-Shell. Faixa estreita: minor novo pode mudar
-    # a API interna que os shims em
-    # qobuz_dl/ reexportam. O piso NÃO sobe a cada recurso novo do
-    # núcleo (decisão registrada): quem está com núcleo anterior
-    # degrada sem erro -- ponte/reserva local cobre o que dá e o
-    # recurso que só o núcleo novo tem (ex.: tradução automática)
-    # simplesmente não age até o núcleo publicar/atualizar.
-    "ultra-core>=0.9.1,<0.10",
+    # biblioteca, UI/config unificadas, pool de workers com
+    # backpressure, fila única compartilhada, retry e aviso de
+    # demora); Python puro, instala no a-Shell. Faixa estreita por
+    # minor: minor novo pode mudar a API interna que os shims em
+    # qobuz_dl/ reexportam. Na 2.8.0 o piso sobe para o ultra-core
+    # 0.10.0 publicado (núcleo primeiro): é ele que traz a fila
+    # única/retry/Atalho e o `ultra_core.demora` que esta versão
+    # anuncia; as pontes/reservas locais seguem como detecção de
+    # recurso e degradação sem erro com núcleo anterior fora da
+    # faixa, sem mudar chamador.
+    "ultra-core>=0.10.0,<0.11",
     "pathvalidate",
     # http2 (h2) + socks (socksio, Python puro): proxy socks5:// funciona
     # sem instalar nada a mais, inclusive no a-Shell.

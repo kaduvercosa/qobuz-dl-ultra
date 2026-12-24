@@ -2,9 +2,9 @@
 
 As três utilidades (``aiolimiter``, ``filelock`` e ``wcwidth``) são
 Python puro e estão a caminho do núcleo compartilhado (``ultra-core``),
-mas o núcleo publicado (0.9.2, dentro do pin ``>=0.9.1,<0.10``) ainda
-não as traz -- e apertar o pin para uma versão que não existe no PyPI
-quebraria a instalação. Enquanto isso, esta ponte usa, nesta ordem:
+e o pin da 2.8.0 é ``ultra-core>=0.10.0,<0.11``. Por detecção de
+recurso (núcleo anterior fora da faixa degrada sem erro), esta ponte
+usa, nesta ordem:
 
 1. a primitiva do núcleo, quando ele a tiver
    (``ultra_core.utilidades``);
