@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import errno
 import os
 import re
 import subprocess
@@ -9,8 +11,10 @@ import sys
 from pathlib import Path
 from types import SimpleNamespace
 
+import httpx
 import pytest
 
+from qobuz_dl import downloader
 from qobuz_dl.api import oauth, tidal_source
 from qobuz_dl.auxiliares import fila, hooks, inspect_data, plataforma, update_cmd, utils
 from qobuz_dl.playlists import platform_fetcher
@@ -236,3 +240,51 @@ def test_ruff_plw1514_ligado_de_verdade():
     if resultado.returncode != 0 and "No module named ruff" in resultado.stderr:
         pytest.skip("ruff não instalado neste ambiente")
     assert resultado.returncode == 0, resultado.stdout + resultado.stderr
+
+
+async def test_obter_json_porta_invalida_erro_sem_host():
+    # Erro HTTP + porta inválida: mensagem usa "o serviço", sem vazar a URL.
+    with pytest.raises(ValueError, match="Não consegui acessar o serviço"):
+        await platform_fetcher._obter_json(
+            "https://exemplo.com:99999/playlist?token=segredo", timeout=2
+        )
+
+
+async def test_remux_stderr_invalido_decodifica_com_replace(monkeypatch, tmp_path):
+    # stderr do ffmpeg com bytes inválidos não derruba o erro de IO:
+    # decode utf-8/replace preserva o marcador e vira LocalDownloadIOError.
+    async def handler(request):
+        if request.method == "HEAD":
+            return httpx.Response(200, headers={"content-length": "2"})
+        return httpx.Response(200, content=b"s0")
+
+    class RemuxFalso:
+        returncode = 1
+
+        async def communicate(self):
+            return b"", b"no space left on device \xff\xfe"
+
+    async def falso_exec(*args, **kwargs):
+        return RemuxFalso()
+
+    monkeypatch.setattr(downloader, "_get_qobuz_segment_uuid", lambda _data: b"u" * 16)
+    monkeypatch.setattr(
+        downloader, "_decrypt_qobuz_segment", lambda data, _key, uuid: bytes(data)
+    )
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", falso_exec)
+    downloader.abort_event.clear()
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        with pytest.raises(downloader.LocalDownloadIOError) as erro:
+            await downloader.tqdm_download_segments(
+                {
+                    "n_segments": 1,
+                    "url_template": "https://cdn.invalid/$SEGMENT$",
+                    "raw_key": b"k" * 16,
+                },
+                str(tmp_path / "faixa.flac"),
+                "Faixa",
+                is_parallel=True,
+                session=client,
+                segment_workers=1,
+            )
+    assert erro.value.errno == errno.ENOSPC
