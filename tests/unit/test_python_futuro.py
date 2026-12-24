@@ -90,7 +90,7 @@ def test_ffmpeg_textual_recebe_encoding_explicito(tmp_path, monkeypatch):
     monkeypatch.setattr(
         "qobuz_dl.utils.encontrar_binario", lambda nome: "ffmpeg", raising=False
     )
-    monkeypatch.setattr(inspect_data.subprocess, "run", falso_run)
+    monkeypatch.setattr("subprocess.run", falso_run)
     assert inspect_data.medir_volume(str(arquivo)) is None
     assert len(chamadas) == 2
     for kwargs in chamadas:
@@ -364,6 +364,17 @@ async def test_remux_stderr_invalido_decodifica_com_replace(monkeypatch, tmp_pat
         downloader, "_decrypt_qobuz_segment", lambda data, _key, uuid: bytes(data)
     )
     monkeypatch.setattr(asyncio, "create_subprocess_exec", falso_exec)
+
+    from qobuz_dl.auxiliares.ffmpeg import InfoFFmpeg, SondaFFmpeg
+
+    monkeypatch.setattr(
+        downloader,
+        "preflight",
+        lambda features=(): (
+            InfoFFmpeg(caminho="/fake/ffmpeg", origem="path"),
+            SondaFFmpeg(caminho="/fake/ffmpeg", versao="7.1"),
+        ),
+    )
     downloader.abort_event.clear()
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
         with pytest.raises(downloader.LocalDownloadIOError) as erro:

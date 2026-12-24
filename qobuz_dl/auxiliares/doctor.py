@@ -21,7 +21,6 @@ from __future__ import annotations
 import configparser
 import importlib
 import os
-import shutil
 import sqlite3
 import stat
 import sys
@@ -113,28 +112,92 @@ def check_modules() -> list[Check]:
     return out
 
 
-def check_binaries() -> list[Check]:
-    out = []
-    for name, why, level in (
-        (
-            "ffmpeg",
-            "opcional: verificação de integridade e inspect --completo/espectral",
-            WARN,
-        ),
-        ("ffprobe", "opcional: análise de arquivos", WARN),
-        (
-            "fpcalc",
-            "instale o Chromaprint só se for usar --find-duplicates; "
-            "sem ele a flag degrada para MD5/ID/metadados",
-            WARN,
-        ),
-    ):
-        path = shutil.which(name)
-        if path:
-            detalhe = f"{path} ({why})" if name == "ffmpeg" else path
-            out.append(Check(PASS, name, detalhe))
+def _ffmpeg_location_do_config(config_file: Optional[str]) -> Optional[str]:
+    if not config_file or not os.path.isfile(config_file):
+        return None
+    cfg = configparser.ConfigParser(interpolation=None)
+    try:
+        cfg.read(config_file, encoding="utf-8")
+    except configparser.Error:
+        return None
+    section = "qobuz" if cfg.has_section("qobuz") else "DEFAULT"
+    return cfg.get(section, "ffmpeg_location", fallback="").strip() or None
+
+
+def check_binaries(config_file: Optional[str] = None) -> list[Check]:
+    """ffmpeg pela descoberta real (explícito > PATH sem cwd > $APPDIR).
+
+    ffprobe é só informativo: nenhum código do programa o usa, então
+    a ausência dele nunca vira aviso nem próximo passo.
+    """
+    from qobuz_dl.auxiliares.ffmpeg import (
+        encontrar_ffprobe,
+        resolver_binario,
+        resolver_ffmpeg,
+        sondar,
+    )
+
+    out: list[Check] = []
+    explicito = _ffmpeg_location_do_config(config_file)
+    info = resolver_ffmpeg(explicito)
+    if info.caminho:
+        sonda = sondar(info.caminho)
+        relevantes = (
+            "muxer:flac",
+            "demuxer:mov",
+            "filter:ebur128",
+            "encoder:mjpeg",
+        )
+        faltando = [f for f in relevantes if not sonda.tem(f)]
+        detalhe = (
+            f"{info.caminho} (origem: {info.origem}"
+            + (f", versão {sonda.versao}" if sonda.versao else "")
+            + ")"
+        )
+        if sonda.erro:
+            out.append(Check(WARN, "ffmpeg", f"{detalhe}; sonda falhou: {sonda.erro}"))
+        elif faltando:
+            out.append(
+                Check(
+                    WARN,
+                    "ffmpeg",
+                    f"{detalhe}; sem recurso necessário: {', '.join(faltando)}",
+                )
+            )
         else:
-            out.append(Check(level, name, f"ausente ({why})"))
+            out.append(Check(PASS, "ffmpeg", detalhe))
+        for aviso in info.avisos:
+            out.append(Check(WARN, "ffmpeg.wasm", aviso))
+    else:
+        detalhe = info.erro or (
+            "ausente (opcional: remux segmentado, verificação de "
+            "integridade, inspect --completo/espectral e capa sem Pillow; "
+            "PATH sem a pasta atual e $APPDIR/bin conferidos)"
+        )
+        if info.avisos:
+            detalhe = f"{detalhe}; {info.avisos[0]}"
+        out.append(Check(WARN, "ffmpeg", detalhe))
+    ffprobe = encontrar_ffprobe(explicito)
+    out.append(
+        Check(
+            PASS,
+            "ffprobe",
+            ffprobe or "ausente (informativo: o programa não usa ffprobe)",
+        )
+    )
+    fpcalc = resolver_binario("fpcalc")
+    if fpcalc:
+        out.append(Check(PASS, "fpcalc", fpcalc))
+    else:
+        out.append(
+            Check(
+                WARN,
+                "fpcalc",
+                "ausente (instale o Chromaprint só se for usar "
+                "--find-duplicates; sem ele a flag degrada para "
+                "MD5/ID/metadados)",
+            )
+        )
     return out
 
 
@@ -710,7 +773,7 @@ def run_checks(
     ]
     results += check_plataforma()
     results += check_modules()
-    results += check_binaries()
+    results += check_binaries(config_file)
     results += check_config(config_file)
     # Inventário único da pasta de downloads: temporários, pastas
     # presas e sentinelas saem da mesma varredura (antes 2 walks da
@@ -791,9 +854,10 @@ _ACOES = (
     ("Pasta de downloads", "crie a pasta ou ajuste 'directory' no config.ini"),
     (
         "ffmpeg",
-        "instale o ffmpeg (usado para verificar arquivos e recompactar capas grandes sem Pillow)",
+        "instale o ffmpeg ou aponte ffmpeg_location no config.ini "
+        "(pasta ou arquivo; usado no remux segmentado, na verificação "
+        "de integridade e em capas grandes sem Pillow)",
     ),
-    ("ffprobe", "instale o ffmpeg completo (inclui o ffprobe)"),
     ("fpcalc", "instale o Chromaprint (fpcalc) só se for usar --find-duplicates"),
 )
 

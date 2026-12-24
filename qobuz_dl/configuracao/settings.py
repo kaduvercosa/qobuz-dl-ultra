@@ -205,6 +205,7 @@ class QobuzDLSettings:
     before_date: Optional[str]
     legacy_charmap: bool
     verify_after_download: bool
+    ffmpeg_location: str
     progress_json: bool
     check_storage: bool
     write_sentinel: bool
@@ -324,6 +325,13 @@ class QobuzDLSettings:
         self.before_date = _data(kwargs.get("before_date"), fim=True)
         self.legacy_charmap = kwargs.get("legacy_charmap", False)
         self.verify_after_download = kwargs.get("verify_after_download", False)
+        self.ffmpeg_location = str(kwargs.get("ffmpeg_location") or "").strip()
+        if self.ffmpeg_location:
+            # Vale para todo uso de ffmpeg do processo (remux,
+            # integridade, inspect, capa), não só o download.
+            from qobuz_dl.auxiliares.ffmpeg import definir_local_explicito
+
+            definir_local_explicito(self.ffmpeg_location)
         self.progress_json = kwargs.get("progress_json", False)
         # Chaves canônicas ligadas no lote 2 (antes sem efeito aqui):
         # progress_bar=false/--no-progress desliga as barras tqdm;
@@ -548,6 +556,8 @@ class QobuzDLSettings:
             or None,
             "verify_after_download": getattr(arguments, "verify_after_download", False)
             or config.getboolean(section, "verify_after_download", fallback=False),
+            "ffmpeg_location": getattr(arguments, "ffmpeg_location", None)
+            or config.get(section, "ffmpeg_location", fallback=""),
             "progress_json": getattr(arguments, "progress_json", False)
             or config.getboolean(section, "progress_json", fallback=False),
             "progress_bar": (

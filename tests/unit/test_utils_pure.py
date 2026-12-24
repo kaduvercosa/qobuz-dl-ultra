@@ -280,7 +280,8 @@ class TestEncontrarBinario:
 
         def fake_which(nome, path=None):
             chamadas.append((nome, path))
-            return "/usr/bin/ffmpeg" if path is None else None
+            # PATH sanitizado (sem cwd) chega como string, nunca None.
+            return "/usr/bin/ffmpeg" if path else None
 
         monkeypatch.setattr(shutil, "which", fake_which)
 
@@ -466,7 +467,8 @@ class TestVerifyAudioIntegrity:
 
         ok, motivo = utils.verify_audio_integrity(str(arquivo), timeout=5)
 
-        assert ok is False
+        # Timeout não é corrupção: não verificado.
+        assert ok is None
         assert "5s" in motivo
 
 

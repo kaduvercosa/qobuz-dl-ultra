@@ -71,6 +71,9 @@ _PADROES_QOBUZ: dict[str, str] = {
     "check_storage": "true",
     "write_sentinel": "true",
     "verify_after_download": "false",
+    # Pasta ou arquivo do ffmpeg (estilo yt-dlp); vazio = descoberta
+    # automática (PATH sem cwd, depois $APPDIR/bin no a-Shell).
+    "ffmpeg_location": "",
     "progress_json": "false",
     "progress_bar": "true",
     "retries": "5",

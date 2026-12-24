@@ -173,6 +173,17 @@ async def test_segmentos_janela_deslizante_ordem_e_sem_barreira(tmp_path, monkey
         return SimpleNamespace(returncode=0, communicate=comunicar)
 
     monkeypatch.setattr(asyncio, "create_subprocess_exec", remux_falso)
+
+    from qobuz_dl.auxiliares.ffmpeg import InfoFFmpeg, SondaFFmpeg
+
+    monkeypatch.setattr(
+        downloader,
+        "preflight",
+        lambda features=(): (
+            InfoFFmpeg(caminho="/fake/ffmpeg", origem="path"),
+            SondaFFmpeg(caminho="/fake/ffmpeg", versao="7.1"),
+        ),
+    )
     destino = str(tmp_path / "faixa.flac")
     await downloader.tqdm_download_segments(
         {

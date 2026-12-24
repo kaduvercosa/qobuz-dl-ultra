@@ -601,6 +601,8 @@ def _calcular_genuinidade(
             ),
         }
 
+    from qobuz_dl.auxiliares.ffmpeg import argv_para
+
     ffmpeg = encontrar_binario("ffmpeg")
     if not ffmpeg:
         return {
@@ -626,23 +628,26 @@ def _calcular_genuinidade(
             continue
         try:
             resultado = subprocess.run(
-                [
+                argv_para(
                     ffmpeg,
-                    "-nostdin",
-                    "-v",
-                    "error",
-                    "-ss",
-                    str(inicio),
-                    "-t",
-                    str(janela_s),
-                    "-i",
-                    caminho,
-                    "-ac",
-                    "1",
-                    "-f",
-                    "f32le",
-                    "-",
-                ],
+                    [
+                        "-nostdin",
+                        "-v",
+                        "error",
+                        "-ss",
+                        str(inicio),
+                        "-t",
+                        str(janela_s),
+                        "-i",
+                        caminho,
+                        "-ac",
+                        "1",
+                        "-f",
+                        "f32le",
+                        "-",
+                    ],
+                ),
+                stdin=subprocess.DEVNULL,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
                 timeout=30,

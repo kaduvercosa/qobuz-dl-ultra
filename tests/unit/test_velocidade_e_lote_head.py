@@ -88,6 +88,13 @@ async def _pico_de_heads(*, http2, n_segments=40, workers=2):
         finally:
             ativos -= 1
 
+    from qobuz_dl.auxiliares.ffmpeg import InfoFFmpeg, SondaFFmpeg
+
+    _preflight_real = downloader.preflight
+    downloader.preflight = lambda features=(): (
+        InfoFFmpeg(caminho="/fake/ffmpeg", origem="path"),
+        SondaFFmpeg(caminho="/fake/ffmpeg", versao="7.1"),
+    )
     downloader.abort_event.clear()
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
         if http2:
@@ -108,6 +115,7 @@ async def _pico_de_heads(*, http2, n_segments=40, workers=2):
             )
         assert error.value.operation == "abrir arquivo segmentado temporário"
         assert error.value.errno is not None
+    downloader.preflight = _preflight_real
     return pico
 
 
@@ -140,6 +148,13 @@ async def test_segmentado_nao_engole_ctrl_c(monkeypatch, tmp_path):
         "_decrypt_qobuz_segment",
         lambda data, _key, uuid: bytes(data),
     )
+    from qobuz_dl.auxiliares.ffmpeg import InfoFFmpeg, SondaFFmpeg
+
+    _preflight_real2 = downloader.preflight
+    downloader.preflight = lambda features=(): (
+        InfoFFmpeg(caminho="/fake/ffmpeg", origem="path"),
+        SondaFFmpeg(caminho="/fake/ffmpeg", versao="7.1"),
+    )
     downloader.abort_event.clear()
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
         with pytest.raises(SystemExit):
@@ -157,3 +172,4 @@ async def test_segmentado_nao_engole_ctrl_c(monkeypatch, tmp_path):
             )
     assert downloader.abort_event.is_set()
     downloader.abort_event.clear()
+    downloader.preflight = _preflight_real2
