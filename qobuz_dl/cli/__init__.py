@@ -21,7 +21,6 @@ import signal
 import string
 import sys
 import tempfile
-import threading
 import time
 from collections.abc import Callable
 from datetime import datetime
@@ -46,6 +45,7 @@ from qobuz_dl import rede, ui
 from qobuz_dl.api import auth as _auth
 from qobuz_dl.api.bundle import Bundle
 from qobuz_dl.auxiliares import fuzzy, update_check
+from qobuz_dl.auxiliares.executores import thread_isolada
 from qobuz_dl.auxiliares.utils import checar_binarios_externos, get_config_paths
 from qobuz_dl.configuracao import perfil
 from qobuz_dl.configuracao.config_padroes import valor_bool, valor_texto
@@ -2065,6 +2065,7 @@ _COMMAND_DESCRIPTIONS_PT = {
     "duplicates": "Acha faixas repetidas e diz qual cópia fica; --mover leva as sobras para _duplicatas (sem apagar) e --desfazer devolve; --historico lista as faixas baixadas mais de uma vez; --por-isrc também junta a mesma gravação em lançamentos diferentes; --versoes só informa a mesma música em versões diferentes.",
     "cleanup": "Limpa temporários de download abandonados e pastas vazias. Simula por padrão; --apagar remove de verdade.",
     "fila": "Fila única compartilhada (Qobuz + Tidal) do Atalho do iOS: adicionar, listar, nome, repetir, retry, limpar, baixar e remover (direto no terminal, o mesmo que dl @fila).",
+    "adicionar": "atalho p/ fila adicionar: coloca links do Qobuz/Tidal na fila única e confirma com o nome (Artista — Título), sem login; --simular não grava.",
     "update": "Confere o PyPI e atualiza o programa pelo jeito certo (pip, pipx, Docker, a-Shell). --check só confere.",
     "completion": "Gera o autocompletar do shell (bash, zsh, fish, powershell) a partir dos comandos reais.",
     "hooks": "Exemplos de hooks (--on-complete/--on-finish) para PowerShell, CMD, bash/zsh e Termux, com os dados em variáveis QOBUZ_DL_*.",
@@ -2099,7 +2100,7 @@ def _start_update_probe(timeout: float = 1.2) -> Callable[[], Any]:
         except Exception as e:
             logger.debug("Checagem de atualização falhou: %s: %s", type(e).__name__, e)
 
-    worker = threading.Thread(target=_consultar, daemon=True)
+    worker = thread_isolada(_consultar, daemon=True)
     worker.start()
 
     def _esperar() -> Any:
@@ -2232,6 +2233,7 @@ def _print_welcome_screen() -> None:
         "organize",
         "config",
         "fila",
+        "adicionar",
         "completion",
         "hooks",
         "update",
@@ -2422,51 +2424,25 @@ async def _retry_fila(qobuz: Any, arguments: Any) -> int:
         comeco = _time.monotonic()
         nome_conhecido = fila_obj.nome_do_item(item)
         flags_item = list(item.flags)
-        bloqueada = next(
-            (f for f in flags_item if f in ("--help", "-h", "--version", "-V")), None
-        )
+        bloqueada = _fila.flag_que_nao_baixa(flags_item)
         if bloqueada:
             raise RuntimeError(
                 f"flag {bloqueada} do item não baixa: remova a flag e rode `qobuz-dl retry` de novo"
             )
-        sem_baixar = next(
-            (f for f in flags_item if f in ("--dry-run", "--tag-only")), None
-        )
-        if sem_baixar:
-            raise RuntimeError(
-                f"flag {sem_baixar} do item não conclui sem baixar: "
-                "remova a flag e rode `qobuz-dl retry` de novo"
-            )
         dados: dict[str, Any] = {}
         motivo = ""
         try:
-            if item.dono == "qobuz" and item.perfil == perfil_ativo:
+            if item.dono == "qobuz" and item.perfil == perfil_ativo and not flags_item:
+                # Com flags guardadas quem baixa é o dono (delegado,
+                # mesmo perfil): a sessão nativa não reaplica
+                # qualidade/pasta/opções do item.
                 login_falhou = str(getattr(qobuz, "_login_falhou", "") or "")
                 if login_falhou:
                     raise RuntimeError(
                         f"login expirado/ausente no Qobuz ({login_falhou}): "
                         "rode `qobuz-dl login` e depois `qobuz-dl retry`"
                     )
-                destino_item = ""
-                for indice, flag in enumerate(flags_item):
-                    if flag in ("-d", "--directory") and indice + 1 < len(flags_item):
-                        destino_item = flags_item[indice + 1]
-                    elif flag.startswith(("-d=", "--directory=")):
-                        destino_item = flag.split("=", 1)[1]
-                destino_antes = getattr(qobuz, "directory", "")
-                ajustes = getattr(qobuz, "settings", None)
-                raiz_antes = getattr(ajustes, "library_root", None)
-                if destino_item:
-                    qobuz.directory = destino_item
-                    if ajustes is not None:
-                        ajustes.library_root = destino_item
-                try:
-                    await qobuz.download_list_of_urls([item.link])
-                finally:
-                    if destino_item:
-                        qobuz.directory = destino_antes
-                        if ajustes is not None:
-                            ajustes.library_root = raiz_antes
+                await qobuz.download_list_of_urls([item.link])
                 detalhe_nativo = coletor.detalhe_link()
                 if not (
                     detalhe_nativo.get("total")
@@ -2483,7 +2459,18 @@ async def _retry_fila(qobuz: Any, arguments: Any) -> int:
             else:
                 # Delegado sempre em sessão externa do Atalho: captura o
                 # JSON interno (parcial mesmo com código 1) e o banner
-                # do dono sai `Retry i/N · nome`.
+                # do dono sai `Retry i/N · nome`. Mesmo perfil delegado
+                # só pelas flags herda o destino da sessão se o item não
+                # pediu pasta própria.
+                extras_retry: list[str] = []
+                destino_sessao = str(getattr(qobuz, "directory", "") or "")
+                if (
+                    item.dono == "qobuz"
+                    and item.perfil == perfil_ativo
+                    and destino_sessao
+                    and not _fila.tem_destino_guardado(flags_item)
+                ):
+                    extras_retry = ["-d", destino_sessao]
                 dados = await _fila.delegar_item(
                     item,
                     posicao,
@@ -2491,6 +2478,7 @@ async def _retry_fila(qobuz: Any, arguments: Any) -> int:
                     fila_obj.dir,
                     sessao_atalho=True,
                     modo=_fila.MODO_RETRY,
+                    extra_flags=extras_retry,
                 )
                 detalhe_dono = _fila.detalhe_do_json(dados)
                 if not detalhe_dono["completo"]:
@@ -2770,6 +2758,9 @@ def _dispensa_assistente(argv: list) -> bool:
         "--manual" in argv or "--login" in argv or "-l" in argv
     )
     if comando in comandos_auth and (oauth_solicitado or login_oauth):
+        return True
+    # `adicionar` (top-level) é o `fila adicionar`: só grava na fila.
+    if comando in ("adicionar", "add"):
         return True
     # `fila` só lê e grava a pasta da fila; `fila baixar`/`fila retry`
     # entram na conta só p/ item nativo selecionado.
@@ -3153,8 +3144,59 @@ def _lyrics_extras_do_modo(progress: Any, refazer: bool) -> dict[str, Any]:
     return extras
 
 
+# Flags de download guardadas no item pelo `adicionar`/`fila adicionar`
+# da rodada atual (separadas do argv antes do argparse, que as recusaria).
+_FLAGS_GUARDADAS_ADICIONAR: list[str] = []
+
+
+def _normalizar_adicionar(argv: list[str]) -> list[str]:
+    """Tira as flags guardadas do `adicionar`/`fila adicionar` do argv.
+
+    Devolve o argv limpo (comando + links + opções do próprio comando,
+    links antes das opções p/ o argparse não perder link depois de
+    `--simular`) e guarda as flags de download em
+    `_FLAGS_GUARDADAS_ADICIONAR`, p/ o handler offline gravar no item.
+    Sem `adicionar` na linha, devolve o argv intacto. `--help` antes do
+    link continua no argv (ajuda, sem adicionar); depois do link vira
+    flag guardada, como no ultra-core.
+    """
+    global _FLAGS_GUARDADAS_ADICIONAR
+    _FLAGS_GUARDADAS_ADICIONAR = []
+    comando = _find_command(argv)
+    if comando not in ("adicionar", "add", "fila"):
+        return argv
+    # Posição do comando pulando valor de flag global (perfil pode se
+    # chamar "adicionar"/"fila").
+    indice = 0
+    pula = False
+    for i, arg in enumerate(argv):
+        if pula:
+            pula = False
+            continue
+        if arg in _FLAGS_COM_VALOR_GLOBAIS:
+            pula = True
+            continue
+        if arg == comando:
+            indice = i
+            break
+    resto = argv[indice + 1 :]
+    if comando == "fila":
+        if not resto or resto[0] not in ("adicionar", "add"):
+            return argv
+        prefixo = argv[: indice + 2]
+        resto = resto[1:]
+    else:
+        prefixo = argv[: indice + 1]
+    from qobuz_dl import fila as _fila
+
+    links, opcoes, guardadas = _fila.separar_adicionar(resto)
+    _FLAGS_GUARDADAS_ADICIONAR = guardadas
+    return [*prefixo, *links, *opcoes]
+
+
 async def async_main() -> None:
     main_started = time.perf_counter()
+    sys.argv = [sys.argv[0], *_normalizar_adicionar(sys.argv[1:])]
     await _initial_checks()
     _partida_antecipada()
     _startup_timing("checagens iniciais concluídas", main_started)
@@ -3249,28 +3291,41 @@ async def async_main() -> None:
             await _atalho_cedo.encerrar(_modo_cedo, _codigo_cedo == 0)
             sys.exit(_codigo_cedo)
 
-    if offline_command == "fila" and getattr(offline_args, "action", "") not in (
-        "baixar",
-        "retry",
+    if offline_command in ("adicionar", "add") or (
+        offline_command == "fila"
+        and getattr(offline_args, "action", "") not in ("baixar", "retry")
     ):
         update_task.cancel()  # só mexe na pasta da fila; não precisa de rede
         from qobuz_dl import fila as _fila
 
-        try:
-            # O nome do link consulta a API: o proxy (flag/env/INI) vale aqui.
-            rede.configurar(
-                proxy=getattr(offline_args, "proxy", None),
-                proxy_config=_proxy_do_ini(),
-            )
-        except rede.RedeErro as erro:
-            ui.error(f"Erro: {erro}")
-            sys.exit(2)
+        # Porta top-level `adicionar` = `fila adicionar` (mesma fila,
+        # mesma confirmação); as demais ações da fila seguem iguais.
+        acao_fila = (
+            "adicionar"
+            if offline_command in ("adicionar", "add")
+            else getattr(offline_args, "action", "listar")
+        )
+        simular_adicionar = acao_fila in ("adicionar", "add") and bool(
+            getattr(offline_args, "simular", False)
+        )
+        if not simular_adicionar:
+            try:
+                # O nome do link consulta a API: o proxy (flag/env/INI) vale aqui.
+                rede.configurar(
+                    proxy=getattr(offline_args, "proxy", None),
+                    proxy_config=_proxy_do_ini(),
+                )
+            except rede.RedeErro as erro:
+                ui.error(f"Erro: {erro}")
+                sys.exit(2)
 
         sys.exit(
             _fila.executar(
-                getattr(offline_args, "action", "listar"),
+                acao_fila,
                 getattr(offline_args, "items", []),
                 perfil=getattr(offline_args, "perfil", None),
+                flags=_FLAGS_GUARDADAS_ADICIONAR,
+                simular=simular_adicionar,
             )
         )
 

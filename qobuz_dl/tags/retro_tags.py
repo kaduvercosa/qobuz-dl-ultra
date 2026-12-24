@@ -314,7 +314,11 @@ def _short_vs(text: str, outros, limit: int) -> str:
         return curto
     for outro in (str(o) for o in outros):
         if outro != text and _short(outro, limit) == curto:
-            comum = len(os.path.commonprefix([text, outro]))
+            comum = 0
+            for a, b in zip(text, outro):
+                if a != b:
+                    break
+                comum += 1
             inicio = max(0, comum - 15)
             if inicio:
                 return _short("…" + text[inicio:], limit)

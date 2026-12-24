@@ -32,6 +32,7 @@ SAIDA_POR_COMANDO = {
     "duplicates": "1 se a pasta não existe, se o --desfazer deixou algo sem devolver ou se algum arquivo não pôde ser movido",
     "cleanup": "1 se a pasta não existe",
     "fila": "2 se falta o link (adicionar, nome), o argumento é inválido ou algum link adicionado não é do Qobuz; com baixar/retry, 1 se algum link não baixou (ele fica em .falhou; 'qobuz-dl retry' baixa o que faltou) ou se a fila estava ocupada por outro download; retry sem falha sai 0",
+    "adicionar": "2 se falta o link ou algum link não é do Qobuz/Tidal (o mesmo que 'fila adicionar'; --simular não grava)",
     "retry": "1 se algum falho da fila continuou falho ou a fila estava ocupada; 2 se o N do retry não existe; sem falha, 0 com 'Nenhuma falha para repetir.'",
     "library": "1 em reconcile com sentinelas inválidas; 2 para ação desconhecida ou --json em reset-stuck/unmark",
     "scan": "1 se a pasta não existe",
@@ -2442,9 +2443,14 @@ def fila_args(subparsers: Any) -> Any:
             "conta (e só p/ item nativo); as demais ações não pedem login. "
             "Com --perfil NOME o perfil fica "
             "gravado no item (a fila é uma só p/ todos os perfis). "
+            "No 'adicionar', flags de download depois do link (ex.: -q 27) "
+            "ficam guardadas no item p/ o dono baixar com elas, e "
+            "'--simular' mostra o que entraria sem gravar nem consultar o "
+            "nome; o atalho 'qobuz-dl adicionar LINK...' faz exatamente o "
+            "mesmo que 'fila adicionar'. "
             "O 'baixar' usa as opções do config.ini e aceita as de rede "
             "(--max-workers, --segment-workers, --download-parts); para qualidade, "
-            "pasta e outras opções de download, use: qobuz-dl dl [opções] @fila."
+            "pasta e outras opções de download da rodada, use: qobuz-dl dl [opções] @fila."
         ),
         help="fila única (Qobuz + Tidal) do Atalho: adicionar, listar, repetir, retry, limpar, baixar e remover",
     )
@@ -2454,6 +2460,7 @@ def fila_args(subparsers: Any) -> Any:
         default="listar",
         choices=[
             "adicionar",
+            "add",
             "listar",
             "nome",
             "repetir",
@@ -2475,12 +2482,50 @@ def fila_args(subparsers: Any) -> Any:
         "--simular",
         action="store_true",
         default=False,
-        help="com 'retry': lista o que tentaria, sem baixar nem mexer na fila",
+        help="com 'adicionar': mostra o que entraria, sem gravar nem consultar o nome; com 'retry': lista o que tentaria, sem baixar nem mexer na fila",
     )
     from qobuz_dl.auxiliares.atalho import adicionar_args as _adicionar_args_atalho
 
     _adicionar_args_atalho(fl)
     return fl
+
+
+def adicionar_args(subparsers: Any) -> Any:
+    """Define o subcomando top-level 'adicionar' (= 'fila adicionar')."""
+    ad = subparsers.add_parser(
+        "adicionar",
+        aliases=["add"],
+        usage="qobuz-dl adicionar LINK [LINK ...] [--simular] [flags de download]",
+        description=(
+            "Atalho p/ 'qobuz-dl fila adicionar': coloca links do Qobuz ou "
+            "do Tidal na fila única compartilhada (a mesma do tidal-dl e do "
+            "udl), sem pedir login, e confirma em texto puro com o nome "
+            "('[ QOBUZ · ÁLBUM ] Artista — Título'; sem nome, o id e o "
+            "motivo curto). Com --perfil NOME o perfil fica gravado no "
+            "item. Flags de download depois do link (ex.: -q 27) ficam "
+            "guardadas no item p/ o programa dono baixar com elas. "
+            "'--simular' mostra o que entraria, sem gravar nem consultar "
+            "o nome. Para baixar a fila: qobuz-dl fila baixar (ou dl @fila)."
+        ),
+        help="atalho p/ fila adicionar: coloca links do Qobuz/Tidal na fila única e confirma com o nome",
+    )
+    ad.add_argument(
+        "items",
+        nargs="*",
+        metavar="LINK",
+        help="links do Qobuz/Tidal p/ a fila única",
+    )
+    _add_rede_args(ad.add_argument_group("opções de rede"))
+    ad.add_argument(
+        "--simular",
+        action="store_true",
+        default=False,
+        help="mostra o que entraria, sem gravar nem consultar o nome",
+    )
+    from qobuz_dl.auxiliares.atalho import adicionar_args as _adicionar_args_atalho
+
+    _adicionar_args_atalho(ad)
+    return ad
 
 
 # ----------------------------------------------------------------------------
@@ -2716,6 +2761,7 @@ def qobuz_dl_args(
     duplicates_cmd = duplicates_args(subparsers)
     cleanup_cmd = cleanup_args(subparsers)
     fila_cmd = fila_args(subparsers)
+    adicionar_cmd = adicionar_args(subparsers)
     sync_db_cmd = sync_db_args(subparsers)
     watch_cmd = watch_args(subparsers)
     update_cmd = update_args(subparsers)
@@ -2751,6 +2797,7 @@ def qobuz_dl_args(
         duplicates_cmd,
         cleanup_cmd,
         fila_cmd,
+        adicionar_cmd,
         sync_db_cmd,
         watch_cmd,
         update_cmd,

@@ -187,6 +187,8 @@ def test_oauth_hooks_e_gravadora_porta_invalida_sem_vazar():
 def test_sem_apis_removidas_na_producao():
     padroes = [
         r"set_event_loop_policy",
+        r"get_event_loop_policy",
+        r"commonprefix",
         r"Windows\w*EventLoopPolicy",
         r"asyncio\.iscoroutinefunction",
         r"\.is_reserved\b",

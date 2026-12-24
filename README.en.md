@@ -49,6 +49,7 @@ Optional features are extras, so the core stays pure Python (important for a-She
 | `config`, `auth` | Read and change `config.ini`, show the account |
 | `duplicates`, `cleanup`, `sync-db`, `watch` | Library maintenance |
 | `fila` | The iOS Shortcut link queue from the terminal: `fila adicionar`, `listar`, `repetir`, `limpar` and `fila baixar` (same as `dl @fila`) |
+| `adicionar` | Shortcut for `fila adicionar`: queue Qobuz/Tidal links and confirm with the name (`--simular` writes nothing) |
 | `update` | Check PyPI and update the program |
 | `completion` | Shell completion for bash, zsh and fish |
 
