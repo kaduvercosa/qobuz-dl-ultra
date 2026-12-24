@@ -19,7 +19,11 @@
 # baixado no MESMO commit do workflow referenciado
 # (github.workflow_sha), então workflow e script nunca divergem.
 # As notas da release são sempre as geradas aqui -- sem descrição
-# manual (decisão do dono, 2026-12-20).
+# manual (decisão do dono, 2026-12-20). O resultado também sai como
+# artifact da execução (changelog-<tag>, só com changelog.md dentro),
+# para ser pego e colado como texto da release nova; nos consumidores
+# o artifact aparece na execução deles, porque é este job reutilizável
+# que roda lá.
 name: Changelog automático
 
 on:
@@ -185,6 +189,22 @@ jobs:
 
           test -s /tmp/changelog.md
           cat /tmp/changelog.md
+          # Cópia na raiz do workspace só para o artifact conter
+          # exatamente um arquivo, changelog.md, sem caminho extra.
+          cp /tmp/changelog.md changelog.md
+
+      # Artifact só com o resultado: baixar na página da execução,
+      # abrir changelog.md e colar o conteúdo inteiro como texto da
+      # release nova (release criada com corpo vazio; editar só depois
+      # que este workflow terminar). Fica antes do passo da release
+      # para existir mesmo se a release já estiver publicada.
+      - name: Publicar changelog como artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: changelog-${{ steps.release.outputs.tag }}
+          path: changelog.md
+          if-no-files-found: error
+          retention-days: 90
 
       - name: Criar release rascunho
         env:
