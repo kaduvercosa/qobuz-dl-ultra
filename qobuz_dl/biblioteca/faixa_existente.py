@@ -569,6 +569,23 @@ async def _localizar(
         if estado == AUSENTE:
             sumidas.append(linha)
 
+    if somente_dentro_de:
+        # Registro fora do destino cujo arquivo sumiu de lá pode ter
+        # sido movido p/ dentro dele: entra nas sumidas p/ correção só
+        # do caminho (recadastro apagaria artista/álbum/data).
+        for linha in linhas_banco:
+            if (
+                _rank(linha.get("quality")) >= minimo
+                and linha.get("status") in (None, "", "downloaded")
+                and not dentro(linha.get("saved_path"))
+            ):
+                caminho = str(linha.get("saved_path") or "")
+                estado = await asyncio.to_thread(
+                    _conferir_arquivo, caminho, track_id, linha
+                )
+                if estado == AUSENTE:
+                    sumidas.append(linha)
+
     if not raiz_biblioteca:
         return None
     arquivos = await arquivos_da_faixa(db_path, track_id, raiz_biblioteca)
