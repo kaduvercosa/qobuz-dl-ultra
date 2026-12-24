@@ -2958,6 +2958,20 @@ class QobuzDL:
                 if isinstance(result, Exception):
                     raise result
 
+            # Fecha os relatórios das pastas do lote: sem finalize as
+            # atualizações ficam só no diário do núcleo 0.10 e o
+            # .report.json não reflete o lote concluído.
+            if not getattr(self.settings, "dry_run", False):
+                _pastas: dict[str, bool] = {}
+                for _item in getattr(self.settings, "pl_itens", []) or []:
+                    _pasta = _item.get("pasta") if isinstance(_item, dict) else None
+                    if _pasta:
+                        _pastas[_pasta] = _pastas.get(_pasta, True) and (
+                            _item.get("status") == "ok"
+                        )
+                for _pasta, _completo in _pastas.items():
+                    await postprocess.finalize_report(_pasta, completo=_completo)
+
             if total_track_urls > 1:
                 succ = getattr(self.settings, "pl_success", 0)
                 skip = getattr(self.settings, "pl_skipped", 0)

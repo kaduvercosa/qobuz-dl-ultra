@@ -3416,6 +3416,7 @@ class Download:
             _itens.append(
                 {
                     "titulo": track_title,
+                    "pasta": dirn,
                     "status": "ok" if success else "failed",
                     "indice": _indice_da_faixa(
                         track_meta,

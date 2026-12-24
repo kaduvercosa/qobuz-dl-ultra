@@ -661,6 +661,8 @@ def test_cli_respeita_ambiente_e_q_e_qualidade(monkeypatch):
         from ultra_core import demora as _demora_nucleo
 
         assert _demora_nucleo.vigia_padrao().config.ativo is False
+        # Sem callback no núcleo: fechamento dele ignora ativo.
+        assert _demora_nucleo.vigia_padrao().config.eventos is None
         monkeypatch.delenv("QOBUZ_DL_DEMORA")
         vigia = _configurar_demora_da_cli(["dl", "-q", "27", "URL"])
         assert vigia.config.quiet is False  # -q é qualidade

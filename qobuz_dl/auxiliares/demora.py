@@ -959,6 +959,9 @@ def _sincronizar_nucleo(kwargs: dict[str, Any]) -> None:
             "eventos",
         }
     }
+    if aceitos.get("ativo") is False:
+        # Núcleo emite fechamento sem consultar ativo: sem callback.
+        aceitos["eventos"] = None
     if aceitos:
         with contextlib.suppress(Exception):
             modulo.configurar_demora(**aceitos)

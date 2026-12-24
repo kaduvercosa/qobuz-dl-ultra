@@ -891,7 +891,8 @@ class SessaoArquivo:
             letra_fonte = (
                 _primeiro(tags_nucleo.get("LYRICS_SOURCE")) or ""
             ).strip() or None
-            if lida.formato == "mp3" and (letra_fonte is None or not letra_texto):
+            capas: tuple[bytes, ...] = (lida.capa,) if lida.capa else ()
+            if lida.formato == "mp3":
                 # MP3 guarda a origem na descrição do USLT, que o
                 # leitor do núcleo não entrega: sem ela o
                 # --refazer-pausas sobrescreveria letra de outro
@@ -901,13 +902,46 @@ class SessaoArquivo:
                 except Exception:  # noqa: BLE001 -- sem ID3, segue sem fonte
                     id3_mp3 = None
                 if id3_mp3 is not None:
+                    # Texto+origem do MESMO (primeiro) USLT: o núcleo
+                    # colapsa vários USLT na chave LYRICS (último vence)
+                    # e misturar com a origem do primeiro troca o dono.
                     for frame in id3_mp3.getall("USLT"):
                         if frame.text:
-                            letra_texto = letra_texto or str(frame.text)
-                            letra_fonte = letra_fonte or (
+                            letra_texto = str(frame.text)
+                            letra_fonte = (
                                 str(getattr(frame, "desc", "") or "").strip() or None
                             )
                             break
+                    capas_mp3 = tuple(
+                        bytes(frame.data)
+                        for frame in id3_mp3.getall("APIC")
+                        if frame.data
+                    )
+                    if capas_mp3:
+                        capas = capas_mp3
+            elif lida.formato == "flac":
+                # Todas as imagens (comparação de capas precisa da
+                # maior, não só da primeira que o núcleo entrega).
+                try:
+                    capas_flac = tuple(
+                        bytes(pic.data)
+                        for pic in FLAC(self.caminho).pictures
+                        if pic.data
+                    )
+                except Exception:  # noqa: BLE001 -- ilegível: fica a do núcleo
+                    capas_flac = ()
+                if capas_flac:
+                    capas = capas_flac
+            elif lida.formato == "m4a":
+                try:
+                    tags_m4a: Any = MP4(self.caminho).tags
+                    capas_m4a = tuple(
+                        bytes(capa) for capa in ((tags_m4a or {}).get("covr") or [])
+                    )
+                except Exception:  # noqa: BLE001 -- ilegível: fica a do núcleo
+                    capas_m4a = ()
+                if capas_m4a:
+                    capas = capas_m4a
             return LeituraArquivo(
                 caminho=lida.caminho,
                 formato=lida.formato,
@@ -918,7 +952,7 @@ class SessaoArquivo:
                 bits_amostra=lida.bits_amostra,
                 taxa_amostragem_hz=lida.taxa_amostragem_hz,
                 freeforms_itunes=lida.freeforms_itunes,
-                capas=(lida.capa,) if lida.capa else (),
+                capas=capas,
                 letra_texto=letra_texto or None,
                 letra_fonte=letra_fonte,
                 assinatura=assinatura_arquivo(self.caminho),
