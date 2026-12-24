@@ -1225,3 +1225,32 @@ def test_falha_antiga_da_pasta_nao_vira_item_da_sessao(capsys):
     assert "Artista — A" not in saida.out
     assert "falhou:" not in saida.out
     assert saida.out.startswith("Concluído · 1 faixa")
+
+
+def test_reaproveitada_conta_como_pulada_no_total(capsys):
+    # Evento real de arquivo existente: concluido com nova=False.
+    modo = atalho.Atalho(executar=lambda c: 0, silenciar_saida=True)
+    events.assinar(modo.ao_evento)
+    modo.iniciar()
+    try:
+        events.lancamento_iniciado("/tmp/Disco", "faixa", "Disco", "Artista", "a1", 1)
+        events.faixa(
+            "/tmp/Disco",
+            1,
+            "f1",
+            "Um",
+            "Artista",
+            "concluido",
+            "Arquivo já existente",
+        )
+        events.faixa("/tmp/Disco", 2, "f2", "Dois", "Artista", "concluido")
+        events.lancamento_concluido(
+            "/tmp/Disco", True, _relatorio("faixa", "Disco", "Artista", total=2)
+        )
+    finally:
+        events.desassinar(modo.ao_evento)
+    modo.finalizar(True)
+    saida = capsys.readouterr()
+    _sem_vazamento(saida)
+    assert "1 nova · 1 pulada" in saida.out
+    assert "já estava" in saida.out

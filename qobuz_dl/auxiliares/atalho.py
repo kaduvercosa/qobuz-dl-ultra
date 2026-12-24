@@ -1751,7 +1751,12 @@ class Atalho:
             # as identificadas nesta sessão, por id.
             entradas = list(lanc.faixas_nome.values())
             falhas = sum(1 for e in entradas if e.get("situacao") == "falha")
-            puladas = sum(1 for e in entradas if e.get("situacao") == "pulada")
+            puladas = sum(
+                1
+                for e in entradas
+                if e.get("situacao") == "pulada"
+                or (e.get("situacao") == "concluido" and not e.get("nova", True))
+            )
             novas = sum(
                 1
                 for e in entradas

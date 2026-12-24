@@ -178,6 +178,7 @@ class QobuzDLSettings:
     app_id: Optional[str]
     secrets: Optional[list[str]]
     default_folder: str
+    destino_explicito: bool  # -d na linha (pedido de pasta, não config)
     default_quality: Any  # int (6/27) ou texto vindo do config.ini
     default_limit: Any  # int ou texto vindo do config.ini
     library_root: Optional[str]  # preenchido por QobuzDL.__init__
@@ -278,6 +279,7 @@ class QobuzDLSettings:
         self.email = kwargs.get("email")
         self.password = kwargs.get("password")
         self.default_folder = kwargs.get("default_folder", "QobuzDownloads")
+        self.destino_explicito = bool(kwargs.get("destino_explicito", False))
         self.default_quality = kwargs.get("default_quality", 27)
         self.default_limit = kwargs.get("default_limit", 500)
         self.no_m3u = kwargs.get("no_m3u", False)
@@ -497,6 +499,7 @@ class QobuzDLSettings:
             "default_folder": getattr(arguments, "directory", None)
             or valor_texto(config, section, "directory")
             or "QobuzDownloads",
+            "destino_explicito": bool(getattr(arguments, "directory", None)),
             "default_quality": getattr(arguments, "quality", None)
             or valor_texto(config, section, "quality")
             or "27",

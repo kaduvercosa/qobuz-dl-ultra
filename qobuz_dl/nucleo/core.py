@@ -2210,6 +2210,23 @@ class QobuzDL:
             _row = await handle_download_id(
                 self.downloads_db, item_id, add_id=False, quality=self.quality
             )
+        if (
+            _row
+            and not album
+            and not is_playlist
+            and getattr(self.settings, "destino_explicito", False)
+        ):
+            # Destino pedido (-d, inclusive item da fila): cópia fora
+            # dele não atende o pedido -- baixa na pasta pedida.
+            caminho_existente = str(_row[1]) if len(_row) > 1 else ""
+            raiz = os.path.abspath(str(self.directory))
+            if (
+                caminho_existente
+                and os.path.commonpath([raiz, os.path.abspath(caminho_existente)])
+                != raiz
+            ):
+                existente = None
+                _row = None
         # Para faixas avulsas, o registro só é suficiente quando o arquivo
         # continua presente (validado por handle_download_id). Para álbuns,
         # NÃO pule com base apenas no registro: o diretório pode existir com

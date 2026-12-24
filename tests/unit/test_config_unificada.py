@@ -138,3 +138,13 @@ def test_wizard_accent_personalizada_e_recomeco(monkeypatch):
     respostas = iter(["9", "abc", "10,20,30", "n", "", ""])
     monkeypatch.setattr("builtins.input", lambda _p="": next(respostas))
     assert cli._pick_accent_color() == "95;168;211"
+
+
+def test_destino_explicito_so_com_flag_directory():
+    assert _settings("[qobuz]\ndirectory = Musicas\n").destino_explicito is False
+    assert (
+        _settings(
+            "[qobuz]\ndirectory = Musicas\n", directory="/viagem"
+        ).destino_explicito
+        is True
+    )
