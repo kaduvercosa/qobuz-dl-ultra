@@ -596,6 +596,22 @@ async def _localizar(
     # Cópia de qualidade MAIOR que a do registro não é a movida (segue
     # p/ cadastro pela qualidade real); igual/menor pode ser a mesma
     # (registro guarda o tier pedido, arquivo pode ser o máximo real).
+    # Se há cópia melhor que atende ao pedido, ela manda: não encerra
+    # a busca corrigindo o caminho da cópia inferior movida.
+    melhor_nivel = max(
+        (
+            _rank(
+                indice_biblioteca.nivel_de_qualidade(
+                    arq.formato, arq.bits, arq.taxa_khz
+                )
+            )
+            for arq in arquivos
+        ),
+        default=-1,
+    )
+    maior_registro = max((_rank(linha["quality"]) for linha in sumidas), default=-1)
+    if melhor_nivel >= minimo and melhor_nivel > maior_registro:
+        sumidas = []
     for linha in sumidas:
         for arq in arquivos:
             if _rank(
