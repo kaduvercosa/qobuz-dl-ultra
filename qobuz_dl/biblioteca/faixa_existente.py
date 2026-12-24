@@ -593,8 +593,14 @@ async def _localizar(
         return None
 
     # Registro cujo arquivo sumiu do caminho: ele foi movido/renomeado?
+    # Só é a mesma cópia se o nível medido bate com o do registro;
+    # cópia de outra qualidade segue p/ cadastro pela qualidade real.
     for linha in sumidas:
         for arq in arquivos:
+            if indice_biblioteca.nivel_de_qualidade(
+                arq.formato, arq.bits, arq.taxa_khz
+            ) != int(linha["quality"]):
+                continue
             estado = await asyncio.to_thread(
                 _conferir_arquivo, arq.caminho, track_id, linha
             )
