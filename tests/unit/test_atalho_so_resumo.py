@@ -155,15 +155,16 @@ def test_barra_segmentos_video_desligada():
 
 
 @pytest.mark.parametrize(
-    ("tipo", "rotulo"),
+    ("tipo", "rotulo", "nomes"),
     [
-        ("Album", "[ ÁLBUM ]"),
-        ("playlist", "[ PLAYLIST ]"),
-        ("faixa", "[ FAIXA ]"),
-        ("video", "[ VÍDEO ]"),
+        ("Album", "[ ÁLBUM ]", ["✓ Artista — Título"]),
+        ("playlist", "[ PLAYLIST ]", ["✓ Artista — Título"]),
+        # 2 faixas/vídeos na mesma pasta: bloco no plural, um nome por item.
+        ("faixa", "[ FAIXAS AVULSAS ]", ["✓ Artista — Um", "✓ Artista — Dois"]),
+        ("video", "[ VÍDEOS ]", ["✓ Artista — Um", "✓ Artista — Dois"]),
     ],
 )
-def test_todos_tipos_so_resumo(capsys, tipo, rotulo):
+def test_todos_tipos_so_resumo(capsys, tipo, rotulo, nomes):
     modo = atalho.Atalho(executar=lambda c: 0, silenciar_saida=True)
     events.assinar(modo.ao_evento)
     modo.iniciar()
@@ -196,7 +197,8 @@ def test_todos_tipos_so_resumo(capsys, tipo, rotulo):
     _sem_vazamento(saida)
     assert saida.out.startswith("Concluído")
     assert rotulo in saida.out
-    assert "✓ Artista — Título" in saida.out
+    for nome in nomes:
+        assert nome in saida.out
 
 
 @pytest.mark.parametrize("modo_retry", [False, True])
@@ -566,6 +568,100 @@ def test_direto_nome_em_todo_tipo_e_desfecho(
         assert "1 pulada" in saida.out
     if situacao == "falha":
         assert "falhou:" in saida.out
+
+
+def test_direto_faixa_nome_da_faixa_nao_do_album(capsys):
+    # Fluxo real: faixa avulsa mora na pasta do álbum e o cabeçalho do
+    # relatório (iniciado/concluído) traz o título do ÁLBUM; o nome do
+    # resumo é o da faixa, do evento dela.
+    modo = atalho.Atalho(executar=lambda c: 0, silenciar_saida=True)
+    events.assinar(modo.ao_evento)
+    modo.iniciar()
+    try:
+        events.lancamento_iniciado(
+            "/tmp/Fireworks",
+            "faixa",
+            "Fireworks & Rollerblades",
+            "Benson Boone",
+            "album1",
+            1,
+        )
+        events.faixa(
+            "/tmp/Fireworks",
+            1,
+            "faixa1",
+            "Be Someone",
+            "Benson Boone",
+            "concluido",
+        )
+        events.lancamento_concluido(
+            "/tmp/Fireworks",
+            True,
+            _relatorio("faixa", "Fireworks & Rollerblades", "Benson Boone"),
+        )
+    finally:
+        events.desassinar(modo.ao_evento)
+    modo.finalizar(True)
+    saida = capsys.readouterr()
+    _sem_vazamento(saida)
+    assert "✓ Benson Boone — Be Someone" in saida.out
+    assert "Fireworks & Rollerblades" not in saida.out
+
+
+def test_direto_duas_faixas_mesma_pasta_cada_uma_nomeada(capsys):
+    # Dois links de faixa do mesmo álbum dividem a pasta: uma linha
+    # nomeada por faixa, com o resultado de cada uma.
+    modo = atalho.Atalho(executar=lambda c: 0, silenciar_saida=True)
+    events.assinar(modo.ao_evento)
+    modo.iniciar()
+    try:
+        for faixa_id, titulo, situacao in (
+            ("faixa1", "Be Someone", "concluido"),
+            ("faixa2", "Beautiful Things", "falha"),
+        ):
+            events.lancamento_iniciado(
+                "/tmp/Fireworks",
+                "faixa",
+                "Fireworks & Rollerblades",
+                "Benson Boone",
+                "album1",
+                1,
+            )
+            events.faixa(
+                "/tmp/Fireworks",
+                1,
+                faixa_id,
+                titulo,
+                "Benson Boone",
+                situacao,
+                "rede" if situacao == "falha" else "",
+            )
+            events.lancamento_concluido(
+                "/tmp/Fireworks",
+                situacao != "falha",
+                _relatorio(
+                    "faixa",
+                    "Fireworks & Rollerblades",
+                    "Benson Boone",
+                    total=2,
+                    novas=1,
+                    falhas=int(situacao == "falha"),
+                ),
+            )
+    finally:
+        events.desassinar(modo.ao_evento)
+    modo.finalizar(False)
+    saida = capsys.readouterr()
+    _sem_vazamento(saida)
+    assert "[ FAIXAS AVULSAS ]" in saida.out
+    assert "✓ Benson Boone — Be Someone" in saida.out
+    assert "⚠ Benson Boone — Beautiful Things" in saida.out
+    assert "Fireworks & Rollerblades" not in saida.out
+    _, dados = modo.resumo(False)
+    assert [i["nome"] for i in dados["itens"]] == [
+        "Benson Boone — Be Someone",
+        "Benson Boone — Beautiful Things",
+    ]
 
 
 def test_direto_varias_faixas_avulsas_cada_uma_nomeada(capsys):

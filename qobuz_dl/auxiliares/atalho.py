@@ -553,6 +553,11 @@ class _Lancamento:
     novas: int = 0
     resumo: dict[str, Any] = field(default_factory=dict)
     terminais: dict[str, str] = field(default_factory=dict)  # id da faixa -> situação
+    # id da faixa -> {numero, titulo, artista, situacao, nova}: faixa avulsa
+    # mora na pasta do álbum (cabeçalho do relatório é o álbum) e várias
+    # avulsas do mesmo álbum dividem a pasta -- o nome/resultado de cada
+    # uma vem do evento da faixa, nunca do cabeçalho.
+    faixas_nome: dict[str, dict[str, Any]] = field(default_factory=dict)
     falhas: dict[str, str] = field(default_factory=dict)  # id da faixa -> "03 Título"
     # id da faixa -> {numero, titulo, motivo_curto} (resumo parcial/JSON)
     falhas_detalhe: dict[str, dict[str, Any]] = field(default_factory=dict)
@@ -565,6 +570,13 @@ class _Lancamento:
 
     @property
     def nome(self) -> str:
+        if self.rotulo in ("Faixa", "Vídeo") and self.faixas_nome:
+            primeira = next(iter(self.faixas_nome.values()))
+            artista = str(primeira.get("artista") or self.artista)
+            titulo = str(primeira.get("titulo") or "")
+            partes = [p for p in (artista, titulo) if p]
+            if partes:
+                return " — ".join(partes)
         partes = [p for p in (self.artista, self.titulo) if p]
         return " — ".join(partes) if partes else os.path.basename(self.pasta)
 
@@ -711,13 +723,22 @@ class Atalho:
     def _lancamento_iniciado(self, ev: Mapping[str, Any]) -> None:
         lanc = self._obter(str(ev.get("pasta") or ""))
         lanc.tipo = str(ev.get("tipo") or lanc.tipo)
-        lanc.titulo = str(ev.get("titulo") or lanc.titulo)
-        lanc.artista = str(ev.get("artista") or lanc.artista)
+        if not (lanc.rotulo in ("Faixa", "Vídeo") and lanc.faixas_nome):
+            # Faixa avulsa: título/artista daqui são o cabeçalho da pasta
+            # (o álbum), não a faixa -- nunca sobrescrevem o nome dela.
+            lanc.titulo = str(ev.get("titulo") or lanc.titulo)
+            lanc.artista = str(ev.get("artista") or lanc.artista)
         lanc.faixas = max(lanc.faixas, int(ev.get("faixas") or 0))
         self._etapa = ""
-        if self._itens_fila and lanc.nome and not self._itens_fila[-1].get("nome"):
+        if (
+            self._itens_fila
+            and lanc.nome
+            and not self._itens_fila[-1].get("nome")
+            and (lanc.rotulo not in ("Faixa", "Vídeo") or lanc.faixas_nome)
+        ):
             # Nome aprendido durante o download: vai p/ o item/resumo mesmo
-            # se o cache de nomes estava vazio (nunca só o ID).
+            # se o cache de nomes estava vazio (nunca só o ID). Faixa
+            # avulsa espera o evento da faixa (cabeçalho é o álbum).
             self._itens_fila[-1]["nome"] = lanc.nome
 
     def _avisar(self, texto: str) -> None:
@@ -797,13 +818,32 @@ class Atalho:
         faixa_id = str(ev.get("id") or ev.get("numero") or "")
         numero = str(ev.get("numero") or "").strip()
         titulo = str(ev.get("titulo") or "").strip()
+        artista = str(ev.get("artista") or "").strip()
         if lanc.rotulo in ("Faixa", "Vídeo") or not lanc.tipo:
             # Faixa avulsa/vídeo: o nome do item é o da própria faixa.
-            # Aprender aqui cobre falha/já existia sem lançamento anunciado
-            # (ou anunciado sem artista/título); álbum/playlist não trocam
-            # o nome do lançamento pelo nome de uma faixa dele.
-            lanc.titulo = lanc.titulo or titulo
-            lanc.artista = lanc.artista or str(ev.get("artista") or "").strip()
+            # O cabeçalho da pasta é o álbum (título/artista do relatório),
+            # então o evento da faixa sobrescreve, não só preenche vazio;
+            # álbum/playlist não trocam o nome pelo de uma faixa deles.
+            # Por id: várias avulsas do mesmo álbum dividem a pasta e cada
+            # uma guarda nome/resultado próprios p/ o resumo.
+            if faixa_id:
+                lanc.faixas_nome[faixa_id] = {
+                    "numero": numero,
+                    "titulo": titulo,
+                    "artista": artista,
+                    "situacao": situacao,
+                    "nova": bool(ev.get("nova", situacao == "concluido")),
+                }
+            if titulo:
+                lanc.titulo = titulo
+            if artista:
+                lanc.artista = artista
+            if self._itens_fila and titulo:
+                nome_faixa = " — ".join(
+                    p for p in (artista or lanc.artista, titulo) if p
+                )
+                if nome_faixa:
+                    self._itens_fila[-1]["nome"] = nome_faixa
         lanc.terminais[faixa_id] = situacao
         lanc.em_voo.pop(faixa_id, None)
         lanc.em_voo.pop("capa", None)
@@ -840,9 +880,15 @@ class Atalho:
 
     def _lancamento_concluido(self, ev: Mapping[str, Any]) -> None:
         lanc = self._obter(str(ev.get("pasta") or ""))
-        lanc.titulo = str(ev.get("titulo") or lanc.titulo)
-        lanc.artista = str(ev.get("artista") or lanc.artista)
         lanc.tipo = str(ev.get("tipo") or lanc.tipo)
+        if lanc.rotulo in ("Faixa", "Vídeo") and lanc.faixas_nome:
+            # Cabeçalho do relatório é o álbum: não sobrescreve o nome da
+            # faixa avulsa já aprendido do evento dela (artista só de
+            # reserva, quando a faixa não trouxe).
+            lanc.artista = lanc.artista or str(ev.get("artista") or "")
+        else:
+            lanc.titulo = str(ev.get("titulo") or lanc.titulo)
+            lanc.artista = str(ev.get("artista") or lanc.artista)
         lanc.completo = bool(ev.get("completo"))
         lanc.novas = int(ev.get("faixas_novas") or 0)
         lanc.resumo = dict(ev.get("resumo") or {})
@@ -856,6 +902,17 @@ class Atalho:
             chave = str(detalhe.get("id") or numero or titulo)
             if chave:
                 lanc.falhas.setdefault(chave, f"{numero.zfill(2)} {titulo}".strip())
+                if lanc.rotulo in ("Faixa", "Vídeo") and titulo:
+                    lanc.faixas_nome.setdefault(
+                        chave,
+                        {
+                            "numero": numero,
+                            "titulo": titulo,
+                            "artista": lanc.artista,
+                            "situacao": "falha",
+                            "nova": False,
+                        },
+                    )
                 lanc.falhas_detalhe[chave] = {
                     "numero": numero,
                     "titulo": titulo,
@@ -2052,6 +2109,74 @@ class Atalho:
             )
         return "\n\n".join(partes_texto), dados
 
+    @staticmethod
+    def _nome_da_faixa(lanc: _Lancamento, faixa: Mapping[str, Any]) -> str:
+        artista = str(faixa.get("artista") or lanc.artista)
+        titulo = str(faixa.get("titulo") or "")
+        partes = [p for p in (artista, titulo) if p]
+        return " — ".join(partes) if partes else lanc.nome
+
+    @staticmethod
+    def _detalhe_da_faixa(faixa: Mapping[str, Any]) -> str:
+        situacao = str(faixa.get("situacao") or "")
+        if situacao == "falha":
+            return "1 falha"
+        if situacao == "pulada":
+            return "1 pulada"
+        return "1 nova" if faixa.get("nova", True) else "já estava"
+
+    def _itens_classico(
+        self, lancs: list[_Lancamento], estat: Mapping[int, Mapping[str, Any]]
+    ) -> list[dict[str, Any]]:
+        """Itens do JSON clássico: faixa avulsa expande por faixa (mesma
+        pasta do álbum pode guardar várias, cada uma com nome próprio)."""
+        itens: list[dict[str, Any]] = []
+        for lanc in lancs:
+            est = estat[id(lanc)]
+            if lanc.rotulo in ("Faixa", "Vídeo") and len(lanc.faixas_nome) > 1:
+                for faixa_id, faixa in lanc.faixas_nome.items():
+                    situacao = str(faixa.get("situacao") or "")
+                    nova = bool(faixa.get("nova", situacao == "concluido"))
+                    itens.append(
+                        {
+                            "programa": "qobuz",
+                            "tipo": lanc.rotulo.lower(),
+                            "nome": self._nome_da_faixa(lanc, faixa),
+                            "ok": situacao != "falha",
+                            "total": 1,
+                            "novas": int(situacao == "concluido" and nova),
+                            "puladas": int(
+                                situacao == "pulada"
+                                or (situacao == "concluido" and not nova)
+                            ),
+                            "falhas": int(situacao == "falha"),
+                            "prontas": int(situacao != "falha"),
+                            "parcial": False,
+                            "falhas_detalhe": [
+                                d
+                                for chave, d in lanc.falhas_detalhe.items()
+                                if chave == faixa_id
+                            ],
+                        }
+                    )
+                continue
+            itens.append(
+                {
+                    "programa": "qobuz",
+                    "tipo": lanc.rotulo.lower(),
+                    "nome": lanc.nome,
+                    "ok": est["bom"],
+                    "total": est["total"],
+                    "novas": est["novas"],
+                    "puladas": est["puladas"],
+                    "falhas": est["falhas"],
+                    "prontas": est["prontas"],
+                    "parcial": est["prontas"] > 0 and est["falhas"] > 0,
+                    "falhas_detalhe": self._detalhe_falhas_lanc(lanc),
+                }
+            )
+        return itens
+
     def _resumo_classico(
         self, ok: bool, interrompida: bool = False
     ) -> tuple[str, dict[str, Any]]:
@@ -2096,9 +2221,41 @@ class Atalho:
             itens = grupos.get(rotulo) or []
             if not itens:
                 continue
-            linhas = [etiqueta(plural if len(itens) > 1 else rotulo)]
+            entradas = sum(
+                len(lanc.faixas_nome)
+                if rotulo in ("Faixa", "Vídeo") and len(lanc.faixas_nome) > 1
+                else 1
+                for lanc in itens
+            )
+            linhas = [etiqueta(plural if entradas > 1 else rotulo)]
             for lanc in itens:
                 est = estat[id(lanc)]
+                if rotulo in ("Faixa", "Vídeo") and len(lanc.faixas_nome) > 1:
+                    # Várias avulsas na pasta do álbum: uma linha nomeada
+                    # por faixa, com o resultado dela (nunca uma só).
+                    lista = list(lanc.faixas_nome.items())
+                    for posicao, (faixa_id, faixa) in enumerate(lista):
+                        marca = (
+                            MARCA_ATENCAO
+                            if faixa.get("situacao") == "falha"
+                            else MARCA_OK
+                        )
+                        nome = self._nome_da_faixa(lanc, faixa)
+                        linhas.append(f"{marca} {encurtar_nome(nome, NOME_MAX)}")
+                        detalhe = self._detalhe_da_faixa(faixa)
+                        if posicao == len(lista) - 1 and lanc.fim is not None:
+                            detalhe += f" · {_duracao_texto(lanc.fim - lanc.inicio)}"
+                        linhas.append(RECUO + detalhe)
+                        linhas.extend(
+                            self._linhas_falhas(
+                                [
+                                    d
+                                    for chave, d in lanc.falhas_detalhe.items()
+                                    if chave == faixa_id
+                                ]
+                            )
+                        )
+                    continue
                 marca = MARCA_OK if est["bom"] else MARCA_ATENCAO
                 # Orçamento dividido: artista longo não come o título.
                 linhas.append(f"{marca} {encurtar_nome(lanc.nome, NOME_MAX)}")
@@ -2125,24 +2282,7 @@ class Atalho:
             "falhas_detalhe": [
                 detalhe for lanc in lancs for detalhe in self._detalhe_falhas_lanc(lanc)
             ],
-            "itens": [
-                {
-                    "programa": "qobuz",
-                    "tipo": lanc.rotulo.lower(),
-                    "nome": lanc.nome,
-                    "ok": estat[id(lanc)]["bom"],
-                    "total": estat[id(lanc)]["total"],
-                    "novas": estat[id(lanc)]["novas"],
-                    "puladas": estat[id(lanc)]["puladas"],
-                    "falhas": estat[id(lanc)]["falhas"],
-                    "prontas": estat[id(lanc)]["prontas"],
-                    "parcial": (
-                        estat[id(lanc)]["prontas"] > 0 and estat[id(lanc)]["falhas"] > 0
-                    ),
-                    "falhas_detalhe": self._detalhe_falhas_lanc(lanc),
-                }
-                for lanc in lancs
-            ],
+            "itens": self._itens_classico(lancs, estat),
         }
         if self.fila_ativa:
             dados["fila"] = {"links": self._fila_indice, "falharam": len(falharam)}
