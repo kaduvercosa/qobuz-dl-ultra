@@ -17,7 +17,11 @@
 # sem CI e sem revisão neles. Com o pin, atualizar é um PR no
 # consumidor trocando o SHA. O gerador (tools/gerar_changelog.py) é
 # baixado no MESMO commit do workflow referenciado
-# (github.workflow_sha), então workflow e script nunca divergem.
+# (job.workflow_sha -- o commit DESTE workflow reutilizável aqui no
+# qobuz; github.workflow_sha seria o commit do chamador no
+# repositório consumidor, que não existe aqui e quebra o checkout
+# com "remote upload-pack: not our ref"), então workflow e script
+# nunca divergem.
 # As notas da release são sempre as geradas aqui -- sem descrição
 # manual (decisão do dono, 2026-12-20). O resultado também sai como
 # artifact da execução (changelog-<tag>, só com changelog.md dentro),
@@ -80,9 +84,12 @@ jobs:
         uses: actions/checkout@v7
         with:
           repository: kaduvercosa/qobuz-dl-ultra
-          # Mesmo commit do workflow que o consumidor referenciou
-          # (pin estável), nunca master: script e workflow juntos.
-          ref: ${{ github.workflow_sha }}
+          # Mesmo commit do workflow reutilizável que o consumidor
+          # referenciou (pin estável), nunca master: script e
+          # workflow juntos. job.workflow_sha é o commit deste
+          # workflow aqui; github.workflow_sha é o do chamador no
+          # consumidor (ref inexistente aqui).
+          ref: ${{ job.workflow_sha }}
           path: .changelog-action
           fetch-depth: 1
 
@@ -139,7 +146,9 @@ jobs:
           TAG: ${{ steps.release.outputs.tag }}
           TAG_PREVIOUS: ${{ steps.previous.outputs.tag }}
           # Cada chave é opcional: só os provedores com chave entram na cadeia
-          # (ordem padrão: gemini, groq, openrouter, mistral, cerebras, github).
+          # (ordem padrão: muse, gemini, groq, openrouter, mistral, cerebras, github;
+          # sem MODEL_API_KEY a cadeia segue como antes, a partir do gemini).
+          MODEL_API_KEY: ${{ secrets.MODEL_API_KEY }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
@@ -151,12 +160,13 @@ jobs:
           CHANGELOG_PROVEDORES: ${{ inputs.provedores || vars.CHANGELOG_PROVEDORES }}
           CHANGELOG_MODELO: ${{ inputs.modelo || vars.CHANGELOG_MODELO }}
           CHANGELOG_MODELO_RESERVA: ${{ inputs.modelo_reserva || vars.CHANGELOG_MODELO_RESERVA }}
+          CHANGELOG_MODELO_MUSE: ${{ vars.CHANGELOG_MODELO_MUSE }}
         shell: bash
         run: |
           set -euo pipefail
 
           ATIVOS=0
-          for NOME in GEMINI_API_KEY GROQ_API_KEY OPENROUTER_API_KEY \
+          for NOME in MODEL_API_KEY GEMINI_API_KEY GROQ_API_KEY OPENROUTER_API_KEY \
                       MISTRAL_API_KEY CEREBRAS_API_KEY GITHUB_TOKEN; do
             if [[ -n "${!NOME:-}" ]]; then
               echo "$NOME: configurada"

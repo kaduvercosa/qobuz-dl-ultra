@@ -63,8 +63,25 @@ def sem_throttle_de_verdade(monkeypatch):
     teste que faz uma requisição de verdade esperaria 1s real (ver
     test_throttle_e_respeitado_apos_requisicao, que precisa inspecionar
     a CHAMADA ao sleep, não sofrer o tempo dela)."""
+    # Não mockar asyncio.sleep global: a tarefa do vigia de demora
+    # do núcleo acorda com sleep(1) e o mock instantâneo a faria
+    # girar sem ceder o laço (busy-loop, teste travado). O throttle
+    # de 1 req/s é o limitador: mocka a aquisição dele e o dormir
+    # do vigia (retry em fatias conferindo o relógio).
     mock_sleep = AsyncMock()
-    monkeypatch.setattr(musicbrainz.asyncio, "sleep", mock_sleep)
+    limitador = AsyncMock()
+    monkeypatch.setattr(musicbrainz, "_get_limitador", lambda: limitador)
+    from ultra_core import demora as _demora_nucleo
+
+    async def _dormir_async_instantaneo(self, segundos, espera=None):
+        return None
+
+    monkeypatch.setattr(
+        _demora_nucleo.VigiaDemora, "dormir_async", _dormir_async_instantaneo
+    )
+    monkeypatch.setattr(
+        _demora_nucleo.VigiaDemora, "dormir_sync", lambda self, s, e=None: None
+    )
     return mock_sleep
 
 

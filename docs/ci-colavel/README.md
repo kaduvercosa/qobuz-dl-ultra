@@ -32,7 +32,7 @@ unificação -- não há mais modelo dele aqui.
 
 | `tests-python-novo.yml` | `.github/workflows/tests-python-novo.yml` (novo) | Colado e idêntico ao ativo: semanal/manual leve, sem minuto de PR/push; Python 3.15t free-threaded como job normal e 3.16-dev experimental (`continue-on-error`), instalação mínima sem `[all]`, `--only-binary=:all:` no 3.15t e `DeprecationWarning` do `qobuz_dl` como erro. Depois de colar, rodar manual uma vez e conferir. |
 
-| `changelog.yml` | `.github/workflows/changelog.yml` | Colado e idêntico ao ativo: workflow reutilizável dono aqui; em tag nova gera as notas e publica o artifact `changelog-<tag>` só com `changelog.md` integral, antes do passo da release (prova real só na próxima tag). |
+| `changelog.yml` | `.github/workflows/changelog.yml` | Colado e idêntico ao ativo: workflow reutilizável dono aqui (consumidores pinam o SHA completo; o gerador é baixado no `job.workflow_sha` deste workflow, nunca `github.workflow_sha` do chamador); em tag nova gera as notas (cadeia de IAs começa pelo provedor `muse`, `MODEL_API_KEY`/`muse-spark-1.3`, sem o secret segue a cadeia anterior) e publica o artifact `changelog-<tag>` só com `changelog.md` integral, antes do passo da release. |
 | `publicar-wiki.yml` | `.github/workflows/publicar-wiki.yml` | Colado e idêntico ao ativo: publica `docs/wiki/` na wiki e apaga a branch `wiki-publicacao-temp` após sucesso. |
 | `dependabot-auto-merge.yml` | `.github/workflows/dependabot-auto-merge.yml` | Colado e idêntico ao ativo. |
 

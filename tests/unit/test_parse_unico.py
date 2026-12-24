@@ -135,12 +135,20 @@ def test_ponte_mp3_tags_letra_capa_um_save(tmp_path, monkeypatch):
     leitura = ler_arquivo_cacheado(caminho, VOCABULARIO)
     assert leitura.tags["TITLE"] == ["Oi"]
     assert leitura.letra_texto == "[00:01.00]ola"
+    # Origem do MP3 mora na descrição do USLT: leitura delegada
+    # recupera (sem ela o --refazer-pausas sobrescreveria letra
+    # de outro provedor).
+    assert leitura.letra_fonte == "Qobuz"
     assert leitura.capa == b"\xff\xd8\xff\xe0capa"
 
 
 def test_cache_por_assinatura_sem_reparse_e_invalida_ao_gravar(tmp_path, monkeypatch):
     caminho = _flac_minimo(tmp_path / "a.flac")
     monkeypatch.setattr(sessao_arquivo, "FLAC", _FlacContado)
+    # Leitura delegada abre pelo FLAC do núcleo 0.10: conta lá também.
+    from ultra_core.tags import escrita as _escrita_nucleo
+
+    monkeypatch.setattr(_escrita_nucleo, "FLAC", _FlacContado)
     _FlacContado.aberturas = 0
 
     primeira = ler_arquivo_cacheado(caminho, VOCABULARIO)

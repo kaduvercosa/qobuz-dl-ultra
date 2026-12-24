@@ -11,7 +11,9 @@ para `ultra_core`.
 
 from __future__ import annotations
 
+import asyncio as asyncio
 import sys as _sys
+import time as time
 import types as _types
 from typing import Any
 
@@ -79,6 +81,10 @@ from ultra_core.http_resiliente import (
 
 # Nomes privados e módulos importados que o `import *` não traz, mas que
 # código e testes acessam via este módulo (ex.: `resilient_http.time`).
+# O núcleo 0.10 não importa asyncio/time neste módulo (dorme pelo
+# vigia de demora, em fatias de 1 s): reexporta os módulos para os
+# mocks antigos continuarem achando a costura (asyncio/time acima).
+
 globals().update(
     {nome: valor for nome, valor in vars(_nucleo).items() if not nome.startswith("__")}
 )

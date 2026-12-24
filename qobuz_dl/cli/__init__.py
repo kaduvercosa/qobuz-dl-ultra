@@ -3416,6 +3416,9 @@ def _configurar_demora_da_cli(argv: list[str]) -> Any:
         accent=_load_accent_rgb(),
         # Só --quiet: -q é qualidade (dl -q 27), não silêncio.
         quiet=modo_env == "quiet" or "--quiet" in argv,
+        # off vale mesmo se o vigia nasceu antes do ambiente: a
+        # ponte sincroniza o efetivo no vigia do núcleo (rede).
+        ativo=modo_env not in {"off", "0", "nao", "não", "false"},
         json_modo=json_modo,
         atalho=_atalho_pedido(argv),
         cor=False if ("--no-color" in argv or "NO_COLOR" in os.environ) else None,

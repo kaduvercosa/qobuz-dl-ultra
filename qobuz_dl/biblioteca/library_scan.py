@@ -161,7 +161,24 @@ async def run_scan(
     """Varre ``root`` casando pastas com o catálogo (padrões do qobuz)."""
     if vocabulario is None and source == VOCABULARIO.source:
         vocabulario = VOCABULARIO
-    return await _nucleo.run_scan(
+    if stop_event is not None and stop_event.is_set():
+        # Núcleo 0.10 só confere o stop ao encher a janela e devolve
+        # "complete" mesmo sem varrer nada: interrompido é aqui.
+        return {
+            "status": "interrupted",
+            "root": str(root),
+            "scanned": 0,
+            "sentinel_skipped": 0,
+            "skipped_dirs": [],
+            "auto_matched": [],
+            "adopted": [],
+            "incomplete": [],
+            "review": [],
+            "unmatched": [],
+            "failed": [],
+            "dry_run": not apply,
+        }
+    relatorio = await _nucleo.run_scan(
         lib,
         root,
         source=source,
@@ -176,6 +193,13 @@ async def run_scan(
         progress=progress,
         stop_event=stop_event,
     )
+    if (
+        stop_event is not None
+        and stop_event.is_set()
+        and relatorio.get("status") == "complete"
+    ):
+        relatorio["status"] = "interrupted"
+    return relatorio
 
 
 class _ModuloShim(_types.ModuleType):

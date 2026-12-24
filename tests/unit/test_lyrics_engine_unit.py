@@ -393,7 +393,9 @@ def test_fetch_and_inject_qobuz_plain_failure(engine, tmp_path, monkeypatch):
 
     salvou = MagicMock(return_value=True)
     monkeypatch.setattr(engine, "_save_lrc_file", salvou)
-    # Sem rede: as outras fontes nao devolvem nada.
+    # Sem rede de verdade: só a fonte Qobuz (as outras criam cliente
+    # próprio e no CI achavam letra sincronizada p/ Artist/Track).
+    monkeypatch.setattr(engine, "PROVIDERS", ("_provider_qobuz",))
     monkeypatch.setattr(
         engine, "_fetch_musixmatch_lyrics", lambda *args, **kwargs: None
     )

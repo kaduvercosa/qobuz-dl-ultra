@@ -98,6 +98,7 @@ def test_relacionados_faixa_album_e_pasta_vazia_com_undo(tmp_path, monkeypatch):
         "cover.jpg",
         ".streamrip.json",
         ".report.json",
+        ".report.json.journal",
         "report.html",
         "Meu álbum - Tracklist.txt",
         "Digital Booklet.txt",
@@ -111,8 +112,8 @@ def test_relacionados_faixa_album_e_pasta_vazia_com_undo(tmp_path, monkeypatch):
     previa = _organizar(raiz, tmp_path, dry_run=True, show_files=True)
     assert previa["errors"] == 0 and previa["avisos"] == []
     assert previa["sidecars_faixa"] == 7
-    assert previa["sidecars_album"] == 9
-    assert previa["sidecars"] == 16
+    assert previa["sidecars_album"] == 10
+    assert previa["sidecars"] == 17
     seriam = {
         os.path.relpath(p, raiz) for p in previa["pastas_vazias_seriam_removidas"]
     }
@@ -137,6 +138,7 @@ def test_relacionados_faixa_album_e_pasta_vazia_com_undo(tmp_path, monkeypatch):
         "cover.jpg",
         ".streamrip.json",
         ".report.json",
+        ".report.json.journal",
         "report.html",
         "Meu álbum - Tracklist.txt",
         "Digital Booklet.txt",

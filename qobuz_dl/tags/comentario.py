@@ -6,13 +6,12 @@ cabeçalho de categoria só no painel (na tag vão as linhas de sempre,
 na ordem canônica, sem ``01 ORIGEM``), slot vazio colapsa (sem
 placeholder) e nota do usuário mora sempre na categoria 08, no fim.
 
-O ultra-core publicado (0.9.4, faixa ``>=0.9.1,<0.10`` sem subir o
-piso de propósito) ainda não tem esse registro. Por isso este módulo
-é uma **ponte com reserva local mínima**: com o núcleo novo ele
-delega tudo a ``ultra_core.comentario``; com o publicado, a reserva
-abaixo reproduz o mesmo contrato só para os slots que este programa
-grava/lê. Quando o núcleo novo publicar e o pin subir, apague a
-reserva (funções ``_reserva_*``) e deixe só a delegação -- os
+Desde a 2.8.0 o pin é ``ultra-core>=0.10.0,<0.11`` e o núcleo
+publicado tem esse registro. Este módulo segue como **ponte com
+reserva local mínima** por detecção de recurso: com o núcleo da
+faixa ele delega tudo a ``ultra_core.comentario``; com núcleo
+anterior fora da faixa, a reserva abaixo reproduz o mesmo contrato
+só para os slots que este programa grava/lê -- os
 chamadores (``metadata``, ``retro_tags``, ``lyrics_comment``,
 ``link_tags``, painel do ``inspect``) já falam só com esta ponte.
 
@@ -152,9 +151,31 @@ def cabecalho_da_categoria(slot: str) -> str:
     return f"{endereco} {titulo}"
 
 
-try:  # núcleo novo (registro único): delega tudo a ele
+try:  # núcleo com o registro único: delega se ele preservar o legado
     _nucleo: Any = importlib.import_module("ultra_core.comentario")
-except ImportError:  # ultra-core publicado (0.9.4): reserva local abaixo
+except ImportError:  # núcleo sem o registro: reserva local abaixo
+    _nucleo = None
+
+
+def _nucleo_preserva_legado(modulo: Any) -> bool:
+    """Sonda: o núcleo 0.10.0 perde nota após campo legado (devin PR #97).
+
+    A reserva local já trata os legados (nota após Cover, cabeçalho
+    sem rótulos, link com tabulações/sem espaço); delegar a um núcleo
+    que os perde apagaria nota do usuário na regravada. Só delega
+    quando a sonda passa -- núcleo corrigido volta a assumir sozinho.
+    """
+    try:
+        forcado = modulo.forcar_ordem_canonica_comentario(
+            "Qobuz | 24b/96kHz | Estéreo | Trk ID: 1"
+        )
+    except Exception:  # noqa: BLE001 -- sonda: qualquer falha = reserva
+        return False
+    texto = str(forcado)
+    return "Fonte: Qobuz" in texto and "Qualidade: 24b/96kHz / Estéreo" in texto
+
+
+if _nucleo is not None and not _nucleo_preserva_legado(_nucleo):
     _nucleo = None
 
 USANDO_NUCLEO = _nucleo is not None

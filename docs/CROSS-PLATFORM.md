@@ -1,8 +1,8 @@
 # Cross-platform: Windows, macOS, Linux, iOS/a-Shell e Termux
 
 Adoção da fatia cross-platform do núcleo (`ultra_core.plataforma`,
-PR #34 do ultra-core). O pin continua `ultra-core>=0.9.1,<0.10`,
-sem subir o piso: `qobuz_dl/auxiliares/plataforma.py` é uma **ponte
+PR #34 do ultra-core). Na 2.8.0 o pin é `ultra-core>=0.10.0,<0.11`
+(núcleo 0.10.0 publicado primeiro): `qobuz_dl/auxiliares/plataforma.py` é uma **ponte
 de compatibilidade** que delega ao núcleo quando ele tem as
 primitivas e usa reserva local equivalente com um núcleo anterior à
 fatia, sem mudar chamador.
@@ -110,10 +110,10 @@ alerta por issue para afirmar. O estado de cada modelo está em
 - Substituição/renomeação/remoção atômicas repetem sob WinError 5/32/33 (leitor, antivírus ou outro comando segurando o arquivo), incluindo fila, journals, config e credenciais.
 - A imagem Docker inclui `/setup/iniciar.py` e o usa como entrypoint; o compose monta o mesmo caminho.
 
-## Aviso de demora (master, não lançado)
+## Aviso de demora (a partir da 2.8.0)
 
-Sem thread nova em nenhuma plataforma (a-Shell incluso): tarefa do laço principal no caminho assíncrono e dormidas em fatias de até 1 s no síncrono. Tela estreita (< 60 colunas, iPhone) abrevia numa linha física; não-TTY/pipe só permanentes sem ANSI; `NO_COLOR`/`--no-color` sem cor; sem Unicode, ASCII. PyPI segue 2.7.12 até o lançamento.
+Sem thread nova em nenhuma plataforma (a-Shell incluso): tarefa do laço principal no caminho assíncrono e dormidas em fatias de até 1 s no síncrono. Tela estreita (< 60 colunas, iPhone) abrevia numa linha física; não-TTY/pipe só permanentes sem ANSI; `NO_COLOR`/`--no-color` sem cor; sem Unicode, ASCII. A partir da 2.8.0.
 
-## ffmpeg: descoberta segura (master, não lançado; PyPI 2.7.12)
+## ffmpeg: descoberta segura (a partir da 2.8.0)
 
 Todos os usos (remux segmentado, integridade, `inspect`, capa sem Pillow, ReplayGain, `doctor`) resolvem o ffmpeg pelo mesmo helper (`auxiliares/ffmpeg.py`, ponte/reserva local enquanto o ultra-core publicado não tem `ultra_core.ffmpeg`): explícito (`--ffmpeg-location` ou `ffmpeg_location` no `config.ini`, pasta ou arquivo estilo yt-dlp, com expansão de `~`/variáveis; inválido avisa e não cai para outro) > PATH sem a pasta atual (nunca `./bin/ffmpeg` do cwd; no Windows só `.exe`/`.com`, wrapper `.bat`/`.cmd` recusado) > `$APPDIR/bin` do a-Shell. `~/Documents/bin/ffmpeg.wasm` não é executável pelo Python — o nativo tem prioridade e o wasm é ignorado com aviso. Sonda de versão/features com cache; remux com preflight antes dos segmentos, timeout e kill no cancelamento; timeout/erro de execução/feature ausente são "não verificado", nunca "corrompido". O `doctor` mostra origem/versão/features e trata `ffprobe` como só informativo (o programa não o usa).
