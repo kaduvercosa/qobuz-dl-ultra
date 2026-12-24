@@ -2389,6 +2389,14 @@ async def _retry_fila(qobuz: Any, arguments: Any) -> int:
 
     fila_obj = _fila.Fila()
     modo = _atalho.ativo()
+    if _eh_fila_retry(arguments):
+        itens_retry = [str(i) for i in getattr(arguments, "items", []) or []]
+        if len(itens_retry) > 1 or (itens_retry and not itens_retry[0].isdigit()):
+            qobuz._fila_sem_mexer = True
+            if modo is not None:
+                modo.sem_resumo = True
+            ui.emit_always("Uso: qobuz-dl fila retry [N] [--atalho] [--simular]")
+            return 2
     somente = _retry_somente(arguments)
     _selecionados, total_falhos = _fila.selecionar_falhos(
         fila_obj, somente, simular=True
@@ -2446,13 +2454,19 @@ async def _retry_fila(qobuz: Any, arguments: Any) -> int:
                     elif flag.startswith(("-d=", "--directory=")):
                         destino_item = flag.split("=", 1)[1]
                 destino_antes = getattr(qobuz, "directory", "")
+                ajustes = getattr(qobuz, "settings", None)
+                raiz_antes = getattr(ajustes, "library_root", None)
                 if destino_item:
                     qobuz.directory = destino_item
+                    if ajustes is not None:
+                        ajustes.library_root = destino_item
                 try:
                     await qobuz.download_list_of_urls([item.link])
                 finally:
                     if destino_item:
                         qobuz.directory = destino_antes
+                        if ajustes is not None:
+                            ajustes.library_root = raiz_antes
                 detalhe_nativo = coletor.detalhe_link()
                 if not (
                     detalhe_nativo.get("total")
@@ -2609,14 +2623,8 @@ async def _baixar_fontes(qobuz: Any, fontes: list[str], arguments: Any = None) -
             ao_item_fim=coletor.finalizar_item,
             restricoes=restricoes,
             detalhe_de=lambda _item: coletor.detalhe_link(),
-            flags_falha=[
-                *[f for f in restricoes if f != "--dry-run"],
-                *(
-                    ["-d", str(qobuz.directory)]
-                    if getattr(qobuz, "directory", "")
-                    else []
-                ),
-            ],
+            flags_falha=[f for f in restricoes if f != "--dry-run"],
+            destino_nativo=str(getattr(qobuz, "directory", "") or ""),
         )
     except _fila.FilaOcupada as exc:
         fechar()
@@ -3228,7 +3236,7 @@ async def async_main() -> None:
             from qobuz_dl import atalho as _atalho_cedo
 
             _partida.parar()
-            _modo_cedo = _atalho_cedo.preparar(offline_args, "", {})
+            _modo_cedo = _atalho_cedo.preparar(offline_args)
             _qobuz_cedo = _NS(directory="", _login_falhou="", _fila_sem_mexer=True)
             try:
                 _codigo_cedo = await _retry_fila(_qobuz_cedo, offline_args)

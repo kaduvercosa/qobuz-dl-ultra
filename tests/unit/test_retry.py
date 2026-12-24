@@ -714,3 +714,81 @@ def test_devin_retry_so_tidal_sem_config_qobuz(tmp_path, monkeypatch):
     assert "13/13" in feito.stdout
     assert fila.Fila().falhos() == []
     assert registro.exists()
+
+
+def test_devin_destino_so_para_item_nativo(tmp_path):
+    f = fila.Fila(str(tmp_path / "fila"))
+    f.adicionar(Q1)
+    f.adicionar(T_PARCIAL)
+
+    async def baixar(urls):
+        raise RuntimeError("falhou")
+
+    async def delegar(item, posicao, total, *args, **kwargs):
+        return {
+            "ok": False,
+            "motivo": "tempo esgotado (rede)",
+            "itens": [
+                {
+                    "nome": "KATSEYE — WILD",
+                    "prontas": 12,
+                    "total": 13,
+                    "falhas": 1,
+                    "faltaram": [
+                        {"numero": "07", "titulo": "Hootie", "motivo": "rede"}
+                    ],
+                }
+            ],
+        }
+
+    resultado = asyncio.run(
+        fila.consumir(
+            baixar,
+            fila=f,
+            delegar=delegar,
+            destino_nativo="/musica/qobuz",
+        )
+    )
+    assert len(resultado.falharam) == 2
+    por_link = {i.link: i for i in f.falhos()}
+    assert por_link[Q1].flags == ["-d", "/musica/qobuz"]
+    assert "-d" not in por_link[T_PARCIAL].flags
+
+
+def test_devin_fila_retry_operando_invalido_nao_baixa(qobuz_falso, capsys):
+    f = fila.Fila()
+    _falho(f, Q1)
+    for itens in (["album"], ["1", "2"]):
+        args = argparse.Namespace(
+            command="fila", action="retry", items=itens, atalho=False, simular=False
+        )
+        codigo = asyncio.run(cli._retry_fila(qobuz_falso(), args))
+        assert codigo == 2
+        assert "Uso: qobuz-dl fila retry" in capsys.readouterr().out
+    assert qobuz_falso.baixados == []
+    assert len(fila.Fila().falhos()) == 1
+
+
+def test_devin_retry_destino_troca_library_root_junto(qobuz_falso, tmp_path, capsys):
+    f = fila.Fila()
+    item = _falho(f, Q1)
+    destino = str(tmp_path / "viagem")
+    item.flags = ["-d", destino]
+    f._regravar(item)
+    qobuz_falso.cenarios[Q1] = (1, 12, [])
+    qobuz = qobuz_falso()
+    qobuz.directory = str(tmp_path / "padrao")
+    qobuz.settings = SimpleNamespace(library_root=str(tmp_path / "padrao"))
+    vistos = []
+    original = qobuz.download_list_of_urls
+
+    async def espiao(urls):
+        vistos.append((qobuz.directory, qobuz.settings.library_root))
+        await original(urls)
+
+    qobuz.download_list_of_urls = espiao
+    codigo = asyncio.run(cli._retry_fila(qobuz, _args_retry()))
+    capsys.readouterr()
+    assert codigo == 0
+    assert vistos == [(destino, destino)]
+    assert qobuz.settings.library_root == str(tmp_path / "padrao")

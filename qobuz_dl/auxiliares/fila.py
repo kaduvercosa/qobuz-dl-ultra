@@ -2612,6 +2612,23 @@ async def _rodar_herdando(comando: list[str], ambiente: dict[str, str]) -> int:
 
 # ----------------------------------------------------------------------------
 # Consumidor: roda dentro do `dl`
+def _flags_da_falha(
+    item: Item, flags_falha: Iterable[str], destino_nativo: str
+) -> list[str]:
+    """Flags gravadas no falho; destino só p/ item baixado nativamente
+    (delegado mantém o destino do dono, nunca o do Qobuz)."""
+    flags = [str(flag) for flag in flags_falha]
+    if (
+        destino_nativo
+        and item.dono == PROGRAMA_LOCAL
+        and item.perfil == perfil_ambiente(PROGRAMA_LOCAL)
+        and "-d" not in flags
+        and "--directory" not in flags
+    ):
+        flags += ["-d", destino_nativo]
+    return flags
+
+
 # ----------------------------------------------------------------------------
 async def consumir(
     baixar: Callable[[list[str]], Awaitable[Any]],
@@ -2629,6 +2646,7 @@ async def consumir(
     restricoes: Iterable[str] = (),
     detalhe_de: Callable[[Item | None], dict[str, Any]] | None = None,
     flags_falha: Iterable[str] = (),
+    destino_nativo: str = "",
 ) -> Resultado:
     """Esvazia a fila única, um link por vez, na ordem global de chegada.
 
@@ -2806,9 +2824,11 @@ async def consumir(
                 if item is not None and simulacao:
                     retidos.append(item)  # simulação não muda a fila
                 elif item is not None:
-                    for flag in flags_falha:
+                    for flag in _flags_da_falha(
+                        item_virtual, flags_falha, destino_nativo
+                    ):
                         if flag not in item.flags:
-                            item.flags.append(str(flag))
+                            item.flags.append(flag)
                     f.falhar(item, registro.motivo or motivo, nome=registro.nome)
                 elif not simulacao:
                     f.registrar_falho(
@@ -2816,7 +2836,9 @@ async def consumir(
                         registro.motivo or motivo,
                         perfil=item_virtual.perfil,
                         nome=registro.nome,
-                        flags=[str(flag) for flag in flags_falha],
+                        flags=_flags_da_falha(
+                            item_virtual, flags_falha, destino_nativo
+                        ),
                     )
             elif item is not None:
                 if simulacao:
