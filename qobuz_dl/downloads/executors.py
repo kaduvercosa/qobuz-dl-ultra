@@ -20,13 +20,32 @@ from __future__ import annotations
 
 import os
 import threading
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from typing import Any
 
+from qobuz_dl.auxiliares.executores import isolada
+
 _lock = threading.Lock()
-_heavy: ThreadPoolExecutor | None = None
+
+
+class _PoolIsolado(ThreadPoolExecutor):
+    """Pool cujas threads não herdam nem guardam contexto entre tarefas.
+
+    No free-threaded (3.15t), a thread do pool nasceria com o
+    ``contextvars`` de quem criou o pool e o manteria entre tarefas:
+    orçamento HTTP/settings de uma faixa vazariam p/ outra. Cada
+    ``submit`` roda num contexto vazio; quem quer propagar copia o
+    contexto explicitamente (``rodar``/``ui.run_in_executor``), e esse
+    ``contexto.run`` continua valendo dentro do contexto vazio.
+    """
+
+    def submit(self, fn: Any, /, *args: Any, **kwargs: Any) -> Future[Any]:
+        return super().submit(isolada(fn, *args, **kwargs))
+
+
+_heavy: _PoolIsolado | None = None
 _heavy_workers: int | None = None
-_lyrics: ThreadPoolExecutor | None = None
+_lyrics: _PoolIsolado | None = None
 _lyrics_workers: int | None = None
 
 # Os provedores de letra limitam requisições (429): mais de 3 buscas ao mesmo
@@ -56,7 +75,7 @@ def heavy_workers_para(max_workers: int, cpu_count: int | None = None) -> int:
     return max(pedido, pela_cpu)
 
 
-def heavy_executor(max_workers: int | None = None) -> ThreadPoolExecutor:
+def heavy_executor(max_workers: int | None = None) -> _PoolIsolado:
     """Devolve o pool global sem criar pools concorrentes de tamanhos distintos.
 
     ``max_workers`` deve ser o valor de ``settings.max_workers``. Como as
@@ -75,7 +94,7 @@ def heavy_executor(max_workers: int | None = None) -> ThreadPoolExecutor:
     if _heavy is None:
         with _lock:
             if _heavy is None:
-                _heavy = ThreadPoolExecutor(
+                _heavy = _PoolIsolado(
                     max_workers=requested,
                     thread_name_prefix="qobuz-heavy",
                 )
@@ -88,7 +107,7 @@ def heavy_executor_workers() -> int | None:
     return _heavy_workers
 
 
-def lyrics_executor(max_workers: int | None = None) -> ThreadPoolExecutor:
+def lyrics_executor(max_workers: int | None = None) -> _PoolIsolado:
     """Pool próprio (e pequeno) para buscar/gravar letras.
 
     Letras são trabalho de REDE com esperas (cooldown de 429, timeouts). Se
@@ -105,7 +124,7 @@ def lyrics_executor(max_workers: int | None = None) -> ThreadPoolExecutor:
     if _lyrics is None:
         with _lock:
             if _lyrics is None:
-                _lyrics = ThreadPoolExecutor(
+                _lyrics = _PoolIsolado(
                     max_workers=workers,
                     thread_name_prefix="qobuz-lyrics",
                 )
@@ -141,37 +160,37 @@ def lyrics_executor_workers() -> int | None:
 MAX_ESCRITA_WORKERS = 8
 MAX_SCAN_WORKERS = 4
 
-_escrita: ThreadPoolExecutor | None = None
-_scan: ThreadPoolExecutor | None = None
+_escrita: _PoolIsolado | None = None
+_scan: _PoolIsolado | None = None
 
 
-def escrita_executor() -> ThreadPoolExecutor:
+def escrita_executor() -> _PoolIsolado:
     """Pool de escrita do download (bytes da rede -> disco)."""
     global _escrita
     if _escrita is None:
         with _lock:
             if _escrita is None:
-                _escrita = ThreadPoolExecutor(
+                _escrita = _PoolIsolado(
                     max_workers=MAX_ESCRITA_WORKERS,
                     thread_name_prefix="qobuz-escrita",
                 )
     return _escrita
 
 
-def scan_executor() -> ThreadPoolExecutor:
+def scan_executor() -> _PoolIsolado:
     """Pool de leitura/varredura (tags de arquivos existentes, índice)."""
     global _scan
     if _scan is None:
         with _lock:
             if _scan is None:
-                _scan = ThreadPoolExecutor(
+                _scan = _PoolIsolado(
                     max_workers=MAX_SCAN_WORKERS,
                     thread_name_prefix="qobuz-scan",
                 )
     return _scan
 
 
-def executor_dedicado(nome: str, max_workers: int | None = None) -> ThreadPoolExecutor:
+def executor_dedicado(nome: str, max_workers: int | None = None) -> _PoolIsolado:
     """Pool dedicado ``nome``: ``escrita``, ``pos``, ``scan`` ou ``letras``."""
     if nome == "escrita":
         return escrita_executor()

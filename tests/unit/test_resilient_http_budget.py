@@ -3,11 +3,10 @@
 Sem rede: o cliente é um dublê com `.get` que devolve respostas prontas.
 """
 
-import threading
-
 import pytest
 
 from qobuz_dl import resilient_http as rh
+from qobuz_dl.auxiliares.executores import thread_isolada
 
 pytestmark = pytest.mark.unit
 
@@ -113,10 +112,10 @@ def test_cooldown_publicado_por_outra_faixa_e_pulado_na_hora(monkeypatch):
 def test_orcamento_nao_vaza_para_fora_do_with_nem_para_outras_threads():
     vistos = []
     with rh.http_budget(10):
-        thread = threading.Thread(target=lambda: vistos.append(rh._budget.get()))
+        thread = thread_isolada(lambda: vistos.append(rh._budget.get()))
         thread.start()
         thread.join()
-    assert vistos == [None]  # thread nova começa sem orçamento
+    assert vistos == [None]  # thread isolada começa sem orçamento
     assert rh._budget.get() is None
 
 

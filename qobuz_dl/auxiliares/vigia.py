@@ -29,6 +29,8 @@ import threading
 import time
 from collections.abc import Callable, Mapping
 
+from qobuz_dl.auxiliares.executores import thread_isolada
+
 logger = logging.getLogger(__name__)
 
 ENV_LIMITE = "QOBUZ_DL_ATALHO_LIMITE_S"
@@ -122,9 +124,7 @@ class Vigia:
     def iniciar(self) -> None:
         if self.limite <= 0 or self._thread is not None:
             return
-        self._thread = threading.Thread(
-            target=self._rodar, name="qobuz-vigia", daemon=True
-        )
+        self._thread = thread_isolada(self._rodar, name="qobuz-vigia", daemon=True)
         self._thread.start()
 
     def parar(self) -> None:

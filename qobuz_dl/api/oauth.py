@@ -21,6 +21,8 @@ from urllib.parse import parse_qs, urlencode, urlparse
 
 import httpx
 
+from qobuz_dl.auxiliares.executores import thread_isolada
+
 logger = logging.getLogger(__name__)
 
 # Qobuz desktop OAuth application.  Keep this pair together: do not combine
@@ -331,10 +333,8 @@ async def obtain_authorization_code(
         return await obtain_authorization_code(port, no_browser=True, accent=accent)
 
     server.timeout = 0.5
-    thread = threading.Thread(
-        target=server.serve_forever,
-        kwargs={"poll_interval": 0.2},
-        daemon=True,
+    thread = thread_isolada(
+        server.serve_forever, kwargs={"poll_interval": 0.2}, daemon=True
     )
     thread.start()
     try:

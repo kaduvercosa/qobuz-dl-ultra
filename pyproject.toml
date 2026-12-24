@@ -117,7 +117,10 @@ all = [
 ]
 dev = [
     "pytest>=8",
-    "pytest-asyncio>=0.24",
+    # 3.16 removeu get/set_event_loop_policy: so o pytest-asyncio
+    # 2.0.0a1+ roda nele (e ele largou o Python 3.10, dai o marcador).
+    "pytest-asyncio>=0.24; python_version < '3.16'",
+    "pytest-asyncio>=2.0.0a1; python_version >= '3.16'",
     "pytest-httpx>=0.30",
     "types-aiofiles",
     # tests/network/test_qopy_respx.py faz `import respx` no topo: sem ele a

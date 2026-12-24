@@ -78,6 +78,8 @@ import uuid
 from dataclasses import dataclass, field
 from typing import Any, Awaitable, Callable, Iterable
 
+from qobuz_dl.auxiliares.executores import thread_isolada
+
 logger = logging.getLogger(__name__)
 
 TOKEN = "@fila"  # no lugar de um link: "esvazie a fila"
@@ -708,7 +710,7 @@ def _com_prazo(
             resultado.append((None, f"{type(exc).__name__}: {exc}"))
 
     try:
-        fio = threading.Thread(target=alvo, daemon=True)
+        fio = thread_isolada(alvo, daemon=True)
         fio.start()
     except Exception:
         alvo()
@@ -2776,7 +2778,7 @@ async def _rodar_ios(
         while not parar.wait(5.0):
             fila_local.marcar_ativo()
 
-    renovador = threading.Thread(target=_renovar, daemon=True)
+    renovador = thread_isolada(_renovar, daemon=True)
     renovador.start()
     try:
         estado = os.system(linha)

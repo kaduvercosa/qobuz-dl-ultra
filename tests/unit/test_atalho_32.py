@@ -333,7 +333,7 @@ def test_eventos_fase_e_motivo_curto_no_json_interno(tmp_path):
         },
     )
     events.fechar()
-    linhas = [json.loads(x) for x in destino.read_text().splitlines()]
+    linhas = [json.loads(x) for x in destino.read_text(encoding="utf-8").splitlines()]
     fase = next(e for e in linhas if e["evento"] == "fase")
     assert fase["fase"] == "letra" and fase["numero"] == 7
     faixa = next(e for e in linhas if e["evento"] == "faixa")

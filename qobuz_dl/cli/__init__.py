@@ -21,7 +21,6 @@ import signal
 import string
 import sys
 import tempfile
-import threading
 import time
 from collections.abc import Callable
 from datetime import datetime
@@ -46,6 +45,7 @@ from qobuz_dl import rede, ui
 from qobuz_dl.api import auth as _auth
 from qobuz_dl.api.bundle import Bundle
 from qobuz_dl.auxiliares import fuzzy, update_check
+from qobuz_dl.auxiliares.executores import thread_isolada
 from qobuz_dl.auxiliares.utils import checar_binarios_externos, get_config_paths
 from qobuz_dl.configuracao import perfil
 from qobuz_dl.configuracao.config_padroes import valor_bool, valor_texto
@@ -2100,7 +2100,7 @@ def _start_update_probe(timeout: float = 1.2) -> Callable[[], Any]:
         except Exception as e:
             logger.debug("Checagem de atualização falhou: %s: %s", type(e).__name__, e)
 
-    worker = threading.Thread(target=_consultar, daemon=True)
+    worker = thread_isolada(_consultar, daemon=True)
     worker.start()
 
     def _esperar() -> Any:
