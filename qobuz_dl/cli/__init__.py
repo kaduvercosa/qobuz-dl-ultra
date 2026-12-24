@@ -17,6 +17,7 @@ import io
 import json
 import logging
 import os
+import re
 import signal
 import string
 import sys
@@ -2885,17 +2886,29 @@ def _dispensa_assistente(argv: list) -> bool:
     return comando in _COMANDOS_SEM_ASSISTENTE
 
 
-def _barrar_assistente_no_atalho() -> None:
+def _barrar_assistente_no_atalho(argv: list | None = None) -> None:
     """No Atalho, assistente pendente não abre prompt oculto.
 
     O Long Command não mostra perguntas nem recebe respostas: em vez
     de esperar input invisível, o resultado é a instrução de concluir
-    a primeira configuração no terminal uma vez.
+    a primeira configuração no terminal uma vez -- no MESMO perfil
+    selecionado (`--perfil`/ambiente), senão configura o padrão e o
+    download continua bloqueado.
     """
     if ui.estado.atalho:
+        perfil = os.environ.get("QOBUZ_DL_PROFILE", "").strip()
+        tokens = list(sys.argv[1:] if argv is None else argv)
+        for indice, token in enumerate(tokens):
+            if token in ("--perfil", "--profile") and indice + 1 < len(tokens):
+                perfil = tokens[indice + 1]
+            elif token.startswith(("--perfil=", "--profile=")):
+                perfil = token.split("=", 1)[1]
+        comando = "qobuz-dl"
+        if perfil and re.fullmatch(r"[\w.-]+", perfil, flags=re.UNICODE):
+            comando = f"qobuz-dl --perfil {perfil}"
         ui.emitir_resultado_atalho(
             "Primeira configuração pendente: abra o a-Shell e rode "
-            "qobuz-dl uma vez para configurar e entrar na conta; "
+            f"{comando} uma vez para configurar e entrar na conta; "
             "depois o Atalho baixa normalmente."
         )
         sys.exit(1)

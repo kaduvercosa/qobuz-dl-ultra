@@ -434,3 +434,15 @@ def test_assistente_pendente_no_atalho_nao_abre_prompt(tmp_path, monkeypatch, ca
     saida = capsys.readouterr()
     assert "Primeira configuração pendente" in saida.out
     assert saida.err == ""
+
+
+def test_assistente_pendente_cita_o_perfil_selecionado(capsys):
+    from qobuz_dl import cli
+
+    ui.configure(quiet=True, color=False, atalho=True)
+    with pytest.raises(SystemExit):
+        cli._barrar_assistente_no_atalho(
+            ["--perfil", "casa", "dl", "--atalho", "https://play.qobuz.com/track/1"]
+        )
+    saida = capsys.readouterr()
+    assert "rode qobuz-dl --perfil casa uma vez" in saida.out
