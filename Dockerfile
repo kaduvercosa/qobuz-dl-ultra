@@ -1,5 +1,5 @@
 # Usa uma versão oficial e leve do Python. Alinhada com a versão usada
-# no CI (tests.yml) -- o projeto suporta 3.10 a 3.14 (ver
+# no CI (tests.yml) -- o projeto suporta 3.10 a 3.15 (ver
 # requires-python/classifiers no pyproject.toml), 3.12 é só o que
 # testamos por padrão.
 FROM python:3.12-slim

@@ -214,7 +214,7 @@ O ISRC é da gravação, então um remaster, uma versão ao vivo ou a versão "c
 
 **Saída em JSON.** `--json` funciona em `doctor`, `library`, `stats`, `config` e `duplicates`, e nesses casos as mensagens de progresso ficam em silêncio e o terminal recebe o JSON. Avisos e erros continuam aparecendo (no mesmo stream), então em caso de erro o resultado pode não ser um JSON válido: confira o código de saída antes de ler. Em `library`, `reset-stuck` e `unmark` recusam o `--json`, porque alteram o catálogo. O `scan --json ARQUIVO` é outra coisa: grava o relatório num arquivo. O `doctor --fix --json` devolve `{"correcoes": [...], "verificacoes": [...]}`.
 
-**Referência completa.** [`docs/COMANDOS.md`](docs/COMANDOS.md) lista todos os comandos, apelidos, opções, padrões e os códigos de saída (0 deu certo, 1 falhou no todo ou em parte, 2 uso errado). É gerada do próprio parser: `python tools/gerar_referencia.py`.
+**Referência completa.** [`docs/COMANDOS.md`](COMANDOS.md) lista todos os comandos, apelidos, opções, padrões e os códigos de saída (0 deu certo, 1 falhou no todo ou em parte, 2 uso errado). É gerada do próprio parser: `python tools/gerar_referencia.py`.
 
 **Revisão de artistas.**  
 
