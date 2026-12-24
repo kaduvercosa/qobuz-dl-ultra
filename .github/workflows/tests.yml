@@ -39,9 +39,9 @@ jobs:
       # Python/SO. Nos outros jobs a variável fica desligada e esses
       # testes se pulam sozinhos; o resto da suíte roda igual.
       QOBUZ_REQUIRE_REAL_TOOLS: ${{ (matrix.os == 'ubuntu-latest' && matrix.python-version == '3.12') && '1' || '0' }}
-      # Console do Windows em UTF-8 (acentos/emoji nos painéis e logs).
-      PYTHONUTF8: "1"
-      PYTHONIOENCODING: "utf-8"
+      # Sem PYTHONUTF8/PYTHONIOENCODING forçados: a máscara UTF-8
+      # escondia defeito cp1252 do Windows (subprocesso/stdio). O
+      # programa pede UTF-8 explicitamente onde precisa.
     strategy:
       fail-fast: false
       matrix:
@@ -221,8 +221,6 @@ jobs:
     timeout-minutes: 60
     env:
       QOBUZ_REQUIRE_REAL_TOOLS: "0"
-      PYTHONUTF8: "1"
-      PYTHONIOENCODING: "utf-8"
     steps:
       - name: Checkout do código
         uses: actions/checkout@v7
@@ -318,8 +316,6 @@ jobs:
     timeout-minutes: 60
     env:
       QOBUZ_REQUIRE_REAL_TOOLS: "0"
-      PYTHONUTF8: "1"
-      PYTHONIOENCODING: "utf-8"
     steps:
       - name: Checkout do código
         uses: actions/checkout@v7
