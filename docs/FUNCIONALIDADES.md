@@ -194,3 +194,5 @@ Fatia que entra na 2.7.12: Windows, macOS, Linux, iOS/a-Shell e Termux com as me
 ## COMMENT com endereço fixo
 
 Cada linha do COMMENT mora num slot do registro de categorias 01 ORIGEM, 02 QUALIDADE, 03 FAIXA, 04 LINKS DO SERVIÇO, 05 LINKS EXTERNOS, 06 CAPA, 07 LETRA e 08 NOTAS. O cabeçalho da categoria aparece só no painel do `inspect` e no diff do `tags` (na tag vão as linhas de sempre, em ordem canônica, com a coluna de rótulos fixa); slot vazio colapsa e a nota do usuário fica sempre no fim. Sem valor novo, capa, letra, links Apple e nota antigos são mantidos; o `tags` retroativo força a ordem canônica mesmo quando só reordena. Formatos antigos (`Cover:`, MP3 separado por ` | `) são reconhecidos pelo slot.
+
+- **Aviso de demora (master, não lançado; PyPI 2.7.12):** linha viva aos 5 s, espera conhecida ≥ 4 s imediata com contagem, permanente `[!]` aos 30 s e ≤ 1/min, resumo ≥ 30 s, agregado no paralelo, `sem dados há Xs` na barra, estreita/JSON/quiet/NO_COLOR/Atalho respeitados, sem token/URL com código e sem thread nova (a-Shell). `QOBUZ_DL_DEMORA=off|quiet|json`.

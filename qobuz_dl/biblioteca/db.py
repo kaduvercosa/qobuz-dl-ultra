@@ -60,6 +60,7 @@ from ultra_core.biblioteca.dedup import (
     remove_record as remove_record,
 )
 
+from qobuz_dl.auxiliares.demora import vigiar, vigiar_async
 from qobuz_dl.biblioteca import VOCABULARIO
 from qobuz_dl.color import OFF, RED
 
@@ -104,7 +105,8 @@ def create_db(db_path: Any) -> Any:
     caminho = os.fspath(db_path)
     _deduplicar_banco_v1(caminho)
     try:
-        return _nucleo.init_db(caminho, VOCABULARIO)
+        with vigiar("acessando biblioteca", motivo="banco"):
+            return _nucleo.init_db(caminho, VOCABULARIO)
     except sqlite3.OperationalError as exc:
         if "already exists" not in str(exc):
             raise
@@ -142,24 +144,25 @@ async def handle_download_id(
     if not db_path:
         return None
     try:
-        return await _nucleo.handle_download_id(
-            db_path,
-            item_id,
-            add_id=add_id,
-            media_type=media_type,
-            quality=quality,
-            file_format=file_format,
-            quality_met=quality_met,
-            bit_depth=bit_depth,
-            sampling_rate=sampling_rate,
-            saved_path=saved_path,
-            status=status,
-            url=url,
-            release_date=release_date,
-            artist=artist,
-            album=album,
-            vocabulario=VOCABULARIO,
-        )
+        async with vigiar_async("acessando biblioteca", motivo="banco"):
+            return await _nucleo.handle_download_id(
+                db_path,
+                item_id,
+                add_id=add_id,
+                media_type=media_type,
+                quality=quality,
+                file_format=file_format,
+                quality_met=quality_met,
+                bit_depth=bit_depth,
+                sampling_rate=sampling_rate,
+                saved_path=saved_path,
+                status=status,
+                url=url,
+                release_date=release_date,
+                artist=artist,
+                album=album,
+                vocabulario=VOCABULARIO,
+            )
     except sqlite3.Error as exc:
         if not add_id:
             raise

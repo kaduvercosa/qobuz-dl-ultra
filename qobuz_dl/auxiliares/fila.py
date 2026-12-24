@@ -150,7 +150,15 @@ def _com_retry_windows(operacao: Callable[[], Any]) -> Any:
                 or tentativa == 49
             ):
                 raise
-            time.sleep(min(0.01 * (tentativa + 1), 0.1))
+            from qobuz_dl.auxiliares.demora import vigia_padrao, vigiar
+
+            with vigiar(
+                "aguardando a fila liberar",
+                motivo="trava",
+                tentativa=tentativa + 1,
+                total_tentativas=50,
+            ):
+                vigia_padrao().dormir_sync(min(0.01 * (tentativa + 1), 0.1))
 
 
 class FilaOcupada(RuntimeError):

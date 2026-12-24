@@ -136,3 +136,7 @@ Python 3.15 (UTF-8 padrão) se comportarem igual. O modelo colável
 3.16-dev só no semanal/manual, sem pesar PR; ele ainda não está ativo
 até ser colado em `.github/workflows/tests-python-novo.yml` e rodado
 manual uma vez.
+
+## Aviso de demora (master, não lançado; PyPI 2.7.12)
+
+Nenhuma espera fica muda: linha viva aos 5 s, espera conhecida ≥ 4 s imediata, permanente aos 30 s e ≤ 1/min, resumo final, agregado no paralelo e `sem dados há Xs` na barra. Sem thread nova (a-Shell), tela estreita abreviada, JSON só com evento em stderr, `--quiet` até 60 s, Atalho só com o batimento de 32 caracteres. Nunca token/URL com código.

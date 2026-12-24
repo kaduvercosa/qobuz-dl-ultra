@@ -356,7 +356,24 @@ async def obtain_authorization_code(
             f"Aguardando autorização do Qobuz em localhost:{port} (até 5 minutos)...",
             accent,
         )
-        if not server.received.wait(300.0):
+        # Espera do usuário: linha viva com validade, sem permanente
+        # e sem URL/código. Fatias de 1 s tickam (sem thread nova).
+        from qobuz_dl.auxiliares.demora import vigia_padrao, vigiar
+
+        recebido = False
+        with vigiar(
+            "aguardando autorização",
+            servico="Qobuz",
+            motivo="usuario",
+            aguardando_usuario=True,
+            validade=300.0,
+        ):
+            for _ in range(300):
+                if server.received.wait(1.0):
+                    recebido = True
+                    break
+                vigia_padrao().tick()
+        if not recebido:
             raise TimeoutError(
                 "Tempo limite aguardando o retorno do Qobuz. "
                 "Tente novamente com --oauth-no-browser."

@@ -1,0 +1,30 @@
+# DESLIGADO de propósito (2026-12-20): o auto-merge do Dependabot
+# mergeava minor/patch assim que os checks obrigatórios passavam, sem
+# esperar a revisão (devin-ai) nem o "tudo correto" do dono -- a regra
+# vigente é merge só com CI verde, apontamentos de review resolvidos ou
+# provados sem defeito e nada pendente conhecido. PR do Dependabot
+# agora espera revisão e merge manuais, igual a qualquer outro PR.
+#
+# Para religar um dia: restaurar o gatilho `pull_request` e o job
+# abaixo só depois de a proteção da branch exigir todos os portões
+# (testes/cobertura, mypy, Ruff, Vulture, pip-audit) E a revisão --
+# sem isso, o `--auto` mergeia com portão vermelho ou sem review.
+# Este arquivo pode simplesmente ser apagado na interface do GitHub;
+# ele fica como registro da decisão enquanto não for.
+
+name: Dependabot auto-merge (desligado)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  desligado:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Auto-merge desligado
+        run: |
+          echo "Auto-merge do Dependabot desligado de propósito."
+          echo "Revise o PR (CI + devin-ai) e mergeie manualmente."

@@ -59,6 +59,12 @@ from qobuz_dl import rede, ui
 from qobuz_dl.api import musicbrainz
 from qobuz_dl.apple import links as apple_links
 from qobuz_dl.auxiliares import events, postprocess, vigia
+from qobuz_dl.auxiliares.demora import (
+    postfix_sem_dados,
+    vigia_padrao,
+    vigiar,
+    vigiar_async,
+)
 from qobuz_dl.auxiliares.utils import (
     album_titulo_completo,
     classify_release_type,
@@ -178,6 +184,7 @@ class _BarraComThrottle:
         self._bar = bar
         self._pendente = 0
         self._ultimo = 0.0
+        self._ultimo_byte: float | None = None
 
     @property
     def efetivo(self) -> int:
@@ -194,6 +201,12 @@ class _BarraComThrottle:
 
     def flush(self) -> None:
         if self._pendente:
+            # Postfix "sem dados há Xs" quando houve um buraco >= 5 s
+            # sem bytes; some quando o fluxo volta ao normal.
+            postfix = postfix_sem_dados(self._ultimo_byte)
+            if hasattr(self._bar, "set_postfix_str"):
+                self._bar.set_postfix_str(postfix, refresh=False)
+            self._ultimo_byte = time.monotonic()
             self._bar.update(self._pendente)
             self._pendente = 0
         self._ultimo = time.monotonic()
@@ -4312,26 +4325,27 @@ class Download:
                 escreve juntas no fim; cada fonte tem um orcamento de espera
                 e e' pulada se passar dele.
                 """
-                resultado_letras = self.lyrics_engine.fetch_and_inject(
-                    file_path=final_file,
-                    artist=search_artist,
-                    track=track_title,
-                    album=search_album,
-                    save_lrc=not self.no_lrc_files,
-                    embed_lyrics=getattr(self.settings, "embed_lyrics", True),
-                    qobuz_lyrics_response=qobuz_lyrics_response,
-                    qobuz_translation_response=qobuz_translation_response,
-                    track_number=track_no,
-                    isrc=track_metadata.get("isrc"),
-                    upc=_safe_get(track_metadata, "album", "upc"),
-                    duration=track_metadata.get("duration"),
-                    video_id=(
-                        track_metadata.get("youtube_video_id")
-                        or track_metadata.get("video_id")
-                    ),
-                    buffer_output=bool(is_parallel),
-                    network_budget=LYRICS_NETWORK_BUDGET,
-                )
+                with vigiar("buscando letra", item=track_title, motivo="aguardando"):
+                    resultado_letras = self.lyrics_engine.fetch_and_inject(
+                        file_path=final_file,
+                        artist=search_artist,
+                        track=track_title,
+                        album=search_album,
+                        save_lrc=not self.no_lrc_files,
+                        embed_lyrics=getattr(self.settings, "embed_lyrics", True),
+                        qobuz_lyrics_response=qobuz_lyrics_response,
+                        qobuz_translation_response=qobuz_translation_response,
+                        track_number=track_no,
+                        isrc=track_metadata.get("isrc"),
+                        upc=_safe_get(track_metadata, "album", "upc"),
+                        duration=track_metadata.get("duration"),
+                        video_id=(
+                            track_metadata.get("youtube_video_id")
+                            or track_metadata.get("video_id")
+                        ),
+                        buffer_output=bool(is_parallel),
+                        network_budget=LYRICS_NETWORK_BUDGET,
+                    )
                 if translation_note:
                     # Dentro do print_lock (não reentrante): formata com o
                     # ui e escreve por tqdm.write, como o motor de letras.
@@ -4512,7 +4526,12 @@ class Download:
 
         if delay_time > 0 and not abort_event.is_set():
             ui.step(f"Aguardando {delay_time} segundos para evitar rate limiting...")
-            await asyncio.sleep(delay_time)
+            async with vigiar_async(
+                "pausa entre faixas",
+                motivo="pausa",
+                espera_conhecida=float(delay_time),
+            ) as espera_demora:
+                await vigia_padrao().dormir_async(float(delay_time), espera_demora)
 
         self.last_downloaded_file = final_file
         _registrar_resultado(
@@ -5390,24 +5409,27 @@ async def _try_apple_cover_bytes(
         return None
 
     try:
-        resultado = await get_apple_hq_cover(
-            session=session,
-            upc=upc,
-            isrc=isrc,
-            artist=artist,
-            album=album,
-            track_title=track_title,
-            release_kind=release_kind,
-            # Mesmos critérios do comando `tags`: edição estrita (sem presumir
-            # Deluxe/padrão) e, no álbum, confirmação pela lista de faixas.
-            strict_edition=True,
-            album_tracks=album_tracks,
-            deep_album_search=bool(album_tracks),
-            fallback_countries=bool(album_tracks),
-            # Prova de identidade (duração, posição, nº de faixas, capa da
-            # Qobuz como referência): ver apple_certeza.py.
-            **(identidade or {}),
-        )
+        async with vigiar_async(
+            "buscando capa", servico="Apple", item=str(album or track_title or "")
+        ):
+            resultado = await get_apple_hq_cover(
+                session=session,
+                upc=upc,
+                isrc=isrc,
+                artist=artist,
+                album=album,
+                track_title=track_title,
+                release_kind=release_kind,
+                # Mesmos critérios do comando `tags`: edição estrita (sem presumir
+                # Deluxe/padrão) e, no álbum, confirmação pela lista de faixas.
+                strict_edition=True,
+                album_tracks=album_tracks,
+                deep_album_search=bool(album_tracks),
+                fallback_countries=bool(album_tracks),
+                # Prova de identidade (duração, posição, nº de faixas, capa da
+                # Qobuz como referência): ver apple_certeza.py.
+                **(identidade or {}),
+            )
     except Exception as e:
         logger.debug(f"Busca de capa na Apple falhou, indo pra Qobuz: {e}")
         return None
@@ -6356,17 +6378,23 @@ async def _musicbrainz_ids(track_metadata: dict, album_meta: dict) -> Any:
     try:
         album_meta = album_meta or {}
         artistas = metadata.track_artist_names(album_meta, track_metadata)
-        achados = await musicbrainz.lookup_matching(
-            isrc=track_metadata.get("isrc") or "",
-            title=track_metadata.get("title") or "",
-            version=track_metadata.get("version") or "",
-            album=album_meta.get("title") or "",
-            album_version=album_meta.get("version") or "",
-            artists=artistas,
-            upc=album_meta.get("upc") or "",
-            duration=track_metadata.get("duration"),
-            artist_text=_safe_get(track_metadata, "performer", "name") or "",
-        )
+        async with vigiar_async(
+            "consultando MusicBrainz",
+            servico="MusicBrainz",
+            item=str(track_metadata.get("title") or ""),
+            motivo="aguardando_vaga",
+        ):
+            achados = await musicbrainz.lookup_matching(
+                isrc=track_metadata.get("isrc") or "",
+                title=track_metadata.get("title") or "",
+                version=track_metadata.get("version") or "",
+                album=album_meta.get("title") or "",
+                album_version=album_meta.get("version") or "",
+                artists=artistas,
+                upc=album_meta.get("upc") or "",
+                duration=track_metadata.get("duration"),
+                artist_text=_safe_get(track_metadata, "performer", "name") or "",
+            )
         if not achados:
             logger.debug(
                 "MusicBrainz: sem correspondência estrita para a faixa %s",

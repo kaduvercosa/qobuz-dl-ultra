@@ -89,3 +89,8 @@ More in [`docs/DESENVOLVIMENTO.md`](docs/DESENVOLVIMENTO.md) (Portuguese). The p
 
 * This tool was developed for educational purposes.
 * `qobuz-dl` is not affiliated with Qobuz.
+
+
+## Delay notice (master, not yet released; PyPI is still 2.7.12)
+
+No possible wait stays silent: nothing for 0–4 s, a live line at 5 s (operation, service, item, elapsed, attempt, reason, next attempt), immediate countdown for known waits of 4 s or more (Retry-After/429, cooldown, configured pause), a permanent `[!]` line at 30 s and at most one per minute after that, plus a closing summary. Parallel work gets one aggregate notice; a bar with no bytes for 5 s shows `sem dados há Xs`. Narrow iPhone screens abbreviate, non-TTY gets permanent lines only, `--json` gets a structured event on stderr, `--quiet` stays silent until 60 s, and the iOS Shortcut keeps its 32-character heartbeat. Tokens and signed URLs never appear. No new thread (a-Shell). `QOBUZ_DL_DEMORA=off|quiet|json` adjusts it.

@@ -2894,10 +2894,12 @@ def _config_directory_if_exists() -> Optional[str]:
 def check_for_updates() -> None:
     try:
         from qobuz_dl import __version__
+        from qobuz_dl.auxiliares.demora import vigiar
 
         if update_check.desativada():
             return
-        latest_version_str = update_check.nova_versao_disponivel(__version__)
+        with vigiar("verificando atualização", servico="PyPI", motivo="atualizacao"):
+            latest_version_str = update_check.nova_versao_disponivel(__version__)
         if latest_version_str:
             ui.warn(
                 f"ATUALIZAÇÃO DISPONÍVEL: Ultra Edition v{latest_version_str} está disponível!"
@@ -3194,7 +3196,134 @@ def _normalizar_adicionar(argv: list[str]) -> list[str]:
     return [*prefixo, *links, *opcoes]
 
 
+# ---------------------------------------------------------------------------
+# Aviso de demora: superfície + vigia do modo (todos os modos, uma vez)
+# ---------------------------------------------------------------------------
+
+_OPERACOES_DEMORA = {
+    "dl": "baixando",
+    "download": "baixando",
+    "fun": "baixando",
+    "lucky": "baixando",
+    "fila": "processando a fila",
+    "adicionar": "adicionando à fila",
+    "add": "adicionando à fila",
+    "retry": "repetindo o que faltou",
+    "organize": "organizando a biblioteca",
+    "rename": "organizando a biblioteca",
+    "inspect": "inspecionando a biblioteca",
+    "duplicates": "procurando duplicatas",
+    "dups": "procurando duplicatas",
+    "cleanup": "limpando a biblioteca",
+    "clean": "limpando a biblioteca",
+    "doctor": "verificando o programa",
+    "check": "verificando o programa",
+    "scan": "varrendo a biblioteca",
+    "library-scan": "varrendo a biblioteca",
+    "library": "processando a biblioteca",
+    "lib": "processando a biblioteca",
+    "tags": "atualizando tags",
+    "lyrics": "buscando letras",
+    "sync": "sincronizando",
+    "sync-favorites": "sincronizando favoritos",
+    "sync-playlist": "sincronizando playlist",
+    "import-playlist": "importando playlist",
+    "export-playlist": "exportando playlist",
+    "watch": "monitorando a pasta",
+    "hooks": "executando hooks",
+    "auth": "fazendo login",
+    "login": "fazendo login",
+    "oauth": "fazendo login",
+    "update": "verificando atualização",
+    "upgrade": "verificando atualização",
+    "config": "processando a configuração",
+    "cfg": "processando a configuração",
+    "stats": "lendo estatísticas",
+    "artist-review": "revisando artistas",
+    "reconcile": "reconciliando a biblioteca",
+}
+
+# Modos em que esperar é o desenho (usuário digitando, watch vigiando):
+# linha viva sem linha permanente de demora incomum.
+_AGUARDA_USUARIO = {
+    "auth",
+    "login",
+    "oauth",
+    "watch",
+    "config",
+    "cfg",
+    # Download/fila já instrumentam os waits de dentro (retry, letras,
+    # capa, MusicBrainz): o vigia do modo é fundo, sem permanente.
+    "dl",
+    "download",
+    "fun",
+    "lucky",
+    "fila",
+    "retry",
+    "adicionar",
+    "add",
+}
+
+
+def _configurar_demora_da_cli(argv: list[str]) -> Any:
+    """Traduz a superfície da CLI para o vigia de demora (uma vez).
+
+    ``--quiet`` cala até 60 s; JSON/``--progress-json`` não recebe texto
+    (só evento estruturado em stderr); Atalho não recebe linha nenhuma
+    (o batimento de 32 caracteres é a tela dele); ``--no-color``/
+    ``NO_COLOR`` tiram o ANSI. Rótulo em accent, resto padrão.
+    """
+    from qobuz_dl.auxiliares.demora import configurar_demora
+    from qobuz_dl.ui.color import _load_accent_rgb
+
+    json_modo = any(
+        arg in ("--json", "--progress-json", "--sincronizar-checklist")
+        or arg.startswith(("--json=", "--sincronizar-checklist="))
+        for arg in argv
+    )
+
+    def _evento(dados: dict) -> None:
+        print(json.dumps(dados, ensure_ascii=False), file=sys.stderr)
+
+    return configurar_demora(
+        accent=_load_accent_rgb(),
+        quiet=any(arg in ("--quiet", "-q") for arg in argv),
+        json_modo=json_modo,
+        atalho=_atalho_pedido(argv),
+        cor=False if ("--no-color" in argv or "NO_COLOR" in os.environ) else None,
+        eventos=_evento if json_modo else None,
+    )
+
+
 async def async_main() -> None:
+    """Entrada com aviso de demora em todos os modos relevantes.
+
+    O vigia do modo cobre o despacho inteiro (organize, inspect,
+    duplicates, cleanup, doctor, reconcile, tags, lyrics, sync, watch,
+    hooks, login, fila, retry, download...); os waits conhecidos de
+    dentro (retry/429, letras, capa, MusicBrainz, travas) instrumentam
+    os próprios pontos e agregam no mesmo aviso. Resumo de esperas
+    >= 30 s sai no fim, mesmo com ``SystemExit`` do comando.
+    """
+    from qobuz_dl.auxiliares.demora import vigia_padrao, vigiar_async
+
+    argv = list(sys.argv[1:])
+    _configurar_demora_da_cli(argv)
+    comando = _find_command(argv) or "dl"
+    operacao = _OPERACOES_DEMORA.get(comando, "processando")
+    try:
+        async with vigiar_async(
+            operacao,
+            servico="Qobuz" if comando in ("dl", "download", "fun", "lucky") else "",
+            motivo="usuario" if comando in _AGUARDA_USUARIO else "processando",
+            aguardando_usuario=comando in _AGUARDA_USUARIO,
+        ):
+            await _async_main_sem_vigia()
+    finally:
+        vigia_padrao().emitir_resumo()
+
+
+async def _async_main_sem_vigia() -> None:
     main_started = time.perf_counter()
     sys.argv = [sys.argv[0], *_normalizar_adicionar(sys.argv[1:])]
     await _initial_checks()

@@ -19,6 +19,7 @@ from watchdog.events import FileSystemEventHandler
 from watchdog.observers import Observer
 
 from qobuz_dl import ui
+from qobuz_dl.auxiliares.demora import vigiar_async
 from qobuz_dl.retro_tagger import inject_lyrics_retroactively
 
 logger = logging.getLogger(__name__)
@@ -127,9 +128,15 @@ async def watch_directory(
             # a fila ficar quieta por 'debounce_seconds'.
             while True:
                 try:
-                    next_dir = await asyncio.wait_for(
-                        queue.get(), timeout=debounce_seconds
-                    )
+                    async with vigiar_async(
+                        "aguardando a pasta aquietar",
+                        motivo="pausa",
+                        espera_conhecida=float(debounce_seconds),
+                        aguardando_usuario=True,
+                    ):
+                        next_dir = await asyncio.wait_for(
+                            queue.get(), timeout=debounce_seconds
+                        )
                     pending_dirs.add(next_dir)
                 except asyncio.TimeoutError:
                     break
