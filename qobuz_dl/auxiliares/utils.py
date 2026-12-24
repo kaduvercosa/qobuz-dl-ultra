@@ -545,6 +545,8 @@ def verify_audio_integrity(
             stdout=subprocess.DEVNULL,
             stderr=subprocess.PIPE,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=timeout,
         )
     except FileNotFoundError:
@@ -622,7 +624,13 @@ def normalize_label_filter(value: Any) -> Any:
     if not text:
         return None
     if "label/" in text:
-        text = urllib.parse.urlparse(text).path.rstrip("/").split("/")[-1]
+        try:
+            partes = urllib.parse.urlparse(text)
+            _ = partes.port
+            _ = partes.hostname
+        except ValueError:
+            return text
+        text = partes.path.rstrip("/").split("/")[-1]
     return text or None
 
 

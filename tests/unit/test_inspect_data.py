@@ -41,7 +41,11 @@ def _encoders_disponiveis():
     try:
         r = subprocess.run(
             [FFMPEG, "-hide_banner", "-encoders"],
-            capture_output=True, text=True, timeout=30,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=30,
         )  # fmt: skip
     except (OSError, subprocess.SubprocessError):
         return set()

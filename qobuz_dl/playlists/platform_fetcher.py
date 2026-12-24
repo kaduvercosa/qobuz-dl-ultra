@@ -66,8 +66,14 @@ async def _obter_json(
         ) as cliente:
             resposta = await cliente.get(url, params=params)
     except httpx.HTTPError as erro:
+        try:
+            partes_erro = urlsplit(url)
+            _ = partes_erro.port
+            host_erro = partes_erro.netloc or "o serviço"
+        except ValueError:
+            host_erro = "o serviço"
         raise ValueError(
-            f"Não consegui acessar {urlsplit(url).netloc} ({type(erro).__name__}). "
+            f"Não consegui acessar {host_erro} ({type(erro).__name__}). "
             "Confira a internet (ou use --proxy)."
         ) from None
     if resposta.status_code in (401, 403):
@@ -86,8 +92,15 @@ async def _obter_json(
 
 def identificar(url: str) -> tuple[str, str]:
     """``(plataforma, id)`` de um link suportado. ValueError se não for."""
-    partes = urlsplit(url.strip())
-    host = (partes.hostname or "").lower()
+    try:
+        partes = urlsplit(url.strip())
+        _ = partes.port
+        host = (partes.hostname or "").lower()
+    except ValueError:
+        raise ValueError(
+            "Link não reconhecido. Por link, funcionam ListenBrainz, Deezer e TIDAL; para "
+            "outras plataformas exporte para CSV/JSON e importe o arquivo."
+        ) from None
     if host in ("tidal.com", "www.tidal.com", "listen.tidal.com"):
         from qobuz_dl.tidal_source import playlist_id_from_url
 

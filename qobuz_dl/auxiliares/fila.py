@@ -2538,6 +2538,7 @@ def ambiente_delegacao(
     nunca vaza p/ o dono (vale o do item, ou o padrão dele).
     """
     ambiente = dict(os.environ)
+    ambiente["PYTHONIOENCODING"] = "utf-8"
     ambiente[ENV_SESSAO] = "1"
     ambiente[ENV_POSICAO] = f"{indice}/{total}"
     if modo:
@@ -2716,6 +2717,7 @@ async def _rodar_ios(
         chave: valor
         for chave, valor in ambiente.items()
         if chave.startswith(("ULTRA_DL_", "QOBUZ_DL_PROFILE", "TIDAL_DL_PROFILE"))
+        or chave == "PYTHONIOENCODING"
     }
     # Perfil do padrão = variável vazia explícita: ausente herdaria o
     # perfil nomeado do consumidor no shell do a-Shell.
@@ -2783,7 +2785,13 @@ async def _rodar_capturando(
         # a-Shell/plataforma sem subprocess assíncrono: thread com o síncrono.
         def _sincrono() -> tuple[int, str, str]:
             feito = subprocess.run(
-                comando, capture_output=True, text=True, env=ambiente, check=False
+                comando,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                env=ambiente,
+                check=False,
             )
             return feito.returncode, feito.stdout, feito.stderr
 

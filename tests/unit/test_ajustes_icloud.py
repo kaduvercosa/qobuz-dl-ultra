@@ -108,7 +108,7 @@ def test_pull_aplica_so_ajustes_e_mantem_o_resto(pastas, tmp_path):
 def test_pull_ignora_segredo_plantado_no_icloud(pastas):
     cfg, nuvem = pastas
     os.makedirs(nuvem)
-    open(os.path.join(nuvem, "ajustes.ini"), "w").write(
+    open(os.path.join(nuvem, "ajustes.ini"), "w", encoding="utf-8").write(
         "[qobuz]\ndefault_quality = 7\nuser_token = INTRUSO\ndirectory = /x\n"
     )
     aj.pull(cfg, nuvem)
@@ -126,9 +126,9 @@ def test_status_e_diferencas(pastas):
 
 def test_pull_sem_nada_no_icloud_nao_mexe(pastas):
     cfg, nuvem = pastas
-    antes = open(cfg).read()
+    antes = open(cfg, encoding="utf-8").read()
     assert aj.pull(cfg, nuvem) == []
-    assert open(cfg).read() == antes
+    assert open(cfg, encoding="utf-8").read() == antes
 
 
 def test_push_sem_flag_nao_cria_credenciais(pastas):
@@ -180,7 +180,7 @@ def test_pull_sem_flag_nao_traz_login(pastas, tmp_path):
 def test_pull_com_flag_ignora_chave_fora_da_lista(pastas):
     cfg, nuvem = pastas
     os.makedirs(nuvem)
-    open(os.path.join(nuvem, "credenciais.ini"), "w").write(
+    open(os.path.join(nuvem, "credenciais.ini"), "w", encoding="utf-8").write(
         "[qobuz]\nuser_token = NOVO\nntfy = invasor\ndirectory = /x\n"
     )
     aj.pull(cfg, nuvem, credenciais=True)
@@ -190,7 +190,9 @@ def test_pull_com_flag_ignora_chave_fora_da_lista(pastas):
     import json as _json
 
     cred = _json.loads(
-        open(os.path.join(os.path.dirname(cfg), "credentials.json")).read()
+        open(
+            os.path.join(os.path.dirname(cfg), "credentials.json"), encoding="utf-8"
+        ).read()
     )
     assert cred["user_auth_token"] == "NOVO"
     assert novo["ntfy"] == "meu-topico" and novo["directory"] == "/caminho/do/aparelho"

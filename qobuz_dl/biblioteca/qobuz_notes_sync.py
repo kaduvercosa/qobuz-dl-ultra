@@ -145,7 +145,13 @@ def _fetch_subprocess() -> tuple[dict | None, str]:
     ):
         try:
             result = subprocess.run(
-                cmd, check=False, capture_output=True, text=True, encoding="utf-8"
+                cmd,
+                check=False,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                env={**os.environ, "PYTHONIOENCODING": "utf-8"},
             )
         except (OSError, ValueError) as exc:
             detail = str(exc)

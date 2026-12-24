@@ -63,7 +63,15 @@ def extract_code_from_url(url: object) -> str:
         raise ValueError("A URL de retorno do Qobuz está vazia.")
     # Colar no celular pode trazer aspas ou <> em volta: sem limpar, o sinal
     # final viraria parte do código e a troca falharia com um erro confuso.
-    parsed = urlparse(url.strip().strip("'\"<>").strip())
+    try:
+        parsed = urlparse(url.strip().strip("'\"<>").strip())
+        _ = parsed.port
+        _ = parsed.hostname
+    except ValueError:
+        raise OAuthURLError(
+            "A URL de retorno do Qobuz é inválida. "
+            "Copie a URL completa exibida após autorizar o Qobuz."
+        ) from None
     values = parse_qs(parsed.query).get("code_autorisation", [])
     if not values or not values[0].strip():
         if "/signin" in parsed.path or "ext_app_id" in parsed.query:

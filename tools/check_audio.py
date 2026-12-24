@@ -201,7 +201,13 @@ def main() -> None:
             chosen_file,
         ]
 
-        result = subprocess.run(cmd, capture_output=True, text=True)
+        result = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+        )
 
         if result.returncode != 0:
             print("\n[!] Erro ao executar o ffprobe.")

@@ -6172,7 +6172,7 @@ async def tqdm_download_segments(
         _, stderr = await remux.communicate()
 
         if remux.returncode != 0:
-            stderr_text = stderr.decode(errors="replace")
+            stderr_text = stderr.decode("utf-8", errors="replace")
             io_failures = (
                 ("no space left on device", errno.ENOSPC),
                 ("disk quota exceeded", getattr(errno, "EDQUOT", errno.ENOSPC)),

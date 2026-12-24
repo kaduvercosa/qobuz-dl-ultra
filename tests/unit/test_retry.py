@@ -414,7 +414,9 @@ def test_porta_leve_retry_simular_subprocesso(tmp_path):
         [sys.executable, "-m", "qobuz_dl.fila", "retry", "--simular"],
         capture_output=True,
         text=True,
-        env=ambiente,
+        encoding="utf-8",
+        errors="replace",
+        env={**ambiente, "PYTHONIOENCODING": "utf-8"},
         check=False,
     )
     assert feito.returncode == 0, feito.stderr
@@ -711,7 +713,9 @@ def test_devin_retry_so_tidal_sem_config_qobuz(tmp_path, monkeypatch):
         [sys.executable, "-m", "qobuz_dl", "fila", "retry"],
         capture_output=True,
         text=True,
-        env=ambiente,
+        encoding="utf-8",
+        errors="replace",
+        env={**ambiente, "PYTHONIOENCODING": "utf-8"},
         check=False,
         timeout=120,
     )
