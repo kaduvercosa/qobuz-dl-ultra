@@ -1118,3 +1118,110 @@ def test_video_misto_album_contagem_separada(capsys):
     _sem_vazamento(saida)
     assert saida.out.startswith("Concluído · 2 faixas · 1 vídeo")
     assert "2 novas · 1 novo" in saida.out
+
+
+def test_album_depois_de_faixa_mesma_pasta_nome_do_album(capsys):
+    # Faixa avulsa e depois o álbum dela na mesma pasta: faixa do álbum
+    # não vira avulsa nem troca o nome do item do álbum.
+    modo = atalho.Atalho(executar=lambda c: 0, silenciar_saida=True)
+    events.assinar(modo.ao_evento)
+    modo.iniciar()
+    try:
+        faixa_item = fila.Item(
+            nome="a.link",
+            caminho="/tmp/a.link",
+            link="https://open.qobuz.com/track/1",
+            estado="pendente",
+            programa="qobuz",
+        )
+        modo.definir_item(faixa_item, 1, 2, 1, nome="Benson Boone — Be Someone")
+        events.lancamento_iniciado(
+            "/tmp/Fireworks",
+            "faixa",
+            "Fireworks & Rollerblades",
+            "Benson Boone",
+            "album1",
+            1,
+        )
+        events.faixa(
+            "/tmp/Fireworks",
+            1,
+            "faixa1",
+            "Be Someone",
+            "Benson Boone",
+            "concluido",
+        )
+        modo.finalizar_item(
+            fila.ItemResultado(
+                link=faixa_item.link,
+                programa="qobuz",
+                nome="Benson Boone — Be Someone",
+                ok=True,
+            )
+        )
+        album_item = fila.Item(
+            nome="b.link",
+            caminho="/tmp/b.link",
+            link="https://open.qobuz.com/album/album1",
+            estado="pendente",
+            programa="qobuz",
+        )
+        modo.definir_item(
+            album_item, 2, 2, 0, nome="Benson Boone — Fireworks & Rollerblades"
+        )
+        events.faixa(
+            "/tmp/Fireworks",
+            2,
+            "faixa2",
+            "Beautiful Things",
+            "Benson Boone",
+            "concluido",
+        )
+        modo.finalizar_item(
+            fila.ItemResultado(
+                link=album_item.link,
+                programa="qobuz",
+                nome="Benson Boone — Fireworks & Rollerblades",
+                ok=True,
+            )
+        )
+    finally:
+        events.desassinar(modo.ao_evento)
+    modo.finalizar(True)
+    saida = capsys.readouterr()
+    _sem_vazamento(saida)
+    assert "✓ Benson Boone — Fireworks & Rollerblades" in saida.out
+    assert saida.out.count("Beautiful Things") == 0
+
+
+def test_falha_antiga_da_pasta_nao_vira_item_da_sessao(capsys):
+    # Relatório persistente com falha antiga (faixa A) + pedido atual
+    # só da faixa B: resumo lista só B, sem parcial fantasma.
+    modo = atalho.Atalho(executar=lambda c: 0, silenciar_saida=True)
+    events.assinar(modo.ao_evento)
+    modo.iniciar()
+    try:
+        events.lancamento_iniciado(
+            "/tmp/Disco", "faixa", "Disco", "Artista", "album1", 1
+        )
+        events.faixa("/tmp/Disco", 2, "faixaB", "B", "Artista", "concluido")
+        relatorio = _relatorio("faixa", "Disco", "Artista", total=2, novas=1)
+        relatorio["progresso"]["resumo"]["falhas"] = 1
+        relatorio["faixas"] = [
+            {
+                "numero": 1,
+                "id": "faixaA",
+                "identificacao": {"titulo": "A"},
+                "download": {"situacao": "falha", "motivo": "rede"},
+            }
+        ]
+        events.lancamento_concluido("/tmp/Disco", True, relatorio)
+    finally:
+        events.desassinar(modo.ao_evento)
+    modo.finalizar(True)
+    saida = capsys.readouterr()
+    _sem_vazamento(saida)
+    assert "✓ Artista — B" in saida.out
+    assert "Artista — A" not in saida.out
+    assert "falhou:" not in saida.out
+    assert saida.out.startswith("Concluído · 1 faixa")

@@ -3213,9 +3213,15 @@ class Download:
                     artista=artist,
                     artista_album=report_track_artist,
                     tipo_lancamento=report_track_tipo_lancamento,
-                    motivo=""
-                    if success
-                    else str(_resultado_faixa.get("motivo") or "Falha ou Pulada"),
+                    # Reaproveitada não é nova: mesmo motivo do fluxo de
+                    # álbum p/ o evento/resumo não contar como baixada.
+                    motivo=(
+                        "Arquivo já existente"
+                        if success and _resultado_faixa.get("outcome") == "existing"
+                        else ""
+                        if success
+                        else str(_resultado_faixa.get("motivo") or "Falha ou Pulada")
+                    ),
                     isrc=track_meta.get("isrc", ""),
                     compositor=_safe_get(track_meta, "composer", "name", default=""),
                     letras=letras_info,

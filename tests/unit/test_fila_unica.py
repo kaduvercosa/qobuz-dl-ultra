@@ -1008,3 +1008,81 @@ def test_video_destino_guardado_vai_para_o_dono(tmp_path, monkeypatch):
     # Destino e qualidade pedidos no item vão p/ o dono (seleção da
     # melhor disponível/config/fallback é dele); nada é largado aqui.
     assert comando[-5:] == ["-d", "/musica/videos", "-q", "7", T_VIDEO]
+
+
+def test_video_retry_destinos_diferentes_baixam_os_dois(tmp_path):
+    # Mesmo vídeo/perfil com pastas diferentes são pedidos diferentes:
+    # dedup do retry não apaga o segundo destino.
+    f = fila.Fila(str(tmp_path))
+    f.registrar_falho(T_VIDEO, "rede", nome="Artista — Clipe", flags=["-d", "/a"])
+    f.registrar_falho(
+        "https://listen.tidal.com/video/123",
+        "rede",
+        nome="Artista — Clipe",
+        flags=["-d", "/b"],
+    )
+    chamadas = []
+
+    async def baixar_item(item, posicao, total):
+        chamadas.append(tuple(item.flags))
+
+    resultado = _roda(fila.consumir_falhos(baixar_item, f))
+    assert sorted(chamadas) == [("-d", "/a"), ("-d", "/b")]
+    assert resultado.links == 2
+    assert f.falhos() == []
+
+
+def test_video_explicito_nao_perde_para_pendente_com_destino(tmp_path):
+    # dl LINK @fila: pendente com destino próprio não substitui o
+    # explícito; os dois baixam (explícito primeiro).
+    f = fila.Fila(str(tmp_path))
+    f.adicionar(T_VIDEO, flags=["-d", "/biblioteca"])
+    chamadas = []
+
+    async def baixar(links):
+        chamadas.append(("nativo", links))
+
+    async def delegar(item, indice, total, diretorio, sessao_atalho=False, **kw):
+        chamadas.append(tuple(item.flags))
+        return {"ok": True, "faixas": 1, "novas": 1, "puladas": 0, "falhas": 0}
+
+    resultado = _roda(
+        fila.consumir(baixar, [T_VIDEO], fila=f, delegar=delegar, sessao_atalho=True)
+    )
+    assert chamadas == [(), ("-d", "/biblioteca")]
+    assert resultado.links == 2
+
+
+def test_detalhe_do_json_video_misto_conta_separado():
+    detalhe = fila.detalhe_do_json(
+        {
+            "ok": True,
+            "faixas": 3,
+            "novas": 3,
+            "puladas": 0,
+            "falhas": 0,
+            "itens": [
+                {
+                    "nome": "Artista — Disco",
+                    "tipo": "album",
+                    "total": 2,
+                    "novas": 2,
+                    "puladas": 0,
+                    "falhas": 0,
+                    "prontas": 2,
+                },
+                {
+                    "nome": "Artista — Clipe",
+                    "tipo": "video",
+                    "total": 1,
+                    "novas": 1,
+                    "puladas": 0,
+                    "falhas": 0,
+                    "prontas": 1,
+                },
+            ],
+        }
+    )
+    assert detalhe["total"] == 3
+    assert detalhe["videos"] == 1
+    assert detalhe["novas_videos"] == 1

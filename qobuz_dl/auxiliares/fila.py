@@ -442,6 +442,9 @@ def detalhe_do_json(dados: Any) -> dict[str, Any]:
         "nome": "",
         "tipo": "",
         "novas": 0,
+        "videos": 0,
+        "novas_videos": 0,
+        "puladas_videos": 0,
         "ja_estavam": 0,
         "prontas": 0,
         "total": 0,
@@ -460,6 +463,20 @@ def detalhe_do_json(dados: Any) -> dict[str, Any]:
     )
 
     def somar(fonte: dict[str, Any]) -> None:
+        # Vídeo conta separado: campo do dono ou subitem tipo vídeo.
+        if str(fonte.get("tipo") or "").lower() in ("video", "vídeo"):
+            detalhe["videos"] += _inteiro_detalhe(fonte, "videos") or (
+                _inteiro_detalhe(fonte, "total") or _inteiro_detalhe(fonte, "faixas")
+            )
+            detalhe["novas_videos"] += _inteiro_detalhe(
+                fonte, "novas_videos"
+            ) or _inteiro_detalhe(fonte, "novas")
+            detalhe["puladas_videos"] += _inteiro_detalhe(
+                fonte, "puladas_videos"
+            ) or _inteiro_detalhe(fonte, "puladas")
+        else:
+            for chave in ("videos", "novas_videos", "puladas_videos"):
+                detalhe[chave] += _inteiro_detalhe(fonte, chave)
         for chave in ("novas", "prontas", "falhas"):
             detalhe[chave] += _inteiro_detalhe(fonte, chave)
         detalhe["total"] += _inteiro_detalhe(fonte, "total") or _inteiro_detalhe(
@@ -2991,27 +3008,41 @@ async def consumir(
 
     coracao = asyncio.get_running_loop().create_task(_bater())
     resultado = Resultado()
+
     # Dedup da rodada: mesmo pedido (programa+tipo+id+perfil) uma vez só,
     # em qualquer forma do link -- inicial repetido, ou inicial que já
     # está pendente na fila, não baixa de novo nem duplica no resumo.
     # Perfil diferente continua sendo outro pedido.
+    def identidade_pedido(
+        chave: tuple[str, str, str], perfil: str, flags: Iterable[str]
+    ) -> tuple[tuple[str, str, str], str, tuple[str, ...]]:
+        # Mesmo link+perfil com opções diferentes (destino/qualidade)
+        # são pedidos diferentes: dedup nunca apaga o destino pedido.
+        return (chave, perfil, tuple(str(flag) for flag in flags))
+
     pendentes_chaves = {
-        (chave, item.perfil)
+        identidade_pedido(chave, item.perfil, item.flags)
         for item in f.pendentes()
         if (chave := chave_geral(item.link)) is not None
     }
     restantes = []
-    vistos_iniciais: set[tuple[tuple[str, str, str], str]] = set()
+    vistos_iniciais: set[tuple[tuple[str, str, str], str, tuple[str, ...]]] = set()
     for bruto in iniciais:
         link_inicial = str(bruto)
         chave_inicial = chave_geral(link_inicial)
         if chave_inicial is not None:
-            identidade = (chave_inicial, perfil_ambiente(chave_inicial[0]))
+            # Explícito sem flags guardadas: só combina com pendente
+            # também sem opções -- pendente com destino próprio não
+            # substitui o download pedido no comando (prioridade e
+            # destino da sessão valem p/ o explícito).
+            identidade = identidade_pedido(
+                chave_inicial, perfil_ambiente(chave_inicial[0]), ()
+            )
             if identidade in vistos_iniciais or identidade in pendentes_chaves:
                 continue
             vistos_iniciais.add(identidade)
         restantes.append(link_inicial)
-    vistos_rodada: set[tuple[tuple[str, str, str], str]] = set()
+    vistos_rodada: set[tuple[tuple[str, str, str], str, tuple[str, ...]]] = set()
     delegar_efetivo = delegar or delegar_item
     restricoes_lista = [str(flag) for flag in restricoes if str(flag)]
     simulacao = "--dry-run" in restricoes_lista
@@ -3048,7 +3079,9 @@ async def consumir(
                 item_virtual = item
             chave_rodada = chave_geral(link)
             if chave_rodada is not None:
-                identidade_rodada = (chave_rodada, item_virtual.perfil)
+                identidade_rodada = identidade_pedido(
+                    chave_rodada, item_virtual.perfil, item_virtual.flags
+                )
                 if identidade_rodada in vistos_rodada:
                     # Repetido legado/que entrou durante a rodada: o
                     # pedido já foi atendido nesta rodada (sucesso ou
@@ -3327,7 +3360,7 @@ async def consumir_falhos(
     resultado = Resultado()
     # Dedup do retry: falho repetido (formas diferentes do mesmo link)
     # baixa uma vez; o repetido segue o desfecho do primeiro.
-    desfecho_visto: dict[tuple[tuple[str, str, str], str], str] = {}
+    desfecho_visto: dict[tuple[tuple[str, str, str], str, tuple[str, ...]], str] = {}
     try:
         for posicao, original in selecionados:
             item = f.reivindicar_falho(original)
@@ -3335,7 +3368,9 @@ async def consumir_falhos(
                 continue  # sumiu/foi pego por outra porta: segue
             chave_vista = chave_geral(item.link)
             identidade_vista = (
-                (chave_vista, item.perfil) if chave_vista is not None else None
+                (chave_vista, item.perfil, tuple(item.flags))
+                if chave_vista is not None
+                else None
             )
             if identidade_vista is not None and identidade_vista in desfecho_visto:
                 motivo_visto = desfecho_visto[identidade_vista]

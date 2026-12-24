@@ -878,7 +878,20 @@ class Atalho:
         numero = str(ev.get("numero") or "").strip()
         titulo = str(ev.get("titulo") or "").strip()
         artista = str(ev.get("artista") or "").strip()
-        if lanc.rotulo in ("Faixa", "Vídeo") or not lanc.tipo:
+        tipo_item = (
+            str(self._itens_fila[-1].get("tipo") or "").lower()
+            if self._itens_fila
+            else ""
+        )
+        # Item atual álbum/playlist manda: pasta reaproveitada de faixa
+        # avulsa anterior não transforma faixa do álbum em avulsa nem
+        # troca o nome do item pelo da última faixa.
+        avulsa = tipo_item in ("track", "faixa", "video", "vídeo") or (
+            not tipo_item and (lanc.rotulo in ("Faixa", "Vídeo") or not lanc.tipo)
+        )
+        if tipo_item in ("album", "álbum", "playlist"):
+            lanc.tipo = tipo_item
+        if avulsa:
             # Faixa avulsa/vídeo: o nome do item é o da própria faixa.
             # O cabeçalho da pasta é o álbum (título/artista do relatório),
             # então o evento da faixa sobrescreve, não só preenche vazio;
@@ -959,7 +972,9 @@ class Atalho:
             numero = str(detalhe.get("numero") or "").strip()
             titulo = str(detalhe.get("titulo") or "").strip()
             chave = str(detalhe.get("id") or numero or titulo)
-            if chave:
+            if chave and chave in lanc.terminais:
+                # Só falha da sessão atual: relatório persistente da
+                # pasta traz falhas antigas de faixas não pedidas agora.
                 lanc.falhas.setdefault(chave, f"{numero.zfill(2)} {titulo}".strip())
                 if lanc.rotulo in ("Faixa", "Vídeo") and titulo:
                     lanc.faixas_nome.setdefault(
@@ -1730,6 +1745,28 @@ class Atalho:
         """Contagens de um lançamento (do relatório, ou das faixas vistas)."""
         terminais = list(lanc.terminais.values())
         resumo = lanc.resumo
+        if lanc.rotulo in ("Faixa", "Vídeo") and lanc.faixas_nome:
+            # Avulsa(s) da sessão: relatório da pasta é persistente e
+            # traz faixas/falhas antigas não pedidas agora -- conta só
+            # as identificadas nesta sessão, por id.
+            entradas = list(lanc.faixas_nome.values())
+            falhas = sum(1 for e in entradas if e.get("situacao") == "falha")
+            puladas = sum(1 for e in entradas if e.get("situacao") == "pulada")
+            novas = sum(
+                1
+                for e in entradas
+                if e.get("situacao") == "concluido" and e.get("nova", True)
+            )
+            total = len(entradas)
+            prontas = total - falhas
+            return {
+                "total": total,
+                "novas": novas,
+                "puladas": puladas,
+                "falhas": falhas,
+                "prontas": prontas,
+                "bom": falhas == 0 and prontas == total,
+            }
         falhas = max(len(lanc.falhas), int(resumo.get("falhas") or 0))
         puladas = int(resumo.get("puladas") or 0) or terminais.count("pulada")
         if lanc.completo is None:
