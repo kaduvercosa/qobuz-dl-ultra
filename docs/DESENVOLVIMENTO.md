@@ -54,8 +54,17 @@ O `tests/conftest.py` já faz duas coisas por você: usa uma pasta de configura�
 ```bash
 pip install -e ".[dev-full]"
 ruff check .
+ruff format --check .
 mypy qobuz_dl        # mypy 1.15.0, a mesma versão do a-Shell e do CI
 ```
+
+No CI é um arquivo só, `.github/workflows/ruff.yml`: em push/PR o job
+`conferir` roda os dois comandos acima no repositório inteiro
+(bloqueante, só leitura). Para corrigir automaticamente, dispare o
+workflow **Ruff** manualmente com `corrigir: true`: o job `corrigir`
+roda `ruff check --select I --fix` (ordena os imports),
+`ruff check . --fix` e `ruff format .`, e commita o resultado na
+branch de onde foi disparado.
 
 ## 4. No a-Shell (iPhone/iPad)
 
