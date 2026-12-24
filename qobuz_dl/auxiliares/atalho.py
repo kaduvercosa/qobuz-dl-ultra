@@ -45,11 +45,15 @@
 #   * Se `progress` não existir, o aviso some sozinho e o download segue.
 #   * Nada aqui levanta erro para o download: toda falha vira log de depuração.
 #
-# Saída: no modo atalho o terminal fica silencioso (como --quiet, sem cores);
-# avisos e erros continuam saindo. No fim sai UM resumo em texto puro: status e
-# totais na primeira linha (é o que a notificação mostra), depois blocos por
-# tipo entre colchetes ([ ÁLBUM ], [ PLAYLIST ], [ FAIXAS AVULSAS ]). A linha
-# JSON só sai com `--atalho-json`.
+# Saída: no modo atalho o resultado devolvido é SÓ o resumo total da fila,
+# independente do tipo de conteúdo (faixa/álbum/playlist/vídeo, sequencial
+# ou paralelo, sucesso/parcial/falha/retry): barra tqdm, aviso, erro e log
+# intermediários não vazam p/ stdout/stderr -- o progresso ao vivo é o
+# banner. No fim sai UM resumo em texto puro: status e totais na primeira
+# linha (é o que a notificação mostra), depois blocos por tipo entre
+# colchetes ([ ÁLBUM ], [ PLAYLIST ], [ FAIXAS AVULSAS ]). A linha JSON só
+# sai com `--atalho-json`. Erro fatal antes de haver resumo (login, uso
+# errado) continua sendo o resultado, em vez de resultado vazio.
 #
 # Teste sem baixar nada:  python3 -m qobuz_dl.atalho
 # ==============================================================================
@@ -213,8 +217,8 @@ def adicionar_args(parser: Any) -> None:
         default=False,
         help=(
             "modo Atalho do iOS (a-Shell 'Execute Long Command'): avisa cada etapa "
-            "no banner do iOS, deixa o terminal silencioso e devolve um resumo "
-            "em texto puro no fim"
+            "no banner do iOS e devolve só o resumo total da fila em texto puro "
+            "no fim (sem barra/aviso/log intermediário)"
         ),
     )
     grupo.add_argument(
@@ -570,7 +574,11 @@ class Atalho:
         emitir_resumo: bool = True,
         concorrencia: int = 0,
         modo_retry: bool = False,
+        silenciar_saida: bool = False,
     ) -> None:
+        # Só o Atalho de verdade silencia a saída (resultado = resumo).
+        # Coletor de terminal/delegado sem --atalho mantém a saída ao vivo.
+        self.silenciar_saida = silenciar_saida
         self.esperados = max(0, int(esperados))  # lançamentos prometidos pelos links
         self.faixas_esperadas = max(0, int(faixas_esperadas))
         self.com_json = com_json
@@ -1490,6 +1498,9 @@ class Atalho:
     def iniciar(self) -> None:
         global _ATIVO
         _ATIVO = self
+        if self.silenciar_saida:
+            ui.configure(atalho=True)
+            ui.garantir_logging_atalho()
         ui.estado.espelho = _espelhar
         try:
             self._tarefa = asyncio.get_running_loop().create_task(self._laco())
@@ -1521,8 +1532,20 @@ class Atalho:
                     self._executar("progress --done")
                 except Exception as exc:
                     logger.debug("atalho: progress --done falhou: %s", exc)
+            if self.silenciar_saida:
+                # O texto final único já saiu pelo cli (resultado);
+                # intermediário guardado é descartado com ele.
+                ui.encerrar_saida_atalho()
             return
         texto, dados = self.resumo(ok and not interrompida, interrompida)
+        if self.silenciar_saida and "[ LINKS QUE FALHARAM ]" not in texto:
+            # Link rejeitado sem evento (URL inválida/indisponível no
+            # handle_url): o motivo estava no buffer e o resumo sozinho
+            # só diria "nenhum álbum foi processado".
+            motivos = self._motivos_sem_evento()
+            if motivos:
+                bloco = "\n".join(f"{MARCA_ATENCAO} {m}" for m in motivos)
+                texto = f"{texto}\n\n[ LINKS QUE FALHARAM ]\n{bloco}"
         if self.resultado_arquivo:
             try:
                 with open(self.resultado_arquivo, "w", encoding="utf-8") as arquivo:
@@ -1530,12 +1553,38 @@ class Atalho:
             except OSError as exc:
                 logger.debug("atalho: sem arquivo de resultado (%s)", exc)
         if self.emitir_resumo:
-            ui.emit_always(texto)
+            if self.silenciar_saida:
+                # Resultado único: descarta aviso/erro/log guardado.
+                ui.emitir_resultado_atalho(texto)
+            else:
+                ui.emit_always(texto)
+        if self.silenciar_saida:
+            ui.encerrar_saida_atalho()
         if self._executar is not None and self.sessao_fila is None:
             try:
                 self._executar("progress --done")
             except Exception as exc:
                 logger.debug("atalho: progress --done falhou: %s", exc)
+
+    @staticmethod
+    def _motivos_sem_evento() -> list[str]:
+        """Motivos de link rejeitado guardados no buffer (sem URL/query)."""
+        motivos: list[str] = []
+        for texto, _fim in list(ui.estado.atalho_buffer):
+            limpo = _ANSI.sub("", str(texto)).strip()
+            limpo = re.sub(r"^\[!\]\s*", "", limpo)
+            if limpo.startswith("URL inválida"):
+                motivo = "URL inválida: use URLs de https://play.qobuz.com"
+            elif limpo.startswith("URL pulada"):
+                motivo = (
+                    "URL pulada: conteúdo vazio ou indisponível "
+                    "(bloqueio regional/removido)"
+                )
+            else:
+                continue
+            if motivo not in motivos:
+                motivos.append(motivo)
+        return motivos[:FALHAS_POR_ALBUM]
 
     # -- resumo final ------------------------------------------------------
     @staticmethod
@@ -2186,6 +2235,9 @@ def preparar(
                 and getattr(arguments, "action", None) == "retry"
             )
         ),
+        # Delegado de terminal (só arquivo de resultado, sem --atalho)
+        # mantém a saída ao vivo; Atalho de verdade devolve só o resumo.
+        silenciar_saida=aplicavel(arguments, ambiente),
     )
     if not automacao_ativa:
         events.reiniciar()
@@ -2285,6 +2337,7 @@ async def simular(
         executar=executar,
         intervalo=min(0.5, max(pausa / 2, 0.01)),
         com_json=com_json,
+        silenciar_saida=True,
     )
     events.assinar(atalho.ao_evento)
     atalho.iniciar()

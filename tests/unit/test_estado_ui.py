@@ -23,6 +23,9 @@ def _restaura():
 def test_campos_e_padroes():
     assert CAMPOS == {
         "quiet",
+        "atalho",
+        "atalho_buffer",
+        "atalho_resumo_emitido",
         "verbose",
         "color_enabled",
         "unicode_enabled",
@@ -38,6 +41,8 @@ def test_campos_e_padroes():
     assert novo.ui_mode is None
     assert novo.layout_interativo == "auto"
     assert novo.espelho is None  # só o modo Atalho liga o espelho
+    assert novo.atalho is False and novo.atalho_buffer == []
+    assert novo.atalho_resumo_emitido is False
 
 
 def test_redefinir_estado_volta_ao_padrao():

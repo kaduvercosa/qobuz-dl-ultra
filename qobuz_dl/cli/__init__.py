@@ -17,6 +17,7 @@ import io
 import json
 import logging
 import os
+import re
 import signal
 import string
 import sys
@@ -242,17 +243,103 @@ def _saida_valor_unico(argv: list) -> bool:
     return False
 
 
+_COMANDOS_BAIXA_BOOT = frozenset(
+    {
+        "dl",
+        "lucky",
+        "search",
+        "interactive",
+        "i",
+        "fun",
+        "sync-playlist",
+        "sp",
+        "import-playlist",
+        "ip",
+        "sync-favorites",
+        "sf",
+        "retry",
+    }
+)
+
+_COMANDOS_SEM_DOWNLOAD_BOOT = frozenset(
+    {
+        "adicionar",
+        "add",
+        "artists",
+        "auth",
+        "cleanup",
+        "completion",
+        "config",
+        "cfg",
+        "doctor",
+        "duplicates",
+        "export-playlist",
+        "hooks",
+        "inspect",
+        "library",
+        "login",
+        "logout",
+        "lyrics",
+        "organize",
+        "scan",
+        "stats",
+        "sync-db",
+        "tags",
+        "tidal-login",
+        "tidal-logout",
+        "update",
+        "watch",
+    }
+)
+
+
+def _atalho_so_resumo_boot(argv: list) -> bool:
+    """Atalho ligado E comando que baixa, antes do argparse.
+
+    O gate "resultado é só o resumo" precisa valer desde a partida
+    (login/indexação avisam antes do `atalho.preparar`); comando que
+    não baixa (`fila listar --atalho`, `adicionar`) mantém a saída.
+    Sem comando/link solto é o download padrão. `--atalho-json`
+    sozinho não liga o modo.
+    """
+    ligado = "--atalho" in argv or os.environ.get(
+        "QOBUZ_DL_ATALHO", ""
+    ).strip().lower() in {"1", "true", "yes", "on", "sim", "s"}
+    if not ligado:
+        return False
+    tokens = [a for a in argv if not a.startswith("-")]
+    if not tokens:
+        return True
+    # Valor de flag global (`--perfil casa dl ...`) não é comando:
+    # procura o comando conhecido em qualquer posição inicial.
+    for indice, token in enumerate(tokens):
+        if token in _COMANDOS_BAIXA_BOOT:
+            return True
+        if token in _COMANDOS_SEM_DOWNLOAD_BOOT:
+            return False
+        if token == "fila":
+            return indice + 1 < len(tokens) and tokens[indice + 1] in (
+                "baixar",
+                "retry",
+            )
+        if "://" in token or token.startswith(("www.", "play.qobuz")):
+            return True  # link solto: download padrão
+    return False
+
+
 def _bootstrap_ui() -> None:
     """Configure UI system early based on command-line flags before argparse runs."""
     argv = sys.argv[1:]
     # Modo Atalho do iOS: terminal mudo e sem cores desde o primeiro texto.
     atalho = "--atalho" in argv
+    so_resumo = _atalho_so_resumo_boot(argv)
     # `completion` imprime um script que o shell executa: só ele pode sair.
     so_script = "completion" in argv
     ui.configure(
         quiet="--quiet" in argv or atalho or so_script or _saida_so_json(argv),
         verbose=("--verbose" in argv or "-v" in argv),
         color=False if ("--no-color" in argv or atalho) else None,
+        atalho=so_resumo,
     )
     ui.install_logging()
     # UTF-8 + VT no Windows (CMD em cp1252 não derruba acento/emoji nem
@@ -2397,7 +2484,9 @@ async def _retry_fila(qobuz: Any, arguments: Any) -> int:
             qobuz._fila_sem_mexer = True
             if modo is not None:
                 modo.sem_resumo = True
-            ui.emit_always("Uso: qobuz-dl fila retry [N] [--atalho] [--simular]")
+            ui.emitir_resultado_atalho(
+                "Uso: qobuz-dl fila retry [N] [--atalho] [--simular]"
+            )
             return 2
     somente = _retry_somente(arguments)
     _selecionados, total_falhos = _fila.selecionar_falhos(
@@ -2408,12 +2497,12 @@ async def _retry_fila(qobuz: Any, arguments: Any) -> int:
         if modo is not None:
             modo.sem_resumo = True
         if somente is not None:
-            ui.emit_always(
+            ui.emitir_resultado_atalho(
                 f"retry {somente} não existe: a fila tem 0 falha(s) "
                 "(use qobuz-dl retry para todas)"
             )
             return 2
-        ui.emit_always(_fila.SEM_FALHA)
+        ui.emitir_resultado_atalho(_fila.SEM_FALHA)
         return 0
     coletor, fechar = _coletor_terminal(modo)
     detalhes: dict[int, dict] = {}
@@ -2555,7 +2644,7 @@ async def _retry_fila(qobuz: Any, arguments: Any) -> int:
         qobuz._fila_sem_mexer = True
         if modo is not None:
             modo.sem_resumo = True
-            ui.emit_always(str(exc))
+            ui.emitir_resultado_atalho(str(exc))
         else:
             ui.warn(str(exc))
         return 1
@@ -2564,7 +2653,7 @@ async def _retry_fila(qobuz: Any, arguments: Any) -> int:
         qobuz._fila_sem_mexer = True
         if modo is not None:
             modo.sem_resumo = True
-            ui.emit_always(str(exc))
+            ui.emitir_resultado_atalho(str(exc))
         else:
             ui.warn(str(exc))
         return 2
@@ -2622,7 +2711,7 @@ async def _baixar_fontes(qobuz: Any, fontes: list[str], arguments: Any = None) -
         qobuz._fila_sem_mexer = True
         if modo is not None:
             modo.sem_resumo = True
-            ui.emit_always(str(exc))
+            ui.emitir_resultado_atalho(str(exc))
         else:
             ui.warn(str(exc))
         return None
@@ -2797,6 +2886,34 @@ def _dispensa_assistente(argv: list) -> bool:
     return comando in _COMANDOS_SEM_ASSISTENTE
 
 
+def _barrar_assistente_no_atalho(argv: list | None = None) -> None:
+    """No Atalho, assistente pendente não abre prompt oculto.
+
+    O Long Command não mostra perguntas nem recebe respostas: em vez
+    de esperar input invisível, o resultado é a instrução de concluir
+    a primeira configuração no terminal uma vez -- no MESMO perfil
+    selecionado (`--perfil`/ambiente), senão configura o padrão e o
+    download continua bloqueado.
+    """
+    if ui.estado.atalho:
+        perfil = os.environ.get("QOBUZ_DL_PROFILE", "").strip()
+        tokens = list(sys.argv[1:] if argv is None else argv)
+        for indice, token in enumerate(tokens):
+            if token in ("--perfil", "--profile") and indice + 1 < len(tokens):
+                perfil = tokens[indice + 1]
+            elif token.startswith(("--perfil=", "--profile=")):
+                perfil = token.split("=", 1)[1]
+        comando = "qobuz-dl"
+        if perfil and re.fullmatch(r"[\w.-]+", perfil, flags=re.UNICODE):
+            comando = f"qobuz-dl --perfil {perfil}"
+        ui.emitir_resultado_atalho(
+            "Primeira configuração pendente: abra o a-Shell e rode "
+            f"{comando} uma vez para configurar e entrar na conta; "
+            "depois o Atalho baixa normalmente."
+        )
+        sys.exit(1)
+
+
 async def _initial_checks() -> None:
     argv = sys.argv[1:]
     # Erro de uso (comando/flag desconhecidos, argumento faltando) sai com
@@ -2807,6 +2924,7 @@ async def _initial_checks() -> None:
     if not os.path.isdir(CONFIG_PATH) or not os.path.isfile(CONFIG_FILE):
         os.makedirs(CONFIG_PATH, exist_ok=True)
         if not _pede_reset(argv) and not _dispensa_assistente(argv):
+            _barrar_assistente_no_atalho()
             codigo = await _reset_config(CONFIG_FILE)
             if codigo:
                 sys.exit(codigo)
@@ -2816,6 +2934,7 @@ async def _initial_checks() -> None:
         from qobuz_dl.assistente import etapa_pendente
 
         if etapa_pendente(CONFIG_FILE):
+            _barrar_assistente_no_atalho()
             codigo = await _reset_config(CONFIG_FILE)
             if codigo:
                 sys.exit(codigo)
@@ -3802,6 +3921,9 @@ async def _async_main_sem_vigia() -> None:
         color=False if getattr(arguments, "no_color", False) or modo_atalho else None,
         ui_mode=_ui_valor,
         layout_interativo=_layout_flag or cfg.interactive_layout,
+        # Resultado do Atalho é só o resumo total (gate desde o boot;
+        # aqui o comando já é conhecido e corrige o palpite inicial).
+        atalho=modo_atalho,
     )
     _log_level_arg = getattr(arguments, "log_level", None)
     ui.install_logging(
@@ -4650,6 +4772,9 @@ def main() -> None:
         codigo = 1
         raise
     finally:
+        # Atalho: com resumo, intermediário guardado some; sem resumo
+        # (erro fatal/login/uso), o guardado é o resultado.
+        ui.encerrar_saida_atalho()
         _armar_saida_do_atalho(codigo)
 
 

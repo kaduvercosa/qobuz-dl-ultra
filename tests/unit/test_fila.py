@@ -1065,6 +1065,33 @@ def test_nomes_dos_links_orcamento_estourado_registra_motivo(tmp_path) -> None:
     assert fila.ultimo_erro() == "tempo esgotado ao consultar os nomes"
 
 
+def test_nomes_dos_links_restante_minimo_motivo_plural_deterministico(
+    tmp_path,
+) -> None:
+    """CI Windows py3.10 (run 771): restante minúsculo >0 fazia a última
+    consulta registrar o singular por cima do plural. Quem cortou foi
+    o orçamento total: motivo final é o plural, sem depender do timing.
+    """
+    f = fila.Fila(str(tmp_path))
+
+    def buscar(link, timeout):
+        time.sleep(0.02)
+        return None
+
+    fila._ultimo_erro.clear()
+    # 1ª consulta consome 0,02 dos 0,03; a 2ª nasce com restante
+    # minúsculo e é cortada pelo orçamento (singular intermediário).
+    assert f.nomes_dos_links([ALBUM, FAIXA], orcamento_s=0.03, buscar=buscar) == [
+        "",
+        "",
+    ]
+    assert fila.ultimo_erro() == "tempo esgotado ao consultar os nomes"
+    # Um link só: o motivo continua singular.
+    fila._ultimo_erro.clear()
+    assert f.nomes_dos_links([ALBUM], orcamento_s=0.01, buscar=buscar) == [""]
+    assert fila.ultimo_erro() == "tempo esgotado ao consultar o nome"
+
+
 def test_retry_simular_cache_vazio_sem_slug_mostra_nome_e_grava(
     tmp_path, monkeypatch, capsys
 ) -> None:

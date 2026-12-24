@@ -1,0 +1,448 @@
+"""Regressão: resultado do Atalho é SÓ o resumo total da fila.
+
+Foto do Eduardo (2026-12-24): faixa avulsa pelo Atalho/Long Command
+devolvia linhas de barra tqdm (0%...100%, tamanhos/tempos) antes do
+resumo. Regra dele: "deveria aparecer só o resumo total da fila,
+independente dos tipos de conteúdo que foram baixados". Estes testes
+capturam stdout+stderr finais (o que o Long Command devolve) em
+faixa/álbum/playlist/vídeo, sequencial/paralelo, sucesso/parcial/
+falha/retry, portas e delegado -- barra, aviso, erro e log
+intermediários não vazam; terminal normal continua com barra.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from types import SimpleNamespace
+
+import pytest
+
+from qobuz_dl import atalho, events, fila, ui
+from qobuz_dl.downloads import downloader as dl
+
+pytestmark = pytest.mark.unit
+
+BARRA = "⬇️: 100%|██████████| 30.0MiB/30.0MiB [00:03<00:00]"
+
+
+@pytest.fixture(autouse=True)
+def _ambiente(monkeypatch, tmp_path):
+    monkeypatch.setenv("ULTRA_DL_FILA_DIR", str(tmp_path / "fila-unica"))
+    monkeypatch.setenv("NO_COLOR", "1")
+    for variavel in (
+        "QOBUZ_DL_ATALHO",
+        "ULTRA_DL_FILA_SESSAO",
+        "ULTRA_DL_FILA_POSICAO",
+        "ULTRA_DL_FILA_RESULTADO",
+    ):
+        monkeypatch.delenv(variavel, raising=False)
+    ui.redefinir_estado()
+    yield
+    events.reiniciar()
+    ui.redefinir_estado()
+    ui.configure(quiet=False, verbose=False, color=None)
+
+
+def _sem_vazamento(saida) -> None:
+    junto = saida.out + saida.err
+    assert "%|" not in junto, f"barra tqdm no resultado: {junto!r}"
+    assert "MiB" not in junto, f"tamanho da barra no resultado: {junto!r}"
+    assert "Reconectando" not in junto
+    assert "log intermediário" not in junto
+    assert "\x1b" not in junto
+    assert saida.err == "", f"stderr no resultado: {saida.err!r}"
+
+
+def _download_falso(monkeypatch):
+    async def falso(http, url, fname, **kwargs):
+        for baixado in (0, 512, 1024, 2048):
+            kwargs["on_progress"](baixado, 2048)
+        return SimpleNamespace(size=2048, transferred=2048, parts=1, parts_note="")
+
+    monkeypatch.setattr(dl, "download_file", falso)
+
+
+def _rodar_faixa(paralelo: bool = False):
+    return asyncio.run(
+        dl.tqdm_download(
+            "https://exemplo/faixa.flac",
+            "/tmp/faixa-teste.flac",
+            "Artista — Faixa",
+            is_parallel=paralelo,
+            session=object(),
+            progress_bar=True,
+        )
+    )
+
+
+# --- a foto: faixa avulsa sequencial ----------------------------------------
+
+
+def test_faixa_avulsa_sequencial_so_resumo(monkeypatch, capsys):
+    _download_falso(monkeypatch)
+    ui.configure(quiet=True, color=False)
+    modo = atalho.Atalho(executar=lambda c: 0, silenciar_saida=True)
+    events.assinar(modo.ao_evento)
+    modo.iniciar()
+    try:
+        _rodar_faixa()
+        ui.warn("Reconectando segmento 3. Tentativa 2/5")
+        ui.error("algo intermediário falhou")
+        logging.getLogger("teste").warning("log intermediário")
+        events.lancamento_iniciado("/tmp/Disco", "faixa", "Faixa", "Artista", "1", 1)
+        events.faixa("/tmp/Disco", 1, "1", "Faixa", "Artista", "concluido")
+        events.lancamento_concluido(
+            "/tmp/Disco",
+            True,
+            {
+                "tipo": "faixa",
+                "identificacao": {"titulo": "Faixa", "artista": "Artista"},
+                "progresso": {
+                    "resumo": {
+                        "total": 1,
+                        "concluidas": 1,
+                        "puladas": 0,
+                        "falhas": 0,
+                        "pendentes": 0,
+                    }
+                },
+            },
+        )
+    finally:
+        events.desassinar(modo.ao_evento)
+    modo.finalizar(True)
+    saida = capsys.readouterr()
+    _sem_vazamento(saida)
+    assert "algo intermediário" not in saida.out
+    assert saida.out.startswith("Concluído · 1 faixa")
+    assert "[ FAIXA ]" in saida.out
+
+
+@pytest.mark.parametrize("paralelo", [False, True])
+def test_barra_desligada_quiet_e_atalho(monkeypatch, capsys, paralelo):
+    _download_falso(monkeypatch)
+    for kwargs in ({"quiet": True}, {"quiet": True, "atalho": True}):
+        ui.redefinir_estado()
+        ui.configure(color=False, **kwargs)
+        _rodar_faixa(paralelo=paralelo)
+        saida = capsys.readouterr()
+        assert "%|" not in saida.err and saida.err == ""
+
+
+def test_terminal_normal_mantem_barra(monkeypatch, capsys):
+    _download_falso(monkeypatch)
+    ui.configure(quiet=False, color=False)
+    _rodar_faixa()
+    saida = capsys.readouterr()
+    assert "%|" in saida.err  # barra de sempre no terminal normal
+    assert "Em Progresso" in saida.out
+
+
+def test_barra_segmentos_video_desligada():
+    # Segmentado (vídeo/faixa cifrada) usa o mesmo gate do atômico.
+    ui.configure(quiet=True, color=False)
+    assert dl._barra_desligada(True) is True
+    ui.redefinir_estado()
+    ui.configure(quiet=False, color=False)
+    assert dl._barra_desligada(True) is False
+    assert dl._barra_desligada(False) is True
+
+
+# --- tipos e desfechos --------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("tipo", "rotulo"),
+    [
+        ("Album", "[ ÁLBUM ]"),
+        ("playlist", "[ PLAYLIST ]"),
+        ("faixa", "[ FAIXA ]"),
+        ("video", None),
+    ],
+)
+def test_todos_tipos_so_resumo(capsys, tipo, rotulo):
+    modo = atalho.Atalho(executar=lambda c: 0, silenciar_saida=True)
+    events.assinar(modo.ao_evento)
+    modo.iniciar()
+    try:
+        ui.warn("Reconectando segmento 1")
+        events.lancamento_iniciado("/tmp/Item", tipo, "Título", "Artista", "9", 2)
+        events.faixa("/tmp/Item", 1, "9-1", "Um", "Artista", "concluido")
+        events.faixa("/tmp/Item", 2, "9-2", "Dois", "Artista", "concluido")
+        events.lancamento_concluido(
+            "/tmp/Item",
+            True,
+            {
+                "tipo": tipo,
+                "identificacao": {"titulo": "Título", "artista": "Artista"},
+                "progresso": {
+                    "resumo": {
+                        "total": 2,
+                        "concluidas": 2,
+                        "puladas": 0,
+                        "falhas": 0,
+                        "pendentes": 0,
+                    }
+                },
+            },
+        )
+    finally:
+        events.desassinar(modo.ao_evento)
+    modo.finalizar(True)
+    saida = capsys.readouterr()
+    _sem_vazamento(saida)
+    assert saida.out.startswith("Concluído")
+    if rotulo:
+        assert rotulo in saida.out
+
+
+@pytest.mark.parametrize("modo_retry", [False, True])
+def test_parcial_e_falha_so_resumo(capsys, modo_retry):
+    modo = atalho.Atalho(
+        executar=lambda c: 0, silenciar_saida=True, modo_retry=modo_retry
+    )
+    events.assinar(modo.ao_evento)
+    modo.iniciar()
+    try:
+        ui.warn("Reconectando segmento 2")
+        events.lancamento_iniciado("/tmp/Disco", "Album", "Disco", "Artista", "7", 2)
+        events.faixa("/tmp/Disco", 1, "7-1", "Um", "Artista", "concluido")
+        events.faixa(
+            "/tmp/Disco", 2, "7-2", "Dois", "Artista", "falha", "tempo esgotado"
+        )
+        events.lancamento_concluido(
+            "/tmp/Disco",
+            False,
+            {
+                "tipo": "Album",
+                "identificacao": {"titulo": "Disco", "artista": "Artista"},
+                "progresso": {
+                    "resumo": {
+                        "total": 2,
+                        "concluidas": 1,
+                        "puladas": 0,
+                        "falhas": 1,
+                        "pendentes": 0,
+                    }
+                },
+            },
+        )
+    finally:
+        events.desassinar(modo.ao_evento)
+    modo.finalizar(False)
+    saida = capsys.readouterr()
+    _sem_vazamento(saida)
+    assert "Parcial" in saida.out
+    assert "falhou:" in saida.out  # a falha entra NO resumo, não solta
+
+
+def test_texto_final_sem_resumo_eh_o_resultado(capsys):
+    # Retry sem falha / fila ocupada: texto único do cli, sem intermediário.
+    ui.configure(quiet=True, color=False, atalho=True)
+    ui.warn("Reconectando segmento 1")
+    ui.emitir_resultado_atalho("Nenhuma falha para repetir.")
+    ui.encerrar_saida_atalho()
+    saida = capsys.readouterr()
+    assert saida.out == "Nenhuma falha para repetir.\n"
+    assert saida.err == ""
+
+
+def test_erro_fatal_sem_resumo_nao_some(capsys):
+    # Login/uso errado antes do resumo: o guardado é o resultado.
+    ui.configure(quiet=True, color=False, atalho=True)
+    ui.error("login expirado: rode qobuz-dl login")
+    ui.encerrar_saida_atalho()
+    saida = capsys.readouterr()
+    assert "login expirado" in saida.out
+    assert saida.err == ""
+
+
+def test_log_level_explicito_nao_vaza_no_atalho(capsys):
+    ui.configure(quiet=True, color=False, atalho=True)
+    handler = ui.install_logging(level=logging.DEBUG)
+    logging.getLogger("teste").warning("log intermediário")
+    ui.emitir_resultado_atalho("Concluído · 1 faixa")
+    ui.encerrar_saida_atalho()
+    saida = capsys.readouterr()
+    assert saida.out == "Concluído · 1 faixa\n"
+    assert handler is not None
+
+
+# --- portas -------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["dl", "--atalho", "https://play.qobuz.com/track/1"],
+        ["--perfil", "casa", "dl", "--atalho", "https://play.qobuz.com/track/1"],
+        ["retry", "--atalho"],
+        ["fila", "baixar", "--atalho"],
+        ["fila", "retry", "--atalho"],
+        ["--atalho", "https://play.qobuz.com/album/1"],
+        ["dl", "--atalho", "@fila"],
+    ],
+)
+def test_portas_que_baixam_gate_desde_o_boot(argv):
+    from qobuz_dl.cli import _atalho_so_resumo_boot
+
+    assert _atalho_so_resumo_boot(argv) is True
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["fila", "listar", "--atalho"],
+        ["fila", "adicionar", "--atalho", "https://play.qobuz.com/track/1"],
+        ["adicionar", "--atalho", "https://play.qobuz.com/track/1"],
+        ["dl", "--atalho-json", "https://play.qobuz.com/track/1"],
+        ["dl", "https://play.qobuz.com/track/1"],
+        ["stats", "--atalho"],
+    ],
+)
+def test_portas_que_nao_baixam_sem_gate(argv):
+    from qobuz_dl.cli import _atalho_so_resumo_boot
+
+    assert _atalho_so_resumo_boot(argv) is False
+
+
+def test_gate_por_ambiente(monkeypatch):
+    from qobuz_dl.cli import _atalho_so_resumo_boot
+
+    monkeypatch.setenv("QOBUZ_DL_ATALHO", "1")
+    assert _atalho_so_resumo_boot(["dl", "https://play.qobuz.com/track/1"])
+    assert not _atalho_so_resumo_boot(["fila", "listar"])
+
+
+def test_progress_json_com_gate_sem_modo_ativo(capsys):
+    ui.configure(quiet=True, color=False, atalho=True)
+    dl.emit_progress_json(
+        SimpleNamespace(progress_json=True), "track_done", titulo="Um"
+    )
+    saida = capsys.readouterr()
+    assert saida.out == "" and saida.err == ""
+
+
+def test_letras_sem_linha_no_atalho():
+    ui.configure(quiet=True, color=False, atalho=True)
+    assert ui.tagged_lines("lyrics", "Letras: sincronizada") == []
+    assert ui.tagged_lines("error", "Falha ao gravar a letra") == []
+
+
+def test_motor_letras_herda_quiet_da_ui(monkeypatch):
+    from qobuz_dl.letras import lyrics_engine
+
+    capturado = {}
+
+    def falso(self, *args, **kwargs):
+        capturado.update(kwargs)
+        return {"success": True}
+
+    monkeypatch.setattr(lyrics_engine._nucleo.LyricsEngine, "fetch_and_inject", falso)
+    motor = lyrics_engine.LyricsEngine(session=object(), terminal=ui)
+    ui.configure(quiet=True, color=False, atalho=True)
+    motor.fetch_and_inject(file_path="/tmp/x.flac")
+    assert capturado["quiet"] is True
+
+
+# --- delegado (udl/fila): stderr do filho ------------------------------------
+
+
+def test_delegado_barra_no_stderr_nao_vira_motivo(monkeypatch):
+    item = fila.Item(
+        nome="x.link",
+        caminho="/tmp/x.link",
+        link="https://tidal.com/track/1",
+        estado="pendente",
+        programa="tidal",
+    )
+    monkeypatch.setattr(fila, "resolver_programa", lambda p: ["tdl-falso"])
+
+    async def executar(comando, ambiente):
+        return 3, "", f"rede caiu\n{BARRA}\r{BARRA}"
+
+    with pytest.raises(RuntimeError, match="rede caiu"):
+        asyncio.run(fila.delegar_item(item, 1, 1, "/tmp/fila", executar=executar))
+
+
+def test_delegado_so_barra_no_stderr_motivo_eh_codigo(monkeypatch):
+    item = fila.Item(
+        nome="x.link",
+        caminho="/tmp/x.link",
+        link="https://tidal.com/track/1",
+        estado="pendente",
+        programa="tidal",
+    )
+    monkeypatch.setattr(fila, "resolver_programa", lambda p: ["tdl-falso"])
+
+    async def executar(comando, ambiente):
+        return 3, "", BARRA
+
+    with pytest.raises(RuntimeError, match="saiu com código 3"):
+        asyncio.run(fila.delegar_item(item, 1, 1, "/tmp/fila", executar=executar))
+
+
+def test_log_sem_handler_instalado_nao_vaza_no_atalho(capsys):
+    # CI: sem handler nosso, o logging caía no lastResort (stderr).
+    raiz = logging.getLogger()
+    antigos = list(raiz.handlers)
+    for handler in antigos:
+        raiz.removeHandler(handler)
+    try:
+        modo = atalho.Atalho(executar=lambda c: 0, silenciar_saida=True)
+        modo.iniciar()
+        logging.getLogger("teste").warning("log intermediário")
+        modo.finalizar(False)
+    finally:
+        for handler in list(raiz.handlers):
+            raiz.removeHandler(handler)
+        for handler in antigos:
+            raiz.addHandler(handler)
+    saida = capsys.readouterr()
+    assert "log intermediário" not in saida.out + saida.err
+    assert saida.err == ""
+
+
+def test_link_invalido_motivo_entra_no_resumo(capsys):
+    modo = atalho.Atalho(executar=lambda c: 0, silenciar_saida=True)
+    modo.iniciar()
+    ui.error('URL inválida: "https://exemplo.com/x?token=SEGREDO". Use URLs.')
+    modo.finalizar(False)
+    saida = capsys.readouterr()
+    assert "Nenhum álbum foi processado." in saida.out
+    assert "[ LINKS QUE FALHARAM ]" in saida.out
+    assert "URL inválida: use URLs de https://play.qobuz.com" in saida.out
+    assert "SEGREDO" not in saida.out
+    assert saida.err == ""
+
+
+def test_assistente_pendente_no_atalho_nao_abre_prompt(tmp_path, monkeypatch, capsys):
+    import sys as _sys
+
+    from qobuz_dl import cli
+
+    monkeypatch.setattr(cli, "CONFIG_PATH", str(tmp_path))
+    monkeypatch.setattr(cli, "CONFIG_FILE", str(tmp_path / "config.ini"))
+    monkeypatch.setattr(
+        _sys, "argv", ["qobuz-dl", "dl", "--atalho", "https://play.qobuz.com/track/1"]
+    )
+    ui.configure(quiet=True, color=False, atalho=True)
+    with pytest.raises(SystemExit) as saida_exit:
+        asyncio.run(cli._initial_checks())
+    assert saida_exit.value.code == 1
+    saida = capsys.readouterr()
+    assert "Primeira configuração pendente" in saida.out
+    assert saida.err == ""
+
+
+def test_assistente_pendente_cita_o_perfil_selecionado(capsys):
+    from qobuz_dl import cli
+
+    ui.configure(quiet=True, color=False, atalho=True)
+    with pytest.raises(SystemExit):
+        cli._barrar_assistente_no_atalho(
+            ["--perfil", "casa", "dl", "--atalho", "https://play.qobuz.com/track/1"]
+        )
+    saida = capsys.readouterr()
+    assert "rode qobuz-dl --perfil casa uma vez" in saida.out
