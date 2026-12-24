@@ -792,3 +792,26 @@ def test_devin_retry_destino_troca_library_root_junto(qobuz_falso, tmp_path, cap
     assert codigo == 0
     assert vistos == [(destino, destino)]
     assert qobuz.settings.library_root == str(tmp_path / "padrao")
+
+
+def test_devin_indice_so_ultima_raiz_em_dia(tmp_path, monkeypatch):
+    """Alternar destinos revarre a raiz anterior (índice é arquivo único)."""
+    from qobuz_dl.biblioteca import faixa_existente
+
+    varridas = []
+
+    def atualizar(raiz, index_path, progresso=None):
+        varridas.append(str(raiz))
+        return {"lidos": 0, "total": 0}
+
+    monkeypatch.setattr(faixa_existente, "_atualizar_indice", atualizar)
+    faixa_existente.esquecer_indice()
+    db = tmp_path / "downloads.db"
+    db.write_text("", encoding="utf-8")
+    casa, viagem = tmp_path / "casa", tmp_path / "viagem"
+    casa.mkdir()
+    viagem.mkdir()
+    for raiz in (casa, viagem, casa):
+        asyncio.run(faixa_existente._indice_em_dia(str(db), str(raiz)))
+    assert varridas == [str(casa), str(viagem), str(casa)]
+    faixa_existente.esquecer_indice()

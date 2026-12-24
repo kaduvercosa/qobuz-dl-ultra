@@ -391,6 +391,13 @@ async def _indice_em_dia(db_path: Any, raiz: Any) -> str:
                     f" · {vigia.duracao_texto(time.monotonic() - inicio)}",
                     concluido=True,
                 )
+            # O índice é um arquivo só p/ todas as raízes: varrer outra
+            # raiz apaga as entradas da anterior, então só a última raiz
+            # varrida continua "em dia" (voltar à anterior revarre).
+            prefixo = f"{index_path}|"
+            _atualizados.difference_update(
+                {c for c in _atualizados if c.startswith(prefixo)}
+            )
             _atualizados.add(chave)
     return index_path
 
