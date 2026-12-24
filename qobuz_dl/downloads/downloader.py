@@ -3417,6 +3417,9 @@ class Download:
                 {
                     "titulo": track_title,
                     "pasta": dirn,
+                    "album_id": str(
+                        (track_meta.get("album", {}) or {}).get("id") or ""
+                    ),
                     "status": "ok" if success else "failed",
                     "indice": _indice_da_faixa(
                         track_meta,

@@ -2963,12 +2963,26 @@ class QobuzDL:
             # .report.json não reflete o lote concluído.
             if not getattr(self.settings, "dry_run", False):
                 _pastas: dict[str, bool] = {}
+                _album_da_pasta: dict[str, str] = {}
+                _albuns_com_falha: set[str] = set()
                 for _item in getattr(self.settings, "pl_itens", []) or []:
-                    _pasta = _item.get("pasta") if isinstance(_item, dict) else None
+                    if not isinstance(_item, dict):
+                        continue
+                    _album_id = str(_item.get("album_id") or "")
+                    if _item.get("status") != "ok" and _album_id:
+                        # Faixa pulada antes da pasta (amostra): o
+                        # álbum dela não fecha completo.
+                        _albuns_com_falha.add(_album_id)
+                    _pasta = _item.get("pasta")
                     if _pasta:
                         _pastas[_pasta] = _pastas.get(_pasta, True) and (
                             _item.get("status") == "ok"
                         )
+                        if _album_id:
+                            _album_da_pasta[_pasta] = _album_id
+                for _pasta in _pastas:
+                    if _album_da_pasta.get(_pasta) in _albuns_com_falha:
+                        _pastas[_pasta] = False
                 for _pasta, _completo in _pastas.items():
                     await postprocess.finalize_report(_pasta, completo=_completo)
 
