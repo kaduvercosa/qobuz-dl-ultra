@@ -177,7 +177,9 @@ class TestProgress:
     def test_arquivo_de_estado_corrompido_e_ignorado(self, base):
         pasta, config = base
         os.makedirs(config)
-        with open(os.path.join(config, tags_progress.FILE_NAME), "w") as f:
+        with open(
+            os.path.join(config, tags_progress.FILE_NAME), "w", encoding="utf-8"
+        ) as f:
             f.write("{isto não é json")
         p = Progress.open(config, str(pasta), "both")
         assert not p.known
@@ -187,7 +189,9 @@ class TestProgress:
     def test_versao_desconhecida_e_ignorada(self, base):
         pasta, config = base
         os.makedirs(config)
-        with open(os.path.join(config, tags_progress.FILE_NAME), "w") as f:
+        with open(
+            os.path.join(config, tags_progress.FILE_NAME), "w", encoding="utf-8"
+        ) as f:
             json.dump({"version": 99, "roots": {}}, f)
         assert not Progress.open(config, str(pasta), "both").known
 

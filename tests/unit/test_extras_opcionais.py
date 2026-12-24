@@ -9,6 +9,7 @@ quando instalado, ou a reserva local equivalente.
 """
 
 import asyncio
+import os
 import subprocess
 import sys
 import time
@@ -103,6 +104,9 @@ print("ok")
         [sys.executable, "-c", codigo],
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
+        env={**os.environ, "PYTHONIOENCODING": "utf-8"},
         timeout=120,
     )
     assert resultado.returncode == 0, resultado.stderr

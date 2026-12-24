@@ -359,7 +359,11 @@ target-version = "py310"  # igual ao requires-python (>=3.10)
 line-length = 88
 
 [tool.ruff.lint]
-select = ["E", "W", "F", "B", "C", "T", "I"]
+# PLW1514 (open em texto sem encoding) é regra preview do Ruff:
+# preview ligado só p/ ela valer de verdade (baseline zero em
+# 2026-12-24); sem preview a seleção seria ignorada com aviso.
+preview = true
+select = ["E", "W", "F", "B", "C", "T", "I", "PLW1514"]
 
 ignore = [
   "T201",

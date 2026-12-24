@@ -630,7 +630,13 @@ def notificar(
         return False
     try:
         resultado = (runner or subprocess.run)(
-            comando, capture_output=True, text=True, timeout=15, check=False
+            comando,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=15,
+            check=False,
         )
     except (OSError, subprocess.TimeoutExpired):
         return False
@@ -735,7 +741,13 @@ def abrir_pasta(
         return False
     try:
         resultado = (runner or subprocess.run)(
-            comando, capture_output=True, text=True, timeout=15, check=False
+            comando,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=15,
+            check=False,
         )
     except (OSError, subprocess.TimeoutExpired):
         return False

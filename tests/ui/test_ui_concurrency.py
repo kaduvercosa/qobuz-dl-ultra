@@ -105,7 +105,9 @@ def _rodar_cenario():
         [sys.executable, __file__],
         capture_output=True,
         text=True,
-        env=env,
+        encoding="utf-8",
+        errors="replace",
+        env={**env, "PYTHONIOENCODING": "utf-8"},
         timeout=180,
     )
     if r.returncode != 0:

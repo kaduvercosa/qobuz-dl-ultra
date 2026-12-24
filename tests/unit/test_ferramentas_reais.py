@@ -36,6 +36,8 @@ def test_ffmpeg_instalado_com_os_codecs_usados_pelos_testes():
         [caminho, "-hide_banner", "-encoders"],
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         check=True,
     ).stdout
     for codec in ("flac", "libmp3lame", "mjpeg"):

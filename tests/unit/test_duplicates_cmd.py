@@ -85,7 +85,9 @@ def test_desfazer_avisa_quando_o_lugar_original_foi_ocupado(tmp_path):
     assert devolvidos == 0 and len(avisos) == 1
     # o arquivo continua guardado e registrado para uma nova tentativa
     assert os.path.exists(tmp_path / "_duplicatas" / "x.flac")
-    assert len(json.load(open(dup._caminho_diario(str(tmp_path))))) == 1
+    assert (
+        len(json.load(open(dup._caminho_diario(str(tmp_path)), encoding="utf-8"))) == 1
+    )
 
 
 def test_desfazer_sem_diario_nao_faz_nada(tmp_path):

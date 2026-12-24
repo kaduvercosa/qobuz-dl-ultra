@@ -405,7 +405,13 @@ def texto_evento(ev: Mapping[str, Any]) -> tuple[str, str, bool]:
 
 def _host(url: str) -> str:
     """Só o host, para mensagens: a URL inteira pode carregar token."""
-    return urlparse(url).netloc or url
+    try:
+        partes = urlparse(url)
+        _ = partes.port
+        _ = partes.hostname
+    except ValueError:
+        return "<host inválido>"
+    return partes.netloc or "<host inválido>"
 
 
 # ----------------------------------------------------------------------------
@@ -437,6 +443,7 @@ async def executar_comando(
     if not str(comando or "").strip():
         return False
     ambiente = dict(os.environ)
+    ambiente["PYTHONIOENCODING"] = "utf-8"
     ambiente.update(variaveis_de_ambiente(ev))
     pasta = str(ev.get("pasta") or "")
     cwd = pasta if pasta and os.path.isdir(pasta) else None
@@ -553,7 +560,12 @@ def separar_ntfy(destino: str) -> tuple[str, str]:
         return _NTFY_PADRAO, ""
     if "://" not in destino:
         return _NTFY_PADRAO, destino.strip("/")
-    partes = urlparse(destino)
+    try:
+        partes = urlparse(destino)
+        _ = partes.port
+        _ = partes.hostname
+    except ValueError:
+        return _NTFY_PADRAO, ""
     caminho = partes.path.rstrip("/")
     prefixo, _, topico = caminho.rpartition("/")
     return f"{partes.scheme}://{partes.netloc}{prefixo}", topico

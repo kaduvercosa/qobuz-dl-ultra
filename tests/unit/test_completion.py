@@ -132,7 +132,13 @@ def test_bash_de_verdade_completa(
         'printf "%s\\n" "${COMPREPLY[@]}"\n'
     )
     saida = subprocess.run(
-        ["bash", "-c", teste], capture_output=True, text=True, timeout=20, check=True
+        ["bash", "-c", teste],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=20,
+        check=True,
     ).stdout.split()
     assert esperado in saida
     if ausente:

@@ -38,9 +38,24 @@ def _b64url(data: bytes) -> str:
     return base64.urlsafe_b64encode(data).decode("ascii").rstrip("=")
 
 
+def _urlsplit_validada(url: str):
+    """urlsplit + porta: no Python 3.16 porta inválida levanta já no parse.
+
+    Nas versões anteriores o erro só aparece ao ler ``.port``; validar aqui
+    mantém o mesmo ValueError tratado em 3.10-3.16, sem vazar a URL.
+    """
+    parsed = urlsplit(url)
+    _ = parsed.port
+    _ = parsed.hostname
+    return parsed
+
+
 def playlist_id_from_url(url: str) -> str:
     """Aceita somente URLs HTTPS de playlist TIDAL, sem confiar em redirects."""
-    parsed = urlsplit((url or "").strip())
+    try:
+        parsed = _urlsplit_validada((url or "").strip())
+    except ValueError:
+        raise ValueError("Use um link HTTPS de playlist pública do TIDAL.") from None
     host = (parsed.hostname or "").lower()
     if parsed.scheme.lower() != "https" or host not in {
         "tidal.com",
@@ -149,7 +164,10 @@ def code_from_callback(url: str, expected_state: str) -> str:
         # O Safari esconde o `http://` na barra de endereço; sem o esquema o
         # urlsplit leria "localhost" como esquema e recusaria a URL.
         texto = f"http://{texto}"
-    parsed = urlsplit(texto)
+    try:
+        parsed = _urlsplit_validada(texto)
+    except ValueError:
+        raise ValueError("Cole a URL de retorno localhost do TIDAL.") from None
     if parsed.scheme not in {"http", "https"} or (
         parsed.hostname or ""
     ).lower() not in {
@@ -183,7 +201,7 @@ async def _post_token(data: dict[str, str]) -> dict[str, Any]:
             timeout=httpx.Timeout(20.0, connect=8.0),
         ) as client:
             response = await client.post(TOKEN_URL, data=data)
-    except httpx.HTTPError as exc:
+    except (httpx.HTTPError, httpx.InvalidURL) as exc:
         raise ValueError(
             f"Não consegui concluir o OAuth TIDAL ({type(exc).__name__})."
         ) from None
@@ -215,7 +233,12 @@ async def login(
     redirect_uri = (
         redirect_uri or os.environ.get(ENV_REDIRECT_URI) or DEFAULT_REDIRECT_URI
     ).strip()
-    parsed_redirect = urlsplit(redirect_uri)
+    try:
+        parsed_redirect = _urlsplit_validada(redirect_uri)
+    except ValueError:
+        raise ValueError(
+            "A URI de retorno deve ser localhost HTTP e estar cadastrada no app TIDAL."
+        ) from None
     if not client_id:
         raise ValueError(
             f"Informe um Client ID de desenvolvedor TIDAL com --client-id "
@@ -302,7 +325,7 @@ async def _get_json(
             timeout=httpx.Timeout(20.0, connect=8.0),
         ) as client:
             response = await client.get(url, params=params)
-    except httpx.HTTPError as exc:
+    except (httpx.HTTPError, httpx.InvalidURL) as exc:
         raise ValueError(
             f"Não consegui acessar a API de playlists TIDAL ({type(exc).__name__})."
         ) from None
@@ -424,7 +447,10 @@ def _next_cursor(document: dict[str, Any], playlist_id: str) -> str:
     next_url = links.get("next") if isinstance(links, dict) else None
     if not next_url:
         return ""
-    parsed = urlsplit(str(next_url))
+    try:
+        parsed = _urlsplit_validada(str(next_url))
+    except ValueError:
+        raise ValueError("A paginação TIDAL retornou uma URL inválida.") from None
     if parsed.hostname and parsed.hostname.lower() != "openapi.tidal.com":
         raise ValueError("A paginação TIDAL retornou um host inesperado.")
     if parsed.path and not parsed.path.endswith(

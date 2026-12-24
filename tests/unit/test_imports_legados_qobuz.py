@@ -8,6 +8,7 @@ hoje em `qobuz_dl.auxiliares.atalho`) precisa funcionar de duas formas:
 
 import importlib
 import importlib.util
+import os
 import subprocess
 import sys
 
@@ -49,6 +50,9 @@ def test_python_dash_m_pelo_alias_legado(tmp_path):
         cwd=tmp_path,
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
+        env={**os.environ, "PYTHONIOENCODING": "utf-8"},
         timeout=60,
     )
     assert res.returncode == 0, res.stderr
@@ -62,6 +66,9 @@ def test_python_dash_m_pelo_caminho_canonico(tmp_path):
         cwd=tmp_path,
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
+        env={**os.environ, "PYTHONIOENCODING": "utf-8"},
         timeout=60,
     )
     assert res.returncode == 0, res.stderr

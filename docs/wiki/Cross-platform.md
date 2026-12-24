@@ -74,7 +74,7 @@ para colar estão em `docs/ci-colavel/` (e na cópia entregue ao dono):
 
 | Arquivo | Destino | O que muda |
 | :--- | :--- | :--- |
-| `tests.yml` | `.github/workflows/tests.yml` | Ubuntu 3.10–3.15 + Windows 3.10/3.13 em PR/push; macOS 3.10/3.13 só semanal/manual; ffmpeg via choco; `PYTHONUTF8=1`; `-ra --tb=short` |
+| `tests.yml` | `.github/workflows/tests.yml` | Ubuntu 3.10–3.15 + Windows 3.10/3.13 em PR/push; macOS 3.10/3.13 só semanal/manual; ffmpeg só no Ubuntu/Python 3.12; modelo novo sem `PYTHONUTF8` forçado aguardando colagem; `-ra --tb=short` |
 | `arm64-semanal.yml` | `.github/workflows/arm64-semanal.yml` (novo) | Testes semanais em `ubuntu-24.04-arm` / Python 3.13 |
 | `canary.yaml` | `.github/workflows/canary.yaml` | Falha abre/reusa issue automática; e-mail vira `continue-on-error` |
 
@@ -125,3 +125,14 @@ alerta por issue para afirmar. O estado de cada modelo está em
   `qobuz_dl/auxiliares/utilidades.py`: primitiva do ultra-core quando
   presente, pacote avulso quando instalado, ou reserva
   local equivalente -- sem apertar o pin do núcleo.
+
+
+## Python futuro (staging, sem lançamento)
+
+Subprocesso textual decodifica UTF-8 explicitamente e o ambiente
+delegado pede `PYTHONIOENCODING=utf-8`, para o Windows em cp1252 e o
+Python 3.15 (UTF-8 padrão) se comportarem igual. O modelo colável
+`docs/ci-colavel/tests-python-novo.yml` prova 3.15t free-threaded e
+3.16-dev só no semanal/manual, sem pesar PR; ele ainda não está ativo
+até ser colado em `.github/workflows/tests-python-novo.yml` e rodado
+manual uma vez.

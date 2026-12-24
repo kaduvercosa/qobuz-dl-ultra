@@ -179,6 +179,9 @@ def test_pacote_nao_avisa_sem_a_flag_atalho() -> None:
         [sys.executable, "-c", codigo],
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
+        env={**os.environ, "PYTHONIOENCODING": "utf-8"},
         cwd=os.path.dirname(os.path.dirname(os.path.dirname(__file__))),
         check=True,
     ).stdout.strip()
