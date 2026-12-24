@@ -100,15 +100,15 @@ EXEMPLOS = {
     ),
     "cleanup": ("cleanup [PASTA] [--apagar] [--idade HORAS]", "cleanup --apagar"),
     "fila": (
-        "fila [adicionar|listar|nome|repetir|limpar|baixar|remover] [LINK ...]",
-        "fila baixar",
+        "fila [adicionar|listar|nome|repetir|retry|limpar|baixar|remover] [LINK ...]",
+        "fila retry",
     ),
     "update": ("update [--check] [-y]", "update --check"),
     "completion": ("completion [bash|zsh|fish|powershell]", "completion bash"),
     "hooks": ("hooks exemplos", "hooks exemplos"),
     "sync-db": ("sync-db [PASTA]", "sync-db ~/Music"),
     "watch": ("watch [PASTA]", "watch ~/Music"),
-    "retry": ("retry [PASTA]", "retry ~/Music"),
+    "retry": ("retry [N|PASTA] [--atalho] [--simular]", "retry --atalho"),
     "import-playlist": (
         "import-playlist [-n NOME] [--auto] <URL ou arquivo>",
         'ip lista.csv -n "Meu Mix" --auto',

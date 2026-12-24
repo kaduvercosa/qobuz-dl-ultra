@@ -31,7 +31,8 @@ SAIDA_POR_COMANDO = {
     "config": "1 se o config.ini não existe ou está vazio, a opção não existe, o valor é recusado ou o arquivo não pôde ser gravado; 2 se falta CHAVE ou VALOR",
     "duplicates": "1 se a pasta não existe, se o --desfazer deixou algo sem devolver ou se algum arquivo não pôde ser movido",
     "cleanup": "1 se a pasta não existe",
-    "fila": "2 se falta o link (adicionar, nome), o argumento é inválido ou algum link adicionado não é do Qobuz; com baixar, 1 se algum link não baixou (ele fica em .falhou; 'fila repetir' devolve à fila) ou se a fila estava ocupada por outro download",
+    "fila": "2 se falta o link (adicionar, nome), o argumento é inválido ou algum link adicionado não é do Qobuz; com baixar/retry, 1 se algum link não baixou (ele fica em .falhou; 'qobuz-dl retry' baixa o que faltou) ou se a fila estava ocupada por outro download; retry sem falha sai 0",
+    "retry": "1 se algum falho da fila continuou falho ou a fila estava ocupada; 2 se o N do retry não existe; sem falha, 0 com 'Nenhuma falha para repetir.'",
     "library": "1 em reconcile com sentinelas inválidas; 2 para ação desconhecida ou --json em reset-stuck/unmark",
     "scan": "1 se a pasta não existe",
     "sync-favorites": "1 se algum download falhou",
@@ -1757,30 +1758,51 @@ def inspect_args(subparsers: Any) -> Any:
 # Subcomando: "sync-favorites" (alias: "sf")  -- portado da ideia do libsync
 # ----------------------------------------------------------------------------
 def retry_args(subparsers: Any, default_folder: Any = None) -> Any:
-    """Define the 'retry' subcommand and its arguments."""
+    """Define o subcomando 'retry': fila única e, sem falho, sentinela.
+
+    `qobuz-dl retry [--atalho]` baixa de novo só o que faltou/falhou
+    na fila única compartilhada (mesma do `udl retry`; `retry N` só o
+    N-ésimo falho, `--simular` só lista). Sem falho na fila e sem
+    --atalho/--simular, mantém o comportamento antigo: repete as
+    faixas pendentes dos álbuns já baixados (.report.json) na PASTA
+    dada ou na de downloads do config.ini. `retry PASTA` (não
+    numérica) é sempre a sentinela."""
     retry = subparsers.add_parser(
         "retry",
-        usage="qobuz-dl retry [PASTA]",
+        usage="qobuz-dl retry [N|PASTA] [--atalho] [--simular]",
         description=(
-            "Repete as faixas que ficaram pendentes em álbuns já baixados: as "
-            "puladas por indisponibilidade ou erro de API e as que falharam. A "
-            "lista vem do .report.json de cada álbum, então só funciona em "
-            "pastas baixadas por esta versão (as sem .report.json são "
-            "ignoradas). As faixas voltam para a mesma pasta; o que já estava "
-            "baixado não é tocado."
+            "Baixa de novo só o que faltou/falhou: os itens falhos da fila "
+            "única compartilhada (udl, Qobuz e Tidal), na ordem original, um "
+            "por vez, delegando ao programa dono com o perfil gravado no item; "
+            "as prontas são puladas, pendentes não são tocados, completou sai "
+            "da fila e o que faltar de novo continua falho com o motivo. "
+            "'retry N' tenta só o N-ésimo falho; '--simular' lista o que "
+            "tentaria, sem baixar; '--atalho' é o Long Command do iOS (texto "
+            "puro). Sem falho na fila (e sem --atalho/--simular) ou com PASTA, "
+            "repete as faixas pendentes de álbuns já baixados pelo "
+            ".report.json de cada álbum, como antes."
         ),
-        help="repete as faixas puladas ou que falharam em álbuns já baixados",
+        help="baixa de novo só o que faltou/falhou na fila (sem falho: álbuns já baixados)",
     )
     retry.add_argument(
         "DIR",
         nargs="?",
-        default=default_folder,
-        metavar="PASTA",
+        default=None,
+        metavar="N|PASTA",
         help=(
-            "pasta com os álbuns (procura em todas as subpastas); padrão: a "
-            "pasta de downloads do config.ini"
+            "N = só o N-ésimo falho da fila; PASTA = álbuns já baixados "
+            "(sentinela); sem nada: falhos da fila, ou a pasta de downloads"
         ),
     )
+    retry.add_argument(
+        "--simular",
+        action="store_true",
+        default=False,
+        help="lista os falhos que o retry tentaria, sem baixar nem mexer na fila",
+    )
+    from qobuz_dl.auxiliares.atalho import adicionar_args as _adicionar_args_atalho
+
+    _adicionar_args_atalho(retry)
     return retry
 
 
@@ -2403,25 +2425,28 @@ def fila_args(subparsers: Any) -> Any:
     """Define the 'fila' subcommand."""
     fl = subparsers.add_parser(
         "fila",
-        usage="qobuz-dl fila [adicionar|listar|nome|repetir|limpar|baixar|remover] [LINK ...]",
+        usage="qobuz-dl fila [adicionar|listar|nome|repetir|retry|limpar|baixar|remover] [LINK ...]",
         description=(
             "Fila única compartilhada (Qobuz + Tidal, a mesma do tidal-dl e "
             "do udl) do modo Atalho do iOS, usada também direto no terminal. "
             "'adicionar LINK...' coloca links dos dois serviços na fila; "
             "'listar' (padrão) mostra o que espera, baixa e falhou; 'nome "
             "LINK...' mostra artista e título; 'repetir' devolve à fila os que "
-            "falharam; 'limpar [tudo|pendentes|falhos]' apaga links; 'remover "
+            "falharam; 'retry [N] [--atalho] [--simular]' baixa de novo só o "
+            "que faltou/falhou (o mesmo que qobuz-dl retry); 'limpar "
+            "[tudo|pendentes|falhos]' apaga links; 'remover "
             "POSIÇÃO|LINK' tira um item; 'baixar' esvazia a fila na ordem "
             "global, um link por vez (Qobuz nativo, Tidal delegado ao dono), "
             "com a saída normal do terminal (o mesmo que dl @fila; links dados "
-            "depois de 'baixar' vão primeiro). Só o 'baixar' entra na conta; as "
-            "demais ações não pedem login. Com --perfil NOME o perfil fica "
+            "depois de 'baixar' vão primeiro). Só 'baixar'/'retry' entram na "
+            "conta (e só p/ item nativo); as demais ações não pedem login. "
+            "Com --perfil NOME o perfil fica "
             "gravado no item (a fila é uma só p/ todos os perfis). "
             "O 'baixar' usa as opções do config.ini e aceita as de rede "
             "(--max-workers, --segment-workers, --download-parts); para qualidade, "
             "pasta e outras opções de download, use: qobuz-dl dl [opções] @fila."
         ),
-        help="fila única (Qobuz + Tidal) do Atalho: adicionar, listar, repetir, limpar, baixar e remover",
+        help="fila única (Qobuz + Tidal) do Atalho: adicionar, listar, repetir, retry, limpar, baixar e remover",
     )
     fl.add_argument(
         "action",
@@ -2432,6 +2457,7 @@ def fila_args(subparsers: Any) -> Any:
             "listar",
             "nome",
             "repetir",
+            "retry",
             "limpar",
             "baixar",
             "remover",
@@ -2442,9 +2468,18 @@ def fila_args(subparsers: Any) -> Any:
         "items",
         nargs="*",
         metavar="LINK",
-        help="links do Qobuz/Tidal (adicionar, nome, baixar), o que limpar (tudo, pendentes ou falhos) ou posição/link p/ remover",
+        help="links do Qobuz/Tidal (adicionar, nome, baixar), o que limpar (tudo, pendentes ou falhos), posição/link p/ remover ou o N do retry",
     )
     _add_rede_args(fl.add_argument_group("opções de rede (valem só para 'baixar')"))
+    fl.add_argument(
+        "--simular",
+        action="store_true",
+        default=False,
+        help="com 'retry': lista o que tentaria, sem baixar nem mexer na fila",
+    )
+    from qobuz_dl.auxiliares.atalho import adicionar_args as _adicionar_args_atalho
+
+    _adicionar_args_atalho(fl)
     return fl
 
 

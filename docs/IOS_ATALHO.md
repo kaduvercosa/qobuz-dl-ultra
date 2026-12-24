@@ -32,7 +32,7 @@ python3 -m qobuz_dl.atalho
       falhou: 07 Nome da faixa
       motivo: tempo esgotado (rede)
 
-  repetir baixa só a que faltou; as prontas são puladas.
+  rode `qobuz-dl retry`: baixa só a que faltou; as prontas são puladas.
 
   [ FAIXAS AVULSAS ]
   ✓ 2 faixas
@@ -49,7 +49,8 @@ python3 -m qobuz_dl.atalho
   qobuz-dl dl --atalho @fila          # ou: dl --atalho LINK1 @fila
 
   python3 -m qobuz_dl.fila listar     # o que está esperando, baixando e falhou
-  python3 -m qobuz_dl.fila repetir    # devolve à fila os links que falharam
+  python3 -m qobuz_dl.fila retry      # baixa de novo só o que faltou/falhou
+  python3 -m qobuz_dl.fila repetir    # devolve à fila os links que falharam (sem baixar)
   python3 -m qobuz_dl.fila limpar     # esvazia (aceita: tudo | pendentes | falhos)
   python3 -m qobuz_dl.fila remover 1  # tira um item (posição entre os esperando, ou o link)
   ```
@@ -62,7 +63,7 @@ python3 -m qobuz_dl.atalho
   qobuz-dl dl -q 27 @fila             # o mesmo, mas com opções de download (qualidade, pasta...)
   ```
 
-  É a mesma fila do Atalho (pasta compartilhada `<config ultra-dl>/fila` — no iOS, `Documents/.ultra-dl/fila`): o que o Atalho adicionou aparece aqui, venha do Qobuz ou do Tidal. `ULTRA_DL_FILA_DIR` muda o lugar para os três programas de uma vez; as variáveis antigas `QOBUZ_DL_FILA_DIR`/`TIDAL_DL_FILA_DIR` apontam para o mesmo lugar. A fila antiga do Qobuz (padrão e perfis) é importada sem perda na primeira leitura, com a pasta antiga preservada como backup marcado; item que uma versão antiga gravar depois na pasta velha entra na próxima leitura. Sem `--atalho`, a saída é a de sempre (barras de progresso e cores), e não o resumo em texto para a notificação. O comando termina quando a fila esvazia; se algum link não baixar, ele fica em `.falhou`, o código de saída é 1 e `qobuz-dl fila repetir` o devolve à fila (o código 1 também vale quando a fila está ocupada por outro download). Se Ctrl+C interromper um link, ele volta à fila e nada se perde. Só um consumidor roda por vez: com um Long Command do Atalho em andamento, o `fila baixar` avisa `Outro download da fila já está rodando` e não baixa nada (se o outro foi encerrado à força, espere cerca de 30 s).
+  É a mesma fila do Atalho (pasta compartilhada `<config ultra-dl>/fila` — no iOS, `Documents/.ultra-dl/fila`): o que o Atalho adicionou aparece aqui, venha do Qobuz ou do Tidal. `ULTRA_DL_FILA_DIR` muda o lugar para os três programas de uma vez; as variáveis antigas `QOBUZ_DL_FILA_DIR`/`TIDAL_DL_FILA_DIR` apontam para o mesmo lugar. A fila antiga do Qobuz (padrão e perfis) é importada sem perda na primeira leitura, com a pasta antiga preservada como backup marcado; item que uma versão antiga gravar depois na pasta velha entra na próxima leitura. Sem `--atalho`, a saída é a de sempre (barras de progresso e cores), e não o resumo em texto para a notificação. O comando termina quando a fila esvazia; se algum link não baixar, ele fica em `.falhou`, o código de saída é 1 e `qobuz-dl retry` baixa de novo só o que faltou (`fila repetir` só o devolve à fila, sem baixar) (o código 1 também vale quando a fila está ocupada por outro download). Se Ctrl+C interromper um link, ele volta à fila e nada se perde. Só um consumidor roda por vez: com um Long Command do Atalho em andamento, o `fila baixar` avisa `Outro download da fila já está rodando` e não baixa nada (se o outro foi encerrado à força, espere cerca de 30 s).
 
   O `fila baixar` usa as opções do `config.ini` (qualidade, pasta, letras...); opções só de linha de comando entram por `dl [opções] @fila`. Ele usa o mesmo índice da biblioteca do `dl`: faixa que já está no disco não baixa de novo. Os hooks do `config.ini` (webhook, ntfy, `--rescan`) também valem.
 
@@ -72,7 +73,10 @@ python3 -m qobuz_dl.atalho
   qobuz-dl fila                       # = listar: o que espera, baixa e falhou
   qobuz-dl fila adicionar "LINK"      # coloca na fila (aceita vários links)
   qobuz-dl fila nome "LINK"           # mostra [ QOBUZ · ÁLBUM ] Artista — Título
-  qobuz-dl fila repetir               # devolve à fila os que falharam
+  qobuz-dl retry --atalho             # Long Command: baixa só o que faltou/falhou
+  qobuz-dl retry --simular            # só lista o que repetiria (não mexe)
+  qobuz-dl retry 2 --atalho           # só o 2º falho
+  qobuz-dl fila repetir               # devolve à fila os que falharam (sem baixar)
   qobuz-dl fila limpar falhos         # apaga: tudo (padrão) | pendentes | falhos
   qobuz-dl fila remover 1             # tira o 1º esperando (ou: remover "LINK")
   ```
@@ -97,3 +101,5 @@ python3 -m qobuz_dl.atalho
 - **Se der erro no Atalho:** `timeout` (erro desconhecido) costuma ser o iOS desistindo do comando; o programa pode continuar rodando em segundo plano e, nesse caso, a tentativa seguinte mostra `Another long command is already running`. Feche o a-Shell no seletor de apps, espere um minuto e rode de novo. Se o banner da partida parar num passo (por exemplo `entrando na conta`), é ali que o comando trava.
 - **Ligar sem flag:** `QOBUZ_DL_ATALHO=1` vale só para comandos que baixam.
 - **Precisa do comando `progress`** do a-Shell com suporte a Long Command; sem ele, o banner some sozinho e o download segue. Fora do iOS só o texto final muda.
+
+**Retry no Atalho:** Long Command `qobuz-dl retry --atalho` (mesma fila do `udl retry`): só os falhos, na ordem original, pendentes intocados e prontas puladas sem rebaixar. Banner `Retry i/N · nome` em até 32 caracteres, com tela de falta; resumo em texto puro com nome, novas e já estavam. Sem falha: `Nenhuma falha para repetir.` (código 0). Login/dono ausente fica falho com instrução e os demais seguem; Ctrl+C devolve o item a falho.

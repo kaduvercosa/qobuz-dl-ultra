@@ -1752,6 +1752,8 @@ class QobuzDL:
         # Cache de capa do lote (álbum -> bytes): playlist agrupa por álbum
         # e álbuns repetidos no lote não buscam a capa de novo.
         self._cover_cache: dict = {}
+        # Retry: login que falhou vira falha do item nativo (delegado segue).
+        self._login_falhou: str = ""
         self._letras_cache: dict = {}
         self.booklet_only = booklet_only
         self.playlist_as_albums = playlist_as_albums

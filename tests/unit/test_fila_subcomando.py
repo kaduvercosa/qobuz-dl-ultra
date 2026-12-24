@@ -62,10 +62,12 @@ def test_fila_aceita_as_opcoes_globais():
 
 
 def test_fila_nao_tem_as_opcoes_de_download():
-    """Qualidade, pasta etc. ficam no `dl ... @fila`; o `--atalho` também não vale aqui."""
-    for flag in (["-q", "27"], ["--atalho"], ["-d", "x"]):
+    """Qualidade/pasta ficam no `dl ... @fila`; `--atalho` vale p/ baixar/retry."""
+    for flag in (["-q", "27"], ["-d", "x"]):
         with pytest.raises(SystemExit):
             _parse("fila", "baixar", *flag)
+    assert _parse("fila", "baixar", "--atalho").atalho is True
+    assert _parse("fila", "retry", "2", "--simular").simular is True
 
 
 def test_fila_tem_codigo_de_saida_documentado():

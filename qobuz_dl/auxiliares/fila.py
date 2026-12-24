@@ -11,11 +11,18 @@
 #     adicionar (rápido):  python3 -m qobuz_dl.fila adicionar "LINK"
 #     baixar (Long):       qobuz-dl dl --atalho @fila
 #     baixar (no a-Shell): qobuz-dl fila baixar      (ou: qobuz-dl dl @fila)
+#     retry (Long):        qobuz-dl retry --atalho  (ou: qobuz-dl fila retry)
+#
+#   `retry` baixa de novo só o que faltou/falhou (itens `.falhou`, na
+#   ordem original, um por vez, delegando ao dono/perfil do item);
+#   pendentes intocados, prontas puladas pelo já-existe do dono,
+#   completou sai da fila, faltou continua falho com falta/motivo real
+#   e tentativas+1. `repetir` continua só devolvendo p/ pendente.
 #
 #   `@fila` pode vir junto de links normais: `dl --atalho LINK1 @fila`.
 #
 #   O mesmo conjunto de ações existe como subcomando do programa:
-#   `qobuz-dl fila adicionar|listar|nome|repetir|limpar|baixar|remover`
+#   `qobuz-dl fila adicionar|listar|nome|repetir|retry|limpar|baixar|remover`
 #   (`executar` daqui cuida das sem login; o `baixar` roda pelo `dl @fila`).
 #   É a MESMA fila do tidal-dl-ultra e do `udl`: qualquer porta aceita link
 #   dos dois serviços, listar/repetir/limpar/remover enxergam os mesmos
@@ -116,6 +123,10 @@ ENV_FILA_DIR = "ULTRA_DL_FILA_DIR"
 ENVS_FILA_ANTIGAS = ("QOBUZ_DL_FILA_DIR", "TIDAL_DL_FILA_DIR")
 ENV_SESSAO = "ULTRA_DL_FILA_SESSAO"
 ENV_POSICAO = "ULTRA_DL_FILA_POSICAO"
+ENV_MODO = "ULTRA_DL_FILA_MODO"  # "retry": posição é entre os falhos
+MODO_RETRY = "retry"
+SEM_FALHA = "Nenhuma falha para repetir."  # retry sem falho: texto, código 0
+TITULO_MAX = 32  # banner do iOS: toda tela do retry cabe em 32
 ENV_RESULTADO = "ULTRA_DL_FILA_RESULTADO"
 _PERFIL_VALIDO = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$")
 _PERFIL_RESERVADO = {"con", "prn", "aux", "nul"}
@@ -302,6 +313,251 @@ def rotulo_com_nome(link: str, nome: str = "") -> str:
     if chave is None:
         return link_curto(link)
     return f"{etiqueta_do_tipo(chave[1], chave[0])} {nome or chave[2]}"
+
+
+def _corte_meio(texto: str, limite: int) -> str:
+    """Corta no meio com reticências (começo e fim sobrevivem)."""
+    texto = " ".join(str(texto).split())
+    if len(texto) <= limite:
+        return texto
+    if limite < 5:
+        return texto[: max(limite - 1, 0)] + "…" if limite > 0 else ""
+    resto = limite - 1
+    esquerda = (resto + 1) // 2
+    return texto[:esquerda].rstrip() + "…" + texto[-(resto - esquerda) :].lstrip()
+
+
+def encurtar_nome(nome: str, limite: int = TITULO_MAX) -> str:
+    """``Artista — Título`` dentro de ``limite``, orçamento dividido."""
+    texto = " ".join(str(nome or "").split())
+    if len(texto) <= limite:
+        return texto
+    artista, sep, titulo = texto.partition(" — ")
+    if not sep:
+        artista, sep, titulo = texto.partition(" - ")
+    if not sep or not artista or not titulo:
+        return _corte_meio(texto, limite)
+    sobra = limite - len(" — ")
+    if sobra < 2:
+        return _corte_meio(texto, limite)
+    limite_titulo = min(len(titulo), max((sobra * 3 + 4) // 5, sobra - len(artista)))
+    limite_artista = sobra - limite_titulo
+    if limite_artista > len(artista):
+        limite_titulo += limite_artista - len(artista)
+        limite_artista = len(artista)
+    return (
+        f"{_corte_meio(artista, limite_artista)} — {_corte_meio(titulo, limite_titulo)}"
+    )
+
+
+def titulo_retry(indice: int, total: int, nome: str = "") -> str:
+    """Tela do banner: ``Retry 1/3 · KATSEYE — WILD`` (≤ 32).
+
+    Posição entre os falhos só com mais de 1 (sem ``Retry 1/1``); sem
+    nome conhecido, só a posição (nunca o ID sozinho na tela)."""
+    base = f"Retry {indice}/{total}" if total > 1 else "Retry"
+    limpo = " ".join(str(nome or "").split())
+    if not limpo:
+        return base[:TITULO_MAX]
+    prefixo = f"{base} · "
+    return prefixo + encurtar_nome(limpo, TITULO_MAX - len(prefixo))
+
+
+def titulo_falta(quantidade: int) -> str:
+    """Tela do que falta: ``Retry · falta 1 faixa`` (≤ 32)."""
+    if quantidade <= 1:
+        return "Retry · falta 1 faixa"
+    return f"Retry · faltam {quantidade} faixas"[:TITULO_MAX]
+
+
+def _inteiro_detalhe(dados: Any, chave: str) -> int:
+    valor = dados.get(chave) if isinstance(dados, dict) else None
+    return valor if isinstance(valor, int) and not isinstance(valor, bool) else 0
+
+
+def _faltaram_dos_dados(dados: dict[str, Any]) -> list[dict[str, Any]]:
+    """Faltaram normalizados: ``faltaram`` (tidal/núcleo) ou
+    ``falhas_detalhe`` (qobuz), sempre {numero, titulo, motivo}."""
+    for chave in ("faltaram", "falhas_detalhe"):
+        bruto = dados.get(chave)
+        if isinstance(bruto, list) and bruto:
+            return [
+                {
+                    "numero": str(f.get("numero") or ""),
+                    "titulo": str(f.get("titulo") or f.get("nome") or ""),
+                    "motivo": str(f.get("motivo") or f.get("motivo_curto") or ""),
+                }
+                for f in bruto
+                if isinstance(f, dict)
+            ]
+    return []
+
+
+def detalhe_do_json(dados: Any) -> dict[str, Any]:
+    """Detalhe de um item a partir do JSON interno do dono.
+
+    Lido mesmo com código de saída 1 (parcial): nome, novas, já
+    estavam (puladas), prontas/total, faltaram com motivo e o
+    ``completo`` real -- 13/13 prontas sem falha é completo mesmo se
+    o processo saiu 1 (o sucesso não vira falha no retry/resumo)."""
+    detalhe: dict[str, Any] = {
+        "nome": "",
+        "tipo": "",
+        "novas": 0,
+        "ja_estavam": 0,
+        "prontas": 0,
+        "total": 0,
+        "falhas": 0,
+        "faltaram": [],
+        "motivo": "",
+        "completo": False,
+        "login_expirado": False,
+    }
+    if not isinstance(dados, dict):
+        return detalhe
+    itens = (
+        [i for i in dados.get("itens") or [] if isinstance(i, dict)]
+        if isinstance(dados.get("itens"), list)
+        else []
+    )
+
+    def somar(fonte: dict[str, Any]) -> None:
+        for chave in ("novas", "prontas", "falhas"):
+            detalhe[chave] += _inteiro_detalhe(fonte, chave)
+        detalhe["total"] += _inteiro_detalhe(fonte, "total") or _inteiro_detalhe(
+            fonte, "faixas"
+        )
+        detalhe["ja_estavam"] += _inteiro_detalhe(fonte, "puladas") or _inteiro_detalhe(
+            fonte, "ja_estavam"
+        )
+        detalhe["faltaram"].extend(_faltaram_dos_dados(fonte))
+        if not detalhe["motivo"]:
+            detalhe["motivo"] = str(
+                fonte.get("motivo") or fonte.get("motivo_curto") or ""
+            )
+
+    if len(itens) > 1:  # discografia/playlist de álbuns: soma, nome do 1º
+        detalhe["nome"] = str(itens[0].get("nome") or "")
+        detalhe["tipo"] = str(itens[0].get("tipo") or "")
+        for item in itens:
+            somar(item)
+    elif len(itens) == 1:
+        detalhe["nome"] = str(itens[0].get("nome") or "")
+        detalhe["tipo"] = str(itens[0].get("tipo") or "")
+        somar(itens[0])
+    else:
+        detalhe["nome"] = str(dados.get("nome") or "")
+        detalhe["tipo"] = str(dados.get("tipo") or "")
+        somar(dados)
+    if not detalhe["nome"]:
+        detalhe["nome"] = str(dados.get("nome") or "")
+    if not detalhe["motivo"]:
+        detalhe["motivo"] = str(dados.get("motivo") or dados.get("motivo_curto") or "")
+    if not detalhe["prontas"]:
+        detalhe["prontas"] = detalhe["novas"] + detalhe["ja_estavam"]
+    if not detalhe["total"] and detalhe["prontas"] and detalhe["faltaram"]:
+        detalhe["total"] = detalhe["prontas"] + len(detalhe["faltaram"])
+    if not detalhe["falhas"] and detalhe["faltaram"]:
+        detalhe["falhas"] = len(detalhe["faltaram"])
+    detalhe["completo"] = bool(
+        (len(itens) <= 1 or all(i.get("ok") for i in itens))
+        and not detalhe["falhas"]
+        and not detalhe["faltaram"]
+        and detalhe["total"]
+        and detalhe["prontas"] >= detalhe["total"]
+    ) or bool(
+        dados.get("ok")
+        and not detalhe["falhas"]
+        and not detalhe["faltaram"]
+        and (itens or detalhe["total"])
+    )
+    motivo_min = detalhe["motivo"].lower()
+    detalhe["login_expirado"] = any(
+        marca in motivo_min
+        for marca in (
+            "login expirado",
+            "sessão expirada",
+            "sessao expirada",
+            "autenticação expirada",
+            "login ausente",
+            "não está logado",
+            "nao esta logado",
+            "não foi possível entrar",
+        )
+    )
+    return detalhe
+
+
+def motivo_do_detalhe(detalhe: dict[str, Any], programa: str = "") -> str:
+    """Motivo real em pt-BR p/ o ``.falhou`` (nunca só ID/código 1)."""
+    faltaram = detalhe.get("faltaram") or []
+    prontas, total = int(detalhe.get("prontas") or 0), int(detalhe.get("total") or 0)
+    motivo = " ".join(str(detalhe.get("motivo") or "").split())
+    if detalhe.get("login_expirado"):
+        base = motivo or "login expirado"
+        if programa == "tidal":
+            return f"{base}: rode `tidal-dl login` e depois `qobuz-dl retry`"
+        if programa == "qobuz":
+            return f"{base}: rode `qobuz-dl login` e depois `qobuz-dl retry`"
+        return f"{base}: entre de novo no programa dono e rode `qobuz-dl retry`"
+    if faltaram:
+        partes = []
+        if total and prontas:
+            partes.append(f"parcial: {prontas}/{total} faixas prontas")
+        elif prontas:
+            partes.append(f"parcial: {prontas} faixa(s) pronta(s)")
+        primeira = faltaram[0] if isinstance(faltaram[0], dict) else {}
+        numero = str(primeira.get("numero") or "").strip()
+        titulo_faixa = str(primeira.get("titulo") or primeira.get("nome") or "").strip()
+        rotulo = f"{numero.zfill(2)} {titulo_faixa}".strip() if numero else titulo_faixa
+        motivo_faixa = (
+            " ".join(
+                str(
+                    primeira.get("motivo") or primeira.get("motivo_curto") or ""
+                ).split()
+            )
+            or motivo
+        )
+        falta = (
+            f"falta {len(faltaram)} faixa"
+            if len(faltaram) == 1
+            else f"faltam {len(faltaram)} faixas"
+        )
+        if rotulo:
+            falta += f" ({rotulo})"
+        if motivo_faixa:
+            falta += f": {motivo_faixa}"
+        partes.append(falta)
+        return "; ".join(partes)
+    if motivo:
+        return motivo
+    if programa:
+        return f"{programa.upper()} não baixou e não informou o motivo"
+    return "não baixou e o programa dono não informou o motivo"
+
+
+def motivo_com_instrucao(motivo: str, programa: str = "") -> str:
+    """Motivo de login com instrução de entrar e repetir (se faltar)."""
+    texto = " ".join(str(motivo or "").split())
+    baixo = texto.lower()
+    login = any(
+        marca in baixo
+        for marca in (
+            "login",
+            "não está logado",
+            "nao esta logado",
+            "sessão expirada",
+            "sessao expirada",
+            "não foi possível entrar",
+            "autenticação",
+            "autenticacao",
+            "assinatura",
+        )
+    )
+    if not login or "retry" in baixo:
+        return texto
+    dono = "tidal-dl" if programa == "tidal" else "qobuz-dl"
+    return f"{texto}: rode `{dono} login` e depois `qobuz-dl retry`"
 
 
 def _rede_ligada() -> bool:
@@ -634,6 +890,11 @@ class Item:
     tentativas: int = 0
     flags: list[str] = field(default_factory=list)
     nome_legivel: str = ""  # nome aprendido no download (nunca só o ID)
+    parcial: dict[str, Any] = field(default_factory=dict)  # falta/motivo do parcial
+    origem_andamento: str = ""  # "retry" | "baixar": p/ onde o órfão volta
+    dados: dict[str, Any] = field(
+        default_factory=dict
+    )  # JSON do ultra-core, preservado
 
     @property
     def dono(self) -> str:
@@ -666,6 +927,7 @@ class ItemResultado:
     ok: bool = True
     motivo: str = ""
     dados: dict[str, Any] = field(default_factory=dict)  # JSON do delegado
+    detalhe: dict[str, Any] = field(default_factory=dict)  # nome/novas/faltaram
 
 
 @dataclass
@@ -675,9 +937,22 @@ class Resultado:
     links: int = 0
     falharam: list[str] = field(default_factory=list)
     itens: list[ItemResultado] = field(default_factory=list)
+    concluidos: list[Item] = field(default_factory=list)  # retry: completaram
+    falhos: list[Item] = field(default_factory=list)  # retry: continuam falhos
+    cancelado: bool = False
+    codigo: int = 0
 
 
-_CAMPOS_ITEM = ("programa", "perfil", "tentativas", "flags", "motivo", "nome")
+_CAMPOS_ITEM = (
+    "programa",
+    "perfil",
+    "tentativas",
+    "flags",
+    "motivo",
+    "nome",
+    "parcial",
+    "origem_andamento",
+)
 
 
 def _texto_item(
@@ -688,8 +963,38 @@ def _texto_item(
     flags: Iterable[str] = (),
     motivo: str = "",
     nome: str = "",
+    parcial: dict[str, Any] | None = None,
+    origem_andamento: str = "",
+    dados: dict[str, Any] | None = None,
 ) -> str:
-    """Conteúdo do arquivo do item (formato igual nos três programas)."""
+    """Conteúdo do arquivo do item (formato igual nos três programas).
+
+    Item vindo do JSON do ultra-core volta em JSON, com os campos
+    dele preservados; os demais seguem nas linhas `campo: valor`
+    da ponte/reserva (o núcleo publicado ainda não tem a fila)."""
+    if dados:
+        saida = dict(dados)
+        saida.update(
+            {
+                "link": str(link).strip(),
+                "programa": programa or programa_do_link(link),
+                "perfil": perfil,
+                "tentativas": int(tentativas),
+                "flags": [str(f) for f in flags if str(f)],
+                "erro": " ".join(str(motivo).split())[:300],
+            }
+        )
+        if nome:
+            saida["nome"] = " ".join(str(nome).split())[:200]
+        if parcial:
+            saida["parcial"] = parcial
+        else:
+            saida.pop("parcial", None)
+        if origem_andamento:
+            saida["origem_andamento"] = origem_andamento
+        else:
+            saida.pop("origem_andamento", None)
+        return json.dumps(saida, ensure_ascii=False) + "\n"
     linhas = [str(link).strip()]
     dono = programa or programa_do_link(link)
     if dono:
@@ -702,14 +1007,47 @@ def _texto_item(
     if lista_flags:
         linhas.append("flags: " + json.dumps(lista_flags, ensure_ascii=False))
     if motivo:
-        linhas.append("motivo: " + " ".join(str(motivo).split())[:200])
+        linhas.append("motivo: " + " ".join(str(motivo).split())[:300])
     if nome:
         linhas.append("nome: " + " ".join(str(nome).split())[:200])
+    if parcial:
+        linhas.append("parcial: " + json.dumps(parcial, ensure_ascii=False))
+    if origem_andamento:
+        linhas.append(f"origem_andamento: {origem_andamento}")
     return "\n".join(linhas) + "\n"
 
 
 def _ler_item_texto(texto: str) -> dict[str, Any] | None:
     """Interpreta o arquivo do item; item antigo (link [+ motivo]) também."""
+    bruto = texto.strip()
+    if bruto.startswith("{"):
+        # Item gravado pelo ultra-core novo (JSON): mesma fila, e os
+        # campos dele são preservados na regravação (ponte/reserva).
+        try:
+            dados_json = json.loads(bruto)
+        except ValueError:
+            dados_json = None
+        if isinstance(dados_json, dict) and str(dados_json.get("link") or "").strip():
+            link_json = str(dados_json["link"]).strip()
+            programa_json = str(dados_json.get("programa") or "").lower()
+            parcial_json = dados_json.get("parcial")
+            flags_json = dados_json.get("flags")
+            return {
+                "link": link_json,
+                "programa": programa_json
+                if programa_json in PROGRAMAS
+                else programa_do_link(link_json),
+                "perfil": str(dados_json.get("perfil") or ""),
+                "tentativas": max(0, _inteiro_detalhe(dados_json, "tentativas")),
+                "flags": [str(f) for f in flags_json]
+                if isinstance(flags_json, list)
+                else [],
+                "motivo": str(dados_json.get("erro") or dados_json.get("motivo") or ""),
+                "nome": str(dados_json.get("nome") or ""),
+                "parcial": dict(parcial_json) if isinstance(parcial_json, dict) else {},
+                "origem_andamento": str(dados_json.get("origem_andamento") or ""),
+                "dados": dict(dados_json),
+            }
     linhas = [linha.rstrip("\r") for linha in texto.splitlines()]
     if not linhas or not linhas[0].strip():
         return None
@@ -721,6 +1059,9 @@ def _ler_item_texto(texto: str) -> dict[str, Any] | None:
         "flags": [],
         "motivo": "",
         "nome": "",
+        "parcial": {},
+        "origem_andamento": "",
+        "dados": {},
     }
     for linha in linhas[1:]:
         texto_linha = linha.strip()
@@ -736,12 +1077,15 @@ def _ler_item_texto(texto: str) -> dict[str, Any] | None:
                 except ValueError:
                     dados[campo] = 0
             elif campo == "flags":
+                bruto_flags: object
                 try:
-                    bruto = json.loads(valor)
+                    bruto_flags = json.loads(valor)
                 except ValueError:
-                    bruto = []
+                    bruto_flags = []
                 dados[campo] = (
-                    [str(f) for f in bruto] if isinstance(bruto, list) else []
+                    [str(f) for f in bruto_flags]
+                    if isinstance(bruto_flags, list)
+                    else []
                 )
             elif campo == "perfil":
                 try:
@@ -750,6 +1094,12 @@ def _ler_item_texto(texto: str) -> dict[str, Any] | None:
                     dados[campo] = ""
             elif campo == "programa":
                 dados[campo] = valor.lower() if valor.lower() in PROGRAMAS else ""
+            elif campo == "parcial":
+                try:
+                    parcial_lido = json.loads(valor)
+                except ValueError:
+                    parcial_lido = {}
+                dados[campo] = parcial_lido if isinstance(parcial_lido, dict) else {}
             else:
                 dados[campo] = valor
         elif not dados["motivo"]:
@@ -796,6 +1146,7 @@ class Fila:
         diretorio: str | None = None,
         relogio: Callable[[], float] = time.time,
         migrar: bool | None = None,
+        antigas: list[tuple[str, str]] | None = None,
     ) -> None:
         self.dir = diretorio or diretorio_padrao()
         self._relogio = relogio
@@ -806,10 +1157,15 @@ class Fila:
         # só importamos o que ainda estiver na pasta antiga do Qobuz, com
         # dedup, sem duplicar o que o núcleo já trouxe.
         if migrar is None:
-            migrar = diretorio is None and not any(
-                os.environ.get(env, "").strip() for env in ENVS_FILA_ANTIGAS
+            migrar = antigas is not None or (
+                diretorio is None
+                and not any(
+                    os.environ.get(env, "").strip() for env in ENVS_FILA_ANTIGAS
+                )
             )
         self._migrar = migrar
+        # Filas antigas a fundir/projetar; None = as do Qobuz, se migrar.
+        self._antigas = list(antigas) if antigas is not None else None
         self._migrou = False
         # Snapshot dos pendentes p/ reivindicar sem reler a pasta inteira
         # a cada link (quadrático ao esvaziar uma fila grande). Item novo
@@ -823,8 +1179,8 @@ class Fila:
     def _garantir(self) -> None:
         os.makedirs(self.dir, exist_ok=True)
 
-    def _ler(self, nome: str, estado: str) -> Item | None:
-        caminho = os.path.join(self.dir, nome)
+    def _ler(self, nome: str, estado: str, pasta: str | None = None) -> Item | None:
+        caminho = os.path.join(pasta or self.dir, nome)
         try:
             with open(caminho, encoding="utf-8") as arquivo:
                 dados = _ler_item_texto(arquivo.read())
@@ -843,7 +1199,31 @@ class Fila:
             tentativas=dados["tentativas"],
             flags=list(dados["flags"]),
             nome_legivel=dados.get("nome", ""),
+            parcial=dict(dados.get("parcial") or {}),
+            origem_andamento=str(dados.get("origem_andamento") or ""),
+            dados=dict(dados.get("dados") or {}),
         )
+
+    def _listar_sem_migrar(self) -> tuple[list[Item], list[Item], list[Item]]:
+        """(pendentes, andamento, falhos) sem importar fila antiga."""
+        grupos: list[list[Item]] = []
+        for sufixo, estado in (
+            (SUFIXO_PENDENTE, "pendente"),
+            (SUFIXO_ANDAMENTO, "andamento"),
+            (SUFIXO_FALHOU, "falhou"),
+        ):
+            try:
+                nomes = sorted(n for n in os.listdir(self.dir) if n.endswith(sufixo))
+            except OSError:
+                nomes = []
+            grupos.append(
+                [
+                    item
+                    for nome in nomes
+                    if (item := self._ler(nome, estado)) is not None
+                ]
+            )
+        return grupos[0], grupos[1], grupos[2]
 
     def _antes_de_ler(self) -> None:
         """Importa a fila antiga (1x por objeto) antes de listar/baixar."""
@@ -876,13 +1256,28 @@ class Fila:
     # No iPad o banner do Atalho só mostra o botão de parar e o anel (o título
     # não aparece). Quem baixa grava aqui o que o banner diria, e o `listar`
     # (um Execute Command, que roda ao lado do Long Command) mostra na hora.
-    def gravar_andamento(self, titulo: str, nome: str = "") -> None:
+    def gravar_andamento(
+        self,
+        titulo: str,
+        nome: str = "",
+        *,
+        modo: str = "",
+        programa: str = "",
+        posicao: str = "",
+    ) -> None:
         try:
             self._garantir()
             temporario = os.path.join(self.dir, f".tmp-andamento-{uuid.uuid4().hex}")
             with open(temporario, "w", encoding="utf-8") as arquivo:
                 json.dump(
-                    {"titulo": titulo, "nome": nome, "ts": time.time()},
+                    {
+                        "titulo": titulo,
+                        "nome": nome,
+                        "ts": time.time(),
+                        "modo": modo,
+                        "programa": programa,
+                        "posicao": posicao,
+                    },
                     arquivo,
                     ensure_ascii=False,
                 )
@@ -906,6 +1301,9 @@ class Fila:
             return {
                 "titulo": str(dados.get("titulo", "")),
                 "nome": str(dados.get("nome", "")),
+                "modo": str(dados.get("modo", "")),
+                "programa": str(dados.get("programa", "")),
+                "posicao": str(dados.get("posicao", "")),
             }
         except (OSError, ValueError, AttributeError):
             return None  # sem arquivo ou ilegível: não há andamento a mostrar
@@ -1061,6 +1459,47 @@ class Fila:
         if novos:
             self.guardar_nomes(novos)
         return resultado
+
+    def nome_do_item(self, item: Item) -> str:
+        """Nome conhecido do item sem rede: aprendido, parcial, cache ou slug."""
+        if item.nome_legivel and not item.nome_legivel.isdigit():
+            return item.nome_legivel
+        nome_parcial = str(item.parcial.get("nome") or "")
+        if nome_parcial and not nome_parcial.isdigit():
+            return nome_parcial
+        return self.nome_do_link(item.link, rede=False)
+
+    def guardar_detalhe(self, item: Item, detalhe: dict[str, Any]) -> None:
+        """Grava nome/parcial aprendidos no item (vazio nunca apaga)."""
+        mudou = False
+        nome = " ".join(str(detalhe.get("nome") or "").split())
+        if nome and not nome.isdigit() and nome != item.nome_legivel:
+            item.nome_legivel = nome
+            mudou = True
+            self.guardar_nome_do_link(item.link, nome)
+        parcial = {
+            chave: detalhe[chave]
+            for chave in (
+                "nome",
+                "tipo",
+                "novas",
+                "ja_estavam",
+                "falhas",
+                "prontas",
+                "total",
+                "faltaram",
+                "motivo",
+            )
+            if detalhe.get(chave)
+        }
+        if parcial and parcial != item.parcial:
+            item.parcial = parcial
+            mudou = True
+        if mudou and item.caminho and os.path.exists(item.caminho):
+            try:
+                self._regravar(item)
+            except OSError:
+                pass  # detalhe é enfeite p/ resumo/listar; a fila segue
 
     def _base_nova(self) -> str:
         """Nome ordenável estritamente depois dos que já estão na fila.
@@ -1232,7 +1671,35 @@ class Fila:
                 continue  # outro consumidor foi mais rápido
             item.caminho, item.estado = destino, "andamento"
             item.nome = os.path.basename(destino)
+            item.origem_andamento = "baixar"
+            try:
+                self._regravar(item)
+            except OSError:
+                pass
             return item
+
+    def reivindicar_falho(self, item: Item) -> Item | None:
+        """Pega um `.falhou` específico p/ o retry (vira `.andamento`).
+
+        Posição original preservada; pendentes nunca são tocados. Se o
+        sistema matar o retry, o órfão volta a `.falhou` (origem
+        gravada), não a pendente."""
+        if item.estado != "falhou":
+            return None
+        destino = item.caminho[: -len(SUFIXO_FALHOU)] + SUFIXO_ANDAMENTO
+        try:
+            _com_retry_windows(lambda: os.rename(item.caminho, destino))
+        except OSError:
+            return None  # sumiu ou outra porta pegou: segue p/ o próximo
+        reivindicado = self._ler(os.path.basename(destino), "andamento") or item
+        reivindicado.caminho, reivindicado.estado = destino, "andamento"
+        reivindicado.nome = os.path.basename(destino)
+        reivindicado.origem_andamento = MODO_RETRY
+        try:
+            self._regravar(reivindicado)
+        except OSError:
+            pass
+        return reivindicado
 
     def _mover(self, item: Item, sufixo_novo: str, estado: str) -> None:
         raiz, _ = os.path.splitext(item.caminho)
@@ -1250,7 +1717,9 @@ class Fila:
     def devolver(self, item: Item) -> None:
         """Volta à fila (comando interrompido no meio do link)."""
         self._snapshot_pendentes = None
+        item.origem_andamento = ""
         try:
+            self._regravar(item)
             self._mover(item, SUFIXO_PENDENTE, "pendente")
         except OSError:
             pass  # o arquivo já foi movido ou apagado por outro comando: a fila já está certa
@@ -1268,24 +1737,39 @@ class Fila:
                     item.flags,
                     item.motivo,
                     item.nome_legivel,
+                    parcial=item.parcial,
+                    origem_andamento=item.origem_andamento,
+                    dados=item.dados,
                 )
             )
         _com_retry_windows(functools.partial(os.replace, temporario, item.caminho))
 
-    def falhar(self, item: Item, motivo: str = "", nome: str = "") -> None:
+    def falhar(
+        self, item: Item, motivo: str = "", nome: str = "", *, quantidade: int = 1
+    ) -> None:
         try:
-            item.tentativas += 1
+            item.tentativas += max(0, quantidade)
             if motivo:
-                item.motivo = " ".join(motivo.split())[:200]
+                item.motivo = " ".join(motivo.split())[:300]
             if nome:
                 item.nome_legivel = " ".join(str(nome).split())[:200]
+            item.origem_andamento = ""
             self._regravar(item)
             self._mover(item, SUFIXO_FALHOU, "falhou")
         except OSError:
             pass  # o arquivo sumiu: o link já não está na fila, não há o que marcar
 
+    def devolver_falho(self, item: Item, motivo: str = "") -> None:
+        """Volta a `.falhou` sem somar tentativa (Ctrl+C no retry)."""
+        self.falhar(item, motivo, quantidade=0)
+
     def registrar_falho(
-        self, link: str, motivo: str = "", perfil: str = "", nome: str = ""
+        self,
+        link: str,
+        motivo: str = "",
+        perfil: str = "",
+        nome: str = "",
+        flags: Iterable[str] = (),
     ) -> None:
         """Link dado na linha de comando que falhou: `repetir` também o traz."""
         try:
@@ -1302,6 +1786,7 @@ class Fila:
                         tentativas=1,
                         motivo=motivo,
                         nome=nome,
+                        flags=list(flags),
                     )
                 )
             _com_retry_windows(
@@ -1313,10 +1798,13 @@ class Fila:
             logger.debug("fila: não consegui guardar o link que falhou (%s)", exc)
 
     def recuperar_andamento(self) -> int:
-        """Links que ficaram `.andamento` de um comando morto voltam à fila."""
+        """`.andamento` órfão volta à origem: baixar→pendente, retry→falho."""
         total = 0
         for item in self.em_andamento():
-            self.devolver(item)
+            if item.origem_andamento == MODO_RETRY:
+                self.devolver_falho(item)
+            else:
+                self.devolver(item)
             total += 1
         return total
 
@@ -1327,6 +1815,7 @@ class Fila:
         for item in self.falhos():
             try:
                 item.motivo = ""
+                item.origem_andamento = ""
                 self._regravar(item)
                 self._mover(item, SUFIXO_PENDENTE, "pendente")
                 total += 1
@@ -1384,6 +1873,89 @@ class Fila:
     # -- migração da fila antiga do Qobuz -----------------------------------
     ARQUIVO_MIGRADA = "migrada-para-fila-unica.json"
 
+    def falhos_projetados(self) -> list[Item]:
+        """Falhos das filas antigas como a migração os importaria, sem gravar.
+
+        P/ a simulação numerar igual ao retry real (que migra antes):
+        mesma deduplicação por link+perfil, mesma ordem/nome de destino.
+        """
+        fontes = self._antigas
+        if fontes is None:
+            fontes = _diretorios_antigos_qobuz() if self._migrar else []
+        destino = os.path.abspath(self.dir)
+        pendentes, andamento, falhos = self._listar_sem_migrar()
+        chaves = {
+            (chave, item.perfil)
+            for item in [*pendentes, *andamento, *falhos]
+            if (chave := chave_geral(item.link)) is not None
+        }
+        nomes_usados = {i.nome for i in [*pendentes, *andamento, *falhos]}
+        projetados: list[Item] = []
+        for pasta, perfil_pasta in fontes:
+            if os.path.abspath(pasta) == destino or not os.path.isdir(pasta):
+                continue
+            marca = os.path.join(pasta, self.ARQUIVO_MIGRADA)
+            ja_importados: set[str] = set()
+            try:
+                with open(marca, encoding="utf-8") as arquivo:
+                    bruto = json.load(arquivo)
+                if isinstance(bruto, dict):
+                    ja_importados = {str(n) for n in bruto.get("arquivos", []) if n}
+            except (OSError, ValueError):
+                ja_importados = set()
+            try:
+                nomes = sorted(os.listdir(pasta))
+            except OSError:
+                continue
+            for nome in nomes:
+                if not nome.endswith(SUFIXO_FALHOU) or nome in ja_importados:
+                    continue
+                item = self._ler(nome, "falhou", pasta=pasta)
+                if item is None:
+                    continue
+                chave = chave_geral(item.link)
+                if chave is None:
+                    continue
+                perfil_item = item.perfil or perfil_pasta
+                if (chave, perfil_item) in chaves:
+                    continue
+                chaves.add((chave, perfil_item))
+                item.programa = item.programa or chave[0]
+                item.perfil = perfil_item
+                base = nome[: -len(SUFIXO_FALHOU)]
+                prefixo = base.partition("-")[0]
+                if not (
+                    len(prefixo) == 20 and prefixo.isascii() and prefixo.isdecimal()
+                ):
+                    # Migração geraria instante novo (fim da fila); na
+                    # projeção, nome ordenável depois dos existentes.
+                    maior = max(
+                        (
+                            int(n.partition("-")[0])
+                            for n in nomes_usados
+                            if len(n.partition("-")[0]) == 20
+                            and n.partition("-")[0].isdecimal()
+                        ),
+                        default=0,
+                    )
+                    base = f"{maior + 1 + len(projetados):020d}-projetado"
+                nome_destino = base + SUFIXO_FALHOU
+                while nome_destino in nomes_usados:
+                    prefixo, _, resto = base.partition("-")
+                    if len(prefixo) == 20 and prefixo.isdecimal():
+                        base = (
+                            f"{int(prefixo) + 1:020d}-{resto}"
+                            if resto
+                            else f"{int(prefixo) + 1:020d}"
+                        )
+                    else:
+                        base = base + "-migrado"
+                    nome_destino = base + SUFIXO_FALHOU
+                nomes_usados.add(nome_destino)
+                item.nome = nome_destino
+                projetados.append(item)
+        return projetados
+
     def importar_antigas(self, fontes: list[tuple[str, str]] | None = None) -> int:
         """Importa a fila antiga do Qobuz p/ a única, sem perda nem duplicar.
 
@@ -1402,7 +1974,11 @@ class Fila:
         if self.esta_ativo():
             return 0
         if fontes is None:
-            fontes = _diretorios_antigos_qobuz()
+            fontes = (
+                self._antigas
+                if self._antigas is not None
+                else _diretorios_antigos_qobuz()
+            )
         # Nomes já na fila única (qualquer estado) p/ não duplicar o que o
         # núcleo ou outra porta já trouxe.
         existentes = {
@@ -1484,6 +2060,8 @@ class Fila:
                             dados["flags"],
                             dados["motivo"] if sufixo == SUFIXO_FALHOU else "",
                             dados.get("nome", ""),
+                            parcial=dados.get("parcial") or {},
+                            dados=dados.get("dados") or {},
                         )
                     )
                 _com_retry_windows(functools.partial(os.replace, temporario, destino))
@@ -1705,7 +2283,7 @@ def instrucao_instalacao(programa: str) -> str:
     return (
         f"{info['nome']} não está instalado; instale com: "
         f"pip install -U {info['pacote']} "
-        f"(depois: qobuz-dl fila repetir)"
+        f"(depois: qobuz-dl retry)"
     )
 
 
@@ -1737,6 +2315,7 @@ def ambiente_delegacao(
     total: int,
     diretorio: str,
     resultado: str = "",
+    modo: str = "",
 ) -> dict[str, str]:
     """Ambiente da sessão externa: posição na fila + perfil do item.
 
@@ -1749,6 +2328,10 @@ def ambiente_delegacao(
     ambiente = dict(os.environ)
     ambiente[ENV_SESSAO] = "1"
     ambiente[ENV_POSICAO] = f"{indice}/{total}"
+    if modo:
+        ambiente[ENV_MODO] = modo
+    else:
+        ambiente.pop(ENV_MODO, None)
     ambiente[ENV_FILA_DIR] = diretorio
     if resultado:
         ambiente[ENV_RESULTADO] = resultado
@@ -1783,6 +2366,7 @@ async def delegar_item(
     sessao_atalho: bool = True,
     executar: Callable[..., Awaitable[Any]] | None = None,
     extra_flags: Iterable[str] = (),
+    modo: str = "",
 ) -> dict[str, Any]:
     """Roda o programa dono p/ um item; devolve o JSON dele (ou {}).
 
@@ -1804,7 +2388,7 @@ async def delegar_item(
             diretorio, f".resultado-{uuid.uuid4().hex}.json"
         )
     ambiente = ambiente_delegacao(
-        item, indice, total, diretorio, resultado=arquivo_resultado
+        item, indice, total, diretorio, resultado=arquivo_resultado, modo=modo
     )
     try:
         if executar is not None:  # costura de teste
@@ -1851,7 +2435,10 @@ async def delegar_item(
     if dados.get("ok") is False and not aproveitavel:
         raise RuntimeError("faixas com falha ou álbum incompleto")
     if codigo != 0:
-        dados = {**dados, "ok": False, "codigo_saida": codigo}
+        # JSON completo (13/13, sem falha) vence código 1: sucesso
+        # completo não vira falha (caso real do Atalho).
+        completo = bool(detalhe_do_json(dados)["completo"])
+        dados = {**dados, "ok": completo, "codigo_saida": codigo}
     return dados
 
 
@@ -1867,30 +2454,22 @@ def _nome_dos_dados(dados: dict[str, Any]) -> str:
     return ""
 
 
-def _motivo_dos_dados(dados: dict[str, Any]) -> str:
+def _motivo_dos_dados(dados: dict[str, Any], programa: str = "") -> str:
     """Motivo curto do parcial/falha a partir do JSON do dono."""
-    if dados.get("ok") is not False and not int(dados.get("falhas") or 0):
+    detalhe = detalhe_do_json(dados)
+    if detalhe["completo"]:
         return ""
-    total = int(dados.get("faixas") or dados.get("total") or 0)
-    falhas = int(dados.get("falhas") or 0)
-    detalhe = dados.get("falhas_detalhe")
-    if not (isinstance(detalhe, list) and detalhe):
-        itens = dados.get("itens")
-        if isinstance(itens, list):
-            for item in itens:
-                if isinstance(item, dict) and item.get("falhas_detalhe"):
-                    detalhe = item["falhas_detalhe"]
-                    break
-    motivo_faixa = ""
-    if isinstance(detalhe, list) and detalhe and isinstance(detalhe[0], dict):
-        motivo_faixa = str(
-            detalhe[0].get("motivo_curto") or detalhe[0].get("motivo") or ""
-        )
+    if (
+        dados.get("ok") is not False
+        and not detalhe["falhas"]
+        and not detalhe["faltaram"]
+    ):
+        return ""
+    if detalhe["faltaram"] or detalhe["login_expirado"] or detalhe["motivo"]:
+        return motivo_do_detalhe(detalhe, programa)
+    total, falhas = int(detalhe["total"]), int(detalhe["falhas"])
     if total and falhas and total > falhas:
-        base = f"parcial: {total - falhas}/{total} prontas, {falhas} falha(s)"
-        return f"{base} ({motivo_faixa})" if motivo_faixa else base
-    if motivo_faixa:
-        return motivo_faixa
+        return f"parcial: {total - falhas}/{total} prontas, {falhas} falha(s)"
     return "faixas com falha ou álbum incompleto"
 
 
@@ -2048,6 +2627,8 @@ async def consumir(
     ao_item: Callable[[Item, int, int, int], None] | None = None,
     ao_item_fim: Callable[[ItemResultado], None] | None = None,
     restricoes: Iterable[str] = (),
+    detalhe_de: Callable[[Item | None], dict[str, Any]] | None = None,
+    flags_falha: Iterable[str] = (),
 ) -> Resultado:
     """Esvazia a fila única, um link por vez, na ordem global de chegada.
 
@@ -2057,7 +2638,8 @@ async def consumir(
     * Link adicionado durante a rodada, por qualquer porta, entra nela.
     * Um consumidor só: marca `ativo` compartilhada (`FilaOcupada`).
     * Falha (inclusive dono não instalado, com instrução) vai p/ `.falhou`
-      e a fila segue; `repetir` devolve. Ctrl+C devolve o item à fila.
+      e a fila segue; `qobuz-dl retry` baixa o que faltou (`repetir`
+      só devolve). Ctrl+C devolve o item à fila.
     * `ao_link(i, total, esperando)` avisa o banner; `ao_item`/`ao_item_fim`
       alimentam o anel por link e o resumo final único.
     """
@@ -2166,8 +2748,11 @@ async def consumir(
                     else str(exc)
                 )
                 logger.warning("Falha ao baixar %s: %s", link_curto(link), exc)
+            detalhe = detalhe_do_json(dados) if dados else {}
+            if not detalhe and detalhe_de is not None:
+                detalhe = detalhe_de(item)
             if not motivo and dados:
-                motivo = _motivo_dos_dados(dados)
+                motivo = _motivo_dos_dados(dados, item_virtual.dono)
             if (
                 not motivo
                 and item_virtual.dono == PROGRAMA_LOCAL
@@ -2175,13 +2760,24 @@ async def consumir(
                 and problemas is not None
                 and problemas() > antes
             ):
-                motivo = "faixas com falha ou álbum incompleto"
+                # Completo NÃO apaga problema: discografia com álbum que
+                # falhou sem anunciar fecha a conta dos anunciados.
+                motivo = (
+                    motivo_do_detalhe(detalhe, item_virtual.dono)
+                    if detalhe.get("faltaram") or detalhe.get("motivo")
+                    else "faixas com falha ou álbum incompleto"
+                )
+            if motivo:
+                motivo = motivo_com_instrucao(motivo, item_virtual.dono)
+            if item is not None and detalhe:
+                f.guardar_detalhe(item, detalhe)
             chave = chave_geral(link)
             # Nome, nesta ordem: JSON do dono -> cache da fila -> nome
             # aprendido gravado no item -> slug (Qobuz). Nunca só o ID
             # quando algum nome existe.
             nome_real = (
                 _nome_dos_dados(dados)
+                or str(detalhe.get("nome") or "")
                 or f.nome_no_cache(link)
                 or item_virtual.nome_legivel
             )
@@ -2198,6 +2794,7 @@ async def consumir(
                 ok=not motivo,
                 motivo=motivo,
                 dados=dados,
+                detalhe=detalhe,
             )
             resultado.itens.append(registro)
             if ao_item_fim is not None:
@@ -2209,6 +2806,9 @@ async def consumir(
                 if item is not None and simulacao:
                     retidos.append(item)  # simulação não muda a fila
                 elif item is not None:
+                    for flag in flags_falha:
+                        if flag not in item.flags:
+                            item.flags.append(str(flag))
                     f.falhar(item, registro.motivo or motivo, nome=registro.nome)
                 elif not simulacao:
                     f.registrar_falho(
@@ -2216,11 +2816,13 @@ async def consumir(
                         registro.motivo or motivo,
                         perfil=item_virtual.perfil,
                         nome=registro.nome,
+                        flags=[str(flag) for flag in flags_falha],
                     )
             elif item is not None:
                 if simulacao:
                     retidos.append(item)
                 else:
+                    item.parcial = {}
                     f.concluir(item)
     finally:
         for retido in retidos:
@@ -2230,8 +2832,276 @@ async def consumir(
     return resultado
 
 
+def selecionar_falhos(
+    fila: Fila, somente: int | None = None, *, simular: bool = False
+) -> tuple[list[tuple[int, Item]], int]:
+    """``[(posição entre os falhos, item)]`` e total de falhos.
+
+    Simular é só leitura: órfão de retry morto conta como falho sem
+    mover nada (com consumidor ativo, `.andamento` é download em
+    curso e não entra) e falho da fila antiga é projetado sem
+    importar. Fora da simulação, quem chama recupera o órfão antes
+    (sob a marca `ativo`)."""
+    if simular:
+        _pendentes, andamento, falhos_locais = fila._listar_sem_migrar()
+        orfaos = (
+            []
+            if fila.esta_ativo()
+            else [i for i in andamento if i.origem_andamento == MODO_RETRY]
+        )
+        falhos = sorted(
+            [*falhos_locais, *orfaos, *fila.falhos_projetados()], key=lambda i: i.nome
+        )
+    else:
+        falhos = fila.falhos()
+    total = len(falhos)
+    if somente is None:
+        return list(enumerate(falhos, start=1)), total
+    if 1 <= somente <= total:
+        return [(somente, falhos[somente - 1])], total
+    return [], total
+
+
+def falta_conhecida(item: Item) -> int:
+    """Quantas faixas faltavam no parcial gravado (0 = desconhecido)."""
+    faltaram = item.parcial.get("faltaram")
+    if isinstance(faltaram, list) and faltaram:
+        return len(faltaram)
+    total, prontas = (
+        _inteiro_detalhe(item.parcial, "total"),
+        _inteiro_detalhe(item.parcial, "prontas"),
+    )
+    return total - prontas if total > prontas else 0
+
+
+async def consumir_falhos(
+    baixar_item: Callable[[Item, int, int], Awaitable[Any]],
+    fila: Fila | None = None,
+    *,
+    somente: int | None = None,
+    ao_link: Callable[[Item, int, int], None] | None = None,
+    problemas: Callable[[], int] | None = None,
+    detalhe_de: Callable[[Item], dict[str, Any]] | None = None,
+    batimento: float = BATIMENTO_S,
+) -> Resultado:
+    """Retry: baixa de novo só os `.falhou`, um por vez, ordem original.
+
+    Pendentes intocados; uma passada por item. Completou (inclusive
+    JSON completo mesmo com código/problemas), sai da fila; faltou,
+    continua `.falhou` com falta/motivo real e tentativas+1; login/
+    dono ausente fica falho com instrução e os demais seguem; Ctrl+C
+    devolve o atual a falho sem somar tentativa. Levanta
+    `FilaOcupada` com outro consumidor ativo (avisa sem mexer) e
+    `ValueError` se `somente` não apontar p/ um falho existente."""
+    f = fila or Fila()
+    if f.esta_ativo():
+        raise FilaOcupada(
+            "Outro download da fila já está rodando "
+            f"(se ele foi encerrado, aguarde {ATIVO_VALIDADE_S:.0f} s)."
+        )
+    f._antes_de_ler()  # importa a fila antiga antes de recuperar andamento
+    selecionados, total = selecionar_falhos(f, somente)
+    # Órfão de retry só aparece depois de recuperar; selecionar de novo
+    # se a recuperação trouxe falho que a 1ª leitura não viu.
+    if f.recuperar_andamento():
+        selecionados, total = selecionar_falhos(f, somente)
+    if somente is not None and total and not selecionados:
+        raise ValueError(
+            f"retry {somente} não existe: a fila tem {total} falha(s) "
+            f"(use qobuz-dl retry 1..{total} ou qobuz-dl retry para todas)"
+        )
+    f.marcar_ativo()
+
+    async def _bater() -> None:
+        while True:
+            await asyncio.sleep(batimento)
+            f.marcar_ativo()
+
+    coracao = asyncio.get_running_loop().create_task(_bater())
+    resultado = Resultado()
+    try:
+        for posicao, original in selecionados:
+            item = f.reivindicar_falho(original)
+            if item is None:
+                continue  # sumiu/foi pego por outra porta: segue
+            resultado.links += 1
+            if ao_link is not None:
+                ao_link(item, posicao, total)
+            antes = problemas() if problemas is not None else 0
+            motivo = ""
+            try:
+                await baixar_item(item, posicao, total)
+            except (asyncio.CancelledError, KeyboardInterrupt, SystemExit):
+                f.devolver_falho(item)
+                resultado.cancelado = True
+                resultado.codigo = 130
+                resultado.falhos.append(item)
+                raise
+            except Exception as exc:
+                motivo = str(exc) or f"{type(exc).__name__}: {exc}"
+                logger.warning("Retry falhou em %s: %s", link_curto(item.link), exc)
+            detalhe = detalhe_de(item) if detalhe_de is not None else {}
+            # Completo NÃO apaga problema/exceção (discografia parcial).
+            if not motivo and problemas is not None and problemas() > antes:
+                motivo = (
+                    motivo_do_detalhe(detalhe, item.dono)
+                    if detalhe.get("faltaram") or detalhe.get("motivo")
+                    else "faixas com falha ou álbum incompleto"
+                )
+            if motivo:
+                motivo = motivo_com_instrucao(motivo, item.dono)
+            chave = chave_geral(item.link)
+            registro = ItemResultado(
+                link=item.link,
+                programa=item.dono,
+                tipo=chave[1] if chave else "",
+                nome=str(detalhe.get("nome") or "") or f.nome_do_item(item),
+                ok=not motivo,
+                motivo=motivo,
+                detalhe=detalhe,
+            )
+            resultado.itens.append(registro)
+            if motivo:
+                f.falhar(item, motivo, nome=registro.nome)
+                resultado.falharam.append(item.link)
+                resultado.falhos.append(item)
+                if not resultado.codigo:
+                    resultado.codigo = 1
+            else:
+                item.parcial = {}
+                f.concluir(item)
+                resultado.concluidos.append(item)
+    finally:
+        coracao.cancel()
+        f.limpar_ativo()
+        f.limpar_andamento()
+    return resultado
+
+
+def _duracao_texto(segundos: float) -> str:
+    total = int(segundos)
+    if total < 1:
+        return ""
+    if total < 60:
+        return f"{total} s"
+    return f"{total // 60} min {total % 60:02d} s"
+
+
+def resumo_retry_texto(
+    resultado: Resultado,
+    fila: Fila,
+    detalhes: dict[int, dict[str, Any]] | None = None,
+    duracoes: dict[int, float] | None = None,
+) -> str:
+    """Resumo final do retry, só texto puro (terminal e Atalho).
+
+    ``✓ Retry · 13/13 faixas``, bloco por item com programa/tipo/
+    nome e novas/já estavam; se faltar, faixa e motivo reais e a
+    indicação de rodar `qobuz-dl retry` de novo depois."""
+    detalhes = detalhes or {}
+    duracoes = duracoes or {}
+    concluidos, falhos = resultado.concluidos, resultado.falhos
+
+    def det(item: Item) -> dict[str, Any]:
+        return detalhes.get(id(item), {})
+
+    prontas = sum(int(det(i).get("prontas") or 0) for i in concluidos + falhos)
+    total_faixas = sum(int(det(i).get("total") or 0) for i in concluidos + falhos)
+    if resultado.cancelado:
+        primeira = "⚠ Retry interrompido"
+        if concluidos:
+            primeira += f": {len(concluidos)} link(s) completos"
+    elif not falhos and total_faixas and prontas >= total_faixas:
+        primeira = f"✓ Retry · {total_faixas}/{total_faixas} faixas"
+    elif not falhos:
+        primeira = f"✓ Retry · {len(concluidos)} link(s) completos"
+    elif concluidos or prontas:
+        primeira = "⚠ Retry parcial"
+        primeira += (
+            f" · {prontas}/{total_faixas} faixas"
+            if total_faixas
+            else f": {len(concluidos)} de {resultado.links} link(s) completos"
+        )
+    else:
+        primeira = f"⚠ Retry · 0 de {resultado.links} link(s) completos"
+    linhas = [primeira, ""]
+    for completo, itens in ((True, concluidos), (False, falhos)):
+        for item in itens:
+            detalhe = det(item)
+            nome = str(detalhe.get("nome") or "") or fila.nome_do_item(item)
+            rotulo = rotulo_com_nome(
+                item.link, nome if nome and not nome.isdigit() else ""
+            )
+            etiqueta, _, resto = rotulo.partition("] ")
+            sinal = "✓" if completo else "⚠"
+            cabeca = f"{etiqueta}] {sinal} {resto}" if resto else f"{sinal} {rotulo}"
+            partes: list[str] = []
+            novas, ja = (
+                int(detalhe.get("novas") or 0),
+                int(detalhe.get("ja_estavam") or 0),
+            )
+            if completo:
+                if novas:
+                    partes.append(f"{novas} nova" if novas == 1 else f"{novas} novas")
+                if ja:
+                    partes.append(f"{ja} já estava" if ja == 1 else f"{ja} já estavam")
+                if not partes and detalhe.get("total"):
+                    partes.append(f"{detalhe['total']}/{detalhe['total']} faixas")
+            else:
+                if detalhe.get("total") and detalhe.get("prontas"):
+                    partes.append(f"{detalhe['prontas']}/{detalhe['total']} faixas")
+                faltaram = detalhe.get("faltaram") or []
+                if faltaram:
+                    partes.append(
+                        f"falta {len(faltaram)} faixa"
+                        if len(faltaram) == 1
+                        else f"faltam {len(faltaram)} faixas"
+                    )
+                if novas:
+                    partes.append(f"{novas} nova" if novas == 1 else f"{novas} novas")
+                if ja:
+                    partes.append(f"{ja} já estava" if ja == 1 else f"{ja} já estavam")
+                if not faltaram and item.motivo:
+                    partes.append(item.motivo)
+            tempo = _duracao_texto(duracoes.get(id(item), 0.0))
+            if tempo:
+                partes.append(tempo)
+            linhas.append(cabeca)
+            if partes:
+                linhas.append("  " + " · ".join(partes))
+            for falta in (detalhe.get("faltaram") or [])[:10]:
+                if not isinstance(falta, dict):
+                    continue
+                numero = str(falta.get("numero") or "").strip()
+                titulo_faixa = str(
+                    falta.get("titulo") or falta.get("nome") or ""
+                ).strip()
+                rotulo_faixa = (
+                    f"{numero.zfill(2)} {titulo_faixa}".strip()
+                    if numero
+                    else titulo_faixa
+                )
+                motivo_faixa = str(
+                    falta.get("motivo") or falta.get("motivo_curto") or ""
+                ).strip()
+                texto = "  falhou"
+                if rotulo_faixa:
+                    texto += f": {rotulo_faixa}"
+                if motivo_faixa:
+                    texto += f" — {motivo_faixa}"
+                linhas.append(texto)
+    if falhos and not resultado.cancelado:
+        linhas += ["", "rode `qobuz-dl retry` de novo depois para tentar o que faltou."]
+    elif resultado.cancelado:
+        linhas += [
+            "",
+            "O item interrompido continua falho: rode `qobuz-dl retry` para tentar de novo.",
+        ]
+    return "\n".join(linhas)
+
+
 # ----------------------------------------------------------------------------
-# Linha de comando:  python3 -m qobuz_dl.fila adicionar|listar|repetir|limpar
+# Linha de comando:  python3 -m qobuz_dl.fila adicionar|listar|nome|repetir|retry|limpar|remover
 # ----------------------------------------------------------------------------
 def _texto_adicao(adicao: Adicao, nome: str = "") -> str:
     rotulo = rotulo_com_nome(adicao.link, nome)
@@ -2285,7 +3155,15 @@ def _comando_listar(fila: Fila) -> int:
         estado = "Nenhum download rodando."
     linhas = [f"Fila: {' · '.join(partes)}", estado]
     if ao_vivo:
-        linhas.append(f"Agora: {ao_vivo['nome'] or ao_vivo['titulo']}")
+        posicao = ao_vivo.get("posicao") or ""
+        total_pos = posicao.partition("/")[2]
+        rotulo_modo = "Retry" if ao_vivo.get("modo") == MODO_RETRY else "Fila"
+        prefixo = (
+            f"{rotulo_modo} {posicao} · "
+            if posicao and total_pos not in ("", "1")
+            else ""
+        )
+        linhas.append(f"Agora: {prefixo}{ao_vivo['nome'] or ao_vivo['titulo']}")
         if ao_vivo["nome"] and ao_vivo["titulo"]:
             linhas.append(f"       {ao_vivo['titulo']}")
     todos = andamento + pendentes + falhos
@@ -2330,7 +3208,7 @@ def _comando_nome(fila: Fila, links: list[str]) -> int:
     return 0
 
 
-ACOES = ("adicionar", "listar", "nome", "repetir", "limpar", "remover")
+ACOES = ("adicionar", "listar", "nome", "repetir", "retry", "limpar", "remover")
 LIMPAR_OPCOES = ("tudo", "falhos", "pendentes")
 
 
@@ -2338,6 +3216,110 @@ def _comando_repetir(fila: Fila) -> int:
     total = fila.repetir()
     print(f"{total} link(s) voltaram para a fila.")
     return 0
+
+
+def _parse_retry(argumentos: list[str]) -> tuple[int | None, bool, bool, bool] | None:
+    """``retry [N] [--atalho] [--atalho-json] [--simular]`` ou None (uso)."""
+    somente: int | None = None
+    atalho = atalho_json = simular = False
+    for arg in argumentos:
+        if arg == "--atalho":
+            atalho = True
+        elif arg == "--atalho-json":
+            atalho = atalho_json = True
+        elif arg == "--simular":
+            simular = True
+        elif arg.isdigit() and somente is None and int(arg) >= 1:
+            somente = int(arg)
+        else:
+            return None
+    return somente, atalho, atalho_json, simular
+
+
+def _comando_retry_simular(fila: Fila, somente: int | None) -> int:
+    """`retry --simular`: lista o que tentaria, sem baixar nem mexer.
+
+    Só leitura (vale mesmo com outro consumidor ativo); sem falha, o
+    mesmo texto do retry de verdade."""
+    selecionados, total = selecionar_falhos(fila, somente, simular=True)
+    if not total:
+        print(SEM_FALHA)
+        return 0
+    if somente is not None and not selecionados:
+        print(
+            f"retry {somente} não existe: a fila tem {total} falha(s) "
+            f"(use qobuz-dl retry 1..{total} ou qobuz-dl retry para todas)",
+            file=sys.stderr,
+        )
+        return 2
+    ativo = perfil_ambiente(PROGRAMA_LOCAL)
+    for posicao, item in selecionados:
+        titulo = titulo_retry(posicao, total, fila.nome_do_item(item))
+        falta = falta_conhecida(item)
+        detalhe_falta = (
+            f" · {titulo_falta(falta).removeprefix('Retry · ')}" if falta else ""
+        )
+        if item.dono == PROGRAMA_LOCAL and item.perfil == ativo:
+            destino = "baixaria aqui (Qobuz)"
+        elif resolver_programa(item.dono) is None:
+            destino = (
+                f"{_INFO_PROGRAMA[item.dono]['nome']} não instalado (continuaria falho)"
+            )
+        else:
+            destino = f"delegaria ao {_INFO_PROGRAMA[item.dono]['nome']}"
+        if item.perfil:
+            destino += f" (perfil {item.perfil})"
+        print(f"{titulo}{detalhe_falta} · {destino}")
+    return 0
+
+
+def _comando_retry(fila: Fila, argumentos: list[str]) -> int:
+    """`python3 -m qobuz_dl.fila retry`: mesma fila, pelo programa.
+
+    A porta leve só lista na simulação; baixar (nativo/delegado, com
+    login do perfil do item) é do `qobuz-dl fila retry`, importado
+    tardiamente p/ o `adicionar` continuar leve."""
+    parse = _parse_retry(argumentos)
+    if parse is None:
+        return _uso("Uso: qobuz-dl fila retry [N] [--atalho] [--simular]")
+    somente, _atalho, _json, simular = parse
+    if simular:
+        return _comando_retry_simular(fila, somente)
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        pass
+    else:  # já dentro do programa: quem chama roteia p/ o fluxo online
+        return _uso("Uso: qobuz-dl fila retry [N] [--atalho] [--simular]")
+    anterior = os.environ.get(ENV_FILA_DIR)
+    os.environ[ENV_FILA_DIR] = fila.dir
+    try:
+        from qobuz_dl.cli import async_main
+
+        # async_main lê sys.argv: a porta leve monta a linha do programa.
+        argv_antigo = list(sys.argv)
+        sys.argv = [
+            argv_antigo[0] if argv_antigo else "qobuz-dl",
+            "fila",
+            "retry",
+            *argumentos,
+        ]
+        try:
+            asyncio.run(async_main())
+        except SystemExit as exc:
+            return (
+                exc.code
+                if isinstance(exc.code, int)
+                else (0 if exc.code is None else 1)
+            )
+        finally:
+            sys.argv = argv_antigo
+        return 0
+    finally:
+        if anterior is None:
+            os.environ.pop(ENV_FILA_DIR, None)
+        else:
+            os.environ[ENV_FILA_DIR] = anterior
 
 
 def _comando_remover(fila: Fila, alvo: str) -> int:
@@ -2390,6 +3372,8 @@ def executar(
         if len(itens) > 1 or o_que not in LIMPAR_OPCOES:
             return _uso(f"Uso: qobuz-dl fila limpar [{' | '.join(LIMPAR_OPCOES)}]")
         return _comando_limpar(f, o_que)
+    if acao == "retry":
+        return _comando_retry(f, itens)
     if acao == "remover":
         if len(itens) != 1:
             return _uso("Uso: qobuz-dl fila remover POSIÇÃO|LINK")
@@ -2428,6 +3412,17 @@ def main(argv: list[str] | None = None) -> int:
     nm = sub.add_parser("nome", help="mostra o tipo, o artista e o título de um link")
     nm.add_argument("LINK", nargs="+")
     sub.add_parser("repetir", help="devolve à fila os links que falharam")
+    ret = sub.add_parser("retry", help="baixa de novo só o que faltou/falhou na fila")
+    ret.add_argument("N", nargs="?", help="só o N-ésimo falho da lista")
+    ret.add_argument(
+        "--atalho", action="store_true", help="modo Atalho do iOS (texto puro)"
+    )
+    ret.add_argument(
+        "--atalho-json", action="store_true", help="resumo com linha JSON interna"
+    )
+    ret.add_argument(
+        "--simular", action="store_true", help="lista o que tentaria, sem baixar"
+    )
     rem = sub.add_parser(
         "remover", help="remove um item (posição entre os esperando, ou o link)"
     )
@@ -2448,6 +3443,15 @@ def main(argv: list[str] | None = None) -> int:
         return executar("limpar", [args.o_que], fila)
     if args.acao == "remover":
         return executar("remover", [args.ALVO], fila)
+    if args.acao == "retry":
+        extras = [args.N] if args.N else []
+        if args.atalho:
+            extras.append("--atalho")
+        if args.atalho_json:
+            extras.append("--atalho-json")
+        if args.simular:
+            extras.append("--simular")
+        return executar("retry", extras, fila)
     return executar(args.acao, (), fila)
 
 

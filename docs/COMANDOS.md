@@ -684,13 +684,18 @@ Apaga o login salvo neste aparelho (keyring, credentials.json e segredo antigo d
 
 ## retry
 
-Repete as faixas puladas ou que falharam em álbuns já baixados, na mesma pasta (usa o .report.json de cada álbum).
+baixa de novo só o que faltou/falhou na fila (retry N, --simular; sem falho, repete as pendências dos álbuns já baixados).
 
-**Uso:** `qobuz-dl retry [PASTA]`
+**Uso:** `qobuz-dl retry [N|PASTA] [--atalho] [--simular]`
+
+**Saída diferente de 0:** 1 se algum falho da fila continuou falho ou a fila estava ocupada; 2 se o N do retry não existe; sem falha, 0 com 'Nenhuma falha para repetir.'
 
 | Opção | Valor | O que faz | Padrão |
 | :--- | :--- | :--- | :--- |
-| `PASTA` | `PASTA` | pasta com os álbuns (procura em todas as subpastas); padrão: a pasta de downloads do config.ini | `~/Qobuz Downloads` |
+| `N|PASTA` | `N|PASTA` | N = só o N-ésimo falho da fila; PASTA = álbuns já baixados (sentinela); sem nada: falhos da fila, ou a pasta de downloads |  |
+| `--simular` |  | lista os falhos que o retry tentaria, sem baixar nem mexer na fila |  |
+| `--atalho` |  | modo Atalho do iOS (a-Shell 'Execute Long Command'): avisa cada etapa no banner do iOS, deixa o terminal silencioso e devolve um resumo em texto puro no fim |  |
+| `--atalho-json` |  | com --atalho: acrescenta ao resumo final uma linha JSON ({"ok":true,"albuns":3,"novas":35,"falhas":0}) para o Atalho ler |  |
 | `-v`, `--verbose` |  | mostra mensagens de diagnóstico (nível DEBUG) |  |
 | `--quiet` |  | mostra apenas avisos e erros (bom para cron/scripts) |  |
 | `--no-color` |  | desliga as cores ANSI (respeita também a variável NO_COLOR) |  |
@@ -1029,19 +1034,22 @@ Limpa temporários de download abandonados e pastas vazias. Simula por padrão; 
 
 ## fila
 
-Fila única compartilhada (Qobuz + Tidal) do Atalho do iOS: adicionar, listar, nome, repetir, limpar, baixar e remover (direto no terminal, o mesmo que dl @fila).
+Fila única compartilhada (Qobuz + Tidal) do Atalho do iOS: adicionar, listar, nome, repetir, retry, limpar, baixar e remover (direto no terminal, o mesmo que dl @fila).
 
-**Uso:** `qobuz-dl fila [adicionar|listar|nome|repetir|limpar|baixar|remover] [LINK ...]`
+**Uso:** `qobuz-dl fila [adicionar|listar|nome|repetir|retry|limpar|baixar|remover] [LINK ...]`
 
-**Saída diferente de 0:** 2 se falta o link (adicionar, nome), o argumento é inválido ou algum link adicionado não é do Qobuz; com baixar, 1 se algum link não baixou (ele fica em .falhou; 'fila repetir' devolve à fila) ou se a fila estava ocupada por outro download
+**Saída diferente de 0:** 2 se falta o link (adicionar, nome), o argumento é inválido ou algum link adicionado não é do Qobuz; com baixar/retry, 1 se algum link não baixou (ele fica em .falhou; 'qobuz-dl retry' baixa o que faltou) ou se a fila estava ocupada por outro download; retry sem falha sai 0
 
 | Opção | Valor | O que faz | Padrão |
 | :--- | :--- | :--- | :--- |
-| `action` | `adicionar|listar|nome|repetir|limpar|baixar|remover` | o que fazer (padrão: listar) | `listar` |
-| `LINK` | `LINK` | links do Qobuz/Tidal (adicionar, nome, baixar), o que limpar (tudo, pendentes ou falhos) ou posição/link p/ remover |  |
+| `action` | `adicionar|listar|nome|repetir|retry|limpar|baixar|remover` | o que fazer (padrão: listar) | `listar` |
+| `LINK` | `LINK` | links do Qobuz/Tidal (adicionar, nome, baixar), o que limpar (tudo, pendentes ou falhos), posição/link p/ remover ou o N do retry |  |
 | `--max-workers`, `--concurrency` | `N` | número máximo de downloads paralelos (padrão: 3; 1 = sequencial; também lê max_workers do config.ini) |  |
 | `--segment-workers` | `N` | threads usadas internamente no fallback de download segmentado |  |
 | `--download-parts` | `N` | conexões por arquivo de áudio inteiro (1 a 4; padrão: 1 -- uma só). Divide o arquivo em faixas de bytes; se o servidor não aceitar, volta sozinho para uma conexão. Com --max-workers > 1 o total de conexões é limitado |  |
+| `--simular` |  | com 'retry': lista o que tentaria, sem baixar nem mexer na fila |  |
+| `--atalho` |  | modo Atalho do iOS (a-Shell 'Execute Long Command'): avisa cada etapa no banner do iOS, deixa o terminal silencioso e devolve um resumo em texto puro no fim |  |
+| `--atalho-json` |  | com --atalho: acrescenta ao resumo final uma linha JSON ({"ok":true,"albuns":3,"novas":35,"falhas":0}) para o Atalho ler |  |
 | `-v`, `--verbose` |  | mostra mensagens de diagnóstico (nível DEBUG) |  |
 | `--quiet` |  | mostra apenas avisos e erros (bom para cron/scripts) |  |
 | `--no-color` |  | desliga as cores ANSI (respeita também a variável NO_COLOR) |  |

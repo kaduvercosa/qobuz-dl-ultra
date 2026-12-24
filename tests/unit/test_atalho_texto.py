@@ -243,11 +243,18 @@ def test_leve_force_color_nao_colore_resultado(tmp_path):
 # --- qobuz-dl fila (parser) ---------------------------------------------------
 
 
-def test_cli_fila_parser_e_atalho_rejeitado():
+def test_cli_fila_parser_e_atalho():
     a = qobuz_dl_args().parse_args(["fila", "adicionar", Q1])
     assert (a.command, a.action) == ("fila", "adicionar")
-    with pytest.raises(SystemExit):
-        qobuz_dl_args().parse_args(["fila", "baixar", "--atalho"])
+    # `fila baixar`/`fila retry` também são Long Commands do Atalho.
+    for argv in (
+        ["fila", "baixar", "--atalho"],
+        ["fila", "retry", "--atalho"],
+        ["retry", "--atalho"],
+        ["retry", "2", "--simular"],
+    ):
+        args = qobuz_dl_args().parse_args(argv)
+        assert getattr(args, "atalho", False) or getattr(args, "simular", False), argv
 
 
 # --- resumo do Atalho ---------------------------------------------------------
