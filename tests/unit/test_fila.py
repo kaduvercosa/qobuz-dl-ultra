@@ -819,8 +819,8 @@ class _ErroHttp:
 
 
 def _com_config(app: str, token: str):
-    original = fila._ler_config
-    fila._ler_config = lambda: (app, token)
+    original = fila._ler_config_com_proxy
+    fila._ler_config_com_proxy = lambda: (app, token, "")
     return original
 
 
@@ -832,7 +832,7 @@ def test_buscar_nome_manda_o_token_da_conta_quando_ha() -> None:
         assert fila.buscar_nome(ALBUM, 3.0, abrir=abrir) == "Baco — Esú"
         assert pedidos[0][1].get("X-user-auth-token") == "tok-da-conta"
     finally:
-        fila._ler_config = original
+        fila._ler_config_com_proxy = original
         os.environ["QOBUZ_DL_FILA_REDE"] = "0"
 
 
@@ -844,7 +844,7 @@ def test_buscar_nome_tenta_sem_token_quando_o_qobuz_recusa_o_token() -> None:
         assert fila.buscar_nome(ALBUM, 3.0, abrir=abrir) == "Baco — Esú"
         assert len(abrir.cabecalhos) == 2  # com token (recusado) e sem token
     finally:
-        fila._ler_config = original
+        fila._ler_config_com_proxy = original
         os.environ["QOBUZ_DL_FILA_REDE"] = "0"
 
 
@@ -860,7 +860,7 @@ def test_buscar_nome_guarda_o_motivo_quando_o_qobuz_recusa() -> None:
         assert fila.buscar_nome(ALBUM, 3.0, abrir=abrir) is None
         assert fila.ultimo_erro() == "OSError: sem rede"
     finally:
-        fila._ler_config = original
+        fila._ler_config_com_proxy = original
         os.environ["QOBUZ_DL_FILA_REDE"] = "0"
         fila._ultimo_erro.clear()
 
@@ -972,7 +972,7 @@ def test_nome_link_sem_slug_cache_vazio_consulta_e_grava_nomes_json(
     import urllib.request
 
     monkeypatch.setenv("QOBUZ_DL_FILA_REDE", "1")
-    monkeypatch.setattr(fila, "_ler_config", lambda: ("111", ""))
+    monkeypatch.setattr(fila, "_ler_config_com_proxy", lambda: ("111", "", ""))
     pedidos = []
 
     def abrir(pedido, timeout=0):
@@ -1001,7 +1001,7 @@ def test_nome_falha_da_api_degrada_com_motivo_curto_sem_vazar(
     import urllib.request
 
     monkeypatch.setenv("QOBUZ_DL_FILA_REDE", "1")
-    monkeypatch.setattr(fila, "_ler_config", lambda: ("111", ""))
+    monkeypatch.setattr(fila, "_ler_config_com_proxy", lambda: ("111", "", ""))
 
     def abrir(pedido, timeout=0):
         corpo = json.dumps(
@@ -1026,7 +1026,9 @@ def test_buscar_nome_timeout_e_total_incluindo_tentativa_sem_token(
     import urllib.error
 
     monkeypatch.setenv("QOBUZ_DL_FILA_REDE", "1")
-    monkeypatch.setattr(fila, "_ler_config", lambda: ("111", "token-velho"))
+    monkeypatch.setattr(
+        fila, "_ler_config_com_proxy", lambda: ("111", "token-velho", "")
+    )
     prazos = []
 
     def abrir(pedido, timeout=0):
@@ -1107,7 +1109,7 @@ def test_texto_puro_e_motivo_curto_sanitizam_e_cortam() -> None:
     )
     assert "segredo" not in motivo and "111" not in motivo
     assert len(motivo) <= 140 and motivo.endswith("…")
-    assert fila.titulo_retry(1, 1, "0886446218915") == "Retry"  # nunca só o id
+    assert fila.titulo_retry(1, 1, "2026") == "Retry · 2026"  # nome numérico vale
 
 
 def test_buscar_nome_do_dono_degrada_excecao_e_timeout() -> None:
@@ -1129,7 +1131,8 @@ def test_buscar_nome_do_dono_degrada_excecao_e_timeout() -> None:
         fila._buscar_nome_do_dono(ALBUM, 1.0, lambda *_: "\x1b[31mBaco\n— Esú")
         == "Baco — Esú"
     )
-    assert fila._buscar_nome_do_dono(ALBUM, 1.0, lambda *_: "123") is None
+    assert fila._buscar_nome_do_dono(ALBUM, 1.0, lambda *_: "2026") == "2026"
+    assert fila._buscar_nome_do_dono(ALBUM, 1.0, lambda *_: "abc123") is None  # o id
 
 
 def test_guardar_nomes_sem_trava_quando_utilidades_falha(tmp_path, monkeypatch) -> None:
@@ -1144,8 +1147,13 @@ def test_guardar_nomes_sem_trava_quando_utilidades_falha(tmp_path, monkeypatch) 
     falso.trava_de_arquivo = trava_quebrada  # type: ignore[attr-defined]
     monkeypatch.setitem(sys.modules, "qobuz_dl.auxiliares.utilidades", falso)
     f = fila.Fila(str(tmp_path))
-    f.guardar_nomes({"qobuz:album:abc123": "\x1b[31mBaco\n— Esú", "x": "123"})
-    assert f.nomes() == {"qobuz:album:abc123": "Baco — Esú"}
+    f.guardar_nomes(
+        {"qobuz:album:abc123": "\x1b[31mBaco\n— Esú", "qobuz:playlist:55": "2026"}
+    )
+    assert f.nomes() == {
+        "qobuz:album:abc123": "Baco — Esú",
+        "qobuz:playlist:55": "2026",
+    }
 
 
 def test_listar_grava_nome_aprendido_no_cache_compartilhado(
@@ -1177,3 +1185,135 @@ def test_detalhe_do_json_sanitiza_nome_motivo_e_faltaram() -> None:
     assert "segredo" not in detalhe["motivo"]
     assert detalhe["faltaram"][0]["titulo"] == "Faixa X"
     assert "segredo" not in detalhe["faltaram"][0]["motivo"]
+
+
+def test_nome_playlist_numerica_vale_e_grava_no_cache(
+    tmp_path, monkeypatch, capsys
+) -> None:
+    monkeypatch.setattr(fila, "buscar_nome", lambda link, timeout=0, abrir=None: "2026")
+    f = fila.Fila(str(tmp_path))
+    assert fila.executar("nome", [PLAYLIST], f) == 0
+    assert capsys.readouterr().out == "[ QOBUZ · PLAYLIST ] 2026\n"
+    assert f.nomes() == {"qobuz:playlist:55": "2026"}
+    assert f.nome_no_cache(PLAYLIST) == "2026"
+
+
+def test_buscar_nome_deadline_ponta_a_ponta_corpo_lento(monkeypatch) -> None:
+    """Cabeçalhos/corpo em etapas não somam prazos: quem chama espera o total."""
+    monkeypatch.setenv("QOBUZ_DL_FILA_REDE", "1")
+    monkeypatch.setattr(fila, "_ler_config_com_proxy", lambda: ("111", "", ""))
+
+    class RespostaLenta:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return None
+
+        def read(self, tamanho=-1):
+            time.sleep(0.5)
+            return b'{"title": "Esu", "artist": {"name": "Baco"}}'
+
+    def abrir(pedido, timeout=0):
+        time.sleep(0.2)
+        return RespostaLenta()
+
+    fila._ultimo_erro.clear()
+    comeco = time.monotonic()
+    assert fila.buscar_nome(ALBUM, 0.15, abrir=abrir) is None
+    assert time.monotonic() - comeco < 0.45
+    assert fila.ultimo_erro() == "tempo esgotado ao consultar o Qobuz"
+
+
+def test_consulta_nome_nao_reconfigura_proxy_nem_limite(monkeypatch) -> None:
+    """Proxy do INI vale só no opener local; --proxy/--limit-rate intactos."""
+    from qobuz_dl import rede
+
+    monkeypatch.setenv("QOBUZ_DL_FILA_REDE", "1")
+    monkeypatch.delenv("QOBUZ_DL_PROXY", raising=False)
+    monkeypatch.setattr(
+        fila,
+        "_ler_config_com_proxy",
+        lambda: ("111", "", "http://127.0.0.1:8080"),
+    )
+    # Porta leve (rede não carregada): opener local com o proxy do INI,
+    # sem escrever nas variáveis globais.
+    import sys
+    import urllib.request
+
+    monkeypatch.delitem(sys.modules, "qobuz_dl.rede", raising=False)
+    monkeypatch.delenv("HTTPS_PROXY", raising=False)
+    opener = fila._opener_local("http://127.0.0.1:8080")
+    assert opener is not urllib.request.urlopen
+    assert "HTTPS_PROXY" not in os.environ
+    rede.definir_limite(1024 * 1024)
+    try:
+        abrir, pedidos = _com_rede({"title": "Esú", "artist": {"name": "Baco"}})
+        assert fila.buscar_nome(ALBUM, 1.0, abrir=abrir) == "Baco — Esú"
+        assert rede.limite_atual() == 1024 * 1024
+    finally:
+        rede.definir_limite(None)
+
+
+def test_listar_slug_antigo_nao_fixa_no_cache_e_nome_busca_real(
+    tmp_path, monkeypatch, capsys
+) -> None:
+    link = "https://www.qobuz.com/br-pt/album/esu-baixo/0886"
+    f = fila.Fila(str(tmp_path))
+    f.adicionar(link)
+    item = f.reivindicar()
+    assert item is not None
+    f.falhar(item, "login expirado", nome="Esu Baixo")  # slug de versão antiga
+    monkeypatch.setenv("QOBUZ_DL_FILA_REDE", "0")
+    assert fila.executar("listar", [], f) == 0
+    capsys.readouterr()
+    assert f.nomes() == {}  # slug não virou nome confirmado
+    monkeypatch.setattr(
+        fila, "buscar_nome", lambda link, timeout=0, abrir=None: "Baco — Esú"
+    )
+    assert fila.executar("nome", [link], f) == 0
+    assert "[ QOBUZ · ÁLBUM ] Baco — Esú" in capsys.readouterr().out
+    assert f.nomes() == {"qobuz:album:0886": "Baco — Esú"}
+
+
+def test_consumir_falha_nao_grava_slug_como_nome_do_item(tmp_path, monkeypatch) -> None:
+    link = "https://www.qobuz.com/br-pt/album/esu-baixo/0886"
+    f = fila.Fila(str(tmp_path))
+    f.adicionar(link)
+    monkeypatch.setattr(fila, "buscar_nome", lambda link, timeout=0, abrir=None: None)
+
+    async def baixar(links):
+        raise RuntimeError("login expirado")
+
+    resultado = asyncio.run(fila.consumir(baixar, fila=f))
+    assert resultado.itens[0].nome == "Esu Baixo"  # exibição no resumo
+    assert f.falhos()[0].nome_legivel == ""  # mas não confirmado no item
+    assert f.nomes() == {}
+
+
+def test_com_prazo_sem_thread_e_opener_socks_degrada(monkeypatch) -> None:
+    class SemThread:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def start(self):
+            raise RuntimeError("sem thread")
+
+    monkeypatch.setattr(fila.threading, "Thread", SemThread)
+    assert fila._com_prazo(lambda: ("Baco — Esú", ""), 1.0, "tempo") == "Baco — Esú"
+    fila._ultimo_erro.clear()
+    assert fila._com_prazo(lambda: (None, "falhou"), 1.0, "tempo") is None
+    assert fila.ultimo_erro() == "falhou"
+    # Proxy socks não é do urllib: opener comum, sem reconfigurar nada.
+    monkeypatch.delenv("QOBUZ_DL_PROXY", raising=False)
+    assert fila._opener_local("socks5://127.0.0.1:1080") is not None
+    assert fila._opener_local("127.0.0.1:8080") is not None
+
+
+def test_buscar_nome_prazo_zero_e_link_invalido(monkeypatch) -> None:
+    monkeypatch.setenv("QOBUZ_DL_FILA_REDE", "1")
+    fila._ultimo_erro.clear()
+    assert fila.buscar_nome(ALBUM, 0) is None
+    assert fila.ultimo_erro() == "tempo esgotado ao consultar o Qobuz"
+    assert fila.buscar_nome("lixo", 1.0) is None
+    assert fila._buscar_nome_do_dono("lixo", 1.0) is None
