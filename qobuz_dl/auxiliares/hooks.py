@@ -36,6 +36,7 @@ from typing import Any, Awaitable, Callable, Mapping
 from urllib.parse import urlparse
 
 from qobuz_dl import events
+from qobuz_dl.auxiliares.demora import vigiar_async
 
 logger = logging.getLogger(__name__)
 
@@ -407,11 +408,15 @@ def _host(url: str) -> str:
     """Só o host, para mensagens: a URL inteira pode carregar token."""
     try:
         partes = urlparse(url)
-        _ = partes.port
-        _ = partes.hostname
+        porta = partes.port
+        hostname = partes.hostname
     except ValueError:
         return "<host inválido>"
-    return partes.netloc or "<host inválido>"
+    # hostname/porta, nunca netloc: netloc carrega usuário:senha@ do
+    # webhook e o aviso de demora mostraria a credencial no terminal.
+    if not hostname:
+        return "<host inválido>"
+    return f"{hostname}:{porta}" if porta is not None else hostname
 
 
 # ----------------------------------------------------------------------------
@@ -478,9 +483,15 @@ async def executar_comando(
         logger.debug("subprocess indisponível: %s", exc)
         return False
     try:
-        saida, erro = await asyncio.wait_for(
-            processo.communicate(entrada), timeout=timeout
-        )
+        # Item nunca é o comando (pode levar segredo): só o evento.
+        async with vigiar_async(
+            "executando comando configurado",
+            item=str(ev.get("evento") or ""),
+            motivo="hook",
+        ):
+            saida, erro = await asyncio.wait_for(
+                processo.communicate(entrada), timeout=timeout
+            )
     except asyncio.TimeoutError:
         _matar(processo)
         await processo.wait()
@@ -519,7 +530,10 @@ async def _requisitar(
 ) -> tuple[bool, str, Any]:
     """(ok, detalhe, resposta). O detalhe nunca leva a URL (ela pode ter token)."""
     try:
-        resposta = await getattr(cliente, metodo)(url, **kwargs)
+        async with vigiar_async(
+            "enviando aviso configurado", servico=_host(url), motivo="hook"
+        ):
+            resposta = await getattr(cliente, metodo)(url, **kwargs)
     except Exception as exc:
         logger.debug("Falha HTTP em %s: %s", _host(url), exc, exc_info=True)
         return False, type(exc).__name__, None

@@ -1,0 +1,239 @@
+# Workflow reutilizável do changelog automático -- este repositório
+# (qobuz-dl-ultra) é o dono; tidal-dl-ultra e ultra-core consomem.
+#
+# COMO OS CONSUMIDORES DEVEM REFERENCIAR (referência estável, nunca
+# branch): pin no SHA completo do commit desejado deste repositório
+# (ou numa tag), por exemplo:
+#
+#   jobs:
+#     changelog:
+#       uses: kaduvercosa/qobuz-dl-ultra/.github/workflows/changelog.yml@<SHA-completo>
+#       with:
+#         tag: ${{ github.ref_name }}
+#         projeto: tidal-dl-ultra
+#       secrets: inherit
+#
+# Com `@master`, uma mudança aqui entra nos outros programas sem PR,
+# sem CI e sem revisão neles. Com o pin, atualizar é um PR no
+# consumidor trocando o SHA. O gerador (tools/gerar_changelog.py) é
+# baixado no MESMO commit do workflow referenciado
+# (github.workflow_sha), então workflow e script nunca divergem.
+# As notas da release são sempre as geradas aqui -- sem descrição
+# manual (decisão do dono, 2026-12-20). O resultado também sai como
+# artifact da execução (changelog-<tag>, só com changelog.md dentro),
+# para ser pego e colado como texto da release nova; nos consumidores
+# o artifact aparece na execução deles, porque é este job reutilizável
+# que roda lá.
+name: Changelog automático
+
+on:
+  push:
+    tags:
+      - "**"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag para gerar ou regerar o changelog"
+        required: true
+        type: string
+  workflow_call:
+    inputs:
+      tag:
+        description: "Tag para gerar ou regerar o changelog"
+        required: true
+        type: string
+      projeto:
+        description: "Nome ou repositório do projeto"
+        required: true
+        type: string
+      provedores:
+        type: string
+        default: ""
+      modelo:
+        type: string
+        default: ""
+      modelo_reserva:
+        type: string
+        default: ""
+
+permissions:
+  contents: write
+  models: read # GitHub Models (GITHUB_TOKEN) entra na cadeia de IAs sem secret extra
+
+env:
+  PYTHON_VERSION: "3.12"
+
+jobs:
+  gerar-changelog:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout com histórico completo
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ github.repository }}
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+
+      - name: Checkout do gerador compartilhado
+        if: github.repository != 'kaduvercosa/qobuz-dl-ultra'
+        uses: actions/checkout@v7
+        with:
+          repository: kaduvercosa/qobuz-dl-ultra
+          # Mesmo commit do workflow que o consumidor referenciou
+          # (pin estável), nunca master: script e workflow juntos.
+          ref: ${{ github.workflow_sha }}
+          path: .changelog-action
+          fetch-depth: 1
+
+      - name: Configurar Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Definir tag da release
+        id: release
+        shell: bash
+        env:
+          EVENTO: ${{ github.event_name }}
+          TAG_PUSH: ${{ github.ref_name }}
+          TAG_MANUAL: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+
+          if [[ "$EVENTO" == "workflow_dispatch" || "$EVENTO" == "workflow_call" ]]; then
+            TAG="$TAG_MANUAL"
+          else
+            TAG="$TAG_PUSH"
+          fi
+
+          if [[ -z "$TAG" ]]; then
+            echo "A tag da release não foi definida."
+            exit 1
+          fi
+
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "Release selecionada: $TAG"
+
+      - name: Encontrar tag anterior
+        id: previous
+        env:
+          TAG: ${{ steps.release.outputs.tag }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          TAG_PREVIOUS="$(git describe --tags --abbrev=0 "$TAG^" 2>/dev/null || true)"
+
+          if [[ -z "$TAG_PREVIOUS" ]]; then
+            echo "Não foi possível encontrar a tag anterior a $TAG."
+            echo "Para a primeira release, defina uma tag inicial ou trate esse caso no workflow."
+            exit 1
+          fi
+
+          echo "tag=$TAG_PREVIOUS" >> "$GITHUB_OUTPUT"
+          echo "Tag anterior: $TAG_PREVIOUS"
+
+      - name: Gerar changelog
+        env:
+          TAG: ${{ steps.release.outputs.tag }}
+          TAG_PREVIOUS: ${{ steps.previous.outputs.tag }}
+          # Cada chave é opcional: só os provedores com chave entram na cadeia
+          # (ordem padrão: gemini, groq, openrouter, mistral, cerebras, github).
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          MISTRAL_API_KEY: ${{ secrets.MISTRAL_API_KEY }}
+          CEREBRAS_API_KEY: ${{ secrets.CEREBRAS_API_KEY }}
+          GITHUB_TOKEN: ${{ github.token }}
+          # Opcionais (Settings > Variables): ordem e modelos.
+          CHANGELOG_PROJETO: ${{ inputs.projeto || github.event.repository.name }}
+          CHANGELOG_PROVEDORES: ${{ inputs.provedores || vars.CHANGELOG_PROVEDORES }}
+          CHANGELOG_MODELO: ${{ inputs.modelo || vars.CHANGELOG_MODELO }}
+          CHANGELOG_MODELO_RESERVA: ${{ inputs.modelo_reserva || vars.CHANGELOG_MODELO_RESERVA }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          ATIVOS=0
+          for NOME in GEMINI_API_KEY GROQ_API_KEY OPENROUTER_API_KEY \
+                      MISTRAL_API_KEY CEREBRAS_API_KEY GITHUB_TOKEN; do
+            if [[ -n "${!NOME:-}" ]]; then
+              echo "$NOME: configurada"
+              ATIVOS=$((ATIVOS + 1))
+            else
+              echo "$NOME: ausente"
+            fi
+          done
+          if [[ "$ATIVOS" -eq 0 ]]; then
+            echo "::warning::nenhuma chave de IA configurada; o changelog sairá pelos títulos dos commits"
+          fi
+
+          ARGS=(--de "$TAG_PREVIOUS" --para "$TAG" --versao "$TAG"
+                --data "$(date -u +%F)" --output /tmp/changelog.md)
+          if [[ -n "${CHANGELOG_MODELO:-}" ]]; then
+            ARGS+=(--modelo "$CHANGELOG_MODELO")
+          fi
+
+          if [[ -n "${CHANGELOG_MODELO_RESERVA:-}" ]]; then
+            ARGS+=(--modelo-reserva "$CHANGELOG_MODELO_RESERVA")
+          fi
+
+          if [[ "$GITHUB_REPOSITORY" == "kaduvercosa/qobuz-dl-ultra" ]]; then
+            SCRIPT="tools/gerar_changelog.py"
+          else
+            SCRIPT=".changelog-action/tools/gerar_changelog.py"
+          fi
+
+          python "$SCRIPT" "${ARGS[@]}"
+
+          test -s /tmp/changelog.md
+          cat /tmp/changelog.md
+          # Cópia na raiz do workspace só para o artifact conter
+          # exatamente um arquivo, changelog.md, sem caminho extra.
+          cp /tmp/changelog.md changelog.md
+
+      # Artifact só com o resultado: baixar na página da execução,
+      # abrir changelog.md e colar o conteúdo inteiro como texto da
+      # release nova (release criada com corpo vazio; editar só depois
+      # que este workflow terminar). Fica antes do passo da release
+      # para existir mesmo se a release já estiver publicada.
+      - name: Publicar changelog como artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: changelog-${{ steps.release.outputs.tag }}
+          path: changelog.md
+          if-no-files-found: error
+          retention-days: 90
+
+      - name: Criar release rascunho
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.release.outputs.tag }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          # `gh release view/edit` não enxergam rascunhos pela tag, então o
+          # rascunho (se já existir) é procurado pela API. Rascunho ainda não foi
+          # publicado: dá para regerar as notas à vontade (útil ao testar o
+          # changelog com IA). Release publicada nunca é mexida.
+          RELEASE_ID="$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+            --jq '.[] | select(.draft and .tag_name == env.TAG) | .id' | head -n1)"
+
+          if [[ -n "$RELEASE_ID" ]]; then
+            echo "Release $TAG é um rascunho; atualizando as notas."
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" \
+              -f body="$(cat /tmp/changelog.md)" >/dev/null
+            exit 0
+          fi
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG já foi publicada; não será sobrescrita."
+            exit 0
+          fi
+
+          gh release create "$TAG" \
+            --title "$TAG" \
+            --notes-file /tmp/changelog.md \
+            --draft

@@ -147,7 +147,9 @@ async def test_download_and_tag_delay_from_argv(monkeypatch, tmp_path):
     )
 
     assert result is True
-    assert waits == [2.0]  # só o --delay; sem pausa fixa escondida de 1 s
+    # Só o --delay (2 s), dormido em fatias de até 1 s pelo vigia de
+    # demora; sem pausa fixa escondida além dele.
+    assert sum(waits) == 2.0 and all(fatia <= 1.0 for fatia in waits)
 
 
 async def test_download_and_tag_verify_failure_isolated(monkeypatch, tmp_path):

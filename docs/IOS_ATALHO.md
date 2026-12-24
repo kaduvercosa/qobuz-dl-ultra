@@ -104,3 +104,5 @@ python3 -m qobuz_dl.atalho
 - **Precisa do comando `progress`** do a-Shell com suporte a Long Command; sem ele, o banner some sozinho e o download segue. Fora do iOS só o texto final muda.
 
 **Retry no Atalho:** Long Command `qobuz-dl retry --atalho` (mesma fila do `udl retry`): só os falhos, na ordem original, pendentes intocados e prontas puladas sem rebaixar. Banner `Retry i/N · nome` em até 32 caracteres, com tela de falta; resumo em texto puro com nome, novas e já estavam. Sem falha: `Nenhuma falha para repetir.` (código 0). Login/dono ausente fica falho com instrução e os demais seguem; Ctrl+C devolve o item a falho.
+
+- **Aviso de demora no Atalho:** nenhuma linha nova entra no texto puro do Atalho; a espera continua no batimento de até 32 caracteres (`Nova tentativa em 18 s`, `Qobuz: há 1min05s`), sem JSON/ANSI/caixa. A linha viva/permanente do terminal fica desligada nesse modo (`atalho=True` no vigia).

@@ -109,3 +109,7 @@ alerta por issue para afirmar. O estado de cada modelo está em
 - Fora de iOS/macOS, candidatos iCloud do a-Shell não são fingidos: no Windows/Linux, `icloud:` só resolve com `QOBUZ_DL_ICLOUD` apontando para uma pasta existente.
 - Substituição/renomeação/remoção atômicas repetem sob WinError 5/32/33 (leitor, antivírus ou outro comando segurando o arquivo), incluindo fila, journals, config e credenciais.
 - A imagem Docker inclui `/setup/iniciar.py` e o usa como entrypoint; o compose monta o mesmo caminho.
+
+## Aviso de demora (master, não lançado)
+
+Sem thread nova em nenhuma plataforma (a-Shell incluso): tarefa do laço principal no caminho assíncrono e dormidas em fatias de até 1 s no síncrono. Tela estreita (< 60 colunas, iPhone) abrevia numa linha física; não-TTY/pipe só permanentes sem ANSI; `NO_COLOR`/`--no-color` sem cor; sem Unicode, ASCII. PyPI segue 2.7.12 até o lançamento.

@@ -193,7 +193,7 @@ def test_og_cover_ligado_tenta_apple_primeiro(tmp_path, monkeypatch):
 def test_sync_db_sucesso_nao_usa_sys_exit_com_string():
     # sys.exit("texto") sai com código 1 mesmo em sucesso; a mensagem
     # tem que ser impressa e a saída, 0.
-    fonte = inspect.getsource(cli.async_main)
+    fonte = inspect.getsource(cli._async_main_sem_vigia)
     trecho = fonte.split("await sync_database", 1)[1][:400]
     assert 'sys.exit(\n            f"' not in trecho
     assert "sys.exit(0)" in trecho

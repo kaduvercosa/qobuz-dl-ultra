@@ -223,7 +223,7 @@ branch = true
 
 [tool.coverage.report]
 precision = 2
-fail_under = 84  # medido 84,75% local (suíte not slow, 2026-12-20); mantenha alinhado a tests.yml e codecov.yml.
+fail_under = 84  # medido 84,26% local (suíte not slow, 2026-12-24); mantenha alinhado a tests.yml e codecov.yml.
 skip_covered = false
 exclude_also = [
     # Guarda de entrypoint (__main__.py): nunca roda sob pytest, cobrir

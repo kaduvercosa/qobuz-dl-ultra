@@ -62,6 +62,7 @@ from qobuz_dl.api.namespaces import (
     PlaylistsNamespace,
     StreamingNamespace,
 )
+from qobuz_dl.auxiliares.demora import motivo_de_status, vigiar_async
 from qobuz_dl.auxiliares.utilidades import criar_limitador
 from qobuz_dl.color import GREEN, OFF, RED, RESET
 from qobuz_dl.color import INFO as CYAN
@@ -967,101 +968,132 @@ class Client:
             return False
 
         exponential_wait = wait_exponential(multiplier=1, min=1, max=6)
-        async for attempt in AsyncRetrying(
-            stop=stop_after_attempt(max(1, int(max_attempts))),
-            wait=lambda retry_state: _retry_wait(retry_state, exponential_wait),
-            retry=retry_if_exception(_retryable),
-            reraise=True,
-        ):
-            with attempt:
-                n = attempt.retry_state.attempt_number
-                if n > 1:
-                    logger.debug(f"Retentativa de rede em '{epoint}' ({n}/4)...")
-                if request_timeout is not None:
-                    req_kwargs["timeout"] = request_timeout
-                http_client = self.session
-                if http_client is None:
-                    raise RuntimeError("Cliente HTTP ainda não foi inicializado.")
-                async with Client._api_rate_slot(self):
-                    resp = await http_client.request(
-                        method, self.base + epoint, **req_kwargs
-                    )
-                if epoint == "user/login" and resp.status_code == 400:
-                    text = resp.text.lower()
-                    # Só classifica como credencial inválida quando a resposta
-                    # menciona explicitamente credenciais/login. Uma mensagem
-                    # como "invalid app_id" deve continuar como HTTPStatusError
-                    # para permitir a recuperação pontual via bundle.
-                    credential_markers = (
-                        "credential",
-                        "email",
-                        "password",
-                        "username",
-                        "user_auth_token",
-                        "invalid login",
-                    )
-                    if "invalid" in text and any(
-                        marker in text for marker in credential_markers
-                    ):
-                        raise AuthenticationError("Invalid email or password.")
-                elif (
-                    epoint
-                    in [
-                        "track/getFileUrl",
-                        "favorite/getUserFavorites",
-                        "file/url",
-                        "track/lyricsUrl",
-                    ]
-                    and resp.status_code == 400
-                ):
-                    body = resp.json()
-                    raise InvalidAppSecretError(
-                        f"Invalid app secret: {body}.\n" + RESET
-                    )
-                if epoint == "user/get" and resp.status_code in {400, 401, 403}:
-                    body = resp.text.lower()
-                    app_rejection_markers = (
-                        "app_id",
-                        "app id",
-                        "application id",
-                        "invalid application",
-                        "unknown application",
-                    )
-                    invalid_token_markers = (
-                        "invalid token",
-                        "invalid user_auth_token",
-                        "user_auth_token",
-                        "unauthorized",
-                        "authentication",
-                        "token expired",
-                        "token is expired",
-                    )
-                    app_rejected = any(
-                        marker in body for marker in app_rejection_markers
-                    )
-                    token_rejected = any(
-                        marker in body for marker in invalid_token_markers
-                    )
-                    if app_rejected:
-                        resp.raise_for_status()
-                    if token_rejected or (
-                        resp.status_code in {401, 403} and not app_rejected
-                    ):
-                        raise AuthenticationError(
-                            "O Qobuz rejeitou o token de autenticação."
+        total_tentativas = max(1, int(max_attempts))
+        # Aviso de demora: a chamada inteira (vaga do limitador, rede e
+        # espera entre tentativas) é vigiada; o item é só o endpoint,
+        # nunca parâmetro/query/token.
+        async with vigiar_async(
+            "consultando o Qobuz",
+            servico="Qobuz",
+            item=str(epoint),
+            total_tentativas=total_tentativas,
+        ) as espera_demora:
+
+            def _antes_de_dormir(retry_state: Any) -> None:
+                exc = (
+                    retry_state.outcome.exception()
+                    if retry_state.outcome is not None
+                    else None
+                )
+                status = (
+                    exc.response.status_code
+                    if isinstance(exc, httpx.HTTPStatusError)
+                    else 0
+                )
+                espera_demora.atualizar(
+                    motivo=motivo_de_status(status) if status else "sem_resposta",
+                    tentativa=retry_state.attempt_number + 1,
+                    proxima_em=max(0.0, float(retry_state.next_action.sleep))
+                    if retry_state.next_action is not None
+                    else None,
+                )
+
+            async for attempt in AsyncRetrying(
+                stop=stop_after_attempt(total_tentativas),
+                wait=lambda retry_state: _retry_wait(retry_state, exponential_wait),
+                retry=retry_if_exception(_retryable),
+                before_sleep=_antes_de_dormir,
+                reraise=True,
+            ):
+                with attempt:
+                    n = attempt.retry_state.attempt_number
+                    if n > 1:
+                        logger.debug(f"Retentativa de rede em '{epoint}' ({n}/4)...")
+                    if request_timeout is not None:
+                        req_kwargs["timeout"] = request_timeout
+                    http_client = self.session
+                    if http_client is None:
+                        raise RuntimeError("Cliente HTTP ainda não foi inicializado.")
+                    async with Client._api_rate_slot(self):
+                        resp = await http_client.request(
+                            method, self.base + epoint, **req_kwargs
                         )
-                    if resp.status_code == 400:
-                        return {}
-                resp.raise_for_status()
-                data = resp.json()
-                normalized = self._normalize_json_strings(data)
-                if (
-                    metadata_key
-                    and isinstance(normalized, dict)
-                    and metadata_cache is not None
-                ):
-                    await metadata_cache.set(metadata_key, normalized)
-                return normalized
+                    if epoint == "user/login" and resp.status_code == 400:
+                        text = resp.text.lower()
+                        # Só classifica como credencial inválida quando a resposta
+                        # menciona explicitamente credenciais/login. Uma mensagem
+                        # como "invalid app_id" deve continuar como HTTPStatusError
+                        # para permitir a recuperação pontual via bundle.
+                        credential_markers = (
+                            "credential",
+                            "email",
+                            "password",
+                            "username",
+                            "user_auth_token",
+                            "invalid login",
+                        )
+                        if "invalid" in text and any(
+                            marker in text for marker in credential_markers
+                        ):
+                            raise AuthenticationError("Invalid email or password.")
+                    elif (
+                        epoint
+                        in [
+                            "track/getFileUrl",
+                            "favorite/getUserFavorites",
+                            "file/url",
+                            "track/lyricsUrl",
+                        ]
+                        and resp.status_code == 400
+                    ):
+                        body = resp.json()
+                        raise InvalidAppSecretError(
+                            f"Invalid app secret: {body}.\n" + RESET
+                        )
+                    if epoint == "user/get" and resp.status_code in {400, 401, 403}:
+                        body = resp.text.lower()
+                        app_rejection_markers = (
+                            "app_id",
+                            "app id",
+                            "application id",
+                            "invalid application",
+                            "unknown application",
+                        )
+                        invalid_token_markers = (
+                            "invalid token",
+                            "invalid user_auth_token",
+                            "user_auth_token",
+                            "unauthorized",
+                            "authentication",
+                            "token expired",
+                            "token is expired",
+                        )
+                        app_rejected = any(
+                            marker in body for marker in app_rejection_markers
+                        )
+                        token_rejected = any(
+                            marker in body for marker in invalid_token_markers
+                        )
+                        if app_rejected:
+                            resp.raise_for_status()
+                        if token_rejected or (
+                            resp.status_code in {401, 403} and not app_rejected
+                        ):
+                            raise AuthenticationError(
+                                "O Qobuz rejeitou o token de autenticação."
+                            )
+                        if resp.status_code == 400:
+                            return {}
+                    resp.raise_for_status()
+                    data = resp.json()
+                    normalized = self._normalize_json_strings(data)
+                    if (
+                        metadata_key
+                        and isinstance(normalized, dict)
+                        and metadata_cache is not None
+                    ):
+                        await metadata_cache.set(metadata_key, normalized)
+                    return normalized
 
     async def multi_meta(self, epoint: Any, key: Any, id: Any, type: Any) -> Any:
         offset = 0

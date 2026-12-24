@@ -74,6 +74,24 @@ from qobuz_dl.ui.color import WARNING as YELLOW
 HEADER_STAGGER_DELAY = 1.5
 
 
+async def _espera_stagger(segundos: float) -> None:
+    """Pausa de escalonamento do paralelo (buffer do próximo grupo).
+
+    Espera conhecida: >= 4 s avisa de imediato com contagem, sem
+    segurar vaga nenhuma (o stagger roda antes do semáforo).
+    """
+    if segundos <= 0:
+        return
+    from qobuz_dl.auxiliares.demora import vigia_padrao, vigiar_async
+
+    async with vigiar_async(
+        "aguardando o próximo grupo",
+        motivo="aguardando_vaga",
+        espera_conhecida=segundos,
+    ) as espera_demora:
+        await vigia_padrao().dormir_async(segundos, espera_demora)
+
+
 def pasta_playlist(directory: Any, nome: Any, settings: Any = None) -> str:
     """Pasta da playlist pelo template ``playlist_folder`` (lote 2).
 
@@ -2668,7 +2686,7 @@ class QobuzDL:
                             or (lambda *a, **k: None)
                         )(item["id"], album=False)
                         if stagger_index < batch_workers:
-                            await asyncio.sleep(stagger_index * HEADER_STAGGER_DELAY)
+                            await _espera_stagger(stagger_index * HEADER_STAGGER_DELAY)
                         async with semaphore:
                             return await run_in_pipeline(
                                 pipeline_ctx,
@@ -2885,7 +2903,7 @@ class QobuzDL:
                     item_id, album=False
                 )
                 if stagger_index < batch_workers:
-                    await asyncio.sleep(stagger_index * HEADER_STAGGER_DELAY)
+                    await _espera_stagger(stagger_index * HEADER_STAGGER_DELAY)
                 async with semaphore:
 
                     async def _baixar() -> Any:
@@ -4364,7 +4382,7 @@ class QobuzDL:
                         track_id, album=False
                     )
                     if stagger_index < batch_workers:
-                        await asyncio.sleep(stagger_index * HEADER_STAGGER_DELAY)
+                        await _espera_stagger(stagger_index * HEADER_STAGGER_DELAY)
                     async with semaphore:
                         return await run_in_pipeline(
                             pipeline_ctx,

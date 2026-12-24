@@ -47,6 +47,7 @@ from typing import Any, Awaitable, Callable, Mapping, Optional, Union
 import httpx
 
 from qobuz_dl import rede
+from qobuz_dl.auxiliares.demora import motivo_de_status, vigia_padrao, vigiar_async
 from qobuz_dl.downloads import fileio
 from qobuz_dl.downloads.executors import escrita_executor
 
@@ -959,7 +960,32 @@ async def download_file(
                 last_reason,
                 delay,
             )
-            await sleep(delay)
+            # Espera conhecida entre tentativas: >= 4 s avisa já, com
+            # contagem; o item é só o nome do arquivo, nunca a URL.
+            # Banner do Atalho recebe o prazo pela fase (o vigia não
+            # desenha lá): contagem da próxima tentativa em <= 32 chars.
+            from qobuz_dl.auxiliares import events as _events
+
+            _events.fase(
+                fase="esperando",
+                tentativa=attempt + 1,
+                tentativas=max_attempts,
+                espera_s=delay,
+            )
+            async with vigiar_async(
+                "aguardando nova tentativa",
+                servico="Qobuz",
+                item=os.path.basename(dest),
+                motivo=motivo_de_status(429)
+                if retry_after is not None
+                else "reconectando",
+                tentativa=attempt + 1,
+                total_tentativas=max_attempts,
+                espera_conhecida=delay,
+            ):
+                await vigia_padrao().dormir_async(
+                    delay
+                ) if sleep is asyncio.sleep else await sleep(delay)
 
         raise DownloadError(
             f"Falha após {max_attempts} tentativas. Último erro: {last_reason}"
@@ -1395,7 +1421,16 @@ async def _download_em_partes(
                     if isinstance(exc, _Retry) and exc.retry_after is not None
                     else _backoff(sem_progresso or 1, 1.0, 8.0)
                 )
-                await asyncio.sleep(espera)
+                async with vigiar_async(
+                    "aguardando nova tentativa",
+                    servico="Qobuz",
+                    motivo=motivo_de_status(429)
+                    if isinstance(exc, _Retry) and exc.retry_after is not None
+                    else "reconectando",
+                    tentativa=sem_progresso + 1,
+                    espera_conhecida=espera,
+                ) as espera_demora:
+                    await vigia_padrao().dormir_async(espera, espera_demora)
                 continue
             if pos <= fim:
                 # Resposta terminou antes da faixa: tenta a parte que falta.
