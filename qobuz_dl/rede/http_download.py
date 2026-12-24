@@ -962,6 +962,16 @@ async def download_file(
             )
             # Espera conhecida entre tentativas: >= 4 s avisa já, com
             # contagem; o item é só o nome do arquivo, nunca a URL.
+            # Banner do Atalho recebe o prazo pela fase (o vigia não
+            # desenha lá): contagem da próxima tentativa em <= 32 chars.
+            from qobuz_dl.auxiliares import events as _events
+
+            _events.fase(
+                fase="esperando",
+                tentativa=attempt + 1,
+                tentativas=max_attempts,
+                espera_s=delay,
+            )
             async with vigiar_async(
                 "aguardando nova tentativa",
                 servico="Qobuz",

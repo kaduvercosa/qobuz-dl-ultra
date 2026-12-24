@@ -3276,7 +3276,14 @@ def _configurar_demora_da_cli(argv: list[str]) -> Any:
     from qobuz_dl.auxiliares.demora import configurar_demora
     from qobuz_dl.ui.color import _load_accent_rgb
 
-    json_modo = any(
+    # Ambiente e flag se somam: QOBUZ_DL_DEMORA=quiet|json vale mesmo
+    # sem flag (a CLI não sobrescreve o modo do ambiente com False).
+    modo_env = (
+        (os.environ.get("QOBUZ_DL_DEMORA") or os.environ.get("ULTRA_CORE_DEMORA", ""))
+        .strip()
+        .lower()
+    )
+    json_modo = modo_env == "json" or any(
         arg in ("--json", "--progress-json", "--sincronizar-checklist")
         or arg.startswith(("--json=", "--sincronizar-checklist="))
         for arg in argv
@@ -3287,7 +3294,8 @@ def _configurar_demora_da_cli(argv: list[str]) -> Any:
 
     return configurar_demora(
         accent=_load_accent_rgb(),
-        quiet=any(arg in ("--quiet", "-q") for arg in argv),
+        # Só --quiet: -q é qualidade (dl -q 27), não silêncio.
+        quiet=modo_env == "quiet" or "--quiet" in argv,
         json_modo=json_modo,
         atalho=_atalho_pedido(argv),
         cor=False if ("--no-color" in argv or "NO_COLOR" in os.environ) else None,
@@ -3311,12 +3319,19 @@ async def async_main() -> None:
     _configurar_demora_da_cli(argv)
     comando = _find_command(argv) or "dl"
     operacao = _OPERACOES_DEMORA.get(comando, "processando")
+    # sync-favorites --every: a pausa entre rodadas é o desenho do
+    # modo; o vigia do comando não gera permanente por ela (a espera
+    # conhecida interna mostra a contagem).
+    aguardando = comando in _AGUARDA_USUARIO or (
+        comando == "sync-favorites"
+        and any(arg == "--every" or arg.startswith("--every=") for arg in argv)
+    )
     try:
         async with vigiar_async(
             operacao,
             servico="Qobuz" if comando in ("dl", "download", "fun", "lucky") else "",
-            motivo="usuario" if comando in _AGUARDA_USUARIO else "processando",
-            aguardando_usuario=comando in _AGUARDA_USUARIO,
+            motivo="usuario" if aguardando else "processando",
+            aguardando_usuario=aguardando,
         ):
             await _async_main_sem_vigia()
     finally:

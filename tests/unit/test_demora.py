@@ -334,7 +334,7 @@ def test_quiet_fechamento_antes_de_60_silencioso():
     vigia.tick()
     espera.concluir()
     assert saida == []
-    assert vigia.resumo()  # contabiliza >= 30 s mesmo sem anunciar
+    assert vigia.resumo() == []  # quiet: resumo só a partir de 60 s
 
 
 def test_json_aviso_com_proxima_tentativa():
@@ -638,3 +638,88 @@ def test_inativo_e_json_permanente():
     espera2.concluir()
     assert saida == []  # JSON: nada de texto
     assert {e["tipo"] for e in eventos} >= {"permanente", "fechamento"}
+
+
+def test_cli_respeita_ambiente_e_q_e_qualidade(monkeypatch):
+    """QOBUZ_DL_DEMORA=quiet|json vale sem flag; -q não silencia."""
+    from qobuz_dl.cli import _configurar_demora_da_cli
+
+    reiniciar_demora_para_testes()
+    try:
+        monkeypatch.setenv("QOBUZ_DL_DEMORA", "quiet")
+        vigia = _configurar_demora_da_cli(["dl", "URL"])
+        assert vigia.config.quiet is True
+        monkeypatch.setenv("QOBUZ_DL_DEMORA", "json")
+        vigia = _configurar_demora_da_cli(["dl", "URL"])
+        assert vigia.config.json_modo is True
+        assert vigia.config.eventos is not None
+        monkeypatch.delenv("QOBUZ_DL_DEMORA")
+        vigia = _configurar_demora_da_cli(["dl", "-q", "27", "URL"])
+        assert vigia.config.quiet is False  # -q é qualidade
+        vigia = _configurar_demora_da_cli(["dl", "--quality", "27", "URL"])
+        assert vigia.config.quiet is False
+    finally:
+        reiniciar_demora_para_testes()
+
+
+def test_desligado_nao_emite_evento_nem_resumo():
+    relogio, saida, eventos = Relogio(), [], []
+    vigia = _vigia(
+        relogio, saida, ativo=False, json_modo=True, eventos=eventos.append, tty=False
+    )
+    espera = vigia.iniciar("buscando capa", servico="Apple")
+    relogio.avancar(40)
+    vigia.tick()
+    espera.concluir()
+    vigia.emitir_resumo()
+    assert saida == [] and eventos == []
+
+
+def test_quiet_resumo_so_a_partir_de_60():
+    relogio, saida = Relogio(), []
+    vigia = _vigia(relogio, saida, quiet=True, tty=False)
+    espera = vigia.iniciar("buscando capa", servico="Apple")
+    relogio.avancar(70)
+    vigia.tick()
+    espera.concluir()
+    assert vigia.resumo()  # >= 60 s entra no resumo mesmo no quiet
+
+
+def test_host_webhook_sem_credencial():
+    from qobuz_dl.auxiliares import hooks
+
+    assert hooks._host("https://usuario:senha@exemplo.com/hook?token=x") == (
+        "exemplo.com"
+    )
+    assert hooks._host("https://usuario:senha@exemplo.com:8443/hook") == (
+        "exemplo.com:8443"
+    )
+
+
+def test_barra_postfix_durante_pausa_sem_bytes(monkeypatch):
+    import time as _time
+
+    from qobuz_dl.downloads import downloader
+
+    class Barra:
+        n = 0
+
+        def __init__(self):
+            self.postfixes = []
+
+        def update(self, delta):
+            self.n += delta
+
+        def set_postfix_str(self, texto, refresh=False):
+            self.postfixes.append(texto)
+
+    barra = Barra()
+    throttle = downloader._BarraComThrottle(barra)
+    throttle.atualizar_postfix()
+    assert barra.postfixes == []  # ainda fluindo/começando: nada
+    throttle._ultimo_byte = _time.monotonic() - 12
+    throttle.atualizar_postfix()
+    assert barra.postfixes == ["sem dados há 12s"]
+    throttle.somar(1024, forcar=True)  # byte volta: postfix some no flush
+    throttle.atualizar_postfix()
+    assert barra.postfixes[-1] == ""

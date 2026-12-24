@@ -449,7 +449,9 @@ class VigiaDemora:
             sys.stderr.flush()
 
     def _emitir_evento(self, evento: EventoDemora) -> None:
-        if self.config.eventos is not None:
+        # Desligado (QOBUZ_DL_DEMORA=off) não emite nem evento: o canal
+        # estruturado é a mesma superfície do texto, só muda o formato.
+        if self.config.ativo and self.config.eventos is not None:
             with contextlib.suppress(Exception):
                 self.config.eventos(evento.como_dict())
 
@@ -496,10 +498,14 @@ class VigiaDemora:
             for chave, valor in list(self._ativos.items()):
                 if valor is registro:
                     del self._ativos[chave]
-            if (
-                decorrido >= self.config.limiar_permanente
-                and not registro.aguardando_usuario
-            ):
+            # Resumo segue o limiar da superfície: no quiet, espera de
+            # 40 s ficou silenciosa e não aparece no resumo ao sair.
+            limiar_resumo = (
+                self.config.limiar_quiet
+                if self.config.quiet
+                else self.config.limiar_permanente
+            )
+            if decorrido >= limiar_resumo and not registro.aguardando_usuario:
                 self._historico.append(registro)
                 self._duracoes.append(decorrido)
             restantes = bool(self._ativos)

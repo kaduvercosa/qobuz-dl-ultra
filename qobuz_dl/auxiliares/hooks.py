@@ -412,7 +412,11 @@ def _host(url: str) -> str:
         _ = partes.hostname
     except ValueError:
         return "<host inválido>"
-    return partes.netloc or "<host inválido>"
+    # hostname/porta, nunca netloc: netloc carrega usuário:senha@ do
+    # webhook e o aviso de demora mostraria a credencial no terminal.
+    if not partes.hostname:
+        return "<host inválido>"
+    return f"{partes.hostname}:{partes.port}" if partes.port else partes.hostname
 
 
 # ----------------------------------------------------------------------------
