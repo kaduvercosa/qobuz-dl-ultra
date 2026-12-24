@@ -1602,6 +1602,7 @@ class Fila:
         rede: bool = True,
         orcamento_s: float | None = None,
         buscar: Callable[[str, float], str | None] | None = None,
+        relogio: Callable[[], float] = time.monotonic,
     ) -> list[str]:
         """Nomes legíveis de vários links, alinhados com ``links``.
 
@@ -1609,7 +1610,8 @@ class Fila:
         ``orcamento_s`` limita o tempo total de rede; estourado, link do
         Qobuz cai no trecho do link e link do Tidal fica sem nome
         (``[ TIDAL · TIPO ] id``) -- nome do outro serviço nunca é
-        inventado: vem do cache ou do módulo leve do dono.
+        inventado: vem do cache ou do módulo leve do dono. ``relogio``
+        é o monotônico do orçamento (injetável p/ teste determinístico).
         """
         cache = self.nomes()
         resultado: list[str] = [""] * len(links)
@@ -1628,19 +1630,24 @@ class Fila:
             else:
                 faltando[indice] = (link, [posicao])
         novos: dict[str, str] = {}
-        fim = None if orcamento_s is None else time.monotonic() + orcamento_s
+        fim = None if orcamento_s is None else relogio() + orcamento_s
         # Orçamento estourou com nome pendente: o motivo final é o
-        # plural, deterministicamente. Sem isto, o restante minúsculo
-        # (>0 por granularidade do relógio/join, ex.: Windows) fazia a
-        # última consulta registrar o singular por cima -- mesmo
-        # estouro, texto diferente conforme o timing.
+        # plural (singular com um link só), deterministicamente. Sem
+        # isto, o restante minúsculo (>0 por granularidade do
+        # relógio/join, ex.: Windows) fazia a última consulta registrar
+        # o singular por cima -- ou nem registrar: o `join(prazo)` pode
+        # acordar depois do prazo (resolução do timer no Windows) com a
+        # consulta já devolvendo None sem erro, e o motivo final vinha
+        # vazio (flaky Windows py3.10 pós-PR #116). Por isso o relógio
+        # é conferido DEPOIS da consulta também: sem nome, sem motivo
+        # novo e orçamento vencido = quem cortou foi o orçamento.
         orcamento_estourou = False
         for indice, (link, posicoes) in faltando.items():
             nome = ""
             if rede:
                 restante = BUSCA_TIMEOUT_S
                 if fim is not None:
-                    restante = min(restante, fim - time.monotonic())
+                    restante = min(restante, fim - relogio())
                 if restante > 0:
                     erros_antes = len(_ultimo_erro)
                     nome = _buscar_nome_do_dono(link, restante, buscar) or ""
@@ -1648,13 +1655,15 @@ class Fila:
                         novos[indice] = nome
                     elif (
                         fim is not None
-                        and len(faltando) > 1
-                        and restante < BUSCA_TIMEOUT_S
-                        and len(_ultimo_erro) > erros_antes
-                        and _ultimo_erro[-1] == "tempo esgotado ao consultar o nome"
+                        and relogio() >= fim
+                        and (
+                            len(_ultimo_erro) == erros_antes
+                            or _ultimo_erro[-1] == "tempo esgotado ao consultar o nome"
+                        )
                     ):
                         # Quem cortou foi o orçamento total, não o
-                        # prazo individual desta consulta.
+                        # prazo individual desta consulta. Motivo real
+                        # novo (HTTP, sem rede) não é sobrescrito.
                         orcamento_estourou = True
                 else:
                     orcamento_estourou = True
@@ -1663,7 +1672,11 @@ class Fila:
             for posicao in posicoes:
                 resultado[posicao] = nome
         if orcamento_estourou:
-            _registrar_erro("tempo esgotado ao consultar os nomes")
+            _registrar_erro(
+                "tempo esgotado ao consultar os nomes"
+                if len(faltando) > 1
+                else "tempo esgotado ao consultar o nome"
+            )
         if novos:
             self.guardar_nomes(novos)
         return resultado

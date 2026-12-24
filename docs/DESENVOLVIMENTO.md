@@ -47,7 +47,7 @@ pytest --version
 | Com cobertura | `pytest --cov=qobuz_dl --cov-report=term-missing` |
 | Os 10 testes mais lentos | `pytest --durations=10` |
 
-O `tests/conftest.py` já faz duas coisas por você: usa uma pasta de configuração **temporária** com credenciais inválidas de propósito (os testes nunca tocam no seu `config.ini` nem na API do Qobuz) e coloca a pasta do projeto na frente do `sys.path` (o pytest sempre testa o código desta pasta, não uma versão instalada no sistema).
+O `tests/conftest.py` já faz isso por você: usa uma pasta de configuração **temporária** com credenciais inválidas de propósito (os testes nunca tocam no seu `config.ini` nem na API do Qobuz), coloca a pasta do projeto na frente do `sys.path` (o pytest sempre testa o código desta pasta, não uma versão instalada no sistema) e isola os globais de superfície entre testes — vigia de demora no padrão antes/depois de cada teste (quiet/Atalho/JSON/`ativo=False` de um teste não vazam para o seguinte sob o `pytest-randomly`), variáveis reais `QOBUZ_DL_DEMORA`/`ULTRA_CORE_DEMORA`/`QOBUZ_DL_ATALHO` fora da suíte, e assinantes de eventos/`atalho._ATIVO`/anel de progresso/motivo da fila reiniciados. Quem testa o ambiente usa `monkeypatch.setenv` dentro do teste.
 
 ## 3. Qualidade do código
 
