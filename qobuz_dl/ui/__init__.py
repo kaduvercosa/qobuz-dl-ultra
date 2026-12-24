@@ -972,6 +972,18 @@ def _descarregar_buffer_atalho() -> None:
             _write_locked(texto, fim)
 
 
+def garantir_logging_atalho() -> None:
+    """Garante o handler de log com gate do Atalho instalado.
+
+    Sem handler nosso na raiz, o logging cai no `lastResort` do
+    stdlib e escreve direto no stderr -- vazamento que o CI pegou
+    conforme a ordem dos testes. Nível atual preservado.
+    """
+    raiz = logging.getLogger()
+    if not any(isinstance(h, TqdmLoggingHandler) for h in raiz.handlers):
+        _terminal.install_logging(level=raiz.level or None)
+
+
 def emitir_resultado_atalho(texto: Any = "", end: str = "\n") -> None:
     """Imprime O resultado do Atalho (resumo total/texto final único).
 

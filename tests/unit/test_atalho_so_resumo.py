@@ -381,3 +381,56 @@ def test_delegado_so_barra_no_stderr_motivo_eh_codigo(monkeypatch):
 
     with pytest.raises(RuntimeError, match="saiu com código 3"):
         asyncio.run(fila.delegar_item(item, 1, 1, "/tmp/fila", executar=executar))
+
+
+def test_log_sem_handler_instalado_nao_vaza_no_atalho(capsys):
+    # CI: sem handler nosso, o logging caía no lastResort (stderr).
+    raiz = logging.getLogger()
+    antigos = list(raiz.handlers)
+    for handler in antigos:
+        raiz.removeHandler(handler)
+    try:
+        modo = atalho.Atalho(executar=lambda c: 0, silenciar_saida=True)
+        modo.iniciar()
+        logging.getLogger("teste").warning("log intermediário")
+        modo.finalizar(False)
+    finally:
+        for handler in list(raiz.handlers):
+            raiz.removeHandler(handler)
+        for handler in antigos:
+            raiz.addHandler(handler)
+    saida = capsys.readouterr()
+    assert "log intermediário" not in saida.out + saida.err
+    assert saida.err == ""
+
+
+def test_link_invalido_motivo_entra_no_resumo(capsys):
+    modo = atalho.Atalho(executar=lambda c: 0, silenciar_saida=True)
+    modo.iniciar()
+    ui.error('URL inválida: "https://exemplo.com/x?token=SEGREDO". Use URLs.')
+    modo.finalizar(False)
+    saida = capsys.readouterr()
+    assert "Nenhum álbum foi processado." in saida.out
+    assert "[ LINKS QUE FALHARAM ]" in saida.out
+    assert "URL inválida: use URLs de https://play.qobuz.com" in saida.out
+    assert "SEGREDO" not in saida.out
+    assert saida.err == ""
+
+
+def test_assistente_pendente_no_atalho_nao_abre_prompt(tmp_path, monkeypatch, capsys):
+    import sys as _sys
+
+    from qobuz_dl import cli
+
+    monkeypatch.setattr(cli, "CONFIG_PATH", str(tmp_path))
+    monkeypatch.setattr(cli, "CONFIG_FILE", str(tmp_path / "config.ini"))
+    monkeypatch.setattr(
+        _sys, "argv", ["qobuz-dl", "dl", "--atalho", "https://play.qobuz.com/track/1"]
+    )
+    ui.configure(quiet=True, color=False, atalho=True)
+    with pytest.raises(SystemExit) as saida_exit:
+        asyncio.run(cli._initial_checks())
+    assert saida_exit.value.code == 1
+    saida = capsys.readouterr()
+    assert "Primeira configuração pendente" in saida.out
+    assert saida.err == ""

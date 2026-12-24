@@ -2885,6 +2885,22 @@ def _dispensa_assistente(argv: list) -> bool:
     return comando in _COMANDOS_SEM_ASSISTENTE
 
 
+def _barrar_assistente_no_atalho() -> None:
+    """No Atalho, assistente pendente não abre prompt oculto.
+
+    O Long Command não mostra perguntas nem recebe respostas: em vez
+    de esperar input invisível, o resultado é a instrução de concluir
+    a primeira configuração no terminal uma vez.
+    """
+    if ui.estado.atalho:
+        ui.emitir_resultado_atalho(
+            "Primeira configuração pendente: abra o a-Shell e rode "
+            "qobuz-dl uma vez para configurar e entrar na conta; "
+            "depois o Atalho baixa normalmente."
+        )
+        sys.exit(1)
+
+
 async def _initial_checks() -> None:
     argv = sys.argv[1:]
     # Erro de uso (comando/flag desconhecidos, argumento faltando) sai com
@@ -2895,6 +2911,7 @@ async def _initial_checks() -> None:
     if not os.path.isdir(CONFIG_PATH) or not os.path.isfile(CONFIG_FILE):
         os.makedirs(CONFIG_PATH, exist_ok=True)
         if not _pede_reset(argv) and not _dispensa_assistente(argv):
+            _barrar_assistente_no_atalho()
             codigo = await _reset_config(CONFIG_FILE)
             if codigo:
                 sys.exit(codigo)
@@ -2904,6 +2921,7 @@ async def _initial_checks() -> None:
         from qobuz_dl.assistente import etapa_pendente
 
         if etapa_pendente(CONFIG_FILE):
+            _barrar_assistente_no_atalho()
             codigo = await _reset_config(CONFIG_FILE)
             if codigo:
                 sys.exit(codigo)
