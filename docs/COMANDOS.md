@@ -132,10 +132,10 @@ Busca interativa: procura faixas/álbuns e escolhe o que baixar na hora.
 | `--webhook` | `URL` | envia os eventos concluídos por POST (JSON) para esta URL |  |
 | `--ntfy` | `TOPICO_OU_URL` | notifica no ntfy (tópico, ou URL do seu servidor) ao fim da sessão |  |
 | `--rescan` | `SERVIDORES` | pede ao servidor de música que reescaneie a biblioteca se baixou arquivo novo: navidrome, subsonic, plex, jellyfin (separe com vírgula) |  |
-| `--atalho` |  | modo Atalho do iOS (a-Shell 'Execute Long Command'): avisa cada etapa no banner do iOS, deixa o terminal silencioso e devolve um resumo em texto puro no fim |  |
+| `--atalho` |  | modo Atalho do iOS (a-Shell 'Execute Long Command'): avisa cada etapa no banner do iOS e devolve só o resumo total da fila em texto puro no fim (sem barra/aviso/log intermediário) |  |
 | `--atalho-json` |  | com --atalho: acrescenta ao resumo final uma linha JSON ({"ok":true,"albuns":3,"novas":35,"falhas":0}) para o Atalho ler |  |
 | `-v`, `--verbose` |  | mostra mensagens de diagnóstico (nível DEBUG) |  |
-| `--quiet` |  | mostra apenas avisos e erros (bom para cron/scripts) |  |
+| `--quiet` |  | mostra apenas avisos e erros, sem barra de progresso (bom para cron/scripts) |  |
 | `--no-color` |  | desliga as cores ANSI (respeita também a variável NO_COLOR) |  |
 | `--ui` | `auto|compact|comfortable|cartao|compacto|tabela` | densidade visual: auto detecta a largura; compact usa cartões para celular/iPad; comfortable privilegia detalhes (cartao\|compacto\|tabela, valores antigos do tidal, viram --layout) |  |
 | `--layout`, `--interactive-layout` | `auto|cartao|compacto|tabela` | layout do seletor interativo (interactive_layout no config.ini) |  |
@@ -238,10 +238,10 @@ Baixa por URL de álbum, faixa, artista, gravadora ou playlist do Qobuz, ou um a
 | `--webhook` | `URL` | envia os eventos concluídos por POST (JSON) para esta URL |  |
 | `--ntfy` | `TOPICO_OU_URL` | notifica no ntfy (tópico, ou URL do seu servidor) ao fim da sessão |  |
 | `--rescan` | `SERVIDORES` | pede ao servidor de música que reescaneie a biblioteca se baixou arquivo novo: navidrome, subsonic, plex, jellyfin (separe com vírgula) |  |
-| `--atalho` |  | modo Atalho do iOS (a-Shell 'Execute Long Command'): avisa cada etapa no banner do iOS, deixa o terminal silencioso e devolve um resumo em texto puro no fim |  |
+| `--atalho` |  | modo Atalho do iOS (a-Shell 'Execute Long Command'): avisa cada etapa no banner do iOS e devolve só o resumo total da fila em texto puro no fim (sem barra/aviso/log intermediário) |  |
 | `--atalho-json` |  | com --atalho: acrescenta ao resumo final uma linha JSON ({"ok":true,"albuns":3,"novas":35,"falhas":0}) para o Atalho ler |  |
 | `-v`, `--verbose` |  | mostra mensagens de diagnóstico (nível DEBUG) |  |
-| `--quiet` |  | mostra apenas avisos e erros (bom para cron/scripts) |  |
+| `--quiet` |  | mostra apenas avisos e erros, sem barra de progresso (bom para cron/scripts) |  |
 | `--no-color` |  | desliga as cores ANSI (respeita também a variável NO_COLOR) |  |
 | `--ui` | `auto|compact|comfortable|cartao|compacto|tabela` | densidade visual: auto detecta a largura; compact usa cartões para celular/iPad; comfortable privilegia detalhes (cartao\|compacto\|tabela, valores antigos do tidal, viram --layout) |  |
 | `--layout`, `--interactive-layout` | `auto|cartao|compacto|tabela` | layout do seletor interativo (interactive_layout no config.ini) |  |
@@ -264,7 +264,7 @@ Importa playlists públicas do ListenBrainz, Deezer e TIDAL ou arquivos TXT/CSV/
 | `--auto` |  | Aceita automaticamente correspondências duvidosas (>=60%% de similaridade). |  |
 | `--dry-run` |  | consulta a origem e faz o matching, mas só mostra quantas faixas foram encontradas; não baixa nem cria playlist no Qobuz. |  |
 | `-v`, `--verbose` |  | mostra mensagens de diagnóstico (nível DEBUG) |  |
-| `--quiet` |  | mostra apenas avisos e erros (bom para cron/scripts) |  |
+| `--quiet` |  | mostra apenas avisos e erros, sem barra de progresso (bom para cron/scripts) |  |
 | `--no-color` |  | desliga as cores ANSI (respeita também a variável NO_COLOR) |  |
 | `--ui` | `auto|compact|comfortable|cartao|compacto|tabela` | densidade visual: auto detecta a largura; compact usa cartões para celular/iPad; comfortable privilegia detalhes (cartao\|compacto\|tabela, valores antigos do tidal, viram --layout) |  |
 | `--layout`, `--interactive-layout` | `auto|cartao|compacto|tabela` | layout do seletor interativo (interactive_layout no config.ini) |  |
@@ -284,7 +284,7 @@ Exporta metadados de uma playlist Qobuz para manifesto JSON portátil, compatív
 | `--output`, `-o` | `ARQUIVO` | caminho do manifesto JSON de saída |  |
 | `--force` |  | substitui um arquivo de saída existente |  |
 | `-v`, `--verbose` |  | mostra mensagens de diagnóstico (nível DEBUG) |  |
-| `--quiet` |  | mostra apenas avisos e erros (bom para cron/scripts) |  |
+| `--quiet` |  | mostra apenas avisos e erros, sem barra de progresso (bom para cron/scripts) |  |
 | `--no-color` |  | desliga as cores ANSI (respeita também a variável NO_COLOR) |  |
 | `--ui` | `auto|compact|comfortable|cartao|compacto|tabela` | densidade visual: auto detecta a largura; compact usa cartões para celular/iPad; comfortable privilegia detalhes (cartao\|compacto\|tabela, valores antigos do tidal, viram --layout) |  |
 | `--layout`, `--interactive-layout` | `auto|cartao|compacto|tabela` | layout do seletor interativo (interactive_layout no config.ini) |  |
@@ -304,7 +304,7 @@ Autoriza leitura de playlists TIDAL por OAuth PKCE, sem acesso de escrita.
 | `--redirect-uri` | `REDIRECT_URI` | URI localhost cadastrada no app (padrão: http://localhost:43817/callback) |  |
 | `--no-browser` |  | não tenta abrir o navegador; ainda mostrará o link de autorização |  |
 | `-v`, `--verbose` |  | mostra mensagens de diagnóstico (nível DEBUG) |  |
-| `--quiet` |  | mostra apenas avisos e erros (bom para cron/scripts) |  |
+| `--quiet` |  | mostra apenas avisos e erros, sem barra de progresso (bom para cron/scripts) |  |
 | `--no-color` |  | desliga as cores ANSI (respeita também a variável NO_COLOR) |  |
 | `--ui` | `auto|compact|comfortable|cartao|compacto|tabela` | densidade visual: auto detecta a largura; compact usa cartões para celular/iPad; comfortable privilegia detalhes (cartao\|compacto\|tabela, valores antigos do tidal, viram --layout) |  |
 | `--layout`, `--interactive-layout` | `auto|cartao|compacto|tabela` | layout do seletor interativo (interactive_layout no config.ini) |  |
@@ -321,7 +321,7 @@ Remove as credenciais TIDAL de leitura deste perfil.
 | Opção | Valor | O que faz | Padrão |
 | :--- | :--- | :--- | :--- |
 | `-v`, `--verbose` |  | mostra mensagens de diagnóstico (nível DEBUG) |  |
-| `--quiet` |  | mostra apenas avisos e erros (bom para cron/scripts) |  |
+| `--quiet` |  | mostra apenas avisos e erros, sem barra de progresso (bom para cron/scripts) |  |
 | `--no-color` |  | desliga as cores ANSI (respeita também a variável NO_COLOR) |  |
 | `--ui` | `auto|compact|comfortable|cartao|compacto|tabela` | densidade visual: auto detecta a largura; compact usa cartões para celular/iPad; comfortable privilegia detalhes (cartao\|compacto\|tabela, valores antigos do tidal, viram --layout) |  |
 | `--layout`, `--interactive-layout` | `auto|cartao|compacto|tabela` | layout do seletor interativo (interactive_layout no config.ini) |  |
@@ -417,10 +417,10 @@ Baixa os N primeiros resultados de uma busca no Qobuz, sem passar URL.
 | `--webhook` | `URL` | envia os eventos concluídos por POST (JSON) para esta URL |  |
 | `--ntfy` | `TOPICO_OU_URL` | notifica no ntfy (tópico, ou URL do seu servidor) ao fim da sessão |  |
 | `--rescan` | `SERVIDORES` | pede ao servidor de música que reescaneie a biblioteca se baixou arquivo novo: navidrome, subsonic, plex, jellyfin (separe com vírgula) |  |
-| `--atalho` |  | modo Atalho do iOS (a-Shell 'Execute Long Command'): avisa cada etapa no banner do iOS, deixa o terminal silencioso e devolve um resumo em texto puro no fim |  |
+| `--atalho` |  | modo Atalho do iOS (a-Shell 'Execute Long Command'): avisa cada etapa no banner do iOS e devolve só o resumo total da fila em texto puro no fim (sem barra/aviso/log intermediário) |  |
 | `--atalho-json` |  | com --atalho: acrescenta ao resumo final uma linha JSON ({"ok":true,"albuns":3,"novas":35,"falhas":0}) para o Atalho ler |  |
 | `-v`, `--verbose` |  | mostra mensagens de diagnóstico (nível DEBUG) |  |
-| `--quiet` |  | mostra apenas avisos e erros (bom para cron/scripts) |  |
+| `--quiet` |  | mostra apenas avisos e erros, sem barra de progresso (bom para cron/scripts) |  |
 | `--no-color` |  | desliga as cores ANSI (respeita também a variável NO_COLOR) |  |
 | `--ui` | `auto|compact|comfortable|cartao|compacto|tabela` | densidade visual: auto detecta a largura; compact usa cartões para celular/iPad; comfortable privilegia detalhes (cartao\|compacto\|tabela, valores antigos do tidal, viram --layout) |  |
 | `--layout`, `--interactive-layout` | `auto|cartao|compacto|tabela` | layout do seletor interativo (interactive_layout no config.ini) |  |
@@ -452,7 +452,7 @@ Varre uma pasta já baixada e injeta letras/traduções que estejam faltando.
 | `--undo-list` |  | lista as execuções do lyrics que podem ser desfeitas |  |
 | `--undo-force` |  | com --undo: restaura mesmo arquivos alterados depois do lyrics |  |
 | `-v`, `--verbose` |  | mostra mensagens de diagnóstico (nível DEBUG) |  |
-| `--quiet` |  | mostra apenas avisos e erros (bom para cron/scripts) |  |
+| `--quiet` |  | mostra apenas avisos e erros, sem barra de progresso (bom para cron/scripts) |  |
 | `--no-color` |  | desliga as cores ANSI (respeita também a variável NO_COLOR) |  |
 | `--ui` | `auto|compact|comfortable|cartao|compacto|tabela` | densidade visual: auto detecta a largura; compact usa cartões para celular/iPad; comfortable privilegia detalhes (cartao\|compacto\|tabela, valores antigos do tidal, viram --layout) |  |
 | `--layout`, `--interactive-layout` | `auto|cartao|compacto|tabela` | layout do seletor interativo (interactive_layout no config.ini) |  |
@@ -490,7 +490,7 @@ Varre uma pasta já baixada, regrava/corrige as tags de metadados (com ou sem mu
 | `--report` | `ARQUIVO` | só lê a pasta e gera um relatório do que está faltando (sem capa, sem ISRC, ID Qobuz inválido...): HTML, ou CSV se o nome terminar em .csv (padrão: relatorio_biblioteca.html); não consulta o Qobuz nem grava nos arquivos de música |  |
 | `--undo-force` |  | com --undo: restaura mesmo arquivos alterados depois do tags |  |
 | `-v`, `--verbose` |  | mostra mensagens de diagnóstico (nível DEBUG) |  |
-| `--quiet` |  | mostra apenas avisos e erros (bom para cron/scripts) |  |
+| `--quiet` |  | mostra apenas avisos e erros, sem barra de progresso (bom para cron/scripts) |  |
 | `--no-color` |  | desliga as cores ANSI (respeita também a variável NO_COLOR) |  |
 | `--ui` | `auto|compact|comfortable|cartao|compacto|tabela` | densidade visual: auto detecta a largura; compact usa cartões para celular/iPad; comfortable privilegia detalhes (cartao\|compacto\|tabela, valores antigos do tidal, viram --layout) |  |
 | `--layout`, `--interactive-layout` | `auto|cartao|compacto|tabela` | layout do seletor interativo (interactive_layout no config.ini) |  |
@@ -587,10 +587,10 @@ Sincroniza uma pasta local com uma playlist do Qobuz (baixa o que falta, remove 
 | `--webhook` | `URL` | envia os eventos concluídos por POST (JSON) para esta URL |  |
 | `--ntfy` | `TOPICO_OU_URL` | notifica no ntfy (tópico, ou URL do seu servidor) ao fim da sessão |  |
 | `--rescan` | `SERVIDORES` | pede ao servidor de música que reescaneie a biblioteca se baixou arquivo novo: navidrome, subsonic, plex, jellyfin (separe com vírgula) |  |
-| `--atalho` |  | modo Atalho do iOS (a-Shell 'Execute Long Command'): avisa cada etapa no banner do iOS, deixa o terminal silencioso e devolve um resumo em texto puro no fim |  |
+| `--atalho` |  | modo Atalho do iOS (a-Shell 'Execute Long Command'): avisa cada etapa no banner do iOS e devolve só o resumo total da fila em texto puro no fim (sem barra/aviso/log intermediário) |  |
 | `--atalho-json` |  | com --atalho: acrescenta ao resumo final uma linha JSON ({"ok":true,"albuns":3,"novas":35,"falhas":0}) para o Atalho ler |  |
 | `-v`, `--verbose` |  | mostra mensagens de diagnóstico (nível DEBUG) |  |
-| `--quiet` |  | mostra apenas avisos e erros (bom para cron/scripts) |  |
+| `--quiet` |  | mostra apenas avisos e erros, sem barra de progresso (bom para cron/scripts) |  |
 | `--no-color` |  | desliga as cores ANSI (respeita também a variável NO_COLOR) |  |
 | `--ui` | `auto|compact|comfortable|cartao|compacto|tabela` | densidade visual: auto detecta a largura; compact usa cartões para celular/iPad; comfortable privilegia detalhes (cartao\|compacto\|tabela, valores antigos do tidal, viram --layout) |  |
 | `--layout`, `--interactive-layout` | `auto|cartao|compacto|tabela` | layout do seletor interativo (interactive_layout no config.ini) |  |
@@ -609,7 +609,7 @@ Mostra estatísticas detalhadas sobre sua biblioteca e downloads efetuados.
 | `--artistas` |  | Mostra a lista completa de todos os artistas únicos baixados. |  |
 | `--json` |  | saída em JSON |  |
 | `-v`, `--verbose` |  | mostra mensagens de diagnóstico (nível DEBUG) |  |
-| `--quiet` |  | mostra apenas avisos e erros (bom para cron/scripts) |  |
+| `--quiet` |  | mostra apenas avisos e erros, sem barra de progresso (bom para cron/scripts) |  |
 | `--no-color` |  | desliga as cores ANSI (respeita também a variável NO_COLOR) |  |
 | `--ui` | `auto|compact|comfortable|cartao|compacto|tabela` | densidade visual: auto detecta a largura; compact usa cartões para celular/iPad; comfortable privilegia detalhes (cartao\|compacto\|tabela, valores antigos do tidal, viram --layout) |  |
 | `--layout`, `--interactive-layout` | `auto|cartao|compacto|tabela` | layout do seletor interativo (interactive_layout no config.ini) |  |
@@ -634,7 +634,7 @@ Mostra tudo de uma faixa local: dados técnicos, tags por assunto, painel `COMME
 | `--comparar` |  | compara o ARQUIVO com o Qobuz e mostra o que o `tags` mudaria (simulação; precisa de login) |  |
 | `--abrir` | `DESTINO` | abre no app o link gravado no ARQUIVO: qobuz (faixa), album, artista, apple (faixa) ou apple-album; no a-Shell usa o comando `open` |  |
 | `-v`, `--verbose` |  | mostra mensagens de diagnóstico (nível DEBUG) |  |
-| `--quiet` |  | mostra apenas avisos e erros (bom para cron/scripts) |  |
+| `--quiet` |  | mostra apenas avisos e erros, sem barra de progresso (bom para cron/scripts) |  |
 | `--no-color` |  | desliga as cores ANSI (respeita também a variável NO_COLOR) |  |
 | `--ui` | `auto|compact|comfortable|cartao|compacto|tabela` | densidade visual: auto detecta a largura; compact usa cartões para celular/iPad; comfortable privilegia detalhes (cartao\|compacto\|tabela, valores antigos do tidal, viram --layout) |  |
 | `--layout`, `--interactive-layout` | `auto|cartao|compacto|tabela` | layout do seletor interativo (interactive_layout no config.ini) |  |
@@ -658,7 +658,7 @@ Mostra a conta e a assinatura (perfil, plano, limites; --json traz o bruto), ent
 | `--manual` |  | Atualizar e-mail e token manualmente (o mesmo que -l). |  |
 | `--json` |  | Exibe o JSON bruto retornado pelo endpoint user/get |  |
 | `-v`, `--verbose` |  | mostra mensagens de diagnóstico (nível DEBUG) |  |
-| `--quiet` |  | mostra apenas avisos e erros (bom para cron/scripts) |  |
+| `--quiet` |  | mostra apenas avisos e erros, sem barra de progresso (bom para cron/scripts) |  |
 | `--no-color` |  | desliga as cores ANSI (respeita também a variável NO_COLOR) |  |
 | `--ui` | `auto|compact|comfortable|cartao|compacto|tabela` | densidade visual: auto detecta a largura; compact usa cartões para celular/iPad; comfortable privilegia detalhes (cartao\|compacto\|tabela, valores antigos do tidal, viram --layout) |  |
 | `--layout`, `--interactive-layout` | `auto|cartao|compacto|tabela` | layout do seletor interativo (interactive_layout no config.ini) |  |
@@ -675,7 +675,7 @@ Apaga o login salvo neste aparelho (keyring, credentials.json e segredo antigo d
 | Opção | Valor | O que faz | Padrão |
 | :--- | :--- | :--- | :--- |
 | `-v`, `--verbose` |  | mostra mensagens de diagnóstico (nível DEBUG) |  |
-| `--quiet` |  | mostra apenas avisos e erros (bom para cron/scripts) |  |
+| `--quiet` |  | mostra apenas avisos e erros, sem barra de progresso (bom para cron/scripts) |  |
 | `--no-color` |  | desliga as cores ANSI (respeita também a variável NO_COLOR) |  |
 | `--ui` | `auto|compact|comfortable|cartao|compacto|tabela` | densidade visual: auto detecta a largura; compact usa cartões para celular/iPad; comfortable privilegia detalhes (cartao\|compacto\|tabela, valores antigos do tidal, viram --layout) |  |
 | `--layout`, `--interactive-layout` | `auto|cartao|compacto|tabela` | layout do seletor interativo (interactive_layout no config.ini) |  |
@@ -695,10 +695,10 @@ baixa de novo só o que faltou/falhou na fila (retry N, --simular; sem falho, re
 | :--- | :--- | :--- | :--- |
 | `N|PASTA` | `N|PASTA` | N = só o N-ésimo falho da fila; PASTA = álbuns já baixados (sentinela); sem nada: falhos da fila, ou a pasta de downloads |  |
 | `--simular` |  | lista os falhos que o retry tentaria, sem baixar nem mexer na fila |  |
-| `--atalho` |  | modo Atalho do iOS (a-Shell 'Execute Long Command'): avisa cada etapa no banner do iOS, deixa o terminal silencioso e devolve um resumo em texto puro no fim |  |
+| `--atalho` |  | modo Atalho do iOS (a-Shell 'Execute Long Command'): avisa cada etapa no banner do iOS e devolve só o resumo total da fila em texto puro no fim (sem barra/aviso/log intermediário) |  |
 | `--atalho-json` |  | com --atalho: acrescenta ao resumo final uma linha JSON ({"ok":true,"albuns":3,"novas":35,"falhas":0}) para o Atalho ler |  |
 | `-v`, `--verbose` |  | mostra mensagens de diagnóstico (nível DEBUG) |  |
-| `--quiet` |  | mostra apenas avisos e erros (bom para cron/scripts) |  |
+| `--quiet` |  | mostra apenas avisos e erros, sem barra de progresso (bom para cron/scripts) |  |
 | `--no-color` |  | desliga as cores ANSI (respeita também a variável NO_COLOR) |  |
 | `--ui` | `auto|compact|comfortable|cartao|compacto|tabela` | densidade visual: auto detecta a largura; compact usa cartões para celular/iPad; comfortable privilegia detalhes (cartao\|compacto\|tabela, valores antigos do tidal, viram --layout) |  |
 | `--layout`, `--interactive-layout` | `auto|cartao|compacto|tabela` | layout do seletor interativo (interactive_layout no config.ini) |  |
@@ -802,10 +802,10 @@ Sincroniza os favoritos da conta com o catálogo local (novos/removidos) e baixa
 | `--webhook` | `URL` | envia os eventos concluídos por POST (JSON) para esta URL |  |
 | `--ntfy` | `TOPICO_OU_URL` | notifica no ntfy (tópico, ou URL do seu servidor) ao fim da sessão |  |
 | `--rescan` | `SERVIDORES` | pede ao servidor de música que reescaneie a biblioteca se baixou arquivo novo: navidrome, subsonic, plex, jellyfin (separe com vírgula) |  |
-| `--atalho` |  | modo Atalho do iOS (a-Shell 'Execute Long Command'): avisa cada etapa no banner do iOS, deixa o terminal silencioso e devolve um resumo em texto puro no fim |  |
+| `--atalho` |  | modo Atalho do iOS (a-Shell 'Execute Long Command'): avisa cada etapa no banner do iOS e devolve só o resumo total da fila em texto puro no fim (sem barra/aviso/log intermediário) |  |
 | `--atalho-json` |  | com --atalho: acrescenta ao resumo final uma linha JSON ({"ok":true,"albuns":3,"novas":35,"falhas":0}) para o Atalho ler |  |
 | `-v`, `--verbose` |  | mostra mensagens de diagnóstico (nível DEBUG) |  |
-| `--quiet` |  | mostra apenas avisos e erros (bom para cron/scripts) |  |
+| `--quiet` |  | mostra apenas avisos e erros, sem barra de progresso (bom para cron/scripts) |  |
 | `--no-color` |  | desliga as cores ANSI (respeita também a variável NO_COLOR) |  |
 | `--ui` | `auto|compact|comfortable|cartao|compacto|tabela` | densidade visual: auto detecta a largura; compact usa cartões para celular/iPad; comfortable privilegia detalhes (cartao\|compacto\|tabela, valores antigos do tidal, viram --layout) |  |
 | `--layout`, `--interactive-layout` | `auto|cartao|compacto|tabela` | layout do seletor interativo (interactive_layout no config.ini) |  |
@@ -833,7 +833,7 @@ Lista artistas seguidos em ordem alfabética ou sorteia um para você conferir n
 | `--id-artista` | `ID` | ID Qobuz do artista para --criar-playlist-vazia |  |
 | `--abrir-perfil` |  | abre o perfil do artista depois de criar a playlist vazia |  |
 | `-v`, `--verbose` |  | mostra mensagens de diagnóstico (nível DEBUG) |  |
-| `--quiet` |  | mostra apenas avisos e erros (bom para cron/scripts) |  |
+| `--quiet` |  | mostra apenas avisos e erros, sem barra de progresso (bom para cron/scripts) |  |
 | `--no-color` |  | desliga as cores ANSI (respeita também a variável NO_COLOR) |  |
 | `--ui` | `auto|compact|comfortable|cartao|compacto|tabela` | densidade visual: auto detecta a largura; compact usa cartões para celular/iPad; comfortable privilegia detalhes (cartao\|compacto\|tabela, valores antigos do tidal, viram --layout) |  |
 | `--layout`, `--interactive-layout` | `auto|cartao|compacto|tabela` | layout do seletor interativo (interactive_layout no config.ini) |  |
@@ -863,7 +863,7 @@ Casa sua pasta de música com o catálogo (tag de ID, UPC, nome, fuzzy) e grava 
 | `--fuzzy-threshold` | `0-1` | similaridade mínima para sugerir um candidato (padrão: 0.85) | `0.85` |
 | `--json` | `ARQUIVO` | salva o relatório completo em JSON |  |
 | `-v`, `--verbose` |  | mostra mensagens de diagnóstico (nível DEBUG) |  |
-| `--quiet` |  | mostra apenas avisos e erros (bom para cron/scripts) |  |
+| `--quiet` |  | mostra apenas avisos e erros, sem barra de progresso (bom para cron/scripts) |  |
 | `--no-color` |  | desliga as cores ANSI (respeita também a variável NO_COLOR) |  |
 | `--ui` | `auto|compact|comfortable|cartao|compacto|tabela` | densidade visual: auto detecta a largura; compact usa cartões para celular/iPad; comfortable privilegia detalhes (cartao\|compacto\|tabela, valores antigos do tidal, viram --layout) |  |
 | `--layout`, `--interactive-layout` | `auto|cartao|compacto|tabela` | layout do seletor interativo (interactive_layout no config.ini) |  |
@@ -893,7 +893,7 @@ Status e manutenção do catálogo local; `review` audita tags, capas, letras, t
 | `--duplicates` |  | com review, calcula duplicatas locais (pode demorar em bibliotecas grandes) |  |
 | `--catalog` |  | com review, compara sentinelas com o catálogo local sem gravar alterações |  |
 | `-v`, `--verbose` |  | mostra mensagens de diagnóstico (nível DEBUG) |  |
-| `--quiet` |  | mostra apenas avisos e erros (bom para cron/scripts) |  |
+| `--quiet` |  | mostra apenas avisos e erros, sem barra de progresso (bom para cron/scripts) |  |
 | `--no-color` |  | desliga as cores ANSI (respeita também a variável NO_COLOR) |  |
 | `--ui` | `auto|compact|comfortable|cartao|compacto|tabela` | densidade visual: auto detecta a largura; compact usa cartões para celular/iPad; comfortable privilegia detalhes (cartao\|compacto\|tabela, valores antigos do tidal, viram --layout) |  |
 | `--layout`, `--interactive-layout` | `auto|cartao|compacto|tabela` | layout do seletor interativo (interactive_layout no config.ini) |  |
@@ -923,7 +923,7 @@ Reaplica folder_format/track_format aos arquivos existentes, sem rede; relaciona
 | `--undo` | `ID` | restaura a última execução ou a execução informada no journal |  |
 | `--undo-list` |  | lista as execuções registradas disponíveis para desfazer |  |
 | `-v`, `--verbose` |  | mostra mensagens de diagnóstico (nível DEBUG) |  |
-| `--quiet` |  | mostra apenas avisos e erros (bom para cron/scripts) |  |
+| `--quiet` |  | mostra apenas avisos e erros, sem barra de progresso (bom para cron/scripts) |  |
 | `--no-color` |  | desliga as cores ANSI (respeita também a variável NO_COLOR) |  |
 | `--ui` | `auto|compact|comfortable|cartao|compacto|tabela` | densidade visual: auto detecta a largura; compact usa cartões para celular/iPad; comfortable privilegia detalhes (cartao\|compacto\|tabela, valores antigos do tidal, viram --layout) |  |
 | `--layout`, `--interactive-layout` | `auto|cartao|compacto|tabela` | layout do seletor interativo (interactive_layout no config.ini) |  |
@@ -946,7 +946,7 @@ Diagnostica ambiente, config, bancos e sentinelas (--fix corrige o seguro).
 | `--fix` |  | corrige o que é seguro (permissão do config, pasta de downloads) |  |
 | `--json` |  | saída em JSON |  |
 | `-v`, `--verbose` |  | mostra mensagens de diagnóstico (nível DEBUG) |  |
-| `--quiet` |  | mostra apenas avisos e erros (bom para cron/scripts) |  |
+| `--quiet` |  | mostra apenas avisos e erros, sem barra de progresso (bom para cron/scripts) |  |
 | `--no-color` |  | desliga as cores ANSI (respeita também a variável NO_COLOR) |  |
 | `--ui` | `auto|compact|comfortable|cartao|compacto|tabela` | densidade visual: auto detecta a largura; compact usa cartões para celular/iPad; comfortable privilegia detalhes (cartao\|compacto\|tabela, valores antigos do tidal, viram --layout) |  |
 | `--layout`, `--interactive-layout` | `auto|cartao|compacto|tabela` | layout do seletor interativo (interactive_layout no config.ini) |  |
@@ -973,7 +973,7 @@ Mostra e altera o config.ini sem abrir um editor: show, path, get CHAVE, set CHA
 | `-y`, `--yes` |  | com 'reset': não pede confirmação |  |
 | `--json` |  | saída em JSON |  |
 | `-v`, `--verbose` |  | mostra mensagens de diagnóstico (nível DEBUG) |  |
-| `--quiet` |  | mostra apenas avisos e erros (bom para cron/scripts) |  |
+| `--quiet` |  | mostra apenas avisos e erros, sem barra de progresso (bom para cron/scripts) |  |
 | `--no-color` |  | desliga as cores ANSI (respeita também a variável NO_COLOR) |  |
 | `--ui` | `auto|compact|comfortable|cartao|compacto|tabela` | densidade visual: auto detecta a largura; compact usa cartões para celular/iPad; comfortable privilegia detalhes (cartao\|compacto\|tabela, valores antigos do tidal, viram --layout) |  |
 | `--layout`, `--interactive-layout` | `auto|cartao|compacto|tabela` | layout do seletor interativo (interactive_layout no config.ini) |  |
@@ -1001,7 +1001,7 @@ Acha faixas repetidas e diz qual cópia fica; --mover leva as sobras para _dupli
 | `--por-isrc` |  | também agrupa arquivos com o mesmo ISRC (a mesma gravação em lançamentos diferentes, que o MD5 do áudio não pega) |  |
 | `--json` |  | saída em JSON |  |
 | `-v`, `--verbose` |  | mostra mensagens de diagnóstico (nível DEBUG) |  |
-| `--quiet` |  | mostra apenas avisos e erros (bom para cron/scripts) |  |
+| `--quiet` |  | mostra apenas avisos e erros, sem barra de progresso (bom para cron/scripts) |  |
 | `--no-color` |  | desliga as cores ANSI (respeita também a variável NO_COLOR) |  |
 | `--ui` | `auto|compact|comfortable|cartao|compacto|tabela` | densidade visual: auto detecta a largura; compact usa cartões para celular/iPad; comfortable privilegia detalhes (cartao\|compacto\|tabela, valores antigos do tidal, viram --layout) |  |
 | `--layout`, `--interactive-layout` | `auto|cartao|compacto|tabela` | layout do seletor interativo (interactive_layout no config.ini) |  |
@@ -1025,7 +1025,7 @@ Limpa temporários de download abandonados e pastas vazias. Simula por padrão; 
 | `--apagar` |  | remove de verdade (sem isto, só simula) |  |
 | `--idade` | `HORAS` | idade mínima dos temporários, em horas (padrão: 24) |  |
 | `-v`, `--verbose` |  | mostra mensagens de diagnóstico (nível DEBUG) |  |
-| `--quiet` |  | mostra apenas avisos e erros (bom para cron/scripts) |  |
+| `--quiet` |  | mostra apenas avisos e erros, sem barra de progresso (bom para cron/scripts) |  |
 | `--no-color` |  | desliga as cores ANSI (respeita também a variável NO_COLOR) |  |
 | `--ui` | `auto|compact|comfortable|cartao|compacto|tabela` | densidade visual: auto detecta a largura; compact usa cartões para celular/iPad; comfortable privilegia detalhes (cartao\|compacto\|tabela, valores antigos do tidal, viram --layout) |  |
 | `--layout`, `--interactive-layout` | `auto|cartao|compacto|tabela` | layout do seletor interativo (interactive_layout no config.ini) |  |
@@ -1049,10 +1049,10 @@ Fila única compartilhada (Qobuz + Tidal) do Atalho do iOS: adicionar, listar, n
 | `--segment-workers` | `N` | threads usadas internamente no fallback de download segmentado |  |
 | `--download-parts` | `N` | conexões por arquivo de áudio inteiro (1 a 4; padrão: 1 -- uma só). Divide o arquivo em faixas de bytes; se o servidor não aceitar, volta sozinho para uma conexão. Com --max-workers > 1 o total de conexões é limitado |  |
 | `--simular` |  | com 'adicionar': mostra o que entraria, sem gravar nem consultar o nome; com 'retry': lista o que tentaria, sem baixar nem mexer na fila |  |
-| `--atalho` |  | modo Atalho do iOS (a-Shell 'Execute Long Command'): avisa cada etapa no banner do iOS, deixa o terminal silencioso e devolve um resumo em texto puro no fim |  |
+| `--atalho` |  | modo Atalho do iOS (a-Shell 'Execute Long Command'): avisa cada etapa no banner do iOS e devolve só o resumo total da fila em texto puro no fim (sem barra/aviso/log intermediário) |  |
 | `--atalho-json` |  | com --atalho: acrescenta ao resumo final uma linha JSON ({"ok":true,"albuns":3,"novas":35,"falhas":0}) para o Atalho ler |  |
 | `-v`, `--verbose` |  | mostra mensagens de diagnóstico (nível DEBUG) |  |
-| `--quiet` |  | mostra apenas avisos e erros (bom para cron/scripts) |  |
+| `--quiet` |  | mostra apenas avisos e erros, sem barra de progresso (bom para cron/scripts) |  |
 | `--no-color` |  | desliga as cores ANSI (respeita também a variável NO_COLOR) |  |
 | `--ui` | `auto|compact|comfortable|cartao|compacto|tabela` | densidade visual: auto detecta a largura; compact usa cartões para celular/iPad; comfortable privilegia detalhes (cartao\|compacto\|tabela, valores antigos do tidal, viram --layout) |  |
 | `--layout`, `--interactive-layout` | `auto|cartao|compacto|tabela` | layout do seletor interativo (interactive_layout no config.ini) |  |
@@ -1077,10 +1077,10 @@ atalho p/ fila adicionar: coloca links do Qobuz/Tidal na fila única e confirma 
 | `--segment-workers` | `N` | threads usadas internamente no fallback de download segmentado |  |
 | `--download-parts` | `N` | conexões por arquivo de áudio inteiro (1 a 4; padrão: 1 -- uma só). Divide o arquivo em faixas de bytes; se o servidor não aceitar, volta sozinho para uma conexão. Com --max-workers > 1 o total de conexões é limitado |  |
 | `--simular` |  | mostra o que entraria, sem gravar nem consultar o nome |  |
-| `--atalho` |  | modo Atalho do iOS (a-Shell 'Execute Long Command'): avisa cada etapa no banner do iOS, deixa o terminal silencioso e devolve um resumo em texto puro no fim |  |
+| `--atalho` |  | modo Atalho do iOS (a-Shell 'Execute Long Command'): avisa cada etapa no banner do iOS e devolve só o resumo total da fila em texto puro no fim (sem barra/aviso/log intermediário) |  |
 | `--atalho-json` |  | com --atalho: acrescenta ao resumo final uma linha JSON ({"ok":true,"albuns":3,"novas":35,"falhas":0}) para o Atalho ler |  |
 | `-v`, `--verbose` |  | mostra mensagens de diagnóstico (nível DEBUG) |  |
-| `--quiet` |  | mostra apenas avisos e erros (bom para cron/scripts) |  |
+| `--quiet` |  | mostra apenas avisos e erros, sem barra de progresso (bom para cron/scripts) |  |
 | `--no-color` |  | desliga as cores ANSI (respeita também a variável NO_COLOR) |  |
 | `--ui` | `auto|compact|comfortable|cartao|compacto|tabela` | densidade visual: auto detecta a largura; compact usa cartões para celular/iPad; comfortable privilegia detalhes (cartao\|compacto\|tabela, valores antigos do tidal, viram --layout) |  |
 | `--layout`, `--interactive-layout` | `auto|cartao|compacto|tabela` | layout do seletor interativo (interactive_layout no config.ini) |  |
@@ -1098,7 +1098,7 @@ Restaura no banco de downloads os IDs das faixas que já estão numa pasta (o me
 | :--- | :--- | :--- | :--- |
 | `PASTA` | `PASTA` | pasta a varrer (padrão: a do config.ini) |  |
 | `-v`, `--verbose` |  | mostra mensagens de diagnóstico (nível DEBUG) |  |
-| `--quiet` |  | mostra apenas avisos e erros (bom para cron/scripts) |  |
+| `--quiet` |  | mostra apenas avisos e erros, sem barra de progresso (bom para cron/scripts) |  |
 | `--no-color` |  | desliga as cores ANSI (respeita também a variável NO_COLOR) |  |
 | `--ui` | `auto|compact|comfortable|cartao|compacto|tabela` | densidade visual: auto detecta a largura; compact usa cartões para celular/iPad; comfortable privilegia detalhes (cartao\|compacto\|tabela, valores antigos do tidal, viram --layout) |  |
 | `--layout`, `--interactive-layout` | `auto|cartao|compacto|tabela` | layout do seletor interativo (interactive_layout no config.ini) |  |
@@ -1117,7 +1117,7 @@ Observa a pasta e injeta letras em arquivos novos (o mesmo que --watch).
 | `PASTA` | `PASTA` | pasta a observar (padrão: a do config.ini) |  |
 | `--lyrics-auto-translation` |  | tradução automática opt-in pelo Google Tradutor web não oficial: as linhas da letra são enviadas ao Google e ela só entra quando nenhuma fonte traz tradução humana (ou lyrics_auto_translation = true no config.ini; padrão desligado) |  |
 | `-v`, `--verbose` |  | mostra mensagens de diagnóstico (nível DEBUG) |  |
-| `--quiet` |  | mostra apenas avisos e erros (bom para cron/scripts) |  |
+| `--quiet` |  | mostra apenas avisos e erros, sem barra de progresso (bom para cron/scripts) |  |
 | `--no-color` |  | desliga as cores ANSI (respeita também a variável NO_COLOR) |  |
 | `--ui` | `auto|compact|comfortable|cartao|compacto|tabela` | densidade visual: auto detecta a largura; compact usa cartões para celular/iPad; comfortable privilegia detalhes (cartao\|compacto\|tabela, valores antigos do tidal, viram --layout) |  |
 | `--layout`, `--interactive-layout` | `auto|cartao|compacto|tabela` | layout do seletor interativo (interactive_layout no config.ini) |  |
@@ -1141,7 +1141,7 @@ Confere o PyPI e atualiza o programa pelo jeito certo (pip, pipx, Docker, a-Shel
 | `-y`, `--yes` |  | não pergunta antes de rodar a atualização |  |
 | `--json` |  | saída em JSON |  |
 | `-v`, `--verbose` |  | mostra mensagens de diagnóstico (nível DEBUG) |  |
-| `--quiet` |  | mostra apenas avisos e erros (bom para cron/scripts) |  |
+| `--quiet` |  | mostra apenas avisos e erros, sem barra de progresso (bom para cron/scripts) |  |
 | `--no-color` |  | desliga as cores ANSI (respeita também a variável NO_COLOR) |  |
 | `--ui` | `auto|compact|comfortable|cartao|compacto|tabela` | densidade visual: auto detecta a largura; compact usa cartões para celular/iPad; comfortable privilegia detalhes (cartao\|compacto\|tabela, valores antigos do tidal, viram --layout) |  |
 | `--layout`, `--interactive-layout` | `auto|cartao|compacto|tabela` | layout do seletor interativo (interactive_layout no config.ini) |  |
@@ -1159,7 +1159,7 @@ Gera o autocompletar do shell (bash, zsh, fish, powershell) a partir dos comando
 | :--- | :--- | :--- | :--- |
 | `SHELL` | `SHELL` | bash, zsh, fish ou powershell (pwsh) |  |
 | `-v`, `--verbose` |  | mostra mensagens de diagnóstico (nível DEBUG) |  |
-| `--quiet` |  | mostra apenas avisos e erros (bom para cron/scripts) |  |
+| `--quiet` |  | mostra apenas avisos e erros, sem barra de progresso (bom para cron/scripts) |  |
 | `--no-color` |  | desliga as cores ANSI (respeita também a variável NO_COLOR) |  |
 | `--ui` | `auto|compact|comfortable|cartao|compacto|tabela` | densidade visual: auto detecta a largura; compact usa cartões para celular/iPad; comfortable privilegia detalhes (cartao\|compacto\|tabela, valores antigos do tidal, viram --layout) |  |
 | `--layout`, `--interactive-layout` | `auto|cartao|compacto|tabela` | layout do seletor interativo (interactive_layout no config.ini) |  |
@@ -1177,7 +1177,7 @@ Exemplos de hooks (--on-complete/--on-finish) para PowerShell, CMD, bash/zsh e T
 | :--- | :--- | :--- | :--- |
 | `action` | `exemplos` | o que mostrar (padrão: exemplos) | `exemplos` |
 | `-v`, `--verbose` |  | mostra mensagens de diagnóstico (nível DEBUG) |  |
-| `--quiet` |  | mostra apenas avisos e erros (bom para cron/scripts) |  |
+| `--quiet` |  | mostra apenas avisos e erros, sem barra de progresso (bom para cron/scripts) |  |
 | `--no-color` |  | desliga as cores ANSI (respeita também a variável NO_COLOR) |  |
 | `--ui` | `auto|compact|comfortable|cartao|compacto|tabela` | densidade visual: auto detecta a largura; compact usa cartões para celular/iPad; comfortable privilegia detalhes (cartao\|compacto\|tabela, valores antigos do tidal, viram --layout) |  |
 | `--layout`, `--interactive-layout` | `auto|cartao|compacto|tabela` | layout do seletor interativo (interactive_layout no config.ini) |  |
@@ -1199,7 +1199,7 @@ Valem antes do comando (`qobuz-dl -v stats`) e, as de saída, também depois del
 | `--watch` | `PASTA` | observa o diretório local e executa a retro-marcação (injeção de letras) automaticamente sempre que novos arquivos de áudio aparecerem |  |
 | `-sc`, `--show-config` |  | mostra a configuração atual |  |
 | `-v`, `--verbose` |  | mostra mensagens de diagnóstico (nível DEBUG) |  |
-| `--quiet` |  | mostra apenas avisos e erros (bom para cron/scripts) |  |
+| `--quiet` |  | mostra apenas avisos e erros, sem barra de progresso (bom para cron/scripts) |  |
 | `--no-color` |  | desliga as cores ANSI (respeita também a variável NO_COLOR) |  |
 | `--ui` | `auto|compact|comfortable|cartao|compacto|tabela` | densidade visual: auto detecta a largura; compact usa cartões para celular/iPad; comfortable privilegia detalhes (cartao\|compacto\|tabela, valores antigos do tidal, viram --layout) | `auto` |
 | `--layout`, `--interactive-layout` | `auto|cartao|compacto|tabela` | layout do seletor interativo (interactive_layout no config.ini) |  |

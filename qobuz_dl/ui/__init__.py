@@ -254,6 +254,15 @@ class EstadoUI:
     """
 
     quiet: bool = False
+    # Modo Atalho (Long Command): o resultado devolvido é SÓ o resumo
+    # total da fila. Com isto ligado, aviso/erro/log intermediário não
+    # imprime (vai p/ o buffer do módulo e é descartado quando o resumo
+    # sai; sem resumo -- erro fatal antes dele -- o buffer é o resultado).
+    atalho: bool = False
+    # Linhas guardadas pelo gate do Atalho + resumo já emitido. Moram
+    # no estado (nada de global solto): asdict copia/restaura junto.
+    atalho_buffer: list = dataclasses.field(default_factory=list)
+    atalho_resumo_emitido: bool = False
     verbose: bool = False
     color_enabled: bool | None = None
     unicode_enabled: bool | None = None
@@ -265,6 +274,10 @@ class EstadoUI:
 
 
 estado = EstadoUI()
+
+
+def _registrar_buffer_atalho(texto: Any, end: str = "\n") -> None:
+    estado.atalho_buffer.append((str(texto), end))
 
 
 class _AccentQobuz(Accent):
@@ -468,6 +481,14 @@ class _TerminalQobuz(TerminalUI):
         if funcao is not None and funcao is not _emit_always_original:
             _chamar_emit(funcao, texto, end)
             return
+        if estado.atalho:
+            # Atalho: só o resumo total é resultado. Aviso/erro/menu
+            # intermediário espelha p/ o banner e espera no buffer --
+            # descartado quando o resumo sai, descarregado se o
+            # processo morrer antes dele (erro fatal vira o resultado).
+            self._espelhar(texto)
+            _registrar_buffer_atalho(texto, end)
+            return
         super().emit_always(texto, end=end)
 
     def step_inline(self, mensagem: Any) -> None:
@@ -525,6 +546,11 @@ class _TerminalQobuz(TerminalUI):
             self._emit_tagged(globals()["GRAY"], "-", mensagem)
 
     def tagged_lines(self, kind: str, message: Any) -> list[str]:
+        if estado.atalho:
+            # Linhas formatadas p/ escrita direta (letra/tradução/
+            # verificação via tqdm.write no motor e no downloader):
+            # no Atalho nenhuma vira resultado -- só o resumo total.
+            return []
         vista = self._vista.get()
         rotulo = self._rotulo_letra(message) if vista else None
         if vista and vista.paralelo:
@@ -830,6 +856,18 @@ class TqdmLoggingHandler(_terminal_nucleo._HandlerTerminal):
     ) -> None:
         super().__init__(terminal or _terminal, bypass_quiet=bypass_quiet)
 
+    def emit(self, record: logging.LogRecord) -> None:
+        if estado.atalho:
+            # Log intermediário não vaza p/ o resultado do Atalho
+            # (nem com --log-level explícito): espera no buffer, como
+            # aviso/erro, e só aparece se não houver resumo.
+            try:
+                _registrar_buffer_atalho(self.format(record))
+            except Exception:
+                self.handleError(record)
+            return
+        super().emit(record)
+
 
 # ---------------------------------------------------------------------------
 # Fachada de módulo (assinaturas históricas)
@@ -837,7 +875,10 @@ class TqdmLoggingHandler(_terminal_nucleo._HandlerTerminal):
 def redefinir_estado() -> None:
     """Volta todos os campos de `estado` ao padrão, na mesma instância."""
     for campo in dataclasses.fields(EstadoUI):
-        setattr(estado, campo.name, campo.default)
+        if campo.default_factory is not dataclasses.MISSING:
+            setattr(estado, campo.name, campo.default_factory())
+        else:
+            setattr(estado, campo.name, campo.default)
 
 
 @contextlib.contextmanager
@@ -868,6 +909,7 @@ def configure(
     layout_interativo: str | None = None,
     *,
     espelho: Any = _SEM_VALOR,
+    atalho: Any = _SEM_VALOR,
     accent: Any = None,
     estilo_caixa: str | None = None,
     teto_caixa: int | None = None,
@@ -901,6 +943,66 @@ def configure(
     )
     if espelho is not _SEM_VALOR:
         estado.espelho = espelho
+    if atalho is not _SEM_VALOR:
+        _definir_atalho(bool(atalho))
+
+
+def _definir_atalho(ligado: bool) -> None:
+    """Liga/desliga o gate do Atalho sem perder linha guardada.
+
+    Ligar (False->True) começa um resultado novo. Desligar antes do
+    resumo (comando que não baixa, ex.: `fila listar --atalho`)
+    descarrega o buffer: aquilo era saída de verdade, não intermediário.
+    """
+    if ligado and not estado.atalho:
+        estado.atalho_buffer.clear()
+        estado.atalho_resumo_emitido = False
+    elif not ligado and estado.atalho and not estado.atalho_resumo_emitido:
+        _descarregar_buffer_atalho()
+    estado.atalho = ligado
+
+
+def _descarregar_buffer_atalho() -> None:
+    linhas = list(estado.atalho_buffer)
+    estado.atalho_buffer.clear()
+    if not linhas:
+        return
+    with _terminal.print_lock:
+        for texto, fim in linhas:
+            _write_locked(texto, fim)
+
+
+def emitir_resultado_atalho(texto: Any = "", end: str = "\n") -> None:
+    """Imprime O resultado do Atalho (resumo total/texto final único).
+
+    Descarta tudo que ficou no buffer (barra não entra aqui, aviso/
+    erro/log intermediário sim) e marca o resumo como emitido: nada
+    que vier depois entra no resultado. Fora do modo Atalho é só um
+    `emit_always` comum.
+    """
+    estado.atalho_buffer.clear()
+    estado.atalho_resumo_emitido = True
+    estava = estado.atalho
+    estado.atalho = False
+    try:
+        _terminal.emit_always(texto, end=end)
+    finally:
+        estado.atalho = estava
+
+
+def encerrar_saida_atalho() -> None:
+    """Fecha a saída do Atalho no fim do processo (cli.main).
+
+    Resumo emitido: o buffer tardio é descartado (resultado é só o
+    resumo). Sem resumo (erro fatal, uso errado, login): o buffer é
+    o resultado e sai inteiro, em vez de resultado vazio.
+    """
+    if estado.atalho and not estado.atalho_resumo_emitido:
+        _descarregar_buffer_atalho()
+    else:
+        estado.atalho_buffer.clear()
+    estado.atalho = False
+    estado.atalho_resumo_emitido = False
 
 
 def raw_width(fallback: tuple[int, int] = FALLBACK) -> int:

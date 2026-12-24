@@ -177,6 +177,21 @@ HEAD_LOTE_H2 = 16
 BARRA_INTERVALO_S = 0.1
 
 
+def _barra_desligada(progress_bar: bool) -> bool:
+    """Barra tqdm fora do ar: config/flag, --quiet ou modo Atalho.
+
+    A barra escreve no stderr; no Long Command do Atalho o stderr volta
+    como resultado (linhas 0%...100% antes do resumo, faixa avulsa
+    sequencial) e no --quiet polui o log. O progresso ao vivo do
+    Atalho é o banner; o do terminal normal continua igual.
+    """
+    return (
+        not progress_bar
+        or bool(getattr(ui.estado, "quiet", False))
+        or bool(getattr(ui.estado, "atalho", False))
+    )
+
+
 class _BarraComThrottle:
     """Acumula deltas e só redesenha a barra a cada ``BARRA_INTERVALO_S``."""
 
@@ -442,6 +457,8 @@ def emit_progress_json(settings: Any, event: Any, **fields: Any) -> None:
         return
     # Resultado do Atalho é só texto puro: JSON de progresso não vaza
     # para o stdout que o Atalho devolve (o banner é o canal ao vivo).
+    if getattr(ui.estado, "atalho", False):
+        return
     try:
         from qobuz_dl.auxiliares import atalho as _atalho
 
@@ -4361,9 +4378,11 @@ class Download:
                         buffer_output=bool(is_parallel),
                         network_budget=LYRICS_NETWORK_BUDGET,
                     )
-                if translation_note:
+                if translation_note and not _barra_desligada(True):
                     # Dentro do print_lock (não reentrante): formata com o
                     # ui e escreve por tqdm.write, como o motor de letras.
+                    # Quiet/Atalho: linha intermediária não sai (no Atalho
+                    # o resultado é só o resumo total).
                     with print_lock:
                         for linha in ui.tagged_lines(
                             "lyrics_note",
@@ -4420,11 +4439,12 @@ class Download:
                 heavy_executor(getattr(self.settings, "max_workers", 1)), _run_verify
             )
             if ok is False:
-                with print_lock:
-                    tqdm.write(
-                        f"{RED}[!] Verificação de integridade falhou para "
-                        f"{os.path.basename(final_file)}: {verify_message}{OFF}"
-                    )
+                # ui.warn (não tqdm.write): respeita quiet/Atalho -- no
+                # Atalho a falha entra no resumo, não como linha solta.
+                ui.warn(
+                    f"Verificação de integridade falhou para "
+                    f"{os.path.basename(final_file)}: {verify_message}"
+                )
                 logger.debug(f"Falha de integridade em {final_file}: {verify_message}")
                 corrupt_path = f"{final_file}.corrupt"
                 remaining_path = corrupt_path
@@ -5069,7 +5089,7 @@ async def _tqdm_download_atomic(
     if not is_parallel:
         ui.progress(ui.tail(f"Em Progresso: {track_name}", _progress_tail(track_name)))
         bar = tqdm(
-            disable=not progress_bar,
+            disable=_barra_desligada(progress_bar),
             total=0,
             unit="iB",
             unit_scale=True,
@@ -6073,7 +6093,7 @@ async def tqdm_download_segments(
                 leave=False,
                 ncols=ncols,
                 dynamic_ncols=dynamic_ncols,
-                disable=is_parallel or not progress_bar,
+                disable=is_parallel or _barra_desligada(progress_bar),
             ) as bar:
                 _barra_ref.append(_BarraComThrottle(bar))
 
@@ -6084,7 +6104,7 @@ async def tqdm_download_segments(
 
                 _tarefa_barra_seg = (
                     None
-                    if (is_parallel or not progress_bar)
+                    if (is_parallel or _barra_desligada(progress_bar))
                     else asyncio.ensure_future(_vigiar_barra_segmentos())
                 )
                 segment_uuid = None

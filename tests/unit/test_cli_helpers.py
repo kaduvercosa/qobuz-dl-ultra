@@ -396,11 +396,20 @@ class TestBootstrapUi:
     @pytest.mark.parametrize(
         "argv, esperado",
         [
-            (["--quiet"], {"quiet": True, "verbose": False, "color": None}),
-            (["-v"], {"quiet": False, "verbose": True, "color": None}),
-            (["--verbose"], {"quiet": False, "verbose": True, "color": None}),
-            (["--no-color"], {"quiet": False, "verbose": False, "color": False}),
-            ([], {"quiet": False, "verbose": False, "color": None}),
+            (
+                ["--quiet"],
+                {"quiet": True, "verbose": False, "color": None, "atalho": False},
+            ),
+            (["-v"], {"quiet": False, "verbose": True, "color": None, "atalho": False}),
+            (
+                ["--verbose"],
+                {"quiet": False, "verbose": True, "color": None, "atalho": False},
+            ),
+            (
+                ["--no-color"],
+                {"quiet": False, "verbose": False, "color": False, "atalho": False},
+            ),
+            ([], {"quiet": False, "verbose": False, "color": None, "atalho": False}),
         ],
     )
     def test_flags_chegam_ao_ui(self, monkeypatch, argv, esperado):

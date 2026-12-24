@@ -179,6 +179,18 @@ class LyricsEngine(_nucleo.LyricsEngine):
         # fechá-la, como acontecia antes da extração.
         self._owns_session = owns_session
 
+    def fetch_and_inject(self, *args: Any, **kwargs: Any) -> Any:
+        # Quiet/Atalho da UI valem p/ as linhas da letra mesmo quando
+        # quem chama não passa quiet: linha intermediária de letra não
+        # vaza p/ o resultado do Atalho (só o resumo total) nem p/ o
+        # log do --quiet. Erro de letra no Atalho some via
+        # `ui.tagged_lines` (gate do modo), sem tocar o núcleo.
+        if getattr(_ui_padrao.estado, "quiet", False) or getattr(
+            _ui_padrao.estado, "atalho", False
+        ):
+            kwargs["quiet"] = True
+        return super().fetch_and_inject(*args, **kwargs)
+
 
 class _ModuloShim(_types.ModuleType):
     """Propaga atribuições ao módulo do núcleo.

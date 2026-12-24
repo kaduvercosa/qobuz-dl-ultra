@@ -1155,7 +1155,7 @@ def add_output_args(parser: Any, suppress: bool = False) -> Any:
     group.add_argument(
         "--quiet",
         action="store_true",
-        help="mostra apenas avisos e erros (bom para cron/scripts)",
+        help="mostra apenas avisos e erros, sem barra de progresso (bom para cron/scripts)",
         **kwargs,
     )
     group.add_argument(

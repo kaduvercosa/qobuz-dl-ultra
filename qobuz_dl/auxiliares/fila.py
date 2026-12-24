@@ -1629,6 +1629,12 @@ class Fila:
                 faltando[indice] = (link, [posicao])
         novos: dict[str, str] = {}
         fim = None if orcamento_s is None else time.monotonic() + orcamento_s
+        # Orçamento estourou com nome pendente: o motivo final é o
+        # plural, deterministicamente. Sem isto, o restante minúsculo
+        # (>0 por granularidade do relógio/join, ex.: Windows) fazia a
+        # última consulta registrar o singular por cima -- mesmo
+        # estouro, texto diferente conforme o timing.
+        orcamento_estourou = False
         for indice, (link, posicoes) in faltando.items():
             nome = ""
             if rede:
@@ -1636,15 +1642,28 @@ class Fila:
                 if fim is not None:
                     restante = min(restante, fim - time.monotonic())
                 if restante > 0:
+                    erros_antes = len(_ultimo_erro)
                     nome = _buscar_nome_do_dono(link, restante, buscar) or ""
                     if nome:
                         novos[indice] = nome
+                    elif (
+                        fim is not None
+                        and len(faltando) > 1
+                        and restante < BUSCA_TIMEOUT_S
+                        and len(_ultimo_erro) > erros_antes
+                        and _ultimo_erro[-1] == "tempo esgotado ao consultar o nome"
+                    ):
+                        # Quem cortou foi o orçamento total, não o
+                        # prazo individual desta consulta.
+                        orcamento_estourou = True
                 else:
-                    _registrar_erro("tempo esgotado ao consultar os nomes")
+                    orcamento_estourou = True
             if not nome and programa_do_link(link) == PROGRAMA_LOCAL:
                 nome = nome_do_slug(link)
             for posicao in posicoes:
                 resultado[posicao] = nome
+        if orcamento_estourou:
+            _registrar_erro("tempo esgotado ao consultar os nomes")
         if novos:
             self.guardar_nomes(novos)
         return resultado
@@ -2602,6 +2621,23 @@ def ambiente_delegacao(
     return ambiente
 
 
+_LINHA_BARRA = re.compile(r"\d{1,3}%\|.*\|\s*[\d.,]+\s*[kMGTP]?i?B|^\s*⬇|^\s*↪")
+
+
+def _detalhe_erro_delegado(erro: str) -> str:
+    """Última linha útil do stderr do delegado, sem barra de progresso.
+
+    Filho antigo/outro programa pode vazar linha tqdm (0%...100% com
+    tamanhos/tempos) no stderr capturado; ela nunca é o motivo que
+    entra no resumo total da fila.
+    """
+    for linha in reversed(re.split(r"[\r\n]+", str(erro or ""))):
+        limpa = re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", linha).strip()
+        if limpa and not _LINHA_BARRA.search(limpa):
+            return limpa[:160]
+    return ""
+
+
 def _extrair_json(texto: str) -> dict[str, Any]:
     """Última linha JSON do stdout do delegado ({} se não houver)."""
     for linha in reversed(str(texto or "").splitlines()):
@@ -2683,11 +2719,7 @@ async def delegar_item(
         or dados.get("faixas")
     )
     if codigo != 0 and not aproveitavel:
-        detalhe = ""
-        for linha in reversed(str(erro or "").splitlines()):
-            if linha.strip():
-                detalhe = linha.strip()[:160]
-                break
+        detalhe = _detalhe_erro_delegado(erro)
         raise RuntimeError(
             detalhe or f"{_INFO_PROGRAMA[item.dono]['nome']} saiu com código {codigo}"
         )
