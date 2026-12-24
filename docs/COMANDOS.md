@@ -67,6 +67,7 @@ Busca interativa: procura faixas/álbuns e escolhe o que baixar na hora.
 | `-tf`, `--track-format` | `PADRÃO` | padrão para formatar nomes das faixas, ex: "{track_number} - {track_title}". Não pode conter caracteres bloqueados pelo sistema operacional. As chaves disponíveis estão no fim desta ajuda. |  |
 | `-s`, `--smart-discography` |  | Tenta filtrar álbuns de spam/tributos ao buscar a discografia de um artista. |  |
 | `--verify-download` |  | decodifica cada faixa com ffmpeg logo após o download terminar para detectar corrupção real no áudio (e não apenas falhas nas tags). |  |
+| `--ffmpeg-location` | `PASTA_OU_ARQUIVO` | pasta ou arquivo do ffmpeg (estilo yt-dlp; aceita ~ e variáveis de ambiente; também vale ffmpeg_location no config.ini). Sem isso, procura no PATH (sem a pasta atual) e em $APPDIR/bin (a-Shell) |  |
 | `--progress-json` |  | progresso em JSON (uma linha por evento, com ts, p/ scripts): faixa_iniciada/faixa_concluida/faixa_falhou/faixa_pulada/resumo, o mesmo formato do tidal-dl-ultra |  |
 | `--no-progress` |  | sem barra de progresso (útil em logs/cron; o mesmo que progress_bar = false) |  |
 | `--check-storage` |  | verifica o espaço livre antes de iniciar cada álbum (padrão) |  |
@@ -173,6 +174,7 @@ Baixa por URL de álbum, faixa, artista, gravadora ou playlist do Qobuz, ou um a
 | `-tf`, `--track-format` | `PADRÃO` | padrão para formatar nomes das faixas, ex: "{track_number} - {track_title}". Não pode conter caracteres bloqueados pelo sistema operacional. As chaves disponíveis estão no fim desta ajuda. |  |
 | `-s`, `--smart-discography` |  | Tenta filtrar álbuns de spam/tributos ao buscar a discografia de um artista. |  |
 | `--verify-download` |  | decodifica cada faixa com ffmpeg logo após o download terminar para detectar corrupção real no áudio (e não apenas falhas nas tags). |  |
+| `--ffmpeg-location` | `PASTA_OU_ARQUIVO` | pasta ou arquivo do ffmpeg (estilo yt-dlp; aceita ~ e variáveis de ambiente; também vale ffmpeg_location no config.ini). Sem isso, procura no PATH (sem a pasta atual) e em $APPDIR/bin (a-Shell) |  |
 | `--progress-json` |  | progresso em JSON (uma linha por evento, com ts, p/ scripts): faixa_iniciada/faixa_concluida/faixa_falhou/faixa_pulada/resumo, o mesmo formato do tidal-dl-ultra |  |
 | `--no-progress` |  | sem barra de progresso (útil em logs/cron; o mesmo que progress_bar = false) |  |
 | `--check-storage` |  | verifica o espaço livre antes de iniciar cada álbum (padrão) |  |
@@ -352,6 +354,7 @@ Baixa os N primeiros resultados de uma busca no Qobuz, sem passar URL.
 | `-tf`, `--track-format` | `PADRÃO` | padrão para formatar nomes das faixas, ex: "{track_number} - {track_title}". Não pode conter caracteres bloqueados pelo sistema operacional. As chaves disponíveis estão no fim desta ajuda. |  |
 | `-s`, `--smart-discography` |  | Tenta filtrar álbuns de spam/tributos ao buscar a discografia de um artista. |  |
 | `--verify-download` |  | decodifica cada faixa com ffmpeg logo após o download terminar para detectar corrupção real no áudio (e não apenas falhas nas tags). |  |
+| `--ffmpeg-location` | `PASTA_OU_ARQUIVO` | pasta ou arquivo do ffmpeg (estilo yt-dlp; aceita ~ e variáveis de ambiente; também vale ffmpeg_location no config.ini). Sem isso, procura no PATH (sem a pasta atual) e em $APPDIR/bin (a-Shell) |  |
 | `--progress-json` |  | progresso em JSON (uma linha por evento, com ts, p/ scripts): faixa_iniciada/faixa_concluida/faixa_falhou/faixa_pulada/resumo, o mesmo formato do tidal-dl-ultra |  |
 | `--no-progress` |  | sem barra de progresso (útil em logs/cron; o mesmo que progress_bar = false) |  |
 | `--check-storage` |  | verifica o espaço livre antes de iniciar cada álbum (padrão) |  |
@@ -522,6 +525,7 @@ Sincroniza uma pasta local com uma playlist do Qobuz (baixa o que falta, remove 
 | `-tf`, `--track-format` | `PADRÃO` | padrão para formatar nomes das faixas, ex: "{track_number} - {track_title}". Não pode conter caracteres bloqueados pelo sistema operacional. As chaves disponíveis estão no fim desta ajuda. |  |
 | `-s`, `--smart-discography` |  | Tenta filtrar álbuns de spam/tributos ao buscar a discografia de um artista. |  |
 | `--verify-download` |  | decodifica cada faixa com ffmpeg logo após o download terminar para detectar corrupção real no áudio (e não apenas falhas nas tags). |  |
+| `--ffmpeg-location` | `PASTA_OU_ARQUIVO` | pasta ou arquivo do ffmpeg (estilo yt-dlp; aceita ~ e variáveis de ambiente; também vale ffmpeg_location no config.ini). Sem isso, procura no PATH (sem a pasta atual) e em $APPDIR/bin (a-Shell) |  |
 | `--progress-json` |  | progresso em JSON (uma linha por evento, com ts, p/ scripts): faixa_iniciada/faixa_concluida/faixa_falhou/faixa_pulada/resumo, o mesmo formato do tidal-dl-ultra |  |
 | `--no-progress` |  | sem barra de progresso (útil em logs/cron; o mesmo que progress_bar = false) |  |
 | `--check-storage` |  | verifica o espaço livre antes de iniciar cada álbum (padrão) |  |
@@ -737,6 +741,7 @@ Sincroniza os favoritos da conta com o catálogo local (novos/removidos) e baixa
 | `-tf`, `--track-format` | `PADRÃO` | padrão para formatar nomes das faixas, ex: "{track_number} - {track_title}". Não pode conter caracteres bloqueados pelo sistema operacional. As chaves disponíveis estão no fim desta ajuda. |  |
 | `-s`, `--smart-discography` |  | Tenta filtrar álbuns de spam/tributos ao buscar a discografia de um artista. |  |
 | `--verify-download` |  | decodifica cada faixa com ffmpeg logo após o download terminar para detectar corrupção real no áudio (e não apenas falhas nas tags). |  |
+| `--ffmpeg-location` | `PASTA_OU_ARQUIVO` | pasta ou arquivo do ffmpeg (estilo yt-dlp; aceita ~ e variáveis de ambiente; também vale ffmpeg_location no config.ini). Sem isso, procura no PATH (sem a pasta atual) e em $APPDIR/bin (a-Shell) |  |
 | `--progress-json` |  | progresso em JSON (uma linha por evento, com ts, p/ scripts): faixa_iniciada/faixa_concluida/faixa_falhou/faixa_pulada/resumo, o mesmo formato do tidal-dl-ultra |  |
 | `--no-progress` |  | sem barra de progresso (útil em logs/cron; o mesmo que progress_bar = false) |  |
 | `--check-storage` |  | verifica o espaço livre antes de iniciar cada álbum (padrão) |  |

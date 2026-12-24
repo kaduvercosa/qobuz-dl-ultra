@@ -192,21 +192,27 @@ def test_format_duration():
 
 
 def test_encontrar_binario_usa_cache_e_dirs_extra(tmp_path, monkeypatch):
-    chamadas = []
+    import os
 
-    def which(nome, path=None):
-        chamadas.append((nome, path))
-        return "/x/ffmpeg" if path == str(tmp_path) else None
+    from qobuz_dl.auxiliares import ffmpeg as _ffmpeg
 
-    monkeypatch.setattr(utils.shutil, "which", which)
+    _ffmpeg.limpar_caches()
+    nome = "ffmpeg.exe" if os.name == "nt" else "ffmpeg"
+    esperado = tmp_path / nome
+    esperado.write_text("#!/bin/sh\n", encoding="utf-8")
+    esperado.chmod(0o755)
+    monkeypatch.setenv("PATH", str(tmp_path / "vazio"))
+    monkeypatch.delenv("APPDIR", raising=False)
     monkeypatch.setattr(utils, "_DIRS_EXTRA", ["", "/nao/existe", str(tmp_path)])
-    assert utils.encontrar_binario("ffmpeg") == "/x/ffmpeg"
-    assert utils.encontrar_binario("ffmpeg") == "/x/ffmpeg"
-    assert len(chamadas) == 2
+    assert utils.encontrar_binario("ffmpeg") == str(esperado)
+    monkeypatch.setattr(utils, "_DIRS_EXTRA", [])
+    assert utils.encontrar_binario("ffmpeg") == str(esperado)
+    _ffmpeg.limpar_caches()
 
 
-def test_encontrar_binario_ausente(monkeypatch):
-    monkeypatch.setattr(utils.shutil, "which", lambda *_a, **_k: None)
+def test_encontrar_binario_ausente(monkeypatch, tmp_path):
+    monkeypatch.setenv("PATH", str(tmp_path / "vazio"))
+    monkeypatch.delenv("APPDIR", raising=False)
     monkeypatch.setattr(utils, "_DIRS_EXTRA", [])
     assert utils.encontrar_binario("fpcalc") is None
 

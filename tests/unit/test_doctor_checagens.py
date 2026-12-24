@@ -67,14 +67,38 @@ def test_check_modules_lista_faltantes_e_opcionais(monkeypatch):
 
 
 def test_check_binaries(monkeypatch):
+    # Descoberta real (auxiliares/ffmpeg.py), não só shutil.which:
+    # ffprobe ausente é informativo (PASS, sem cobrança).
+    from qobuz_dl.auxiliares import ffmpeg as _ffmpeg
+
     monkeypatch.setattr(
-        doctor.shutil, "which", lambda n: "/usr/bin/ffmpeg" if n == "ffmpeg" else None
+        _ffmpeg,
+        "resolver_ffmpeg",
+        lambda explicito=None: _ffmpeg.InfoFFmpeg(
+            caminho="/usr/bin/ffmpeg", origem="path"
+        ),
     )
+    monkeypatch.setattr(
+        _ffmpeg,
+        "sondar",
+        lambda caminho: _ffmpeg.SondaFFmpeg(
+            caminho=caminho,
+            versao="7.1",
+            features=frozenset(
+                {"muxer:flac", "demuxer:mov", "filter:ebur128", "encoder:mjpeg"}
+            ),
+        ),
+    )
+    monkeypatch.setattr(_ffmpeg, "encontrar_ffprobe", lambda explicito=None: None)
+    monkeypatch.setattr(_ffmpeg, "resolver_binario", lambda nome: None)
     r = doctor.check_binaries()
     assert r[0].level == PASS and r[0].name == "ffmpeg"
     assert r[0].detail.startswith("/usr/bin/ffmpeg")
-    assert [c.level for c in r[1:]] == [WARN, WARN]
-    assert "ausente" in r[1].detail
+    assert "versão 7.1" in r[0].detail
+    assert r[1].name == "ffprobe" and r[1].level == PASS
+    assert "não usa ffprobe" in r[1].detail
+    assert doctor.next_action(r[1]) is None
+    assert r[2].name == "fpcalc" and r[2].level == WARN
 
 
 def test_check_config_inexistente(tmp_path):
@@ -398,7 +422,7 @@ def test_resolve_directory(tmp_path):
 
 def test_run_checks_agrega_todas_as_etapas(tmp_path, monkeypatch):
     monkeypatch.setattr(doctor, "check_modules", lambda: [Check(PASS, "M")])
-    monkeypatch.setattr(doctor, "check_binaries", lambda: [Check(PASS, "B")])
+    monkeypatch.setattr(doctor, "check_binaries", lambda *a: [Check(PASS, "B")])
     monkeypatch.setattr(doctor, "check_sentinels", lambda _d: [Check(PASS, "S")])
     r = doctor.run_checks(
         config_file=str(tmp_path / "c.ini"),

@@ -1331,6 +1331,18 @@ def add_common_arg(
         ),
     )
     custom_parser.add_argument(
+        "--ffmpeg-location",
+        dest="ffmpeg_location",
+        metavar="PASTA_OU_ARQUIVO",
+        default=argparse.SUPPRESS,
+        help=(
+            "pasta ou arquivo do ffmpeg (estilo yt-dlp; aceita ~ e "
+            "variáveis de ambiente; também vale ffmpeg_location no "
+            "config.ini). Sem isso, procura no PATH (sem a pasta atual) "
+            "e em $APPDIR/bin (a-Shell)"
+        ),
+    )
+    custom_parser.add_argument(
         "--progress-json",
         dest="progress_json",
         action="store_true",

@@ -610,23 +610,29 @@ def _run_ffmpeg_jpeg(
     import subprocess
 
     filters = ["-vf", f"scale=trunc(iw*{scale}):trunc(ih*{scale})"] if scale else []
+    from qobuz_dl.auxiliares.ffmpeg import argv_para
+
     try:
         subprocess.run(
-            [
+            argv_para(
                 ffmpeg,
-                "-y",
-                "-loglevel",
-                "error",
-                "-i",
-                image_path,
-                "-frames:v",
-                "1",
-                *filters,
-                "-q:v",
-                str(quality),
-                out_path,
-            ],
+                [
+                    "-nostdin",
+                    "-y",
+                    "-loglevel",
+                    "error",
+                    "-i",
+                    image_path,
+                    "-frames:v",
+                    "1",
+                    *filters,
+                    "-q:v",
+                    str(quality),
+                    out_path,
+                ],
+            ),
             check=True,
+            stdin=subprocess.DEVNULL,
             capture_output=True,
             timeout=120,
         )

@@ -299,6 +299,7 @@ module = [
     "qobuz_dl.nucleo.core",
     "qobuz_dl.biblioteca.db",
     "qobuz_dl.auxiliares.doctor",
+    "qobuz_dl.auxiliares.ffmpeg",
     "qobuz_dl.downloads.download_utils",
     "qobuz_dl.downloads.downloader",
     "qobuz_dl.biblioteca.duplicates_cmd",

@@ -13,10 +13,21 @@ instrucao de instalacao, e `verify_audio_integrity()` consulta o cache.
 """
 
 import logging
+import os
 
 import pytest
 
 from qobuz_dl import utils
+
+
+def _binario(pasta, nome):
+    pasta.mkdir(parents=True, exist_ok=True)
+    if os.name == "nt" and "." not in nome:
+        nome = f"{nome}.exe"
+    caminho = pasta / nome
+    caminho.write_text("#!/bin/sh\n", encoding="utf-8")
+    caminho.chmod(0o755)
+    return caminho
 
 
 class TestEncontrarBinario:
@@ -28,60 +39,60 @@ class TestEncontrarBinario:
     def test_devolve_none_para_inexistente(self):
         assert utils.encontrar_binario("binario_que_nao_existe_zzz999") is None
 
-    def test_memoriza_o_resultado(self, monkeypatch):
+    def test_memoriza_o_resultado(self, monkeypatch, tmp_path):
         """O cache existe porque `verify_audio_integrity()` roda por arquivo --
         sem ele, um album de 100 faixas faz 100 varreduras do PATH."""
+        from qobuz_dl.auxiliares import ffmpeg as _ffmpeg
+
         utils._BINARIOS_CHECADOS.clear()
-        chamadas = []
+        _ffmpeg.limpar_caches()
+        esperado = _binario(tmp_path / "bin", "ffmpeg")
+        monkeypatch.setenv("PATH", str(tmp_path / "bin"))
+        monkeypatch.delenv("APPDIR", raising=False)
 
-        def which_espiao(nome, *a, **k):
-            chamadas.append(nome)
-            return "/caminho/falso/" + nome
-
-        monkeypatch.setattr(utils.shutil, "which", which_espiao)
-
-        for _ in range(5):
-            utils.encontrar_binario("ffmpeg")
-
-        assert len(chamadas) == 1, f"PATH varrido {len(chamadas)}x em vez de 1x"
+        assert utils.encontrar_binario("ffmpeg") == str(esperado)
+        # Some do PATH: o cache continua valendo na mesma execução.
+        monkeypatch.setenv("PATH", str(tmp_path / "vazio"))
+        for _ in range(4):
+            assert utils.encontrar_binario("ffmpeg") == str(esperado)
         utils._BINARIOS_CHECADOS.clear()
+        _ffmpeg.limpar_caches()
 
-    def test_memoriza_tambem_a_ausencia(self, monkeypatch):
+    def test_memoriza_tambem_a_ausencia(self, monkeypatch, tmp_path):
         """Cachear so' o sucesso deixaria o caso RUIM (binario ausente) fazendo
         uma varredura de PATH por arquivo -- exatamente o cenario lento."""
+        from qobuz_dl.auxiliares import ffmpeg as _ffmpeg
+
         utils._BINARIOS_CHECADOS.clear()
-        chamadas = []
-        monkeypatch.setattr(
-            utils.shutil, "which", lambda n, *a, **k: chamadas.append(n) or None
-        )
+        _ffmpeg.limpar_caches()
+        monkeypatch.setenv("PATH", str(tmp_path / "vazio"))
+        monkeypatch.delenv("APPDIR", raising=False)
         monkeypatch.setattr(utils, "_DIRS_EXTRA", [])
 
-        for _ in range(5):
+        assert utils.encontrar_binario("ffmpeg") is None
+        # Aparece depois: ausência memorizada continua valendo.
+        _binario(tmp_path / "vazio", "ffmpeg")
+        for _ in range(4):
             assert utils.encontrar_binario("ffmpeg") is None
-
-        assert len(chamadas) == 1
         utils._BINARIOS_CHECADOS.clear()
+        _ffmpeg.limpar_caches()
 
     def test_procura_no_appdir_do_a_shell(self, monkeypatch, tmp_path):
         """O a-Shell (iPad) traz ffmpeg nativo em $APPDIR/bin, que nem sempre
         esta no PATH do processo Python. Sem esta busca extra, o usuario de
         iPad receberia "ffmpeg nao encontrado" tendo ffmpeg instalado."""
-        utils._BINARIOS_CHECADOS.clear()
-        bin_dir = tmp_path / "bin"
-        bin_dir.mkdir()
-        falso = bin_dir / "ffmpeg"
-        falso.write_text("#!/bin/sh\n")
-        falso.chmod(0o755)
+        from qobuz_dl.auxiliares import ffmpeg as _ffmpeg
 
-        monkeypatch.setattr(
-            utils.shutil,
-            "which",
-            lambda n, path=None, **k: str(falso) if path == str(bin_dir) else None,
-        )
-        monkeypatch.setattr(utils, "_DIRS_EXTRA", [str(bin_dir)])
+        utils._BINARIOS_CHECADOS.clear()
+        _ffmpeg.limpar_caches()
+        falso = _binario(tmp_path / "bin", "ffmpeg")
+        monkeypatch.setenv("PATH", str(tmp_path / "vazio"))
+        monkeypatch.delenv("APPDIR", raising=False)
+        monkeypatch.setattr(utils, "_DIRS_EXTRA", [str(tmp_path / "bin")])
 
         assert utils.encontrar_binario("ffmpeg") == str(falso)
         utils._BINARIOS_CHECADOS.clear()
+        _ffmpeg.limpar_caches()
 
 
 class TestChecarBinariosExternos:
@@ -116,15 +127,22 @@ class TestChecarBinariosExternos:
         assert "fpcalc nao encontrado" in saida
         assert "libchromaprint-tools" in saida
 
-    def test_silencio_quando_tudo_esta_presente(self, monkeypatch, capsys):
+    def test_silencio_quando_tudo_esta_presente(self, monkeypatch, capsys, tmp_path):
+        from qobuz_dl.auxiliares import ffmpeg as _ffmpeg
+
         utils._BINARIOS_CHECADOS.clear()
-        monkeypatch.setattr(utils.shutil, "which", lambda n, *a, **k: "/usr/bin/" + n)
+        _ffmpeg.limpar_caches()
+        _binario(tmp_path / "bin", "ffmpeg")
+        _binario(tmp_path / "bin", "fpcalc")
+        monkeypatch.setenv("PATH", str(tmp_path / "bin"))
+        monkeypatch.delenv("APPDIR", raising=False)
 
         r = utils.checar_binarios_externos(precisa_fpcalc=True)
 
         assert r["ffmpeg"] and r["fpcalc"]
         assert capsys.readouterr().out.strip() == ""
         utils._BINARIOS_CHECADOS.clear()
+        _ffmpeg.limpar_caches()
 
     def test_cai_para_logging_sem_a_ui(self, sem_binarios, monkeypatch, caplog):
         """A funcao tem de continuar usavel fora da CLI (importada por um
@@ -173,10 +191,16 @@ class TestOrdemDaChecagem:
         import sys
 
         from qobuz_dl import utils
+
+        # Isola os binários com PATH vazio e sem $APPDIR
+        from qobuz_dl.auxiliares import ffmpeg as _ffmpeg
         from qobuz_dl.cli import main
 
-        # Isola os binários forçando shutil.which a não achar nada
-        monkeypatch.setattr(utils.shutil, "which", lambda *a, **k: None)
+        monkeypatch.setenv("PATH", "")
+        monkeypatch.delenv("APPDIR", raising=False)
+        monkeypatch.setattr(utils, "_DIRS_EXTRA", [])
+        _ffmpeg.definir_local_explicito(None)
+        _ffmpeg.limpar_caches()
         utils._BINARIOS_CHECADOS.clear()
 
         # Injeta os argumentos direto na CLI

@@ -3418,7 +3418,7 @@ def _configurar_demora_da_cli(argv: list[str]) -> Any:
         quiet=modo_env == "quiet" or "--quiet" in argv,
         # off vale mesmo se o vigia nasceu antes do ambiente: a
         # ponte sincroniza o efetivo no vigia do núcleo (rede).
-        ativo=modo_env != "off",
+        ativo=modo_env not in {"off", "0", "nao", "não", "false"},
         json_modo=json_modo,
         atalho=_atalho_pedido(argv),
         cor=False if ("--no-color" in argv or "NO_COLOR" in os.environ) else None,
@@ -4055,6 +4055,10 @@ async def _async_main_sem_vigia() -> None:
             ui.ok("Nenhuma credencial TIDAL de leitura encontrada.")
         sys.exit(0)
 
+    if getattr(arguments, "ffmpeg_location", None):
+        from qobuz_dl.auxiliares.ffmpeg import definir_local_explicito
+
+        definir_local_explicito(arguments.ffmpeg_location)
     binaries_started = time.perf_counter()
     checar_binarios_externos(
         precisa_fpcalc=bool(getattr(arguments, "find_duplicates", None))

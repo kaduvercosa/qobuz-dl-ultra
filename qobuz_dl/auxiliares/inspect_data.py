@@ -21,7 +21,6 @@ import base64
 import logging
 import os
 import re
-import subprocess
 import time
 from typing import Optional
 
@@ -867,10 +866,12 @@ def medir_volume(caminho: str, timeout: int = 300) -> Optional[dict]:
     ffmpeg = encontrar_binario("ffmpeg")
     if not ffmpeg:
         return None
+    from qobuz_dl.auxiliares.ffmpeg import ErroFFmpeg, executar_sync
+
     try:
-        resultado = subprocess.run(
+        resultado = executar_sync(
+            ffmpeg,
             [
-                ffmpeg,
                 "-nostdin",
                 "-hide_banner",
                 "-nostats",
@@ -882,14 +883,9 @@ def medir_volume(caminho: str, timeout: int = 300) -> Optional[dict]:
                 "null",
                 "-",
             ],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.PIPE,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
             timeout=timeout,
         )
-    except (OSError, subprocess.TimeoutExpired):
+    except ErroFFmpeg:
         return None
     saida = resultado.stderr or ""
     # só o bloco "Summary" (o resto são medições a cada 100 ms)
@@ -969,10 +965,12 @@ def completar(dados: dict) -> dict:
         dados["volume"] = None
         dados["_ffmpeg_s"] = round(time.perf_counter() - inicio, 1)
         return dados
+    from qobuz_dl.auxiliares.ffmpeg import ErroFFmpeg, executar_sync
+
     try:
-        resultado = subprocess.run(
+        resultado = executar_sync(
+            ffmpeg,
             [
-                ffmpeg,
                 "-nostdin",
                 "-v",
                 "error",
@@ -984,19 +982,22 @@ def completar(dados: dict) -> dict:
                 "null",
                 "-",
             ],
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
             timeout=300,
+            capturar_stdout=True,
         )
-    except subprocess.TimeoutExpired:
-        dados["integridade"] = {
-            "ok": False,
-            "mensagem": "Verificacao excedeu o tempo limite de 300s.",
-        }
-        dados["volume"] = None
+    except ErroFFmpeg as exc:
+        if exc.tipo == "timeout":
+            # Timeout não é corrupção: não verificado.
+            dados["integridade"] = {
+                "ok": None,
+                "mensagem": "Verificacao excedeu o tempo limite de 300s "
+                "-- integridade nao verificada.",
+            }
+            dados["volume"] = None
+            dados["_ffmpeg_s"] = round(time.perf_counter() - inicio, 1)
+            return dados
+        dados["integridade"] = verificar_integridade(caminho)
+        dados["volume"] = medir_volume(caminho)
         dados["_ffmpeg_s"] = round(time.perf_counter() - inicio, 1)
         return dados
     except OSError:
