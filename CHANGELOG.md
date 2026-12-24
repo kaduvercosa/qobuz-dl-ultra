@@ -15,6 +15,7 @@ publicar, renomeie a seção para a nova versão e a data.
 
 ## Não lançado
 
+- **Auditoria profunda dos três ultra (sem lançamento; PyPI segue 2.7.12):** isolamento da suíte corrigido — proxy do ambiente (`http_proxy`/`https_proxy`/`all_proxy`/`no_proxy`, maiúsculas e minúsculas) não vaza mais p/ os testes: cliente sem sessão externa respeitava `trust_env` e contornava o transporte mockado do pytest-httpx, tentando rede real (MusicBrainz: 8 falhas + 10 erros com proxy definido, 14 passed sem). Comentário do `codecov.yml` corrigido (patch é meta 60% com `informational: false`, não informativo), link `[Não lançado]` do CHANGELOG apontando p/ `v2.7.12...HEAD` com definição de `[2.7.12]`, link quebrado em `docs/BIBLIOTECA.md` e faixa de Python do comentário do Dockerfile (3.10–3.15). Sem tag/release/PyPI.
 ### Adicionado
 - **Piso do `tomli` atualizado (sem lançamento; PyPI segue 2.7.12):** Dependabot subiu `tomli>=2.0.1` para `>=2.5.0` só no Python < 3.11; `pyproject.toml` (fonte de verdade) e `requirements.txt` gerado ficaram sincronizados. Sem tag/release/PyPI.
 - **Dependabot pip voltando a rodar (sem lançamento; PyPI segue 2.7.12):** o run dinâmico `pip` falhava porque `requirements-ashell.txt` referencia `constraints-ashell.txt` (`-c`), mas só as constraints estavam em `exclude-paths` — o Dependabot aborta a atualização inteira nesse caso ("references excluded file"). O par a-Shell inteiro fica fora da varredura agora (bump automático em qualquer um desfaz o propósito: versões observadas/validadas no aparelho); `pyproject.toml` e `requirements.txt` continuam atualizados normalmente. Teste de regressão guarda a regra. Sem tag/release/PyPI.
@@ -723,7 +724,8 @@ publicar, renomeie a seção para a nova versão e a data.
   número de álbuns baixados entra no histórico do modo interativo e o limite em
   `pick_download_targets` é convertido com segurança para inteiro ou `None`.
 
-[Não lançado]: https://github.com/kaduvercosa/qobuz-dl-ultra/compare/v2.7.10...HEAD
+[Não lançado]: https://github.com/kaduvercosa/qobuz-dl-ultra/compare/v2.7.12...HEAD
+[2.7.12]: https://github.com/kaduvercosa/qobuz-dl-ultra/compare/v2.7.9...v2.7.12
 [2.7.10]: https://github.com/kaduvercosa/qobuz-dl-ultra/compare/v2.7.9...v2.7.10
 [2.6.8.5]: https://github.com/kaduvercosa/qobuz-dl-ultra/compare/v2.6.8...v2.6.8.5
 [2.6.8]: https://github.com/kaduvercosa/qobuz-dl-ultra/compare/v2.6.5.5...v2.6.8

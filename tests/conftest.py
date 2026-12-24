@@ -56,6 +56,22 @@ def _expanduser_com_home(caminho):
 
 os.path.expanduser = _expanduser_com_home
 os.environ.pop("QOBUZ_DL_IOS_HOME", None)
+# Proxy do ambiente nao pode vazar p/ a suite: cliente criado sem sessao
+# externa respeita trust_env e contornaria o transporte mockado
+# (pytest-httpx), tentando rede real (auditoria 2026-12-24, MusicBrainz
+# 8 falhas + 10 erros com proxy definido). Testes de proxy definem as
+# variaveis explicitamente via monkeypatch.
+for _var_proxy in (
+    "http_proxy",
+    "https_proxy",
+    "all_proxy",
+    "no_proxy",
+    "HTTP_PROXY",
+    "HTTPS_PROXY",
+    "ALL_PROXY",
+    "NO_PROXY",
+):
+    os.environ.pop(_var_proxy, None)
 # A checagem de versao no PyPI e' ao vivo (sem cache): nos testes fica desligada
 # para nao tocar a rede nem mudar a tela inicial. Os testes dela religam.
 os.environ["QOBUZ_DL_NO_UPDATE_CHECK"] = "1"
