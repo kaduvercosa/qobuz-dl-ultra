@@ -610,7 +610,7 @@ async def _localizar(
         default=-1,
     )
     maior_registro = max((_rank(linha["quality"]) for linha in sumidas), default=-1)
-    if melhor_nivel >= minimo and melhor_nivel > maior_registro:
+    if somente_dentro_de and melhor_nivel >= minimo and melhor_nivel > maior_registro:
         sumidas = []
     for linha in sumidas:
         for arq in arquivos:
