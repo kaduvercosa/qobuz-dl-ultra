@@ -225,6 +225,22 @@ def test_modelos_ci_sem_mascara_utf8_e_python_novo_colavel():
     assert "ainda NÃO ativo" in novo
 
 
+def test_dependabot_labels_existem_e_estao_listadas():
+    """Labels do Dependabot criadas nos três ultra em 2026-12-24.
+
+    As referências tinham saído em 2026-12-20 porque as labels
+    não existiam; com elas criadas (cores/descrições consistentes
+    nos três repositórios), os dois blocos voltam a listá-las em
+    paridade com tidal/ultra-core, sem perder a exclusão do
+    constraints-ashell.txt.
+    """
+    texto = (RAIZ / ".github" / "dependabot.yml").read_text(encoding="utf-8")
+    assert texto.count('- "dependencies"') == 2
+    assert '- "github-actions"' in texto
+    assert '- "python"' in texto
+    assert 'exclude-paths:\n      - "constraints-ashell.txt"' in texto
+
+
 def test_ruff_plw1514_ligado_de_verdade():
     pyproject = (RAIZ / "pyproject.toml").read_text(encoding="utf-8")
     assert "preview = true" in pyproject
