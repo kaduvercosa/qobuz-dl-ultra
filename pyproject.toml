@@ -142,7 +142,10 @@ propriedades = [
 
 dev-full = [
     "qobuz-dl-ultra[dev,propriedades]",
-    "ruff>=0.6",
+    # Piso alinhado ao pre-commit (rev v0.17.8) e ao Ruff atual do CI
+    # (sem pin, provado v0.17.8 em 2026-12-24). dev-full nao vai p/ o
+    # a-Shell (la e requirements-dev.txt, extra dev sem ruff).
+    "ruff>=0.17.8",
     # Versão mínima compatível; o CI/GitHub pode testar versões mais recentes.
     # No a-Shell, constraints-ashell.txt preserva a versão já validada localmente.
     "mypy>=1.15.0",

@@ -269,6 +269,38 @@ def test_dependabot_nao_exclui_arquivo_referenciado_sem_excluir_quem_referencia(
                     )
 
 
+def test_pre_commit_e_piso_ruff_alinhados_e_skill_sem_registro_na_tabela():
+    """Resíduos de 2026-12-24: pre-commit velho e registro fora do lugar.
+
+    A rev v0.6.0 usava o id `ruff`, removido no Ruff atual (hook de
+    hoje: `ruff-check`), e o piso `ruff>=0.6` do `dev-full` não dizia
+    a versão que o CI roda (atual sem pin, provado v0.17.8). Os dois
+    sobem juntos p/ 0.17.8; o a-Shell fica fora (extra `dev` e
+    constraints sem ruff). E registro de alteração mora na §13 do
+    SKILL.md, nunca na tabela de módulos da §3.1.
+    """
+    pre_commit = (RAIZ / ".pre-commit-config.yaml").read_text(encoding="utf-8")
+    assert "rev: v0.17.8" in pre_commit
+    assert "- id: ruff-check" in pre_commit
+    assert "args: [--fix]" in pre_commit
+    assert "- id: ruff-format" in pre_commit
+    assert "- id: ruff\n" not in pre_commit
+
+    pyproject = (RAIZ / "pyproject.toml").read_text(encoding="utf-8")
+    assert '"ruff>=0.17.8"' in pyproject
+    assert '"ruff>=0.6"' not in pyproject
+    for manifesto in ("requirements-dev.txt", "constraints-ashell.txt"):
+        texto = (RAIZ / manifesto).read_text(encoding="utf-8")
+        assert "ruff" not in texto.lower(), manifesto
+
+    skill = (RAIZ / "SKILL.md").read_text(encoding="utf-8")
+    tabela_modulos = skill.split("### 3.1", 1)[1].split("### 3.2", 1)[0]
+    assert "| 2026-" not in tabela_modulos
+    registro = skill.split("## 13.", 1)[1]
+    assert "PR #119" in registro
+    assert "PR #120" in registro
+
+
 def test_ruff_plw1514_ligado_de_verdade():
     pyproject = (RAIZ / "pyproject.toml").read_text(encoding="utf-8")
     assert "preview = true" in pyproject
