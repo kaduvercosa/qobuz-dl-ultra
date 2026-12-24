@@ -279,3 +279,25 @@ def test_consumir_delegado_mesmo_perfil_herda_destino_da_sessao():
     )
     assert resultado.falharam == []
     assert extras_vistos == [["-d", "/musicas/viagem"]]
+
+
+def test_destino_colado_no_item_nao_e_sobrescrito():
+    assert fila.tem_destino_guardado(["-d/musicas/teste"])
+    assert fila.tem_destino_guardado(["--directory=/musicas/teste"])
+    assert not fila.tem_destino_guardado(["-q", "27"])
+    f = fila.Fila()
+    f.adicionar(ALBUM, flags=["-d/musicas/teste"])
+    extras_vistos = []
+
+    async def baixar(links):
+        raise AssertionError("nativo não devia baixar item com flags")
+
+    async def delegar(item, indice, total, diretorio, sessao_atalho=False, **kw):
+        extras_vistos.append(list(kw.get("extra_flags") or []))
+        return {"ok": True, "total": 1, "novas": 1, "falhas": 0}
+
+    resultado = asyncio.run(
+        fila.consumir(baixar, fila=f, delegar=delegar, destino_nativo="/outra")
+    )
+    assert resultado.falharam == []
+    assert extras_vistos == [[]]

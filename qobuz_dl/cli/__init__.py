@@ -2468,11 +2468,7 @@ async def _retry_fila(qobuz: Any, arguments: Any) -> int:
                     item.dono == "qobuz"
                     and item.perfil == perfil_ativo
                     and destino_sessao
-                    and not any(
-                        flag in ("-d", "--directory")
-                        or flag.startswith(("-d=", "--directory="))
-                        for flag in flags_item
-                    )
+                    and not _fila.tem_destino_guardado(flags_item)
                 ):
                     extras_retry = ["-d", destino_sessao]
                 dados = await _fila.delegar_item(

@@ -2525,6 +2525,16 @@ def flag_que_nao_baixa(flags: Iterable[str]) -> str:
     return next((f for f in flags if f in FLAGS_QUE_NAO_BAIXAM), "")
 
 
+def tem_destino_guardado(flags: Iterable[str]) -> bool:
+    """True se as flags já pedem pasta (`-d PASTA`, `-dPASTA`, `--directory=PASTA`)."""
+    return any(
+        flag in ("-d", "--directory")
+        or flag.startswith(("-d=", "--directory="))
+        or (flag.startswith("-d") and len(flag) > 2 and not flag.startswith("--"))
+        for flag in flags
+    )
+
+
 def comando_delegacao(
     item: Item, *, sessao_atalho: bool = True, extra_flags: Iterable[str] = ()
 ) -> list[str]:
@@ -3009,11 +3019,7 @@ async def consumir(
                         item_virtual.dono == PROGRAMA_LOCAL
                         and item_virtual.perfil == perfil_ambiente(PROGRAMA_LOCAL)
                         and destino_nativo
-                        and not any(
-                            flag in ("-d", "--directory")
-                            or flag.startswith(("-d=", "--directory="))
-                            for flag in item_virtual.flags
-                        )
+                        and not tem_destino_guardado(item_virtual.flags)
                     ):
                         # Mesmo perfil delegado só pelas flags: o destino
                         # da sessão (`dl -d PASTA @fila`) continua valendo
