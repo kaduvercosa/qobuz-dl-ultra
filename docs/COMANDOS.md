@@ -32,6 +32,7 @@ Para a ajuda completa de um comando no terminal: `qobuz-dl <comando> --help`.
 - [`duplicates`](#duplicates)
 - [`cleanup`](#cleanup)
 - [`fila`](#fila)
+- [`adicionar`](#adicionar)
 - [`sync-db`](#sync-db)
 - [`watch`](#watch)
 - [`update`](#update)
@@ -1042,12 +1043,40 @@ Fila única compartilhada (Qobuz + Tidal) do Atalho do iOS: adicionar, listar, n
 
 | Opção | Valor | O que faz | Padrão |
 | :--- | :--- | :--- | :--- |
-| `action` | `adicionar|listar|nome|repetir|retry|limpar|baixar|remover` | o que fazer (padrão: listar) | `listar` |
+| `action` | `adicionar|add|listar|nome|repetir|retry|limpar|baixar|remover` | o que fazer (padrão: listar) | `listar` |
 | `LINK` | `LINK` | links do Qobuz/Tidal (adicionar, nome, baixar), o que limpar (tudo, pendentes ou falhos), posição/link p/ remover ou o N do retry |  |
 | `--max-workers`, `--concurrency` | `N` | número máximo de downloads paralelos (padrão: 3; 1 = sequencial; também lê max_workers do config.ini) |  |
 | `--segment-workers` | `N` | threads usadas internamente no fallback de download segmentado |  |
 | `--download-parts` | `N` | conexões por arquivo de áudio inteiro (1 a 4; padrão: 1 -- uma só). Divide o arquivo em faixas de bytes; se o servidor não aceitar, volta sozinho para uma conexão. Com --max-workers > 1 o total de conexões é limitado |  |
-| `--simular` |  | com 'retry': lista o que tentaria, sem baixar nem mexer na fila |  |
+| `--simular` |  | com 'adicionar': mostra o que entraria, sem gravar nem consultar o nome; com 'retry': lista o que tentaria, sem baixar nem mexer na fila |  |
+| `--atalho` |  | modo Atalho do iOS (a-Shell 'Execute Long Command'): avisa cada etapa no banner do iOS, deixa o terminal silencioso e devolve um resumo em texto puro no fim |  |
+| `--atalho-json` |  | com --atalho: acrescenta ao resumo final uma linha JSON ({"ok":true,"albuns":3,"novas":35,"falhas":0}) para o Atalho ler |  |
+| `-v`, `--verbose` |  | mostra mensagens de diagnóstico (nível DEBUG) |  |
+| `--quiet` |  | mostra apenas avisos e erros (bom para cron/scripts) |  |
+| `--no-color` |  | desliga as cores ANSI (respeita também a variável NO_COLOR) |  |
+| `--ui` | `auto|compact|comfortable|cartao|compacto|tabela` | densidade visual: auto detecta a largura; compact usa cartões para celular/iPad; comfortable privilegia detalhes (cartao\|compacto\|tabela, valores antigos do tidal, viram --layout) |  |
+| `--layout`, `--interactive-layout` | `auto|cartao|compacto|tabela` | layout do seletor interativo (interactive_layout no config.ini) |  |
+| `--log-level` | `DEBUG|INFO|WARNING|ERROR|CRITICAL` | controle fino do logger (sobrepõe -v/--quiet). Útil pra isolar ruído de rede/retry sem ligar todo o DEBUG do programa |  |
+| `--perfil`, `--profile` | `NOME` | usa outra conta: config.ini, token e bancos separados em perfis/NOME (também QOBUZ_DL_PROFILE). Sem a opção, vale o perfil padrão |  |
+| `--proxy` | `URL` | usa um proxy em todas as conexões (http://, https://, socks5://; também QOBUZ_DL_PROXY; socks5 já vem no httpx[http2,socks]) |  |
+
+## adicionar
+
+atalho p/ fila adicionar: coloca links do Qobuz/Tidal na fila única e confirma com o nome (Artista — Título), sem login; --simular não grava.
+
+**Uso:** `qobuz-dl adicionar LINK [LINK ...] [--simular] [flags de download]`
+
+**Apelidos:** `add`
+
+**Saída diferente de 0:** 2 se falta o link ou algum link não é do Qobuz/Tidal (o mesmo que 'fila adicionar'; --simular não grava)
+
+| Opção | Valor | O que faz | Padrão |
+| :--- | :--- | :--- | :--- |
+| `LINK` | `LINK` | links do Qobuz/Tidal p/ a fila única |  |
+| `--max-workers`, `--concurrency` | `N` | número máximo de downloads paralelos (padrão: 3; 1 = sequencial; também lê max_workers do config.ini) |  |
+| `--segment-workers` | `N` | threads usadas internamente no fallback de download segmentado |  |
+| `--download-parts` | `N` | conexões por arquivo de áudio inteiro (1 a 4; padrão: 1 -- uma só). Divide o arquivo em faixas de bytes; se o servidor não aceitar, volta sozinho para uma conexão. Com --max-workers > 1 o total de conexões é limitado |  |
+| `--simular` |  | mostra o que entraria, sem gravar nem consultar o nome |  |
 | `--atalho` |  | modo Atalho do iOS (a-Shell 'Execute Long Command'): avisa cada etapa no banner do iOS, deixa o terminal silencioso e devolve um resumo em texto puro no fim |  |
 | `--atalho-json` |  | com --atalho: acrescenta ao resumo final uma linha JSON ({"ok":true,"albuns":3,"novas":35,"falhas":0}) para o Atalho ler |  |
 | `-v`, `--verbose` |  | mostra mensagens de diagnóstico (nível DEBUG) |  |

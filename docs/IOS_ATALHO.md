@@ -72,6 +72,7 @@ python3 -m qobuz_dl.atalho
   ```bash
   qobuz-dl fila                       # = listar: o que espera, baixa e falhou
   qobuz-dl fila adicionar "LINK"      # coloca na fila (aceita vários links)
+  qobuz-dl adicionar "LINK"           # atalho exato do fila adicionar (idem qdl/python3 -m qobuz_dl)
   qobuz-dl fila nome "LINK"           # mostra [ QOBUZ · ÁLBUM ] Artista — Título
   qobuz-dl retry --atalho             # Long Command: baixa só o que faltou/falhou
   qobuz-dl retry --simular            # só lista o que repetiria (não mexe)
@@ -81,7 +82,7 @@ python3 -m qobuz_dl.atalho
   qobuz-dl fila remover 1             # tira o 1º esperando (ou: remover "LINK")
   ```
 
-  Os Atalhos continuam usando `python3 -m qobuz_dl.fila ...`, que é mais rápido por não carregar o programa inteiro. Perfil não cria fila separada: `--perfil NOME` (ou `QOBUZ_DL_PROFILE=NOME`) grava o perfil no item, a fila é uma só para todos os perfis e a delegação usa o perfil do item no programa dono: `qobuz-dl --perfil casa fila adicionar "LINK"`, `python3 -m qobuz_dl.fila --perfil casa adicionar "LINK"`.
+  Os Atalhos continuam usando `python3 -m qobuz_dl.fila ...`, que é mais rápido por não carregar o programa inteiro. Perfil não cria fila separada: `--perfil NOME` (ou `QOBUZ_DL_PROFILE=NOME`) grava o perfil no item, a fila é uma só para todos os perfis e a delegação usa o perfil do item no programa dono: `qobuz-dl --perfil casa fila adicionar "LINK"`, `qobuz-dl adicionar "LINK" --perfil casa`, `python3 -m qobuz_dl.fila --perfil casa adicionar "LINK"`. Flags de download depois do link (ex.: `qobuz-dl adicionar "LINK" -q 27`) ficam guardadas no item p/ o programa dono, e `--simular` (`qobuz-dl adicionar --simular "LINK"`) mostra o que entraria sem gravar nem consultar o nome; `--help` antes do link é ajuda e depois do link é flag guardada.
 
   O alerta do "adicionar" diz se há download rodando (`Há um download em andamento: este link entra sozinho.`) ou não (`Nenhum download rodando: inicie o Long Command.`): use o texto num **If** do Atalho para iniciar o Long Command só quando for preciso. Link repetido ou que não é do Qobuz nem do Tidal é recusado. O banner ganha o prefixo `Fila 3/5 ·` (só com mais de um link), o anel é por link e o resumo final é único, com o programa em cada item (`[ QOBUZ · ÁLBUM ]`, `[ TIDAL · PLAYLIST ]`, `[ LINKS QUE FALHARAM ]`) e `Fila: 5 links · 1 não baixou`. Link do outro programa roda no dono em sessão externa: banner com prefixo `Fila 2/5 ·`, resumo do link suprimido e só o JSON devolvido para o consumidor agregar. Se o programa dono não estiver instalado, o item vai para `.falhou` com a instrução de instalação, os demais seguem e `repetir` depois de instalar resolve. A fila fica em `<config ultra-dl>/fila`, um arquivo por link (`.link`/`.andamento`/`.falhou`, marca `ativo`, cache `nomes.json` compartilhado), por isso dois Atalhos nunca se atrapalham e só um consumidor roda por vez, venha ele do Qobuz, do Tidal ou do `udl`. O comando termina quando a fila esvazia: esperar parado faria o iOS cancelar por falta de progresso. Cada link baixa sozinho, sem o paralelismo do lote de faixas. Um link adicionado depois do fim fica pendente até o próximo Long Command.
 

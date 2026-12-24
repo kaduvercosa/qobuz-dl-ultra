@@ -103,6 +103,10 @@ EXEMPLOS = {
         "fila [adicionar|listar|nome|repetir|retry|limpar|baixar|remover] [LINK ...]",
         "fila retry",
     ),
+    "adicionar": (
+        "adicionar LINK [LINK ...] [--simular] [flags de download]",
+        'adicionar "LINK"',
+    ),
     "update": ("update [--check] [-y]", "update --check"),
     "completion": ("completion [bash|zsh|fish|powershell]", "completion bash"),
     "hooks": ("hooks exemplos", "hooks exemplos"),

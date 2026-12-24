@@ -1750,23 +1750,35 @@ class Fila:
             return 0
 
     # -- quem adiciona -----------------------------------------------------
-    def adicionar(self, link: str, perfil: str | None = None) -> Adicao:
+    def adicionar(
+        self,
+        link: str,
+        perfil: str | None = None,
+        flags: Iterable[str] = (),
+    ) -> Adicao:
         """Coloca um link (Qobuz ou Tidal) na fila única.
 
         ``perfil=None`` grava o perfil em vigor do programa dono (env);
         perfil explícito (``--perfil``) vale p/ os dois serviços. A fila é
-        uma só p/ todos os perfis: o perfil mora no item.
+        uma só p/ todos os perfis: o perfil mora no item. ``flags`` são as
+        flags de download guardadas no item (as que vêm depois do link no
+        `adicionar`, como no `udl fila adicionar`), p/ o dono baixar com
+        elas.
         """
-        return self.adicionar_varios([link], perfil=perfil)[0]
+        return self.adicionar_varios([link], perfil=perfil, flags=flags)[0]
 
     def adicionar_varios(
-        self, links: list[str], perfil: str | None = None
+        self,
+        links: list[str],
+        perfil: str | None = None,
+        flags: Iterable[str] = (),
     ) -> list[Adicao]:
         """Adiciona vários links com UMA listagem da fila (ordem de chegada)."""
         try:
             perfil_explicito = None if perfil is None else perfil_valido(perfil)
         except ValueError:
             return [Adicao(str(link).strip(), "invalido") for link in links]
+        flags_lista = [str(f) for f in flags if str(f)]
         rodando = self.esta_ativo()
         pendentes = self.pendentes()
         # Identidade do pedido = link + perfil: o mesmo álbum p/ dois
@@ -1828,7 +1840,9 @@ class Fila:
             instante += 1
             temporario = os.path.join(self.dir, f".tmp-{base}")
             with open(temporario, "w", encoding="utf-8") as arquivo:
-                arquivo.write(_texto_item(link, programa, perfil_item))
+                arquivo.write(
+                    _texto_item(link, programa, perfil_item, flags=flags_lista)
+                )
             destino = os.path.join(self.dir, base + SUFIXO_PENDENTE)
             _com_retry_windows(functools.partial(os.replace, temporario, destino))
             total += 1
@@ -1842,6 +1856,7 @@ class Fila:
                         "pendente",
                         programa=programa,
                         perfil=perfil_item,
+                        flags=list(flags_lista),
                     )
                 )
             resultado.append(
@@ -3393,9 +3408,125 @@ def _aviso_sem_nome() -> str:
     return f"\n\nSem o nome: {motivo}" if motivo else ""
 
 
-def _comando_adicionar(fila: Fila, links: list[str], perfil: str | None = None) -> int:
+# Opções do próprio `adicionar` (não são flags guardadas): as globais/de
+# rede do programa e o `--simular`. Qualquer outra flag depois do primeiro
+# link é flag de download guardada no item, como no `udl fila adicionar`.
+_OPCOES_ADICIONAR_SEM_VALOR = frozenset(
+    {
+        "--simular",
+        "--atalho",
+        "--atalho-json",
+        "--no-color",
+        "--quiet",
+        "-v",
+        "--verbose",
+    }
+)
+_OPCOES_ADICIONAR_COM_VALOR = frozenset(
+    {
+        "--perfil",
+        "--profile",
+        "--proxy",
+        "--max-workers",
+        "--concurrency",
+        "--segment-workers",
+        "--download-parts",
+        "--ui",
+        "--layout",
+        "--interactive-layout",
+        "--log-level",
+    }
+)
+
+
+def separar_adicionar(
+    argumentos: Iterable[str],
+) -> tuple[list[str], list[str], list[str]]:
+    """Separa ``(links, opções do adicionar, flags guardadas)``.
+
+    Mesma regra do ultra-core: os links são os posicionais antes da
+    primeira flag de download; depois dela, tudo é flag guardada no item
+    (o valor de uma flag pode parecer link e não vira item). As opções
+    do próprio comando (`--simular`, `--perfil NOME`, `--proxy URL`,
+    `--atalho`, rede/saída) são reconhecidas antes dessa fronteira, e o
+    `--simular` vale em qualquer posição antes do `--`. `-h`/`--help`
+    antes do primeiro link é pedido de ajuda (fica nas opções); depois
+    do link é flag guardada. Flag desconhecida antes de qualquer link
+    fica nas opções, p/ o argparse recusar com uso errado (código 2) em
+    vez de guardar um pedido sem link. Depois de `--`, sem link ainda os
+    posicionais são links; com link, o resto é flag guardada.
+    """
+    links: list[str] = []
+    opcoes: list[str] = []
+    guardadas: list[str] = []
+    args = [str(a) for a in argumentos]
+    i = 0
+    while i < len(args):
+        arg = args[i]
+        if guardadas:
+            if arg == "--simular":
+                opcoes.append(arg)
+            else:
+                guardadas.append(arg)
+            i += 1
+            continue
+        if arg == "--":
+            resto = args[i + 1 :]
+            if links:
+                guardadas.extend(resto)
+            else:
+                links.extend(resto)
+            break
+        nome = arg.partition("=")[0]
+        if arg in _OPCOES_ADICIONAR_SEM_VALOR or (
+            nome in _OPCOES_ADICIONAR_COM_VALOR and "=" in arg
+        ):
+            opcoes.append(arg)
+            i += 1
+        elif arg in _OPCOES_ADICIONAR_COM_VALOR:
+            opcoes.extend(args[i : i + 2])
+            i += 2
+        elif arg.startswith("-") and arg != "-":
+            # Depois do link é flag guardada (inclusive --help); antes,
+            # fica nas opções p/ ajuda/uso errado do argparse.
+            if links:
+                guardadas.append(arg)
+            else:
+                opcoes.append(arg)
+            i += 1
+        else:
+            links.append(arg)
+            i += 1
+    return links, opcoes, guardadas
+
+
+def _comando_adicionar(
+    fila: Fila,
+    links: list[str],
+    perfil: str | None = None,
+    flags: Iterable[str] = (),
+    simular: bool = False,
+) -> int:
+    flags_lista = [str(f) for f in flags if str(f)]
+    if simular:
+        # Simular não grava nem consulta nome na rede: só mostra o que
+        # entraria (cache/slug), fila intacta -- igual ao ultra-core.
+        nomes = fila.nomes_dos_links(links, rede=False)
+        linhas = [
+            f"Simulação: {len(links)} item(ns) entrariam na fila "
+            "(nada foi gravado)" + (" (com flags guardadas)" if flags_lista else "")
+        ]
+        invalido = False
+        for link, nome in zip(links, nomes):
+            if chave_geral(link) is None:
+                invalido = True
+                linhas.append(f"Link não reconhecido: {link_curto(link)}")
+            else:
+                linhas.append(rotulo_com_nome(link, nome))
+        print("\n".join(linhas))
+        return 2 if invalido else 0
     _ultimo_erro.clear()
-    adicoes = fila.adicionar_varios(links, perfil=perfil)
+    adicoes = fila.adicionar_varios(links, perfil=perfil, flags=flags_lista)
     nomes = fila.nomes_dos_links(
         [a.link if a.resultado != "invalido" else "" for a in adicoes],
         orcamento_s=LISTAR_ORCAMENTO_S,
@@ -3472,6 +3603,9 @@ def _comando_listar(fila: Fila) -> int:
             extras = []
             if item.perfil:
                 extras.append(f"perfil {item.perfil}")
+            if item.flags:
+                # Sem os valores: flag pode trazer caminho/proxy.
+                extras.append("flags guardadas")
             if item.motivo:
                 extras.append(_motivo_curto(item.motivo))
             extra = f" ({'; '.join(extras)})" if extras else ""
@@ -3503,7 +3637,7 @@ def _comando_nome(fila: Fila, links: list[str]) -> int:
     return 0
 
 
-ACOES = ("adicionar", "listar", "nome", "repetir", "retry", "limpar", "remover")
+ACOES = ("adicionar", "add", "listar", "nome", "repetir", "retry", "limpar", "remover")
 LIMPAR_OPCOES = ("tudo", "falhos", "pendentes")
 
 
@@ -3659,20 +3793,29 @@ def executar(
     argumentos: Iterable[str] = (),
     fila: Fila | None = None,
     perfil: str | None = None,
+    flags: Iterable[str] = (),
+    simular: bool = False,
 ) -> int:
     """Roda uma ação da fila e devolve o código de saída.
 
-    É o que `qobuz-dl fila AÇÃO ...` usa (sem login nem rede, exceto a consulta
-    do nome do link). `python3 -m qobuz_dl.fila` faz o mesmo pelo argparse
-    daqui. Uso errado devolve 2 e escreve no stderr.
+    É o que `qobuz-dl fila AÇÃO ...` e a porta top-level
+    `qobuz-dl adicionar LINK ...` usam (sem login nem rede, exceto a
+    consulta do nome do link). `python3 -m qobuz_dl.fila` faz o mesmo
+    pelo argparse daqui. ``flags``/``simular`` valem p/ o `adicionar`
+    (flags de download guardadas no item; simular não grava nem
+    consulta o nome). Uso errado devolve 2 e escreve no stderr.
     """
     itens = [str(a) for a in argumentos]
     f = fila or Fila()
+    if acao == "add":  # apelido de adicionar, como no ultra-core
+        acao = "adicionar"
     if acao in ("adicionar", "nome"):
         if not itens:
             return _uso(f"Uso: qobuz-dl fila {acao} LINK [LINK ...]")
         if acao == "adicionar":
-            return _comando_adicionar(f, itens, perfil=perfil)
+            return _comando_adicionar(
+                f, itens, perfil=perfil, flags=flags, simular=simular
+            )
         return _comando_nome(f, itens)
     if acao == "limpar":
         o_que = itens[0] if itens else "tudo"
@@ -3713,8 +3856,17 @@ def main(argv: list[str] | None = None) -> int:
         help="perfil gravado no item adicionado (fila única p/ todos)",
     )
     sub = parser.add_subparsers(dest="acao", required=True)
-    add = sub.add_parser("adicionar", help="coloca um ou mais links na fila")
-    add.add_argument("LINK", nargs="+")
+    add = sub.add_parser(
+        "adicionar",
+        aliases=["add"],
+        help="coloca um ou mais links na fila (flags depois do link ficam guardadas no item)",
+    )
+    add.add_argument("LINK", nargs="*")
+    add.add_argument(
+        "--simular",
+        action="store_true",
+        help="mostra o que entraria, sem gravar nem consultar o nome",
+    )
     sub.add_parser("listar", help="mostra o que está na fila e o andamento")
     nm = sub.add_parser("nome", help="mostra o tipo, o artista e o título de um link")
     nm.add_argument("LINK", nargs="+")
@@ -3742,10 +3894,51 @@ def main(argv: list[str] | None = None) -> int:
         default="tudo",
         help="o que apagar (padrão: pendentes e falhos)",
     )
-    args = parser.parse_args(argv)
+    # `adicionar LINK [flags]`: separa links/opções/flags guardadas antes
+    # do argparse (flag de download depois do link não é erro de uso, e
+    # `--help` depois do link é flag guardada, não ajuda).
+    bruto = list(sys.argv[1:] if argv is None else argv)
+    flags_guardadas: list[str] = []
+    indice_acao = next(
+        (i for i, a in enumerate(bruto) if a in ("adicionar", "add")), None
+    )
+    if indice_acao is not None and all(
+        a.startswith("-")
+        or (i > 0 and bruto[i - 1] in ("--dir", "--perfil", "--profile"))
+        for i, a in enumerate(bruto[:indice_acao])
+    ):
+        links, opcoes, flags_guardadas = separar_adicionar(bruto[indice_acao + 1 :])
+        perfil_opcao = None
+        resto_opcoes: list[str] = []
+        i = 0
+        while i < len(opcoes):
+            if opcoes[i] in ("--perfil", "--profile") and i + 1 < len(opcoes):
+                perfil_opcao = opcoes[i + 1]
+                i += 2
+            elif opcoes[i].startswith(("--perfil=", "--profile=")):
+                perfil_opcao = opcoes[i].partition("=")[2]
+                i += 1
+            else:
+                resto_opcoes.append(opcoes[i])
+                i += 1
+        bruto = [
+            *bruto[: indice_acao + 1],
+            *links,
+            *resto_opcoes,
+        ]
+        if perfil_opcao is not None:
+            bruto = ["--perfil", perfil_opcao, *bruto]
+    args = parser.parse_args(bruto)
     fila = Fila(args.dir)
-    if args.acao in ("adicionar", "nome"):
-        return executar(args.acao, args.LINK, fila, perfil=args.perfil)
+    if args.acao in ("adicionar", "add", "nome"):
+        return executar(
+            args.acao,
+            args.LINK,
+            fila,
+            perfil=args.perfil,
+            flags=flags_guardadas,
+            simular=bool(getattr(args, "simular", False)),
+        )
     if args.acao == "limpar":
         return executar("limpar", [args.o_que], fila)
     if args.acao == "remover":

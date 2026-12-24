@@ -108,7 +108,7 @@ alerta por issue para afirmar. O estado de cada modelo está em
 - A pasta resolvida nunca é devolvida com o prefixo estendido `\\?\`: ele é detalhe de chamada ao Win32, não identidade da pasta. Prefixo já gravado é normalizado na leitura e UNC continua `\\servidor\share\...`.
 - Fora de iOS/macOS, candidatos iCloud do a-Shell não são fingidos: no Windows/Linux, `icloud:` só resolve com `QOBUZ_DL_ICLOUD` apontando para uma pasta existente.
 - Substituição/renomeação/remoção atômicas repetem sob WinError 5/32/33 (leitor, antivírus ou outro comando segurando o arquivo), incluindo fila, journals, config e credenciais.
-- A fila do Atalho é única e compartilhada entre Qobuz, Tidal e `udl` (`<config ultra-dl>/fila`; no iOS/a-Shell, `Documents/.ultra-dl/fila`; `ULTRA_DL_FILA_DIR` muda o lugar p/ os três, variáveis antigas no mesmo lugar): qualquer porta aceita link dos dois serviços, quem baixa delega o link do outro programa ao dono e o perfil fica gravado no item. Detalhes em `docs/IOS_ATALHO.md` do repositório.
+- A fila do Atalho é única e compartilhada entre Qobuz, Tidal e `udl` (`<config ultra-dl>/fila`; no iOS/a-Shell, `Documents/.ultra-dl/fila`; `ULTRA_DL_FILA_DIR` muda o lugar p/ os três, variáveis antigas no mesmo lugar): qualquer porta aceita link dos dois serviços (`qobuz-dl adicionar "LINK"` é alias exato de `fila adicionar`, como no ultra-core; `--simular` não grava nem consulta o nome e flags depois do link ficam guardadas no item), quem baixa delega o link do outro programa ao dono e o perfil fica gravado no item. Detalhes em `docs/IOS_ATALHO.md` do repositório.
 - A imagem Docker inclui `/setup/iniciar.py` e o usa como entrypoint; o compose monta o mesmo caminho.
 
 ## Extras opcionais e ponte de utilidades (a partir da 2.7.12)

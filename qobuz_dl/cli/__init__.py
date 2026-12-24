@@ -2065,6 +2065,7 @@ _COMMAND_DESCRIPTIONS_PT = {
     "duplicates": "Acha faixas repetidas e diz qual cópia fica; --mover leva as sobras para _duplicatas (sem apagar) e --desfazer devolve; --historico lista as faixas baixadas mais de uma vez; --por-isrc também junta a mesma gravação em lançamentos diferentes; --versoes só informa a mesma música em versões diferentes.",
     "cleanup": "Limpa temporários de download abandonados e pastas vazias. Simula por padrão; --apagar remove de verdade.",
     "fila": "Fila única compartilhada (Qobuz + Tidal) do Atalho do iOS: adicionar, listar, nome, repetir, retry, limpar, baixar e remover (direto no terminal, o mesmo que dl @fila).",
+    "adicionar": "atalho p/ fila adicionar: coloca links do Qobuz/Tidal na fila única e confirma com o nome (Artista — Título), sem login; --simular não grava.",
     "update": "Confere o PyPI e atualiza o programa pelo jeito certo (pip, pipx, Docker, a-Shell). --check só confere.",
     "completion": "Gera o autocompletar do shell (bash, zsh, fish, powershell) a partir dos comandos reais.",
     "hooks": "Exemplos de hooks (--on-complete/--on-finish) para PowerShell, CMD, bash/zsh e Termux, com os dados em variáveis QOBUZ_DL_*.",
@@ -2232,6 +2233,7 @@ def _print_welcome_screen() -> None:
         "organize",
         "config",
         "fila",
+        "adicionar",
         "completion",
         "hooks",
         "update",
@@ -2771,6 +2773,9 @@ def _dispensa_assistente(argv: list) -> bool:
     )
     if comando in comandos_auth and (oauth_solicitado or login_oauth):
         return True
+    # `adicionar` (top-level) é o `fila adicionar`: só grava na fila.
+    if comando in ("adicionar", "add"):
+        return True
     # `fila` só lê e grava a pasta da fila; `fila baixar`/`fila retry`
     # entram na conta só p/ item nativo selecionado.
     if comando == "fila":
@@ -3153,8 +3158,59 @@ def _lyrics_extras_do_modo(progress: Any, refazer: bool) -> dict[str, Any]:
     return extras
 
 
+# Flags de download guardadas no item pelo `adicionar`/`fila adicionar`
+# da rodada atual (separadas do argv antes do argparse, que as recusaria).
+_FLAGS_GUARDADAS_ADICIONAR: list[str] = []
+
+
+def _normalizar_adicionar(argv: list[str]) -> list[str]:
+    """Tira as flags guardadas do `adicionar`/`fila adicionar` do argv.
+
+    Devolve o argv limpo (comando + links + opções do próprio comando,
+    links antes das opções p/ o argparse não perder link depois de
+    `--simular`) e guarda as flags de download em
+    `_FLAGS_GUARDADAS_ADICIONAR`, p/ o handler offline gravar no item.
+    Sem `adicionar` na linha, devolve o argv intacto. `--help` antes do
+    link continua no argv (ajuda, sem adicionar); depois do link vira
+    flag guardada, como no ultra-core.
+    """
+    global _FLAGS_GUARDADAS_ADICIONAR
+    _FLAGS_GUARDADAS_ADICIONAR = []
+    comando = _find_command(argv)
+    if comando not in ("adicionar", "add", "fila"):
+        return argv
+    # Posição do comando pulando valor de flag global (perfil pode se
+    # chamar "adicionar"/"fila").
+    indice = 0
+    pula = False
+    for i, arg in enumerate(argv):
+        if pula:
+            pula = False
+            continue
+        if arg in _FLAGS_COM_VALOR_GLOBAIS:
+            pula = True
+            continue
+        if arg == comando:
+            indice = i
+            break
+    resto = argv[indice + 1 :]
+    if comando == "fila":
+        if not resto or resto[0] not in ("adicionar", "add"):
+            return argv
+        prefixo = argv[: indice + 2]
+        resto = resto[1:]
+    else:
+        prefixo = argv[: indice + 1]
+    from qobuz_dl import fila as _fila
+
+    links, opcoes, guardadas = _fila.separar_adicionar(resto)
+    _FLAGS_GUARDADAS_ADICIONAR = guardadas
+    return [*prefixo, *links, *opcoes]
+
+
 async def async_main() -> None:
     main_started = time.perf_counter()
+    sys.argv = [sys.argv[0], *_normalizar_adicionar(sys.argv[1:])]
     await _initial_checks()
     _partida_antecipada()
     _startup_timing("checagens iniciais concluídas", main_started)
@@ -3249,28 +3305,41 @@ async def async_main() -> None:
             await _atalho_cedo.encerrar(_modo_cedo, _codigo_cedo == 0)
             sys.exit(_codigo_cedo)
 
-    if offline_command == "fila" and getattr(offline_args, "action", "") not in (
-        "baixar",
-        "retry",
+    if offline_command in ("adicionar", "add") or (
+        offline_command == "fila"
+        and getattr(offline_args, "action", "") not in ("baixar", "retry")
     ):
         update_task.cancel()  # só mexe na pasta da fila; não precisa de rede
         from qobuz_dl import fila as _fila
 
-        try:
-            # O nome do link consulta a API: o proxy (flag/env/INI) vale aqui.
-            rede.configurar(
-                proxy=getattr(offline_args, "proxy", None),
-                proxy_config=_proxy_do_ini(),
-            )
-        except rede.RedeErro as erro:
-            ui.error(f"Erro: {erro}")
-            sys.exit(2)
+        # Porta top-level `adicionar` = `fila adicionar` (mesma fila,
+        # mesma confirmação); as demais ações da fila seguem iguais.
+        acao_fila = (
+            "adicionar"
+            if offline_command in ("adicionar", "add")
+            else getattr(offline_args, "action", "listar")
+        )
+        simular_adicionar = acao_fila in ("adicionar", "add") and bool(
+            getattr(offline_args, "simular", False)
+        )
+        if not simular_adicionar:
+            try:
+                # O nome do link consulta a API: o proxy (flag/env/INI) vale aqui.
+                rede.configurar(
+                    proxy=getattr(offline_args, "proxy", None),
+                    proxy_config=_proxy_do_ini(),
+                )
+            except rede.RedeErro as erro:
+                ui.error(f"Erro: {erro}")
+                sys.exit(2)
 
         sys.exit(
             _fila.executar(
-                getattr(offline_args, "action", "listar"),
+                acao_fila,
                 getattr(offline_args, "items", []),
                 perfil=getattr(offline_args, "perfil", None),
+                flags=_FLAGS_GUARDADAS_ADICIONAR,
+                simular=simular_adicionar,
             )
         )
 
