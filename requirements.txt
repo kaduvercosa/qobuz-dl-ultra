@@ -30,4 +30,4 @@ prompt_toolkit
 packaging
 colorama>=0.4.6
 certifi
-tomli>=2.0.1; python_version < "3.11"
+tomli>=2.5.0; python_version < "3.11"
