@@ -33,7 +33,11 @@ pytestmark = pytest.mark.unit
 async def test_relatorio_le_e_grava_fora_do_loop(tmp_path, monkeypatch):
     principal = threading.get_ident()
     threads = []
-    carregar, gravar = pp._load_report, pp._save_report
+    # _load_report da ponte não propaga p/ o núcleo (wrapper): o
+    # espião vai direto no módulo do núcleo, que é quem lê por dentro.
+    from ultra_core.auxiliares import relatorio as _relatorio_nucleo
+
+    carregar, gravar = _relatorio_nucleo._load_report, pp._save_report
 
     def carregar_espiao(path):
         threads.append(("load", threading.get_ident()))
@@ -44,7 +48,7 @@ async def test_relatorio_le_e_grava_fora_do_loop(tmp_path, monkeypatch):
         threads.append(("save", threading.get_ident()))
         return gravar(path, report, **kwargs)
 
-    monkeypatch.setattr(pp, "_load_report", carregar_espiao)
+    monkeypatch.setattr(_relatorio_nucleo, "_load_report", carregar_espiao)
     monkeypatch.setattr(pp, "_save_report", gravar_espiao)
 
     pasta = str(tmp_path)
@@ -104,6 +108,8 @@ async def test_atualizacoes_concorrentes_da_mesma_pasta_nao_se_perdem(tmp_path):
     import json
     import os
 
+    # Updates concorrentes moram no diário; o finalize materializa.
+    await pp.finalize_report(pasta, completo=True)
     with open(os.path.join(pasta, pp.REPORT_FILENAME), encoding="utf-8") as f:
         texto = f.read()
     assert len(json.loads(texto)) > 0

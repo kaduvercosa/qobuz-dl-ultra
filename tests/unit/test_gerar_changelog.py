@@ -589,6 +589,33 @@ class TestCadeiaDeProvedores:
         provedores = gc._montar_provedores(self.CHAVES, list(gc.ORDEM_PADRAO))
         assert [p.nome for p in provedores] == ["gemini", "groq", "mistral", "github"]
 
+    def test_muse_primeiro_com_chave_url_modelo_e_override(self):
+        ambiente = {**self.CHAVES, "MODEL_API_KEY": "mk"}
+        provedores = gc._montar_provedores(ambiente, list(gc.ORDEM_PADRAO))
+        assert [p.nome for p in provedores] == [
+            "muse",
+            "gemini",
+            "groq",
+            "mistral",
+            "github",
+        ]
+        muse = provedores[0]
+        assert muse.base_url == "https://api.meta.ai/v1"
+        assert muse.modelo == "muse-spark-1.3"
+        assert muse.token == "mk"
+        espec = gc.PROVEDORES["muse"]
+        assert espec.chave_env == "MODEL_API_KEY"
+        assert espec.base_url == gc.MUSE_BASE_URL
+        assert espec.modelo == gc.MODELO_MUSE_PADRAO
+        ambiente["CHANGELOG_MODELO_MUSE"] = "muse-outro"
+        (muse2,) = gc._montar_provedores(ambiente, ["muse"])
+        assert muse2.modelo == "muse-outro"
+
+    def test_sem_model_api_key_cadeia_segue_como_antes(self):
+        provedores = gc._montar_provedores(self.CHAVES, list(gc.ORDEM_PADRAO))
+        assert [p.nome for p in provedores] == ["gemini", "groq", "mistral", "github"]
+        assert gc.ORDEM_PADRAO[0] == "muse"
+
     def test_ordem_pedida_e_respeitada_sem_repetir(self):
         provedores = gc._montar_provedores(
             self.CHAVES, ["mistral", "groq", "mistral", "cerebras"]
@@ -683,6 +710,7 @@ class TestCadeiaDeProvedores:
 
     def test_rotulos_dos_provedores(self):
         for nome, rotulo in (
+            ("muse", "Muse"),
             ("openrouter", "OpenRouter"),
             ("mistral", "Mistral"),
             ("cerebras", "Cerebras"),
@@ -693,3 +721,35 @@ class TestCadeiaDeProvedores:
                 token="t", modelo=espec.modelo, base_url=espec.base_url
             )
             assert gc._rotulo_modelo(config) == f"{rotulo}: {espec.modelo}"
+
+
+class TestWorkflowChangelog:
+    """Contrato do workflow reutilizável (regressão do run do ultra-core).
+
+    `github.workflow_sha` é o commit do chamador no repositório
+    consumidor -- ref inexistente aqui, o checkout do gerador quebrava
+    com "remote upload-pack: not our ref". O commit deste workflow
+    reutilizável é `job.workflow_sha`.
+    """
+
+    def _texto(self, *partes):
+        caminho = os.path.join(os.path.dirname(__file__), "..", "..", *partes)
+        with open(caminho, encoding="utf-8") as arquivo:
+            return arquivo.read()
+
+    def test_checkout_do_gerador_usa_job_workflow_sha(self):
+        texto = self._texto(".github", "workflows", "changelog.yml")
+        assert "ref: ${{ job.workflow_sha }}" in texto
+        assert "ref: ${{ github.workflow_sha }}" not in texto
+
+    def test_modelo_colavel_identico_ao_ativo(self):
+        ativo = self._texto(".github", "workflows", "changelog.yml")
+        modelo = self._texto("docs", "ci-colavel", "changelog.yml")
+        assert modelo == ativo
+
+    def test_model_api_key_no_env_e_na_lista_de_ativos(self):
+        texto = self._texto(".github", "workflows", "changelog.yml")
+        assert "MODEL_API_KEY: ${{ secrets.MODEL_API_KEY }}" in texto
+        assert "for NOME in MODEL_API_KEY GEMINI_API_KEY" in texto
+        assert "CHANGELOG_MODELO_MUSE: ${{ vars.CHANGELOG_MODELO_MUSE }}" in texto
+        assert "ordem padrão: muse, gemini, groq" in texto

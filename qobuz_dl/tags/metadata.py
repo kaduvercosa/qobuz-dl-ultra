@@ -15,7 +15,7 @@
 # # O COMMENT tem endereço fixo por categoria/slot (01 ORIGEM ... 08 NOTAS,
 # # cabeçalho só no painel, slot vazio colapsa, nota sempre no fim): quem
 # # monta/mescla é a ponte `qobuz_dl.tags.comentario` (núcleo novo quando
-# # presente, reserva local com o publicado 0.9.4) -- aqui só se entregam
+# # presente, reserva local por detecção de recurso) -- aqui só se entregam
 # # os valores dos slots que esta execução realmente trouxe.
 # # ============================================================================
 import io

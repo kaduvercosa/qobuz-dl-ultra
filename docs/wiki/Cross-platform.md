@@ -1,8 +1,8 @@
 # Cross-platform: Windows, macOS, Linux, iOS/a-Shell e Termux
 
 Adoção da fatia cross-platform do núcleo (`ultra_core.plataforma`,
-PR #34 do ultra-core). O pin continua `ultra-core>=0.9.1,<0.10`,
-sem subir o piso: `qobuz_dl/auxiliares/plataforma.py` é uma **ponte
+PR #34 do ultra-core). Na 2.8.0 o pin é `ultra-core>=0.10.0,<0.11`
+(núcleo 0.10.0 publicado primeiro): `qobuz_dl/auxiliares/plataforma.py` é uma **ponte
 de compatibilidade** que delega ao núcleo quando ele tem as
 primitivas e usa reserva local equivalente com um núcleo anterior à
 fatia, sem mudar chamador.
@@ -127,7 +127,7 @@ alerta por issue para afirmar. O estado de cada modelo está em
   local equivalente -- sem apertar o pin do núcleo.
 
 
-## Python futuro (staging, sem lançamento)
+## Python futuro (a partir da 2.8.0)
 
 Subprocesso textual decodifica UTF-8 explicitamente e o ambiente
 delegado pede `PYTHONIOENCODING=utf-8`, para o Windows em cp1252 e o
@@ -137,10 +137,10 @@ Python 3.15 (UTF-8 padrão) se comportarem igual. O modelo colável
 até ser colado em `.github/workflows/tests-python-novo.yml` e rodado
 manual uma vez.
 
-## Aviso de demora (master, não lançado; PyPI 2.7.12)
+## Aviso de demora (a partir da 2.8.0)
 
 Nenhuma espera fica muda: linha viva aos 5 s, espera conhecida ≥ 4 s imediata, permanente aos 30 s e ≤ 1/min, resumo final, agregado no paralelo e `sem dados há Xs` na barra. Sem thread nova (a-Shell), tela estreita abreviada, JSON só com evento em stderr, `--quiet` até 60 s, Atalho só com o batimento de 32 caracteres. Nunca token/URL com código.
 
-## Resumo do Atalho sempre nomeado (master, não lançado; PyPI 2.7.12)
+## Resumo do Atalho sempre nomeado (a partir da 2.8.0)
 
 O texto final do `--atalho` nomeia cada item `Artista — Título` (playlist: o nome dela) — faixa avulsa direto (`dl --atalho "LINK"`), álbum, playlist e vídeo delegado, fila `adicionar`/`baixar`, `retry` e delegado pelo `udl`, em sucesso, parcial, falha ou já existia. Faixa avulsa nunca sai só como contagem agregada (`✓ 1 faixa`); nome longo divide o orçamento entre artista e título. Vídeo delegado conta como vídeo (`1 vídeo`, `1 novo`), nunca como faixa — inclusive vídeo dentro de álbum/playlist misto, que conta separado das faixas; o mesmo vídeo repetido em formas diferentes do link (inicial, pendente ou falho do retry) baixa uma vez só e aparece uma vez no resumo, e o destino pedido no item (`-d PASTA`) vai para o programa dono, que monta a pasta artista/álbum dentro dele. Só o resumo total em texto puro volta ao Atalho (sem barra/log/JSON/ANSI vazando); o banner ao vivo de 32 caracteres não muda.

@@ -92,9 +92,6 @@ from ultra_core.auxiliares.relatorio import (
     _lista_artistas as _lista_artistas,
 )
 from ultra_core.auxiliares.relatorio import (
-    _load_report as _load_report,
-)
-from ultra_core.auxiliares.relatorio import (
     _locks as _locks,
 )
 from ultra_core.auxiliares.relatorio import (
@@ -215,24 +212,43 @@ def _aplicar_qualidade(report: dict, qualidade: dict) -> None:
         report.setdefault("extra", {})["qualidade_real"] = qualidade["agregado"]
 
 
-def _carregar_para_qualidade(path: str) -> tuple[dict, Any, bool, Any]:
-    """(relatório, índice, veio_do_cache, fragmentos) pelo cache do núcleo.
+def _load_report(path: str) -> dict:
+    """Snapshot + diário reaplicado (núcleo 0.10 grava update no journal).
 
-    Feature detection: núcleo com cache de relatórios (0.9.4) entrega o
+    O ``_load_report`` do núcleo lê só o snapshot ``.report.json``;
+    quem lê por esta ponte (retry_missing etc.) precisa enxergar as
+    atualizações ainda só no ``.report.json.journal``.
+    """
+    ler = getattr(_nucleo, "ler_relatorio", None)
+    if callable(ler):
+        return ler(path)
+    return _nucleo._load_report(path)
+
+
+def _carregar_para_qualidade(path: str) -> tuple[Any, ...]:
+    """(relatório, índice, veio_do_cache, fragmentos, *journal) do núcleo.
+
+    Feature detection: núcleo com cache de relatórios entrega o
     objeto vivo — mutar/gravar por fora dele (como antes) deixava o cache
-    velho e a próxima faixa sobrescrevia a qualidade gravada. Sem o
-    cache, cai na leitura do disco de sempre.
+    velho e a próxima faixa sobrescrevia a qualidade gravada. O
+    núcleo 0.10 devolve também os contadores do diário; eles voltam
+    para o cache em ``_guardar_cache`` sem serem zerados.
     """
     carregar = getattr(_nucleo, "_carregar_relatorio", None)
     if callable(carregar):
-        return carregar(path)
+        return tuple(carregar(path))
     return _nucleo._load_report(path), {}, False, None
 
 
-def _guardar_cache(path: str, report: dict, indice: Any, fragmentos: Any) -> None:
+def _guardar_cache(
+    path: str, report: dict, indice: Any, fragmentos: Any, *journal: Any
+) -> None:
     guardar = getattr(_nucleo, "_cache_guardar", None)
     if callable(guardar):
-        guardar(path, report, indice, fragmentos)
+        # journal: (bytes, entradas, integros, seq) do 0.10; o cache
+        # aceita (bytes, entradas, seq).
+        extras = (journal[0], journal[1], journal[3]) if len(journal) >= 4 else ()
+        guardar(path, report, indice, fragmentos, *extras)
 
 
 async def finalize_report(*args: Any, **kwargs: Any) -> Any:
@@ -266,9 +282,9 @@ async def _preparar_qualidade(directory: str, qualidade: dict) -> None:
     path = _os.path.join(directory, _nucleo.REPORT_FILENAME)
     lock = await _nucleo._get_lock(path)
     async with lock:
-        report, indice, veio_do_cache, fragmentos = await _asyncio.to_thread(
-            _carregar_para_qualidade, path
-        )
+        carregado = await _asyncio.to_thread(_carregar_para_qualidade, path)
+        report, indice, veio_do_cache, fragmentos = carregado[:4]
+        journal = carregado[4:]
         if not report:
             return
         _aplicar_qualidade(report, qualidade)
@@ -278,7 +294,7 @@ async def _preparar_qualidade(directory: str, qualidade: dict) -> None:
             indice_fn = getattr(_nucleo, "_indice_faixas", None)
             if callable(indice_fn):
                 indice = indice_fn(report)
-            _guardar_cache(path, report, indice, fragmentos)
+            _guardar_cache(path, report, indice, fragmentos, *journal)
 
 
 def _salvar_relatorio(
@@ -326,9 +342,8 @@ async def atualizar_qualidade_report(
     path = _os.path.join(directory, _nucleo.REPORT_FILENAME)
     lock = await _nucleo._get_lock(path)
     async with lock:
-        report, indice, veio_do_cache, fragmentos = await _asyncio.to_thread(
-            _carregar_para_qualidade, path
-        )
+        carregado = await _asyncio.to_thread(_carregar_para_qualidade, path)
+        report, indice, veio_do_cache, fragmentos = carregado[:4]
         if not report:
             return
         _aplicar_qualidade(
@@ -364,6 +379,11 @@ _WRAPPERS = {
     "update_track_status",
     "resumable_track_ids",
     "finalize_report",
+    # _load_report local lê snapshot+journal chamando o núcleo:
+    # propagar a atribuição faria o núcleo chamar esta ponte de
+    # volta (recursão) e o teardown do monkeypatch deixaria o
+    # núcleo apontando p/ a ponte p/ sempre.
+    "_load_report",
 }
 
 

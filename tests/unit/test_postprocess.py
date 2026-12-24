@@ -34,7 +34,6 @@ BUGS QUE ESTES TESTES TRAVAM
 """
 
 import asyncio
-import json
 import os
 
 import pytest
@@ -45,10 +44,15 @@ import pytest
 
 
 def _ler(dirn: str) -> dict:
-    """Le o report.json de um diretorio de teste."""
-    path = os.path.join(dirn, ".report.json")
-    with open(path, encoding="utf-8") as f:
-        return json.load(f)
+    """Relatório de um diretório de teste (snapshot + diário do núcleo).
+
+    O ultra-core 0.10 grava update_track_status no
+    ``.report.json.journal`` e só materializa o ``.report.json`` no
+    finalize; ler pelo ``ler_relatorio`` enxerga os dois.
+    """
+    from qobuz_dl.auxiliares import postprocess as pp
+
+    return pp.ler_relatorio(os.path.join(dirn, ".report.json"))
 
 
 def _ids(report: dict) -> list:
@@ -293,7 +297,8 @@ class TestUpdateTrackStatus:
                 status="ok",
             )
         )
-        assert (tmp_path / ".report.json").exists()
+        # Update sem init mora no diário até o finalize materializar.
+        assert _ler(str(tmp_path))["faixas"][0]["status"] == "ok"
 
     def test_status_ok_registrado(self, pp, tmp_path):
         asyncio.run(

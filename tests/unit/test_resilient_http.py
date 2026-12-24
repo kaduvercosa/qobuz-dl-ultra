@@ -22,7 +22,8 @@ def test_sync_retry_429_then_success(monkeypatch):
         response = rh.request_sync(client, "GET", "https://api.example.test/data")
     assert response.status_code == 200
     assert len(calls) == 2
-    assert len(sleeps) == 1 and sleeps[0] == pytest.approx(2.0, abs=0.01)
+    # Vigia de demora dorme em fatias de até 1 s: soma é o Retry-After.
+    assert sleeps and sum(sleeps) == pytest.approx(2.0, abs=0.05)
 
 
 def test_sync_does_not_retry_permanent_4xx(monkeypatch):
@@ -61,7 +62,7 @@ async def test_async_retry_server_error(monkeypatch):
         )
     assert response.status_code == 200
     assert len(calls) == 2
-    assert len(sleeps) == 1 and sleeps[0] > 0
+    assert sleeps and sum(sleeps) > 0
 
 
 def test_retry_after_invalid_and_capped():

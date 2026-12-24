@@ -2,12 +2,12 @@
 
 Desenho aprovado (2026-12-23): vigia no núcleo
 (``ultra_core.demora``, ultra-core PR #59), adaptador fino nos
-programas. O núcleo instalado do PyPI (0.9.4) ainda não tem
-``demora`` e o pin ``ultra-core>=0.9.1,<0.10`` não muda nesta fatia:
-quando o núcleo tem o módulo, esta ponte delega a API inteira a ele
-(mesmo vigia que o núcleo instrumenta por dentro, aviso agregado
-único); quando não tem, vale a reserva local equivalente abaixo,
-com as mesmas assinaturas e regras. Sem thread nova (a-Shell). Sem thread nova (a-Shell): no caminho assíncrono uma única
+programas. Desde a 2.8.0 o pin é ``ultra-core>=0.10.0,<0.11`` e o
+núcleo publicado tem ``demora``, mas o vigia dele ainda não cumpre
+o contrato deste programa (quiet/desligado/postfix/Atalho/env):
+a API pública segue a reserva local abaixo, com as assinaturas e
+regras aprovadas, e o vigia do núcleo (esperas instrumentadas
+dentro dele) recebe a mesma superfície em ``configurar_demora``. Sem thread nova (a-Shell). Sem thread nova (a-Shell): no caminho assíncrono uma única
 tarefa do laço principal acorda 1x/s e redesenha; no síncrono quem
 espera de propósito (cooldown/retry/pausa) dorme em fatias de até 1 s
 e chama :meth:`VigiaDemora.tick` entre elas, e uma operação síncrona
@@ -912,13 +912,47 @@ def configurar_demora(**kwargs: Any) -> VigiaDemora:
         if not hasattr(vigia.config, chave):
             raise TypeError(f"configuração de demora desconhecida: {chave}")
         setattr(vigia.config, chave, valor)
+    _sincronizar_nucleo(kwargs)
     return vigia
+
+
+def _sincronizar_nucleo(kwargs: dict[str, Any]) -> None:
+    """Mesma superfície no vigia do núcleo (esperas instrumentadas nele)."""
+    modulo = globals().get("_nucleo_demora")
+    if modulo is None:
+        return
+    aceitos = {
+        chave: valor
+        for chave, valor in kwargs.items()
+        if chave
+        in {
+            "accent",
+            "largura",
+            "tty",
+            "cor",
+            "unicode",
+            "quiet",
+            "json_modo",
+            "atalho",
+            "ativo",
+            "escrever",
+            "eventos",
+        }
+    }
+    if aceitos:
+        with contextlib.suppress(Exception):
+            modulo.configurar_demora(**aceitos)
 
 
 def reiniciar_demora_para_testes() -> None:
     global _PADRAO
     with _TRAVA_PADRAO:
         _PADRAO = None
+    modulo = globals().get("_nucleo_demora")
+    reiniciar = getattr(modulo, "reiniciar_demora_para_testes", None)
+    if callable(reiniciar):
+        with contextlib.suppress(Exception):
+            reiniciar()
 
 
 def vigiar(operacao: str, **kwargs: Any):
@@ -1028,7 +1062,7 @@ def resumo_esperas() -> list[str]:
 # Ponte: núcleo com demora assume a API inteira (vigia único agregado)
 # ---------------------------------------------------------------------------
 
-try:  # ultra-core pós-PR #59 (ainda não publicado no PyPI)
+try:
     import importlib as _importlib
 
     _nucleo_demora: Any = _importlib.import_module("ultra_core.demora")
@@ -1037,13 +1071,16 @@ try:  # ultra-core pós-PR #59 (ainda não publicado no PyPI)
         for nome in ("configurar_demora", "vigiar", "vigiar_async", "vigia_padrao")
     ):
         _nucleo_demora = None
-except ImportError:  # núcleo publicado 0.9.4: reserva local acima
+except ImportError:  # núcleo sem demora: só a reserva local
     _nucleo_demora = None
 
-USANDO_NUCLEO = _nucleo_demora is not None
-
-if USANDO_NUCLEO:
-    for _nome in __all__:
-        if hasattr(_nucleo_demora, _nome):
-            globals()[_nome] = getattr(_nucleo_demora, _nome)
-    del _nome
+# O vigia do núcleo 0.10.0 não cumpre o contrato deste programa
+# (quiet/resumo antes de 60 s, desligado ainda emite evento,
+# postfix ignora desligado/quiet, tela do Atalho diferente,
+# QOBUZ_DL_DEMORA não lido): a API pública segue a reserva local,
+# que cumpre o desenho aprovado. O vigia do núcleo continua
+# existindo para as esperas instrumentadas dentro dele (HTTP,
+# MusicBrainz, travas) e recebe a mesma superfície em
+# configurar_demora/reiniciar_demora_para_testes, para quiet/off/
+# Atalho/JSON valerem também lá, sem aviso duplicado do mesmo item.
+USANDO_NUCLEO = False

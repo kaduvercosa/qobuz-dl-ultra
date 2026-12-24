@@ -186,4 +186,4 @@ def test_sem_network_budget_o_comportamento_antigo_e_mantido(monkeypatch):
 
     _run(eng)
 
-    assert dormiu and dormiu[0] > 5  # esperou o cooldown inteiro, como antes
+    assert dormiu and sum(dormiu) > 5  # cooldown inteiro, em fatias de 1 s

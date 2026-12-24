@@ -22,6 +22,7 @@ Exemplos:
 Provedores (todos com API compatível com OpenAI; a ordem padrão é a da tabela):
 
     provedor     chave                modelo padrão (troque com CHANGELOG_MODELO_<NOME>)
+    muse         MODEL_API_KEY        muse-spark-1.3     (Meta Model API, OpenAI-compatível)
     gemini       GEMINI_API_KEY       gemini-3.8-flash   (--modelo / CHANGELOG_MODELO)
     groq         GROQ_API_KEY         openai/gpt-oss-120b (--modelo-reserva)
     openrouter   OPENROUTER_API_KEY   openai/gpt-oss-120b:free
@@ -60,6 +61,8 @@ _RS = "\x1e"
 # --- IA (cadeia de provedores compatíveis com OpenAI) -----------------------
 
 API_URL = "https://models.github.ai/inference/chat/completions"  # legado
+MUSE_BASE_URL = "https://api.meta.ai/v1"
+MODELO_MUSE_PADRAO = "muse-spark-1.3"
 GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai/"
 GROQ_BASE_URL = "https://api.groq.com/openai/v1/"
 MODELO_PADRAO = "gemini-3.8-flash"
@@ -89,9 +92,14 @@ class EspecProvedor(NamedTuple):
     max_tokens: int = 5000
 
 
-# A ordem aqui é a ordem padrão da cadeia. Gemini e Groq vêm primeiro (são os que o
-# projeto já usava); os de janela pequena no plano gratuito ficam para o fim.
+# A ordem aqui é a ordem padrão da cadeia. O muse (Meta Model API,
+# OpenAI-compatível) vem primeiro quando MODEL_API_KEY existe; sem a
+# chave, a cadeia segue como antes (Gemini, Groq, ...). Os de janela
+# pequena no plano gratuito ficam para o fim.
 PROVEDORES: dict[str, EspecProvedor] = {
+    "muse": EspecProvedor(
+        "muse", "Muse", MUSE_BASE_URL, "MODEL_API_KEY", MODELO_MUSE_PADRAO
+    ),
     "gemini": EspecProvedor(
         "gemini", "Gemini", GEMINI_BASE_URL, "GEMINI_API_KEY", MODELO_PADRAO
     ),
@@ -623,6 +631,7 @@ class SessaoIA:
 _SESSAO_IA: ContextVar[SessaoIA | None] = ContextVar("sessao_changelog", default=None)
 
 _ROTULOS_POR_ENDERECO = {
+    "api.meta.ai": "Muse",
     "api.groq.com": "Groq",
     "generativelanguage.googleapis.com": "Gemini",
     "openrouter.ai": "OpenRouter",

@@ -496,7 +496,7 @@ def test_resumo_emitido_e_eventos():
 def test_ponte_reserva_sem_nucleo_e_env(monkeypatch):
     from qobuz_dl.auxiliares import demora
 
-    # Núcleo instalado (0.9.4) não tem demora: reserva local vale.
+    # Vigia do núcleo 0.10.0 fora do contrato: reserva local vale.
     assert demora.USANDO_NUCLEO is False
     monkeypatch.setenv("QOBUZ_DL_DEMORA", "quiet")
     reiniciar_demora_para_testes()

@@ -1,13 +1,12 @@
 """Ponte de parse único: um arquivo aberto uma vez, um save só.
 
-O ultra-core novo (ainda não publicado no PyPI, que segue na 0.9.4)
-ganhou ``SessaoArquivo``/``ler_arquivo``/``gravar_tags_e_letra``/
+O ultra-core 0.10.0 (pin ``ultra-core>=0.10.0,<0.11`` desde a
+2.8.0) traz ``SessaoArquivo``/``ler_arquivo``/``gravar_tags_e_letra``/
 ``qualidade_de_objeto``: tags + qualidade real + duração + capa do
 mesmo objeto mutagen e gravação de tags + letra + capa num save só.
-Esta ponte usa a primitiva do núcleo quando ela existe e, com o
-núcleo publicado, uma reserva local com o MESMO contrato (mesmos
-nomes e semântica), sem exigir núcleo novo nem mexer no pin
-``ultra-core>=0.9.1,<0.10`` -- igual às outras pontes do programa
+Esta ponte usa a primitiva do núcleo quando ela existe e, com
+núcleo anterior fora da faixa, uma reserva local com o MESMO
+contrato (mesmos nomes e semântica) -- igual às outras pontes do programa
 (``comentario``, ``link_tags``).
 
 Além da sessão, a ponte guarda uma cache curta de leituras por
@@ -885,6 +884,13 @@ class SessaoArquivo:
             raise ValueError(f"MP3 ilegível (sem áudio nem ID3): {self.caminho}")
         if not self._local:
             lida = self._sessao_nucleo.leitura()
+            tags_nucleo = {chave: list(v) for chave, v in lida.tags.items()}
+            letra_texto = _primeiro(tags_nucleo.get("LYRICS")) or _primeiro(
+                tags_nucleo.get("UNSYNCEDLYRICS")
+            )
+            letra_fonte = (
+                _primeiro(tags_nucleo.get("LYRICS_SOURCE")) or ""
+            ).strip() or None
             return LeituraArquivo(
                 caminho=lida.caminho,
                 formato=lida.formato,
@@ -896,6 +902,8 @@ class SessaoArquivo:
                 taxa_amostragem_hz=lida.taxa_amostragem_hz,
                 freeforms_itunes=lida.freeforms_itunes,
                 capas=(lida.capa,) if lida.capa else (),
+                letra_texto=letra_texto or None,
+                letra_fonte=letra_fonte,
                 assinatura=assinatura_arquivo(self.caminho),
             )
         info = getattr(self._audio, "info", None)
