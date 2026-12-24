@@ -681,7 +681,9 @@ def test_devin_retry_respeita_destino_gravado_no_item(
     qobuz.directory = str(tmp_path / "padrao")
     delegados = []
 
-    async def delegar(item_, posicao, total, diretorio, sessao_atalho=True, modo=""):
+    async def delegar(
+        item_, posicao, total, diretorio, sessao_atalho=True, modo="", **kw
+    ):
         delegados.append((item_.link, list(item_.flags)))
         return {"ok": True, "total": 13, "novas": 1, "falhas": 0}
 
@@ -793,7 +795,9 @@ def test_devin_retry_destino_troca_library_root_junto(
     qobuz.settings = SimpleNamespace(library_root=str(tmp_path / "padrao"))
     delegados = []
 
-    async def delegar(item_, posicao, total, diretorio, sessao_atalho=True, modo=""):
+    async def delegar(
+        item_, posicao, total, diretorio, sessao_atalho=True, modo="", **kw
+    ):
         delegados.append(list(item_.flags))
         return {"ok": True, "total": 13, "novas": 1, "falhas": 0}
 

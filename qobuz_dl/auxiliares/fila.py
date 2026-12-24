@@ -3004,13 +3004,28 @@ async def consumir(
                     # o dono, com o perfil e as flags do item -- a sessão
                     # nativa não reaplica qualidade/pasta/opções do item,
                     # então delegar é o que garante o pedido como feito.
+                    extras = list(restricoes_lista)
+                    if (
+                        item_virtual.dono == PROGRAMA_LOCAL
+                        and item_virtual.perfil == perfil_ambiente(PROGRAMA_LOCAL)
+                        and destino_nativo
+                        and not any(
+                            flag in ("-d", "--directory")
+                            or flag.startswith(("-d=", "--directory="))
+                            for flag in item_virtual.flags
+                        )
+                    ):
+                        # Mesmo perfil delegado só pelas flags: o destino
+                        # da sessão (`dl -d PASTA @fila`) continua valendo
+                        # se o item não pediu pasta própria.
+                        extras += ["-d", destino_nativo]
                     dados = await delegar_efetivo(
                         item_virtual,
                         resultado.links,
                         total,
                         f.dir,
                         sessao_atalho=sessao_atalho,
-                        extra_flags=restricoes_lista,
+                        extra_flags=extras,
                     )
                 elif (
                     item_virtual.dono == PROGRAMA_LOCAL
@@ -3491,9 +3506,19 @@ def separar_adicionar(
         if guardadas:
             if arg == "--simular":
                 opcoes.append(arg)
+                i += 1
+            elif arg in ("--perfil", "--profile"):
+                # Perfil identifica o pedido, não é flag de download:
+                # vale mesmo depois de flag guardada (senão o pedido de
+                # outro perfil vira "repetido" do perfil global).
+                opcoes.extend(args[i : i + 2])
+                i += 2
+            elif arg.startswith(("--perfil=", "--profile=")):
+                opcoes.append(arg)
+                i += 1
             else:
                 guardadas.append(arg)
-            i += 1
+                i += 1
             continue
         if arg == "--":
             resto = args[i + 1 :]

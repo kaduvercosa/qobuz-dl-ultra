@@ -2459,7 +2459,22 @@ async def _retry_fila(qobuz: Any, arguments: Any) -> int:
             else:
                 # Delegado sempre em sessão externa do Atalho: captura o
                 # JSON interno (parcial mesmo com código 1) e o banner
-                # do dono sai `Retry i/N · nome`.
+                # do dono sai `Retry i/N · nome`. Mesmo perfil delegado
+                # só pelas flags herda o destino da sessão se o item não
+                # pediu pasta própria.
+                extras_retry: list[str] = []
+                destino_sessao = str(getattr(qobuz, "directory", "") or "")
+                if (
+                    item.dono == "qobuz"
+                    and item.perfil == perfil_ativo
+                    and destino_sessao
+                    and not any(
+                        flag in ("-d", "--directory")
+                        or flag.startswith(("-d=", "--directory="))
+                        for flag in flags_item
+                    )
+                ):
+                    extras_retry = ["-d", destino_sessao]
                 dados = await _fila.delegar_item(
                     item,
                     posicao,
@@ -2467,6 +2482,7 @@ async def _retry_fila(qobuz: Any, arguments: Any) -> int:
                     fila_obj.dir,
                     sessao_atalho=True,
                     modo=_fila.MODO_RETRY,
+                    extra_flags=extras_retry,
                 )
                 detalhe_dono = _fila.detalhe_do_json(dados)
                 if not detalhe_dono["completo"]:
