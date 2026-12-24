@@ -1092,6 +1092,60 @@ def test_nomes_dos_links_restante_minimo_motivo_plural_deterministico(
     assert fila.ultimo_erro() == "tempo esgotado ao consultar o nome"
 
 
+def test_nomes_dos_links_orcamento_vencido_sem_erro_motivo_deterministico(
+    tmp_path,
+) -> None:
+    """Flaky Windows py3.10 pós-PR #116: motivo plural vinha vazio.
+
+    O `join(prazo)` pode acordar depois do prazo (resolução do timer)
+    com a consulta já devolvendo None sem registrar erro; sem conferir
+    o relógio depois da consulta, o orçamento vencido não registrava
+    motivo nenhum. Relógio falso + buscar instantâneo que avança o
+    relógio reproduzem a classe sem depender de Windows/timing real:
+    cada consulta consome 0,02 de um orçamento de 0,03.
+    """
+    f = fila.Fila(str(tmp_path))
+    agora = [100.0]
+
+    def buscar(link, timeout):
+        agora[0] += 0.02  # consumiu o prazo e devolveu None sem erro
+        return None
+
+    fila._ultimo_erro.clear()
+    assert f.nomes_dos_links(
+        [ALBUM, FAIXA], orcamento_s=0.03, buscar=buscar, relogio=lambda: agora[0]
+    ) == ["", ""]
+    assert fila.ultimo_erro() == "tempo esgotado ao consultar os nomes"
+    # Um link só, orçamento vencido sem erro: singular, nunca vazio.
+    agora[0] = 100.0
+    fila._ultimo_erro.clear()
+    assert f.nomes_dos_links(
+        [ALBUM], orcamento_s=0.01, buscar=buscar, relogio=lambda: agora[0]
+    ) == [""]
+    assert fila.ultimo_erro() == "tempo esgotado ao consultar o nome"
+    # Orçamento zerado: nem consulta, motivo pelo número de links.
+    fila._ultimo_erro.clear()
+    assert f.nomes_dos_links(
+        [ALBUM, FAIXA], orcamento_s=0.0, buscar=buscar, relogio=lambda: agora[0]
+    ) == ["", ""]
+    assert fila.ultimo_erro() == "tempo esgotado ao consultar os nomes"
+    # Motivo real novo não é sobrescrito pelo orçamento vencido.
+
+    def buscar_erro(link, timeout):
+        agora[0] += 0.02
+        raise RuntimeError("sem rede")
+
+    agora[0] = 100.0
+    fila._ultimo_erro.clear()
+    assert f.nomes_dos_links(
+        [ALBUM, FAIXA],
+        orcamento_s=0.03,
+        buscar=buscar_erro,
+        relogio=lambda: agora[0],
+    ) == ["", ""]
+    assert fila.ultimo_erro() == "RuntimeError: sem rede"
+
+
 def test_retry_simular_cache_vazio_sem_slug_mostra_nome_e_grava(
     tmp_path, monkeypatch, capsys
 ) -> None:

@@ -295,6 +295,78 @@ def _restaura_estado_do_ui():
         setattr(ui.estado, nome, valor)
 
 
+# --- Vigia de demora + Atalho isolados entre testes ---------------------------
+# O vigia de demora é um global do processo (`vigia_padrao()`): um teste que
+# configura quiet/Atalho/JSON/`ativo=False` (direto ou via CLI com
+# `--quiet`/`--json`/`--atalho`) e não restaura faz o seguinte herdar a
+# superfície errada -- ex.: `postfix_sem_dados(100.0, agora=112.0)` devolvendo
+# "" em vez de "sem dados há 12s". Com o pytest-randomly a ordem muda a cada
+# execução, então a falha aparecia só em algumas rodadas (erro real no
+# tidal pós-PR #160; paridade com o ultra-core PR #64). O mesmo vale para os
+# globais vizinhos da mesma superfície: assinantes/destino de `events`,
+# `atalho._ATIVO`, o anel de `progresso_bytes` e o motivo `fila._ultimo_erro`.
+_VARIAVEIS_DEMORA_ATALHO = (
+    "QOBUZ_DL_DEMORA",
+    "ULTRA_CORE_DEMORA",
+    "QOBUZ_DL_ATALHO",
+)
+
+
+def _reiniciar_globais_demora_atalho() -> None:
+    """Volta vigia/Atalho/eventos/motivo ao padrão de fábrica.
+
+    Só age nos módulos já importados (não força import em teste que não usa
+    a superfície); quem importa durante o teste é limpo no teardown.
+    """
+    demora = sys.modules.get("qobuz_dl.auxiliares.demora")
+    if demora is not None:
+        demora.reiniciar_demora_para_testes()
+    events = sys.modules.get("qobuz_dl.auxiliares.events")
+    if events is not None:
+        events.reiniciar()
+    atalho = sys.modules.get("qobuz_dl.auxiliares.atalho")
+    if atalho is not None:
+        atalho._ATIVO = None
+    progresso = sys.modules.get("qobuz_dl.ui.progresso_bytes")
+    if progresso is not None:
+        progresso.reiniciar()
+    fila = sys.modules.get("qobuz_dl.auxiliares.fila")
+    if fila is not None:
+        fila._ultimo_erro.clear()
+
+
+def _isolamento_demora_atalho():
+    """Contexto do isolamento (gerador; a fixture abaixo é quem o usa).
+
+    Separado da fixture para o teste de regressão exercitar setup e
+    teardown direto, sem depender da ordem da suíte.
+    """
+    guardadas = {nome: os.environ.pop(nome, None) for nome in _VARIAVEIS_DEMORA_ATALHO}
+    _reiniciar_globais_demora_atalho()
+    try:
+        yield
+    finally:
+        _reiniciar_globais_demora_atalho()
+        for nome, valor in guardadas.items():
+            if valor is None:
+                os.environ.pop(nome, None)
+            else:
+                os.environ[nome] = valor
+
+
+@pytest.fixture(autouse=True)
+def _demora_e_atalho_isolados():
+    """Cada teste começa (e termina) com o vigia de demora no padrão.
+
+    As variáveis reais de demora/Atalho do ambiente de quem roda a suíte
+    também ficam fora: `QOBUZ_DL_DEMORA=off` no shell não pode desligar o
+    vigia dos testes. Quem testa o ambiente usa `monkeypatch.setenv`
+    dentro do teste (restaurado antes deste teardown). Sem pedir o
+    fixture `monkeypatch` (ver a nota em `_terminal_nao_interativo`).
+    """
+    yield from _isolamento_demora_atalho()
+
+
 # --- Terminal limpo + vigia de travamento ------------------------------------
 # (adicionado por aplicar_correcao_travamento.py)
 import faulthandler  # noqa: E402

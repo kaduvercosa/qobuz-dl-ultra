@@ -745,3 +745,66 @@ def test_host_porta_invalida_nao_levanta():
     from qobuz_dl.auxiliares import hooks
 
     assert hooks._host("https://exemplo.com:abc/hook") == "<host inválido>"
+
+
+def test_isolamento_entre_testes_reinicia_vigia_e_globais(monkeypatch):
+    """Regressão da classe: teste anterior polui e não restaura.
+
+    Sem a fixture autouse do conftest, quiet/Atalho/JSON/`ativo=False`
+    (e as variáveis reais de demora) vazavam para o teste seguinte sob
+    pytest-randomly: `postfix_sem_dados(100.0, agora=112.0)` devolvia
+    "" em vez de "sem dados há 12s". Aqui a fixture é exercitada
+    direto (setup e teardown), sem depender da ordem da suíte.
+    """
+    import os
+
+    import tests.conftest as cf
+    from qobuz_dl import atalho, events, fila, progresso_bytes
+
+    # Estado de fábrica no início de todo teste (a fixture já rodou):
+    # nem o ambiente real de quem roda a suíte entra.
+    assert "QOBUZ_DL_DEMORA" not in os.environ
+    assert "ULTRA_CORE_DEMORA" not in os.environ
+    assert "QOBUZ_DL_ATALHO" not in os.environ
+    assert postfix_sem_dados(100.0, agora=112.0) == "sem dados há 12s"
+
+    def poluir() -> None:
+        configurar_demora(quiet=True, atalho=True, json_modo=True, ativo=False)
+        events.assinar(lambda evento: None)
+        atalho._ATIVO = object()  # type: ignore[assignment]
+        progresso_bytes.registrar("faixa-poluidora", 50, 100)
+        fila._registrar_erro("motivo do teste anterior")
+
+    monkeypatch.setenv("QOBUZ_DL_DEMORA", "off")
+    monkeypatch.setenv("ULTRA_CORE_DEMORA", "quiet")
+    monkeypatch.setenv("QOBUZ_DL_ATALHO", "1")
+    poluir()
+    assert postfix_sem_dados(100.0, agora=112.0) == ""  # poluído de verdade
+
+    fixture = cf._isolamento_demora_atalho()
+    next(fixture)  # setup do "próximo teste"
+    try:
+        assert "QOBUZ_DL_DEMORA" not in os.environ
+        assert "ULTRA_CORE_DEMORA" not in os.environ
+        assert "QOBUZ_DL_ATALHO" not in os.environ
+        config = vigia_padrao().config
+        assert config.ativo is True
+        assert config.quiet is False
+        assert config.json_modo is False
+        assert config.atalho is False
+        assert postfix_sem_dados(100.0, agora=112.0) == "sem dados há 12s"
+        assert events._estado.assinantes == []
+        assert atalho._ATIVO is None
+        assert progresso_bytes.em_andamento() == 0
+        assert fila.ultimo_erro() == ""
+        poluir()  # o próprio teste também pode poluir sem restaurar
+    finally:
+        with pytest.raises(StopIteration):
+            next(fixture)  # teardown limpa e devolve o ambiente guardado
+    assert os.environ["QOBUZ_DL_DEMORA"] == "off"  # ambiente guardado de volta
+    assert fila.ultimo_erro() == ""
+    monkeypatch.delenv("QOBUZ_DL_DEMORA")
+    monkeypatch.delenv("ULTRA_CORE_DEMORA")
+    monkeypatch.delenv("QOBUZ_DL_ATALHO")
+    reiniciar_demora_para_testes()
+    assert postfix_sem_dados(100.0, agora=112.0) == "sem dados há 12s"
