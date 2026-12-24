@@ -548,7 +548,7 @@ def test_resumo_com_fila_conta_links_e_lista_os_que_falharam() -> None:
     assert linhas.index("Fila: 5 links · 1 não baixou") == 2  # logo após os totais
     assert "[ LINKS QUE FALHARAM ]" in linhas
     assert "⚠ play.qobuz.com/album/abc123" in linhas
-    assert '  volta à fila com "repetir"' in linhas
+    assert "  rode `qobuz-dl retry` para baixar o que faltou" in linhas
     assert dados["ok"] is False
     assert dados["fila"] == {"links": 5, "falharam": 1}
 
@@ -891,10 +891,9 @@ def test_andamento_grava_le_e_limpa() -> None:
         f = fila.Fila(d)
         assert f.ler_andamento() is None
         f.gravar_andamento("[ ÁLBUM ] 1 · faixa 4/12", "Lady Gaga — Chromatica")
-        assert f.ler_andamento() == {
-            "titulo": "[ ÁLBUM ] 1 · faixa 4/12",
-            "nome": "Lady Gaga — Chromatica",
-        }
+        andamento = f.ler_andamento()
+        assert andamento["titulo"] == "[ ÁLBUM ] 1 · faixa 4/12"
+        assert andamento["nome"] == "Lady Gaga — Chromatica"
         f.limpar_andamento()
         assert f.ler_andamento() is None
         f.limpar_andamento()  # já não existe: não é erro

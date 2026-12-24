@@ -138,8 +138,12 @@ class TestParserPrincipal:
         assert args.SOURCE == "lista.csv"
 
     def test_retry_aceita_pasta_opcional(self, parser):
-        assert parser.parse_args(["retry"]).DIR == "MinhaMusica"  # pasta do config
+        # Sem argumento: DIR None (fila se houver falho; senão sentinela
+        # na pasta do config, resolvida no cli).
+        assert parser.parse_args(["retry"]).DIR is None
         assert parser.parse_args(["retry", "/musica"]).DIR == "/musica"
+        assert parser.parse_args(["retry", "2", "--simular"]).DIR == "2"
+        assert parser.parse_args(["retry", "--atalho"]).atalho is True
 
     def test_inspect_auditar(self, parser):
         assert parser.parse_args(["inspect", "/musica"]).auditar is False

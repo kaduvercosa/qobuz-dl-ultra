@@ -244,7 +244,7 @@ def test_resumo_parcial_com_nome_e_motivo():
     assert "motivo: tempo esgotado (rede)" in texto
     assert "152663613" not in texto
     assert "saiu com código" not in texto
-    assert "repetir baixa só a que faltou" in texto
+    assert "rode `qobuz-dl retry`: baixa só a que faltou" in texto
     assert dados["parcial"] is True
     assert dados["itens"][0]["falhas_detalhe"][0]["numero"] == "07"
 

@@ -1711,11 +1711,54 @@ async def _garantir_assinatura_ativa(qobuz: QobuzDL) -> bool:
 
 
 def _eh_fila_baixar(arguments: Any) -> bool:
-    """`qobuz-dl fila baixar`: a única ação da fila que entra na conta."""
+    """`qobuz-dl fila baixar`: ação da fila que entra na conta."""
     return (
         getattr(arguments, "command", None) == "fila"
         and getattr(arguments, "action", None) == "baixar"
     )
+
+
+def _eh_fila_retry(arguments: Any) -> bool:
+    """`qobuz-dl fila retry`: baixa só o que faltou/falhou na fila."""
+    return (
+        getattr(arguments, "command", None) == "fila"
+        and getattr(arguments, "action", None) == "retry"
+    )
+
+
+def _retry_e_da_fila(arguments: Any) -> bool:
+    """`retry` é da fila única ou da sentinela dos álbuns?
+
+    Da fila: `fila retry`, `retry N`, `retry --atalho/--simular` e
+    `retry` sem pasta com falho na fila. Da sentinela: `retry PASTA`
+    e `retry` sem falho (comportamento antigo preservado)."""
+    if _eh_fila_retry(arguments):
+        return True
+    if getattr(arguments, "command", None) != "retry":
+        return False
+    alvo = getattr(arguments, "DIR", None)
+    if alvo and str(alvo).isdigit():
+        return True
+    if alvo:
+        return False
+    if getattr(arguments, "atalho", False) or getattr(arguments, "simular", False):
+        return True
+    try:
+        from qobuz_dl import fila as _fila
+
+        _sel, total = _fila.selecionar_falhos(_fila.Fila(), simular=True)
+        return total > 0
+    except Exception:
+        return False
+
+
+def _retry_somente(arguments: Any) -> int | None:
+    """N do `retry N`/`fila retry N`, ou None (todas as falhas)."""
+    if _eh_fila_retry(arguments):
+        itens = [str(i) for i in getattr(arguments, "items", []) or []]
+        return int(itens[0]) if itens and itens[0].isdigit() else None
+    alvo = getattr(arguments, "DIR", None)
+    return int(alvo) if alvo and str(alvo).isdigit() else None
 
 
 def _apos_download(arguments: Any, pasta: str) -> None:
@@ -1790,10 +1833,14 @@ async def _handle_commands(qobuz: QobuzDL, arguments: Any) -> None:
     }
 
     if (
-        arguments.command in DOWNLOAD_COMMANDS
-        or arguments.command is None
-        or _eh_fila_baixar(arguments)
-    ) and not _fila_so_delegados(arguments):
+        (
+            arguments.command in DOWNLOAD_COMMANDS
+            or arguments.command is None
+            or _eh_fila_baixar(arguments)
+        )
+        and not _retry_e_da_fila(arguments)
+        and not _fila_so_delegados(arguments)
+    ):
         if not await _garantir_assinatura_ativa(qobuz):
             # Sessão delegada da fila: recusar a troca de credenciais não
             # é sucesso — sem código != 0 o consumidor apagaria o pedido.
@@ -1805,6 +1852,18 @@ async def _handle_commands(qobuz: QobuzDL, arguments: Any) -> None:
         if arguments.command == "dl":
             await _baixar_fontes(qobuz, arguments.SOURCE, arguments)
             _apos_download(arguments, qobuz.directory)
+        elif _eh_fila_retry(arguments) or (
+            arguments.command == "retry" and _retry_e_da_fila(arguments)
+        ):
+            itens_retry = [str(i) for i in getattr(arguments, "items", []) or []]
+            if _eh_fila_retry(arguments) and (
+                len(itens_retry) > 1 or (itens_retry and not itens_retry[0].isdigit())
+            ):
+                ui.warn("Uso: qobuz-dl fila retry [N] [--atalho] [--simular]")
+                sys.exit(2)
+            codigo_retry = await _retry_fila(qobuz, arguments)
+            if codigo_retry:
+                sys.exit(codigo_retry)
         elif _eh_fila_baixar(arguments):
             from qobuz_dl import fila as _fila
 
@@ -1821,7 +1880,7 @@ async def _handle_commands(qobuz: QobuzDL, arguments: Any) -> None:
             if resultado.falharam:
                 ui.warn(
                     f"{len(resultado.falharam)} link(s) não baixaram; "
-                    "veja com: qobuz-dl fila listar (e devolva com: qobuz-dl fila repetir)."
+                    "veja com: qobuz-dl fila listar (e baixe o que faltou com: qobuz-dl retry)."
                 )
                 sys.exit(1)
         elif arguments.command in ("sync-playlist", "sp"):
@@ -1894,7 +1953,8 @@ async def _handle_commands(qobuz: QobuzDL, arguments: Any) -> None:
         # 130 sem usar os._exit(), preservando o fechamento dos clientes HTTP.
         raise
     finally:
-        _remove_leftovers(qobuz.directory)
+        if not getattr(qobuz, "_fila_sem_mexer", False):
+            _remove_leftovers(qobuz.directory)
 
 
 _LOGO_FONT = {
@@ -1996,7 +2056,7 @@ _COMMAND_DESCRIPTIONS_PT = {
     "export-playlist": "Exporta metadados de uma playlist Qobuz para manifesto JSON portátil, compatível com TIDAL Ultra.",
     "tidal-login": "Autoriza leitura de playlists TIDAL por OAuth PKCE, sem acesso de escrita.",
     "tidal-logout": "Remove as credenciais TIDAL de leitura deste perfil.",
-    "retry": "Repete as faixas puladas ou que falharam em álbuns já baixados, na mesma pasta (usa o .report.json de cada álbum).",
+    "retry": "baixa de novo só o que faltou/falhou na fila (retry N, --simular; sem falho, repete as pendências dos álbuns já baixados).",
     "stats": "Mostra estatísticas detalhadas sobre sua biblioteca e downloads efetuados.",
     "inspect": "Mostra tudo de uma faixa local: dados técnicos, tags por assunto, painel `COMMENT` destrinchado (cada parte na sua linha, rótulo em `accent_color`, links em linhas próprias), capas, letras, diagnóstico e autenticidade (ou resume uma pasta). Nos painéis `LINKS` e `COMMENT`, cada URL quebra visualmente para a linha de baixo dentro do retângulo, sem vazar da borda e sem alargar o painel: cada segmento é um link OSC 8 com o endereço inteiro e o mesmo id, então tocar/clicar em qualquer pedaço abre o endereço inteiro; sem cor/TTY (`NO_COLOR`, pipe), a URL sai inteira em texto puro.",
     "auth": "Mostra a conta e a assinatura (perfil, plano, limites; --json traz o bruto), entra com --oauth ou atualiza e-mail e token com -l/--manual. Também responde por login (OAuth direto), user, account, profile, me e info.",
@@ -2004,7 +2064,7 @@ _COMMAND_DESCRIPTIONS_PT = {
     "config": "Mostra e altera o config.ini sem abrir um editor: show, path, get CHAVE, set CHAVE VALOR (preserva comentários), reset (recria com todas as opções), completar (acrescenta as opções que faltam) e perfis. Credenciais ficam ocultas.",
     "duplicates": "Acha faixas repetidas e diz qual cópia fica; --mover leva as sobras para _duplicatas (sem apagar) e --desfazer devolve; --historico lista as faixas baixadas mais de uma vez; --por-isrc também junta a mesma gravação em lançamentos diferentes; --versoes só informa a mesma música em versões diferentes.",
     "cleanup": "Limpa temporários de download abandonados e pastas vazias. Simula por padrão; --apagar remove de verdade.",
-    "fila": "Fila única compartilhada (Qobuz + Tidal) do Atalho do iOS: adicionar, listar, nome, repetir, limpar, baixar e remover (direto no terminal, o mesmo que dl @fila).",
+    "fila": "Fila única compartilhada (Qobuz + Tidal) do Atalho do iOS: adicionar, listar, nome, repetir, retry, limpar, baixar e remover (direto no terminal, o mesmo que dl @fila).",
     "update": "Confere o PyPI e atualiza o programa pelo jeito certo (pip, pipx, Docker, a-Shell). --check só confere.",
     "completion": "Gera o autocompletar do shell (bash, zsh, fish, powershell) a partir dos comandos reais.",
     "hooks": "Exemplos de hooks (--on-complete/--on-finish) para PowerShell, CMD, bash/zsh e Termux, com os dados em variáveis QOBUZ_DL_*.",
@@ -2257,6 +2317,23 @@ def _fila_so_delegados(arguments: Any) -> bool:
     falha sozinho e a fila segue p/ os delegados.
     """
     comando = getattr(arguments, "command", None)
+    if _retry_e_da_fila(arguments):
+        # Retry só tenta os falhos selecionados: pendente Qobuz na fila
+        # não exige login p/ retry de item do Tidal (e sem falho, o
+        # texto `Nenhuma falha para repetir.` não pede login).
+        from qobuz_dl import fila as _fila_retry
+
+        try:
+            selecionados, _total = _fila_retry.selecionar_falhos(
+                _fila_retry.Fila(), _retry_somente(arguments), simular=True
+            )
+        except Exception:
+            return False
+        perfil_atual_retry = _fila_retry.perfil_ambiente("qobuz")
+        return all(
+            item.dono != "qobuz" or item.perfil != perfil_atual_retry
+            for _pos, item in selecionados
+        )
     if _eh_fila_baixar(arguments):
         iniciais = list(getattr(arguments, "items", []) or [])
     elif comando == "dl":
@@ -2281,6 +2358,234 @@ def _fila_so_delegados(arguments: Any) -> bool:
     return all(item.dono != "qobuz" or item.perfil != perfil_atual for item in itens)
 
 
+def _coletor_terminal(modo: Any) -> Any:
+    """Coletor de eventos p/ detalhe no terminal (sem banner).
+
+    No modo Atalho quem coleta é o próprio Atalho; no terminal, um
+    Atalho sem `progress` assinado nos eventos dá o mesmo detalhe
+    (nome/novas/já estavam/faltaram) p/ resumo e parcial gravado."""
+    if modo is not None:
+        return modo, (lambda: None)
+    from qobuz_dl import atalho as _atalho
+    from qobuz_dl import events as _events
+
+    coletor = _atalho.Atalho(executar=lambda _comando: 0, modo_retry=True)
+    _events.assinar(coletor.ao_evento)
+    return coletor, (lambda: _events.desassinar(coletor.ao_evento))
+
+
+async def _retry_fila(qobuz: Any, arguments: Any) -> int:
+    """`qobuz-dl retry`/`fila retry`: baixa só o que faltou/falhou.
+
+    Mesma fila única do `udl retry`: só `.falhou`, ordem original, um
+    por vez, nativo/delegado com perfil do item; pendentes intocados.
+    Sem falha: texto `Nenhuma falha para repetir.` e código 0. Outro
+    consumidor ativo avisa sem mexer. Resumo texto puro (Atalho pelo
+    atalho.py; terminal aqui), nome/novas/já estavam."""
+    import time as _time
+
+    from qobuz_dl import atalho as _atalho
+    from qobuz_dl import fila as _fila
+
+    fila_obj = _fila.Fila()
+    modo = _atalho.ativo()
+    if _eh_fila_retry(arguments):
+        itens_retry = [str(i) for i in getattr(arguments, "items", []) or []]
+        if len(itens_retry) > 1 or (itens_retry and not itens_retry[0].isdigit()):
+            qobuz._fila_sem_mexer = True
+            if modo is not None:
+                modo.sem_resumo = True
+            ui.emit_always("Uso: qobuz-dl fila retry [N] [--atalho] [--simular]")
+            return 2
+    somente = _retry_somente(arguments)
+    _selecionados, total_falhos = _fila.selecionar_falhos(
+        fila_obj, somente, simular=True
+    )
+    if not total_falhos:
+        qobuz._fila_sem_mexer = True  # não limpar temporários de outro download
+        if modo is not None:
+            modo.sem_resumo = True
+        if somente is not None:
+            ui.emit_always(
+                f"retry {somente} não existe: a fila tem 0 falha(s) "
+                "(use qobuz-dl retry para todas)"
+            )
+            return 2
+        ui.emit_always(_fila.SEM_FALHA)
+        return 0
+    coletor, fechar = _coletor_terminal(modo)
+    detalhes: dict[int, dict] = {}
+    duracoes: dict[int, float] = {}
+    perfil_ativo = _fila.perfil_ambiente("qobuz")
+
+    async def baixar_item(item: Any, posicao: int, total: int) -> None:
+        comeco = _time.monotonic()
+        nome_conhecido = fila_obj.nome_do_item(item)
+        flags_item = list(item.flags)
+        bloqueada = next(
+            (f for f in flags_item if f in ("--help", "-h", "--version", "-V")), None
+        )
+        if bloqueada:
+            raise RuntimeError(
+                f"flag {bloqueada} do item não baixa: remova a flag e rode `qobuz-dl retry` de novo"
+            )
+        sem_baixar = next(
+            (f for f in flags_item if f in ("--dry-run", "--tag-only")), None
+        )
+        if sem_baixar:
+            raise RuntimeError(
+                f"flag {sem_baixar} do item não conclui sem baixar: "
+                "remova a flag e rode `qobuz-dl retry` de novo"
+            )
+        dados: dict[str, Any] = {}
+        motivo = ""
+        try:
+            if item.dono == "qobuz" and item.perfil == perfil_ativo:
+                login_falhou = str(getattr(qobuz, "_login_falhou", "") or "")
+                if login_falhou:
+                    raise RuntimeError(
+                        f"login expirado/ausente no Qobuz ({login_falhou}): "
+                        "rode `qobuz-dl login` e depois `qobuz-dl retry`"
+                    )
+                destino_item = ""
+                for indice, flag in enumerate(flags_item):
+                    if flag in ("-d", "--directory") and indice + 1 < len(flags_item):
+                        destino_item = flags_item[indice + 1]
+                    elif flag.startswith(("-d=", "--directory=")):
+                        destino_item = flag.split("=", 1)[1]
+                destino_antes = getattr(qobuz, "directory", "")
+                ajustes = getattr(qobuz, "settings", None)
+                raiz_antes = getattr(ajustes, "library_root", None)
+                if destino_item:
+                    qobuz.directory = destino_item
+                    if ajustes is not None:
+                        ajustes.library_root = destino_item
+                try:
+                    await qobuz.download_list_of_urls([item.link])
+                finally:
+                    if destino_item:
+                        qobuz.directory = destino_antes
+                        if ajustes is not None:
+                            ajustes.library_root = raiz_antes
+                detalhe_nativo = coletor.detalhe_link()
+                if not (
+                    detalhe_nativo.get("total")
+                    or detalhe_nativo.get("prontas")
+                    or detalhe_nativo.get("falhas")
+                ):
+                    # Recusa antes de qualquer evento (ex.: espaço
+                    # insuficiente): não baixou, continua falho.
+                    raise RuntimeError(
+                        "o download não começou (espaço insuficiente ou "
+                        "recusa do Qobuz): libere espaço e rode "
+                        "`qobuz-dl retry` de novo"
+                    )
+            else:
+                # Delegado sempre em sessão externa do Atalho: captura o
+                # JSON interno (parcial mesmo com código 1) e o banner
+                # do dono sai `Retry i/N · nome`.
+                dados = await _fila.delegar_item(
+                    item,
+                    posicao,
+                    total,
+                    fila_obj.dir,
+                    sessao_atalho=True,
+                    modo=_fila.MODO_RETRY,
+                )
+                detalhe_dono = _fila.detalhe_do_json(dados)
+                if not detalhe_dono["completo"]:
+                    motivo = _fila._motivo_dos_dados(dados, item.dono)
+                    if motivo:
+                        raise RuntimeError(motivo)
+        except BaseException as exc:
+            motivo = motivo or str(exc)
+            detalhe = _fila.detalhe_do_json(dados) if dados else coletor.detalhe_link()
+            if detalhe:
+                fila_obj.guardar_detalhe(item, detalhe)
+                detalhes[id(item)] = detalhe
+            registro = _fila.ItemResultado(
+                link=item.link,
+                programa=item.dono,
+                nome=str(detalhe.get("nome") or "") or nome_conhecido,
+                ok=False,
+                motivo=motivo,
+                dados=dados,
+                detalhe=detalhe,
+            )
+            coletor.finalizar_item(registro)
+            duracoes[id(item)] = _time.monotonic() - comeco
+            raise
+        detalhe = _fila.detalhe_do_json(dados) if dados else coletor.detalhe_link()
+        if detalhe:
+            fila_obj.guardar_detalhe(item, detalhe)
+            detalhes[id(item)] = detalhe
+        registro = _fila.ItemResultado(
+            link=item.link,
+            programa=item.dono,
+            nome=str(detalhe.get("nome") or "") or nome_conhecido,
+            ok=True,
+            motivo="",
+            dados=dados,
+            detalhe=detalhe,
+        )
+        coletor.finalizar_item(registro)
+        duracoes[id(item)] = _time.monotonic() - comeco
+
+    def ao_link(item: Any, posicao: int, total: int) -> None:
+        nome = fila_obj.nome_do_item(item)
+        falta = _fila.falta_conhecida(item)
+        coletor.definir_item(
+            item, posicao, total, total - posicao, retry=True, nome=nome, falta=falta
+        )
+        if modo is None:
+            titulo = _fila.titulo_retry(posicao, total, nome)
+            fila_obj.gravar_andamento(
+                titulo,
+                _fila.titulo_falta(falta) if falta else nome,
+                modo=_fila.MODO_RETRY,
+                programa=item.dono,
+                posicao=f"{posicao}/{total}",
+            )
+            ui.info(titulo)
+            if falta:
+                ui.info(_fila.titulo_falta(falta))
+
+    try:
+        resultado = await _fila.consumir_falhos(
+            baixar_item,
+            fila_obj,
+            somente=somente,
+            ao_link=ao_link,
+            problemas=coletor.problemas,
+            detalhe_de=lambda item: detalhes.get(id(item), {}),
+        )
+    except _fila.FilaOcupada as exc:
+        fechar()
+        qobuz._fila_sem_mexer = True
+        if modo is not None:
+            modo.sem_resumo = True
+            ui.emit_always(str(exc))
+        else:
+            ui.warn(str(exc))
+        return 1
+    except ValueError as exc:
+        fechar()
+        qobuz._fila_sem_mexer = True
+        if modo is not None:
+            modo.sem_resumo = True
+            ui.emit_always(str(exc))
+        else:
+            ui.warn(str(exc))
+        return 2
+    except BaseException:
+        fechar()
+        raise
+    fechar()
+    if modo is None:
+        ui.info(_fila.resumo_retry_texto(resultado, fila_obj, detalhes, duracoes))
+    return resultado.codigo
+
+
 async def _baixar_fontes(qobuz: Any, fontes: list[str], arguments: Any = None) -> Any:
     """`dl`: baixa as URLs. `@fila` também esvazia a fila única compartilhada
     (`python3 -m qobuz_dl.fila adicionar LINK`, Qobuz e Tidal), um link por
@@ -2297,28 +2602,60 @@ async def _baixar_fontes(qobuz: Any, fontes: list[str], arguments: Any = None) -
         await qobuz.download_list_of_urls(fontes)
         return None
     modo = _atalho.ativo()
+    coletor, fechar = _coletor_terminal(modo)
+    restricoes = [
+        flag
+        for flag, ativo in (
+            ("--dry-run", getattr(arguments, "dry_run", False)),
+            ("--tag-only", getattr(arguments, "tag_only", False)),
+        )
+        if ativo
+    ]
     try:
-        return await _fila.consumir(
+        resultado = await _fila.consumir(
             qobuz.download_list_of_urls,
             [f for f in fontes if f != _fila.TOKEN],
-            ao_link=modo.definir_link if modo else None,
-            problemas=modo.problemas if modo else None,
-            ao_falhar=modo.registrar_link_falho if modo else None,
+            ao_link=coletor.definir_link if modo else None,
+            problemas=coletor.problemas,
+            ao_falhar=coletor.registrar_link_falho if modo else None,
             sessao_atalho=modo is not None,
-            ao_item=modo.definir_item if modo else None,
-            ao_item_fim=modo.finalizar_item if modo else None,
-            restricoes=[
-                flag
-                for flag, ativo in (
-                    ("--dry-run", getattr(arguments, "dry_run", False)),
-                    ("--tag-only", getattr(arguments, "tag_only", False)),
-                )
-                if ativo
-            ],
+            ao_item=coletor.definir_item,
+            ao_item_fim=coletor.finalizar_item,
+            restricoes=restricoes,
+            detalhe_de=lambda _item: coletor.detalhe_link(),
+            flags_falha=[f for f in restricoes if f != "--dry-run"],
+            destino_nativo=str(getattr(qobuz, "directory", "") or ""),
         )
     except _fila.FilaOcupada as exc:
-        ui.warn(str(exc))
+        fechar()
+        qobuz._fila_sem_mexer = True
+        if modo is not None:
+            modo.sem_resumo = True
+            ui.emit_always(str(exc))
+        else:
+            ui.warn(str(exc))
         return None
+    except BaseException:
+        fechar()
+        raise
+    fechar()
+    if modo is None and resultado.itens:
+        # Terminal: resumo final único, com o programa em cada item (no
+        # Atalho quem resume é o atalho.py, em texto puro).
+        linhas = [f"Fila: {resultado.links} link(s) processado(s)"]
+        for registro in resultado.itens:
+            marca = "⚠" if not registro.ok else "✓"
+            nome_reg = registro.nome or str((registro.detalhe or {}).get("nome") or "")
+            linhas.append(
+                f"{marca} [{registro.programa.upper()}] "
+                f"{_fila.rotulo_com_nome(registro.link, nome_reg)}"
+            )
+            if not registro.ok and registro.motivo:
+                linhas.append(f"  motivo: {registro.motivo}")
+        if resultado.falharam:
+            linhas.append("rode `qobuz-dl retry` para baixar o que faltou.")
+        ui.info("\n".join(linhas))
+    return resultado
 
 
 def _aplicar_atalhos(arguments: Any) -> None:
@@ -2431,9 +2768,34 @@ def _dispensa_assistente(argv: list) -> bool:
     )
     if comando in comandos_auth and (oauth_solicitado or login_oauth):
         return True
-    # `fila` só lê e grava a pasta da fila; apenas `fila baixar` entra na conta.
+    # `fila` só lê e grava a pasta da fila; `fila baixar`/`fila retry`
+    # entram na conta só p/ item nativo selecionado.
     if comando == "fila":
-        return "baixar" not in argv
+        if "--simular" in argv:
+            return True
+        if "baixar" not in argv and "retry" not in argv:
+            return True
+        if "retry" in argv:
+            try:
+                args = qobuz_dl_args().parse_args(argv)
+                return _fila_so_delegados(args)
+            except SystemExit:
+                return True  # uso errado sai 2 sem assistente
+            except Exception:
+                return False
+        return False
+    if comando == "retry":
+        if "--simular" in argv:
+            return True
+        try:
+            args = qobuz_dl_args().parse_args(argv)
+        except SystemExit:
+            return True
+        except Exception:
+            return False
+        # Retry da fila sem item nativo (ou sem falho) não abre assistente;
+        # sentinela e retry nativo seguem o fluxo normal.
+        return _retry_e_da_fila(args) and _fila_so_delegados(args)
     # `tags --offline` só normaliza o que já está nos arquivos (igual ao
     # tidal): sem rede e sem login, não abre o assistente.
     if comando == "tags" and "--offline" in argv:
@@ -2711,7 +3073,10 @@ def _atalho_pedido(argv: list[str]) -> bool:
     from qobuz_dl import atalho as _atalho
 
     pedido = _atalho.ligado(argparse.Namespace(atalho="--atalho" in argv))
-    return pedido and _find_command(argv) in _atalho.COMANDOS_DE_DOWNLOAD
+    comando = _find_command(argv)
+    if comando == "fila":
+        return pedido and any(a in ("baixar", "retry") for a in argv)
+    return pedido and comando in _atalho.COMANDOS_DE_DOWNLOAD
 
 
 def _partida_antecipada() -> None:
@@ -2834,7 +3199,57 @@ async def async_main() -> None:
         update_task.cancel()  # só apaga o login salvo; não precisa de rede
         sys.exit(_logout_command())
 
-    if offline_command == "fila" and getattr(offline_args, "action", "") != "baixar":
+    if getattr(offline_args, "simular", False) and (
+        offline_command == "retry"
+        or (
+            offline_command == "fila" and getattr(offline_args, "action", "") == "retry"
+        )
+    ):
+        # Simulação é só leitura da fila: sem login, sem config, sem mexer.
+        update_task.cancel()
+        from qobuz_dl import _partida
+        from qobuz_dl import fila as _fila
+
+        _partida.parar()
+        if offline_command == "retry":
+            alvo = getattr(offline_args, "DIR", None)
+            if alvo and not str(alvo).isdigit():
+                ui.warn(
+                    "Uso: qobuz-dl retry [N] [--atalho] [--simular] (PASTA é da sentinela)"
+                )
+                sys.exit(2)
+            itens = [str(alvo)] if alvo else []
+        else:
+            itens = [str(i) for i in getattr(offline_args, "items", [])]
+        sys.exit(_fila.executar("retry", [*itens, "--simular"], _fila.Fila()))
+
+    if (
+        offline_command == "fila" and getattr(offline_args, "action", "") == "retry"
+    ) or (offline_command == "retry" and _retry_e_da_fila(offline_args)):
+        if _fila_so_delegados(offline_args):
+            # Só delegados (ou sem falho): não exige config/login do
+            # Qobuz p/ delegar ao dono nem p/ dizer que não há falha.
+            update_task.cancel()
+            from types import SimpleNamespace as _NS
+
+            from qobuz_dl import _partida
+            from qobuz_dl import atalho as _atalho_cedo
+
+            _partida.parar()
+            _modo_cedo = _atalho_cedo.preparar(offline_args)
+            _qobuz_cedo = _NS(directory="", _login_falhou="", _fila_sem_mexer=True)
+            try:
+                _codigo_cedo = await _retry_fila(_qobuz_cedo, offline_args)
+            except KeyboardInterrupt:
+                await _atalho_cedo.encerrar(_modo_cedo, False, True)
+                raise
+            await _atalho_cedo.encerrar(_modo_cedo, _codigo_cedo == 0)
+            sys.exit(_codigo_cedo)
+
+    if offline_command == "fila" and getattr(offline_args, "action", "") not in (
+        "baixar",
+        "retry",
+    ):
         update_task.cancel()  # só mexe na pasta da fila; não precisa de rede
         from qobuz_dl import fila as _fila
 
@@ -3842,38 +4257,52 @@ async def async_main() -> None:
         )
     ):
         if not _tem_credenciais(email, password, token):
-            _partida.parar()
-            _erro_nao_logado()
-            sys.exit(1)
-        _partida.fase("entrando na conta")
-        try:
-            await _initialize_client_with_auth_recovery(
-                qobuz,
-                CONFIG_FILE,
-                email,
-                password,
-                app_id,
-                secrets,
-                token,
-                force_english,
-            )
-        except Exception as exc:
-            _partida.parar()
-            ui.error(f"Não foi possível entrar na conta ({type(exc).__name__}).")
-            ui.detail(auth_failure_hint(exc))
-            ap = ui.apresentacao()
-            ap.emitir(
-                ap.comando_sugerido("qobuz-dl login", rotulo="Para entrar de novo"),
-                sempre=True,
-            )
-            sys.exit(1)
+            if _retry_e_da_fila(arguments):
+                # Item nativo fica falho com instrução; delegado segue.
+                qobuz._login_falhou = "sem credenciais salvas"
+            else:
+                _partida.parar()
+                _erro_nao_logado()
+                sys.exit(1)
+        else:
+            _partida.fase("entrando na conta")
+            try:
+                await _initialize_client_with_auth_recovery(
+                    qobuz,
+                    CONFIG_FILE,
+                    email,
+                    password,
+                    app_id,
+                    secrets,
+                    token,
+                    force_english,
+                )
+            except Exception as exc:
+                if _retry_e_da_fila(arguments):
+                    qobuz._login_falhou = f"{type(exc).__name__}: {exc}"
+                else:
+                    _partida.parar()
+                    ui.error(
+                        f"Não foi possível entrar na conta ({type(exc).__name__})."
+                    )
+                    ui.detail(auth_failure_hint(exc))
+                    ap = ui.apresentacao()
+                    ap.emitir(
+                        ap.comando_sugerido(
+                            "qobuz-dl login", rotulo="Para entrar de novo"
+                        ),
+                        sempre=True,
+                    )
+                    sys.exit(1)
         # Biblioteca inteira (não é de uma faixa): indexa logo abaixo de "Logado"
         # e "Qualidade máxima", antes do primeiro download. Só nos comandos que
         # baixam; o resultado vale para a execução toda.
         from qobuz_dl.faixa_existente import preparar_indice
         from qobuz_dl.hooks import COMANDOS_DE_DOWNLOAD
 
-        if arguments.command in COMANDOS_DE_DOWNLOAD:
+        if arguments.command in COMANDOS_DE_DOWNLOAD and not getattr(
+            qobuz, "_login_falhou", ""
+        ):
             _partida.fase("indexando a biblioteca")
             await preparar_indice(qobuz.downloads_db, qobuz.directory)
         _partida.fase("lendo o link")
