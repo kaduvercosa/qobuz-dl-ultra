@@ -6,9 +6,9 @@
 import logging
 import os
 import re
-import shutil
+import shutil  # noqa: F401  (costura de teste: monkeypatch do which)
 import string
-import subprocess
+import subprocess  # noqa: F401  (idem, p/ o run do ffmpeg)
 import time
 import urllib.parse
 from typing import Any, Optional
@@ -412,10 +412,11 @@ def format_duration(duration: Any) -> Any:
 _BINARIOS_CHECADOS: dict[str, Optional[str]] = {}
 
 # Onde procurar além do PATH. O a-Shell (iOS/iPadOS) traz ffmpeg nativo em
-# $APPDIR/bin, que nem sempre está no PATH do processo Python.
-_DIRS_EXTRA = [
-    os.path.join(os.environ.get("APPDIR", ""), "bin"),
-]
+# $APPDIR/bin, que nem sempre está no PATH do processo Python. Sem APPDIR
+# (ou com APPDIR relativo) a lista fica vazia: "bin" relativo acharia um
+# ./bin/ffmpeg da pasta atual, que nunca deve ser executado.
+_APPDIR = os.environ.get("APPDIR", "").strip()
+_DIRS_EXTRA = [os.path.join(_APPDIR, "bin")] if os.path.isabs(_APPDIR) else []
 
 
 def encontrar_binario(nome: Any) -> Any:
@@ -432,16 +433,11 @@ def encontrar_binario(nome: Any) -> Any:
     if nome in _BINARIOS_CHECADOS:
         return _BINARIOS_CHECADOS[nome]
 
-    caminho = shutil.which(nome)
-    if not caminho:
-        for d in _DIRS_EXTRA:
-            if not d or not os.path.isdir(d):
-                continue
-            tentativa = shutil.which(nome, path=d)
-            if tentativa:
-                caminho = tentativa
-                break
+    # Descoberta compartilhada e segura (auxiliares/ffmpeg.py):
+    # explícito (ffmpeg_location) > PATH sem cwd > $APPDIR/bin.
+    from qobuz_dl.auxiliares.ffmpeg import resolver_binario
 
+    caminho = resolver_binario(nome, dirs_extra=_DIRS_EXTRA)
     _BINARIOS_CHECADOS[nome] = caminho
     return caminho
 
@@ -474,10 +470,25 @@ def checar_binarios_externos(precisa_fpcalc: bool = False) -> Any:
     # `precisa_fpcalc` controla se o aviso sobre fpcalc é exibido: só faz
     # sentido cobrar Chromaprint de quem realmente vai usar fingerprint de
     # áudio, não de quem só quer baixar um álbum.
-    """Check for required external binaries (ffmpeg, ffprobe, optionally fpcalc)."""
+    """Check for required external binaries (ffmpeg, optionally fpcalc)."""
     resultado = {"ffmpeg": encontrar_binario("ffmpeg"), "fpcalc": None}
 
+    from qobuz_dl.auxiliares.ffmpeg import resolver_ffmpeg
+
+    info_ffmpeg = resolver_ffmpeg(dirs_extra=_DIRS_EXTRA)
+    if resultado["ffmpeg"] and info_ffmpeg.avisos:
+        _avisar("ffmpeg.wasm ignorado", info_ffmpeg.avisos[0])
     if not resultado["ffmpeg"]:
+        detalhe_ffmpeg = (
+            "A integridade dos arquivos baixados nao sera verificada. O "
+            "download em si funciona normalmente. Instale com `apt install "
+            "ffmpeg` ou `brew install ffmpeg`. No a-Shell (iOS/iPadOS) o "
+            "ffmpeg ja vem embutido em $APPDIR/bin."
+        )
+        if info_ffmpeg.erro:
+            detalhe_ffmpeg = f"{info_ffmpeg.erro}. {detalhe_ffmpeg}"
+        elif info_ffmpeg.avisos:
+            detalhe_ffmpeg = f"{info_ffmpeg.avisos[0]}. {detalhe_ffmpeg}"
         _avisar(
             # Título curto de propósito: ui.warn() não quebra linha -- só
             # ui.wrapped() (usado no detalhe) quebra. Com a tag "[!] "
@@ -485,10 +496,7 @@ def checar_binarios_externos(precisa_fpcalc: bool = False) -> Any:
             # para não estourar num terminal de 32 colunas (a-Shell no
             # iPad em tela dividida).
             "ffmpeg nao encontrado",
-            "A integridade dos arquivos baixados nao sera verificada. O "
-            "download em si funciona normalmente. Instale com `apt install "
-            "ffmpeg` ou `brew install ffmpeg`. No a-Shell (iOS/iPadOS) o "
-            "ffmpeg ja vem embutido em $APPDIR/bin.",
+            detalhe_ffmpeg,
         )
 
     if precisa_fpcalc:
@@ -529,35 +537,37 @@ def verify_audio_integrity(
     if not ffmpeg:
         return None, "ffmpeg nao disponivel -- integridade nao verificada."
 
+    from qobuz_dl.auxiliares.ffmpeg import (
+        ErroFFmpeg,
+        classificar_falha,
+        executar_sync,
+    )
+
     try:
-        result = subprocess.run(
-            [
-                ffmpeg,
-                "-nostdin",
-                "-v",
-                "error",
-                "-i",
-                filepath,
-                "-f",
-                "null",
-                "-",
-            ],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.PIPE,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
+        result = executar_sync(
+            ffmpeg,
+            ["-nostdin", "-v", "error", "-i", filepath, "-f", "null", "-"],
             timeout=timeout,
         )
-    except FileNotFoundError:
-        return (
-            None,
-            "ffmpeg nao encontrado no sistema (necessario para verificar integridade).",
+    except ErroFFmpeg as exc:
+        # Timeout/erro de execução NÃO é corrupção: não verificado.
+        if exc.tipo == "timeout":
+            return None, (
+                f"Verificacao excedeu o tempo limite de {timeout}s "
+                "-- integridade nao verificada."
+            )
+        return None, (
+            "ffmpeg nao encontrado no sistema (necessario para "
+            f"verificar integridade): {exc.mensagem}"
         )
-    except subprocess.TimeoutExpired:
-        return False, f"Verificacao excedeu o tempo limite de {timeout}s."
 
     if result.returncode != 0 or result.stderr.strip():
+        if classificar_falha(result.stderr, result.returncode) == "feature":
+            # ffmpeg sem o recurso (decoder/formato): não é o arquivo.
+            return None, (
+                "ffmpeg sem o recurso necessario para decodificar "
+                f"-- integridade nao verificada: {result.stderr.strip()}"
+            )
         # Qualquer linha em stderr com "-v error" indica problema real de
         # decodificação (não apenas avisos), então tratamos como corrompido.
         return (

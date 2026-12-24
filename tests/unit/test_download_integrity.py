@@ -132,6 +132,17 @@ async def test_segmentos_iniciais_sao_gravados_e_memoria_e_limitada(
     )
     monkeypatch.setattr(downloader.asyncio, "create_subprocess_exec", subprocess_falso)
 
+    from qobuz_dl.auxiliares.ffmpeg import InfoFFmpeg, SondaFFmpeg
+
+    monkeypatch.setattr(
+        downloader,
+        "preflight",
+        lambda features=(): (
+            InfoFFmpeg(caminho="/fake/ffmpeg", origem="path"),
+            SondaFFmpeg(caminho="/fake/ffmpeg", versao="7.1"),
+        ),
+    )
+
     destino = tmp_path / "faixa.flac"
     transport = httpx.MockTransport(handler)
     async with httpx.AsyncClient(transport=transport) as session:

@@ -65,6 +65,7 @@ from qobuz_dl.auxiliares.demora import (
     vigiar,
     vigiar_async,
 )
+from qobuz_dl.auxiliares.ffmpeg import ErroFFmpeg, preflight, remux_flac_async
 from qobuz_dl.auxiliares.utils import (
     album_titulo_completo,
     classify_release_type,
@@ -5914,6 +5915,17 @@ async def tqdm_download_segments(
     """Download file using segmented approach with progress bar."""
     if abort_event.is_set():
         return
+    # Preflight do remux ANTES de baixar os segmentos: sem ffmpeg
+    # (ou sem muxer FLAC) falhar agora, com motivo claro, em vez de
+    # baixar tudo e descobrir no remux com "ffmpeg" pelado.
+    try:
+        _info_ffmpeg, _sonda_ffmpeg = await asyncio.get_running_loop().run_in_executor(
+            None, lambda: preflight(("muxer:flac", "demuxer:mov"))
+        )
+    except ErroFFmpeg as exc:
+        raise ConnectionError(
+            f"Download segmentado precisa do ffmpeg para o remux FLAC: {exc.mensagem}"
+        ) from exc
     R = RESET
     _t0 = time.monotonic()
 
@@ -6237,26 +6249,10 @@ async def tqdm_download_segments(
             # Primeira tentativa ou temporário já limpo: nada a remover.
             pass
 
-        remux = await asyncio.create_subprocess_exec(
-            "ffmpeg",
-            "-nostdin",
-            "-v",
-            "error",
-            "-y",
-            "-i",
-            tmp_fname,
-            "-c:a",
-            "copy",
-            "-f",
-            "flac",
-            remux_tmp_fname,
-            stdout=asyncio.subprocess.DEVNULL,
-            stderr=asyncio.subprocess.PIPE,
-        )
-        _, stderr = await remux.communicate()
-
-        if remux.returncode != 0:
-            stderr_text = stderr.decode("utf-8", errors="replace")
+        try:
+            await remux_flac_async(tmp_fname, remux_tmp_fname, info=_info_ffmpeg)
+        except ErroFFmpeg as exc:
+            stderr_text = exc.stderr or exc.mensagem
             io_failures = (
                 ("no space left on device", errno.ENOSPC),
                 ("disk quota exceeded", getattr(errno, "EDQUOT", errno.ENOSPC)),
@@ -6271,8 +6267,8 @@ async def tqdm_download_segments(
                         cause, "gravar FLAC temporário"
                     ) from cause
             raise ConnectionError(
-                f"Falha no remux do FFmpeg para {fname}: {stderr_text}"
-            )
+                f"Falha no remux do FFmpeg para {fname}: {exc.mensagem}"
+            ) from exc
         if not os.path.isfile(remux_tmp_fname) or os.path.getsize(remux_tmp_fname) == 0:
             raise ConnectionError(f"Remux do FFmpeg não gerou um FLAC válido: {fname}")
         local_io_call(

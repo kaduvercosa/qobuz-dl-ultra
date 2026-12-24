@@ -4052,6 +4052,10 @@ async def _async_main_sem_vigia() -> None:
             ui.ok("Nenhuma credencial TIDAL de leitura encontrada.")
         sys.exit(0)
 
+    if getattr(arguments, "ffmpeg_location", None):
+        from qobuz_dl.auxiliares.ffmpeg import definir_local_explicito
+
+        definir_local_explicito(arguments.ffmpeg_location)
     binaries_started = time.perf_counter()
     checar_binarios_externos(
         precisa_fpcalc=bool(getattr(arguments, "find_duplicates", None))

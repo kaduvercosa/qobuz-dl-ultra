@@ -199,12 +199,19 @@ def ambiente_isolado():
 def sem_binarios(monkeypatch):
     """Simula um sistema sem ffmpeg e sem fpcalc no PATH."""
     from qobuz_dl import utils
+    from qobuz_dl.auxiliares import ffmpeg as _ffmpeg
 
     utils._BINARIOS_CHECADOS.clear()
-    monkeypatch.setattr(utils.shutil, "which", lambda *a, **k: None)
+    _ffmpeg.definir_local_explicito(None)
+    _ffmpeg.limpar_caches()
+    monkeypatch.delenv("FFMPEG_LOCATION", raising=False)
+    monkeypatch.delenv("QOBUZ_FFMPEG_LOCATION", raising=False)
+    monkeypatch.setenv("PATH", "")
+    monkeypatch.delenv("APPDIR", raising=False)
     monkeypatch.setattr(utils, "_DIRS_EXTRA", [])
     yield
     utils._BINARIOS_CHECADOS.clear()
+    _ffmpeg.limpar_caches()
 
 
 @pytest.fixture(autouse=True)
@@ -599,3 +606,17 @@ def pytest_terminal_summary(terminalreporter, exitstatus, config):
             mensagem.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
         )
         terminalreporter.write_line(f"::error title=pytest::{mensagem}")
+
+
+@pytest.fixture(autouse=True)
+def _ffmpeg_sem_vazamento():
+    """ffmpeg_location registrado e caches de descoberta/sonda são
+    estado global do processo: nenhum teste pode contaminar o próximo."""
+    yield
+    try:
+        from qobuz_dl.auxiliares import ffmpeg as _ffmpeg
+
+        _ffmpeg.definir_local_explicito(None)
+        _ffmpeg.limpar_caches()
+    except Exception:
+        pass
