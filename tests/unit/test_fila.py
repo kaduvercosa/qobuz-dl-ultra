@@ -1317,3 +1317,24 @@ def test_buscar_nome_prazo_zero_e_link_invalido(monkeypatch) -> None:
     assert fila.ultimo_erro() == "tempo esgotado ao consultar o Qobuz"
     assert fila.buscar_nome("lixo", 1.0) is None
     assert fila._buscar_nome_do_dono("lixo", 1.0) is None
+
+
+def test_opener_local_proxy_off_e_rede_so_importada(monkeypatch) -> None:
+    """`proxy = off` é direto; rede importada sem configurar não esconde o INI."""
+    import sys
+    import urllib.request
+
+    from qobuz_dl import rede
+
+    monkeypatch.delenv("QOBUZ_DL_PROXY", raising=False)
+    monkeypatch.setattr(rede, "_configurado", False)
+    assert fila._opener_local("off") is not None
+    # Sem configurar (retry --simular), o proxy do INI vira opener local.
+    opener = fila._opener_local("http://127.0.0.1:8080")
+    assert opener.__self__.__class__.__name__ == "OpenerDirector"
+    # Configurado pelo CLI: urlopen comum (proxy/limite efetivos da flag).
+    monkeypatch.setattr(rede, "_configurado", True)
+    comum = fila._opener_local("http://127.0.0.1:8080")
+    assert comum is not opener
+    assert sys.modules["qobuz_dl.rede"] is rede
+    assert urllib.request.urlopen is not None

@@ -645,18 +645,23 @@ def _ler_config() -> tuple[str, str]:
 def _opener_local(proxy_ini: str) -> Any:
     """`urlopen` com o proxy efetivo, sem tocar na configuração global.
 
-    Dentro do programa (módulo `rede` já carregado/configurado pelo CLI,
-    com `--proxy`/`--limit-rate` resolvidos nas variáveis padrão), o
-    `urlopen` comum já usa o proxy efetivo. Na porta leve, a precedência
-    é QOBUZ_DL_PROXY > proxy do config.ini > HTTPS_PROXY herdado, aplicada
-    só neste opener. Proxy socks não é suportado pelo urllib: consulta
+    Se o CLI já aplicou proxy/limite (`rede.configurado()`, com
+    `--proxy`/`--limit-rate` resolvidos nas variáveis padrão), o
+    `urlopen` comum já usa o proxy efetivo. Sem isso (porta leve ou
+    retry --simular, que retorna antes de configurar), a precedência
+    QOBUZ_DL_PROXY > proxy do config.ini vale só neste opener.
+    `proxy = off` (e equivalentes) é ausência de proxy explícito, como
+    no validador do programa; proxy socks não é do urllib: consulta
     direta, sem reconfigurar nada.
     """
-    if "qobuz_dl.rede" in sys.modules:
+    modulo_rede = sys.modules.get("qobuz_dl.rede")
+    if modulo_rede is not None and getattr(modulo_rede, "configurado", lambda: False)():
         return lambda pedido, timeout: urllib.request.urlopen(pedido, timeout=timeout)
     # Só proxy explícito (variável do programa/config) vira opener local;
     # o herdado do sistema o `urlopen` comum já respeita (com NO_PROXY).
     proxy = os.environ.get("QOBUZ_DL_PROXY", "").strip() or proxy_ini.strip()
+    if proxy.lower() in ("0", "off", "no", "none", "sem", "false"):
+        proxy = ""
     if proxy and "://" not in proxy:
         proxy = f"http://{proxy}"
     if not proxy.lower().startswith(("http://", "https://")):
