@@ -565,7 +565,7 @@ def test_direto_nome_em_todo_tipo_e_desfecho(
     assert rotulo in saida.out
     assert f"{marca} {nome}" in saida.out
     if situacao == "pulada":
-        assert "1 pulada" in saida.out
+        assert ("1 pulado" if tipo == "video" else "1 pulada") in saida.out
     if situacao == "falha":
         assert "falhou:" in saida.out
 
@@ -904,7 +904,7 @@ def test_fila_baixar_nome_nativo_e_delegado(
     assert rotulo in saida.out
     assert nome in saida.out
     if dados and dados.get("puladas"):
-        assert "1 pulada" in saida.out
+        assert ("1 pulado" if "video" in link else "1 pulada") in saida.out
 
 
 @pytest.mark.parametrize(
@@ -1007,3 +1007,114 @@ def test_adicionar_confirma_com_nome_da_faixa(tmp_path, capsys):
     assert codigo == 0
     assert "[ QOBUZ · FAIXA ] Holly Humberstone — London Is Lonely" in saida.out
     assert saida.err == ""
+
+
+def test_video_contagem_nunca_como_faixa_fila_e_retry(capsys):
+    # Vídeo delegado: cabeçalho/totais/detalhe dizem vídeo/novo, nunca
+    # faixa/nova -- na fila e no retry.
+    dados = {
+        "ok": True,
+        "faixas": 1,
+        "novas": 1,
+        "puladas": 0,
+        "falhas": 0,
+        "itens": [
+            {
+                "nome": "Artista — Clipe",
+                "tipo": "video",
+                "total": 1,
+                "novas": 1,
+                "puladas": 0,
+                "falhas": 0,
+                "prontas": 1,
+            }
+        ],
+    }
+    for retry in (False, True):
+        modo = atalho.Atalho(
+            executar=lambda c: 0, silenciar_saida=True, modo_retry=retry
+        )
+        item = fila.Item(
+            nome="x.link",
+            caminho="/tmp/x.link",
+            link="https://tidal.com/browse/video/123",
+            estado="pendente",
+            programa="tidal",
+            nome_legivel="Artista — Clipe",
+        )
+        modo.definir_item(item, 1, 1, 0, retry=retry, nome="Artista — Clipe")
+        modo.finalizar_item(
+            fila.ItemResultado(
+                link=item.link,
+                programa="tidal",
+                nome="Artista — Clipe",
+                ok=True,
+                dados=dados,
+            )
+        )
+        modo.finalizar(True)
+        saida = capsys.readouterr()
+        _sem_vazamento(saida)
+        assert "✓ Artista — Clipe" in saida.out
+        assert "1 faixa" not in saida.out
+        assert "1 nova" not in saida.out
+        if retry:
+            assert "Retry · 1/1 vídeos" in saida.out
+        else:
+            assert saida.out.startswith("Concluído · 1 vídeo")
+        assert "1 novo" in saida.out
+
+
+def test_video_misto_album_contagem_separada(capsys):
+    # Álbum delegado com vídeo dentro (subitem vídeo): faixas e vídeos
+    # contam separados no cabeçalho e nos totais.
+    modo = atalho.Atalho(executar=lambda c: 0, silenciar_saida=True)
+    item = fila.Item(
+        nome="x.link",
+        caminho="/tmp/x.link",
+        link="https://tidal.com/browse/album/123",
+        estado="pendente",
+        programa="tidal",
+        nome_legivel="Artista — Disco",
+    )
+    modo.definir_item(item, 1, 1, 0, nome="Artista — Disco")
+    modo.finalizar_item(
+        fila.ItemResultado(
+            link=item.link,
+            programa="tidal",
+            nome="Artista — Disco",
+            ok=True,
+            dados={
+                "ok": True,
+                "faixas": 3,
+                "novas": 3,
+                "puladas": 0,
+                "falhas": 0,
+                "itens": [
+                    {
+                        "nome": "Artista — Disco",
+                        "tipo": "album",
+                        "total": 2,
+                        "novas": 2,
+                        "puladas": 0,
+                        "falhas": 0,
+                        "prontas": 2,
+                    },
+                    {
+                        "nome": "Artista — Clipe",
+                        "tipo": "video",
+                        "total": 1,
+                        "novas": 1,
+                        "puladas": 0,
+                        "falhas": 0,
+                        "prontas": 1,
+                    },
+                ],
+            },
+        )
+    )
+    modo.finalizar(True)
+    saida = capsys.readouterr()
+    _sem_vazamento(saida)
+    assert saida.out.startswith("Concluído · 2 faixas · 1 vídeo")
+    assert "2 novas · 1 novo" in saida.out

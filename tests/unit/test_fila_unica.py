@@ -908,3 +908,103 @@ def test_fonte_relativa_incompleta_registra_falho(tmp_path, monkeypatch):
     assert delegados == ["/us-en/artist/-/4242"]
     assert resultado2.falharam == []
     assert f.pendentes() == [] and f.falhos() == []
+
+
+T_VIDEO = "https://tidal.com/browse/video/123"
+
+
+def test_video_adicionar_repetido_formas_diferentes(tmp_path):
+    f = fila.Fila(str(tmp_path))
+    assert f.adicionar(T_VIDEO).resultado == "novo"
+    for forma in (
+        "https://listen.tidal.com/video/123",
+        "tidal://video/123",
+        "https://tidal.com/video/123?u=1",
+    ):
+        assert f.adicionar(forma).resultado == "repetido"
+    assert len(f.pendentes()) == 1
+
+
+def test_video_consumir_dedup_iniciais_e_pendente(tmp_path):
+    # Mesmo vídeo como inicial (2 formas) e já pendente: baixa 1 vez,
+    # um item só no resultado/resumo.
+    f = fila.Fila(str(tmp_path))
+    f.adicionar(T_VIDEO)
+    chamadas = []
+
+    async def baixar(links):
+        chamadas.append(("nativo", links))
+
+    async def delegar(item, indice, total, diretorio, sessao_atalho=False, **kw):
+        chamadas.append(item.link)
+        return {
+            "ok": True,
+            "faixas": 1,
+            "videos": 1,
+            "novas": 1,
+            "novas_videos": 1,
+            "puladas": 0,
+            "falhas": 0,
+            "itens": [
+                {
+                    "nome": "Artista — Clipe",
+                    "tipo": "video",
+                    "total": 1,
+                    "novas": 1,
+                    "puladas": 0,
+                    "falhas": 0,
+                    "prontas": 1,
+                }
+            ],
+        }
+
+    resultado = _roda(
+        fila.consumir(
+            baixar,
+            [T_VIDEO, "https://listen.tidal.com/video/123"],
+            fila=f,
+            delegar=delegar,
+            sessao_atalho=True,
+        )
+    )
+    assert chamadas == [T_VIDEO]
+    assert resultado.links == 1
+    assert [i.nome for i in resultado.itens] == ["Artista — Clipe"]
+    assert f.pendentes() == [] and f.falhos() == []
+
+
+def test_video_retry_dedup_falhos_repetidos(tmp_path):
+    f = fila.Fila(str(tmp_path))
+    f.registrar_falho(T_VIDEO, "rede", nome="Artista — Clipe")
+    f.registrar_falho(
+        "https://listen.tidal.com/video/123", "rede", nome="Artista — Clipe"
+    )
+    assert len(f.falhos()) == 2
+    chamadas = []
+
+    async def baixar_item(item, posicao, total):
+        chamadas.append(item.link)
+
+    resultado = _roda(fila.consumir_falhos(baixar_item, f))
+    assert chamadas == [T_VIDEO]
+    assert resultado.links == 1
+    assert len(resultado.itens) == 1
+    assert f.falhos() == []
+
+
+def test_video_destino_guardado_vai_para_o_dono(tmp_path, monkeypatch):
+    # Destino pedido no item (-d) nunca é largado na delegação: vai na
+    # linha do dono, que monta artista/álbum dentro dele.
+    monkeypatch.setattr(fila, "resolver_programa", lambda programa: ["tidal-dl"])
+    item = fila.Item(
+        nome="x.link",
+        caminho=str(tmp_path / "x.link"),
+        link=T_VIDEO,
+        estado="pendente",
+        programa="tidal",
+        flags=["-d", "/musica/videos", "-q", "7"],
+    )
+    comando = fila.comando_delegacao(item)
+    # Destino e qualidade pedidos no item vão p/ o dono (seleção da
+    # melhor disponível/config/fallback é dele); nada é largado aqui.
+    assert comando[-5:] == ["-d", "/musica/videos", "-q", "7", T_VIDEO]

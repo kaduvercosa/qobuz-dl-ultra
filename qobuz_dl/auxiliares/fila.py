@@ -2991,7 +2991,27 @@ async def consumir(
 
     coracao = asyncio.get_running_loop().create_task(_bater())
     resultado = Resultado()
-    restantes = [str(link) for link in iniciais]
+    # Dedup da rodada: mesmo pedido (programa+tipo+id+perfil) uma vez só,
+    # em qualquer forma do link -- inicial repetido, ou inicial que já
+    # está pendente na fila, não baixa de novo nem duplica no resumo.
+    # Perfil diferente continua sendo outro pedido.
+    pendentes_chaves = {
+        (chave, item.perfil)
+        for item in f.pendentes()
+        if (chave := chave_geral(item.link)) is not None
+    }
+    restantes = []
+    vistos_iniciais: set[tuple[tuple[str, str, str], str]] = set()
+    for bruto in iniciais:
+        link_inicial = str(bruto)
+        chave_inicial = chave_geral(link_inicial)
+        if chave_inicial is not None:
+            identidade = (chave_inicial, perfil_ambiente(chave_inicial[0]))
+            if identidade in vistos_iniciais or identidade in pendentes_chaves:
+                continue
+            vistos_iniciais.add(identidade)
+        restantes.append(link_inicial)
+    vistos_rodada: set[tuple[tuple[str, str, str], str]] = set()
     delegar_efetivo = delegar or delegar_item
     restricoes_lista = [str(flag) for flag in restricoes if str(flag)]
     simulacao = "--dry-run" in restricoes_lista
@@ -3026,6 +3046,20 @@ async def consumir(
                     break
                 link = item.link
                 item_virtual = item
+            chave_rodada = chave_geral(link)
+            if chave_rodada is not None:
+                identidade_rodada = (chave_rodada, item_virtual.perfil)
+                if identidade_rodada in vistos_rodada:
+                    # Repetido legado/que entrou durante a rodada: o
+                    # pedido já foi atendido nesta rodada (sucesso ou
+                    # falho p/ retry); sai da fila sem baixar de novo.
+                    if item is not None:
+                        if simulacao:
+                            retidos.append(item)
+                        else:
+                            f.concluir(item)
+                    continue
+                vistos_rodada.add(identidade_rodada)
             resultado.links += 1
             esperando = len(restantes) + f.contar_pendentes()
             total = resultado.links + esperando
@@ -3291,11 +3325,26 @@ async def consumir_falhos(
 
     coracao = asyncio.get_running_loop().create_task(_bater())
     resultado = Resultado()
+    # Dedup do retry: falho repetido (formas diferentes do mesmo link)
+    # baixa uma vez; o repetido segue o desfecho do primeiro.
+    desfecho_visto: dict[tuple[tuple[str, str, str], str], str] = {}
     try:
         for posicao, original in selecionados:
             item = f.reivindicar_falho(original)
             if item is None:
                 continue  # sumiu/foi pego por outra porta: segue
+            chave_vista = chave_geral(item.link)
+            identidade_vista = (
+                (chave_vista, item.perfil) if chave_vista is not None else None
+            )
+            if identidade_vista is not None and identidade_vista in desfecho_visto:
+                motivo_visto = desfecho_visto[identidade_vista]
+                if motivo_visto:
+                    f.falhar(item, motivo_visto)
+                else:
+                    item.parcial = {}
+                    f.concluir(item)
+                continue
             resultado.links += 1
             if ao_link is not None:
                 ao_link(item, posicao, total)
@@ -3333,6 +3382,8 @@ async def consumir_falhos(
                 detalhe=detalhe,
             )
             resultado.itens.append(registro)
+            if identidade_vista is not None:
+                desfecho_visto[identidade_vista] = motivo
             if motivo:
                 confirmado = _texto_puro(detalhe.get("nome")) or f.nome_do_item(
                     item, usar_slug=False
@@ -3384,18 +3435,34 @@ def resumo_retry_texto(
 
     prontas = sum(int(det(i).get("prontas") or 0) for i in concluidos + falhos)
     total_faixas = sum(int(det(i).get("total") or 0) for i in concluidos + falhos)
+
+    def videos_de(item: Item) -> int:
+        detalhe = det(item)
+        if detalhe.get("videos"):
+            return int(detalhe.get("videos") or 0)
+        chave = chave_geral(item.link)
+        return int(detalhe.get("total") or 0) if chave and chave[1] == "video" else 0
+
+    total_videos = sum(videos_de(i) for i in concluidos + falhos)
+    substantivo = (
+        "vídeos"
+        if total_videos and total_videos >= total_faixas
+        else "itens"
+        if total_videos
+        else "faixas"
+    )
     if resultado.cancelado:
         primeira = "⚠ Retry interrompido"
         if concluidos:
             primeira += f": {len(concluidos)} link(s) completos"
     elif not falhos and total_faixas and prontas >= total_faixas:
-        primeira = f"✓ Retry · {total_faixas}/{total_faixas} faixas"
+        primeira = f"✓ Retry · {total_faixas}/{total_faixas} {substantivo}"
     elif not falhos:
         primeira = f"✓ Retry · {len(concluidos)} link(s) completos"
     elif concluidos or prontas:
         primeira = "⚠ Retry parcial"
         primeira += (
-            f" · {prontas}/{total_faixas} faixas"
+            f" · {prontas}/{total_faixas} {substantivo}"
             if total_faixas
             else f": {len(concluidos)} de {resultado.links} link(s) completos"
         )
@@ -3419,25 +3486,63 @@ def resumo_retry_texto(
                 int(detalhe.get("novas") or 0),
                 int(detalhe.get("ja_estavam") or 0),
             )
+            video_item = bool(chave_item and chave_item[1] == "video")
+            novas_videos = int(detalhe.get("novas_videos") or 0) or (
+                novas if video_item else 0
+            )
+
+            def texto_novas(
+                novas: int = novas, novas_videos: int = novas_videos
+            ) -> str:
+                pedacos = []
+                if novas - novas_videos:
+                    n = novas - novas_videos
+                    pedacos.append(f"{n} nova" if n == 1 else f"{n} novas")
+                if novas_videos:
+                    pedacos.append(
+                        f"{novas_videos} novo"
+                        if novas_videos == 1
+                        else f"{novas_videos} novos"
+                    )
+                return " · ".join(pedacos)
+
             if completo:
                 if novas:
-                    partes.append(f"{novas} nova" if novas == 1 else f"{novas} novas")
+                    partes.append(texto_novas())
                 if ja:
                     partes.append(f"{ja} já estava" if ja == 1 else f"{ja} já estavam")
                 if not partes and detalhe.get("total"):
-                    partes.append(f"{detalhe['total']}/{detalhe['total']} faixas")
+                    nome_total = (
+                        "vídeos"
+                        if video_item
+                        else "itens"
+                        if detalhe.get("videos")
+                        else "faixas"
+                    )
+                    partes.append(f"{detalhe['total']}/{detalhe['total']} {nome_total}")
             else:
                 if detalhe.get("total") and detalhe.get("prontas"):
-                    partes.append(f"{detalhe['prontas']}/{detalhe['total']} faixas")
+                    nome_total = (
+                        "vídeos"
+                        if video_item
+                        else "itens"
+                        if detalhe.get("videos")
+                        else "faixas"
+                    )
+                    partes.append(
+                        f"{detalhe['prontas']}/{detalhe['total']} {nome_total}"
+                    )
                 faltaram = detalhe.get("faltaram") or []
                 if faltaram:
+                    substantivo_falta = "vídeo" if video_item else "faixa"
+                    plural_falta = "vídeos" if video_item else "faixas"
                     partes.append(
-                        f"falta {len(faltaram)} faixa"
+                        f"falta {len(faltaram)} {substantivo_falta}"
                         if len(faltaram) == 1
-                        else f"faltam {len(faltaram)} faixas"
+                        else f"faltam {len(faltaram)} {plural_falta}"
                     )
                 if novas:
-                    partes.append(f"{novas} nova" if novas == 1 else f"{novas} novas")
+                    partes.append(texto_novas())
                 if ja:
                     partes.append(f"{ja} já estava" if ja == 1 else f"{ja} já estavam")
                 if not faltaram and item.motivo:
