@@ -201,7 +201,7 @@ async def _post_token(data: dict[str, str]) -> dict[str, Any]:
             timeout=httpx.Timeout(20.0, connect=8.0),
         ) as client:
             response = await client.post(TOKEN_URL, data=data)
-    except httpx.HTTPError as exc:
+    except (httpx.HTTPError, httpx.InvalidURL) as exc:
         raise ValueError(
             f"Não consegui concluir o OAuth TIDAL ({type(exc).__name__})."
         ) from None
@@ -325,7 +325,7 @@ async def _get_json(
             timeout=httpx.Timeout(20.0, connect=8.0),
         ) as client:
             response = await client.get(url, params=params)
-    except httpx.HTTPError as exc:
+    except (httpx.HTTPError, httpx.InvalidURL) as exc:
         raise ValueError(
             f"Não consegui acessar a API de playlists TIDAL ({type(exc).__name__})."
         ) from None

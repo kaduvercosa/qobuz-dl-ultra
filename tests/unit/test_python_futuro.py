@@ -242,8 +242,22 @@ def test_ruff_plw1514_ligado_de_verdade():
     assert resultado.returncode == 0, resultado.stdout + resultado.stderr
 
 
-async def test_obter_json_porta_invalida_erro_sem_host():
-    # Erro HTTP + porta inválida: mensagem usa "o serviço", sem vazar a URL.
+async def test_obter_json_porta_invalida_erro_sem_host(monkeypatch):
+    # httpx.InvalidURL não é HTTPError: porta inválida vira o mesmo
+    # ValueError tratado, com "o serviço" e sem vazar URL/token.
+    class ClienteInvalido:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return None
+
+        async def get(self, url, params=None):
+            raise httpx.InvalidURL("porta inválida")
+
+    monkeypatch.setattr(
+        "qobuz_dl.http_download.make_client", lambda **kwargs: ClienteInvalido()
+    )
     with pytest.raises(ValueError, match="Não consegui acessar o serviço"):
         await platform_fetcher._obter_json(
             "https://exemplo.com:99999/playlist?token=segredo", timeout=2

@@ -65,7 +65,7 @@ async def _obter_json(
             headers=cabecalhos, timeout=httpx.Timeout(timeout)
         ) as cliente:
             resposta = await cliente.get(url, params=params)
-    except httpx.HTTPError as erro:
+    except (httpx.HTTPError, httpx.InvalidURL) as erro:
         try:
             partes_erro = urlsplit(url)
             _ = partes_erro.port
@@ -210,7 +210,7 @@ async def _resolver_deezer_curto(url: str) -> str:
     try:
         async with make_client(headers={"User-Agent": _USER_AGENT}) as cliente:
             resposta = await cliente.get(url)
-    except httpx.HTTPError:
+    except (httpx.HTTPError, httpx.InvalidURL):
         raise ValueError("Não consegui abrir o link curto do Deezer.") from None
     return str(resposta.url)
 
