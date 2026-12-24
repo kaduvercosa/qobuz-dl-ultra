@@ -1,10 +1,15 @@
 # Arquivo: .github/workflows/ruff.yml
 #
-# Lint e formatacao com Ruff (substituto moderno do Flake8 + isort + outros)
-# Roda em todo push/PR nas branches principais e pode ser disparado manualmente.
+# Lint e formatação com Ruff num arquivo só (unificação de 2026-12-24,
+# absorveu o antigo ruff-autofix.yml):
 #
-# O Ruff e' muito mais rapido que o Flake8 e cobre as mesmas regras
-# (E, F, W, B, C, T) configuradas no .flake8 atual.
+# - push/PR (e disparo manual sem `corrigir`): job `conferir`, o portão
+#   bloqueante de sempre -- `ruff check .` + `ruff format --check .` no
+#   repositório inteiro, só leitura, sem enfraquecer o gate.
+# - disparo manual com `corrigir: true`: job `corrigir`, que ordena os
+#   imports (`ruff check --select I --fix`), aplica o autofix geral
+#   (`ruff check . --fix`, o que o ruff-autofix.yml já fazia), formata
+#   (`ruff format .`) e commita na branch de onde foi disparado.
 
 name: Ruff
 
@@ -14,18 +19,26 @@ on:
   pull_request:
     branches: ["master", "main"]
   workflow_dispatch:
+    inputs:
+      corrigir:
+        description: "Corrigir automaticamente (imports, autofix e formatação) e commitar na branch"
+        type: boolean
+        default: false
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  ruff:
+  conferir:
     name: Ruff lint + format
+    if: ${{ github.event_name != 'workflow_dispatch' || !inputs.corrigir }}
+    permissions:
+      contents: read
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - name: Checkout do codigo
+      - name: Checkout do código
         uses: actions/checkout@v7
         with:
           persist-credentials: false
@@ -40,13 +53,51 @@ jobs:
       - name: Instala o Ruff
         run: pip install ruff
 
-      # Repositorio inteiro (pacote, testes, tools e docs), igual ao
-      # ruff-autofix.yml, que ja roda `ruff check . --fix` e
-      # `ruff format .`: conferir so qobuz_dl/ deixava testes/tools
-      # fora do portao e o autofix corrigindo o que o CI nao acusava.
-      # Conferido limpo no repositorio inteiro em 2026-12-20.
+      # Repositório inteiro (pacote, testes, tools e docs), igual ao
+      # modo corrigir abaixo: conferir só qobuz_dl/ deixava testes/tools
+      # fora do portão e a correção arrumando o que o CI não acusava.
       - name: Ruff check (lint)
         run: ruff check .
 
-      - name: Ruff format --check (formatacao)
+      - name: Ruff format --check (formatação)
         run: ruff format --check .
+
+  corrigir:
+    name: Ruff corrigir (manual)
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.corrigir }}
+    permissions:
+      contents: write
+    # Um corrigir de cada vez, sem cancelar o que já está rodando: dois
+    # commits automáticos simultâneos na mesma branch se atropelariam.
+    concurrency:
+      group: ruff-corrigir
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout do código
+        uses: actions/checkout@v7
+
+      - name: Setup Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: "pip"
+          cache-dependency-path: pyproject.toml
+
+      - name: Instala o Ruff
+        run: pip install ruff
+
+      - name: Ruff check --select I --fix (ordena imports)
+        run: ruff check --select I --fix
+
+      - name: Ruff check . --fix (autofix geral)
+        run: ruff check . --fix
+
+      - name: Ruff format . (formatação)
+        run: ruff format .
+
+      - name: Commit das correções
+        uses: stefanzweifel/git-auto-commit-action@v7
+        with:
+          commit_message: "style: correções automáticas do Ruff"
