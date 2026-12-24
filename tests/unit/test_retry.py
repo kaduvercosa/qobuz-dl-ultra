@@ -623,7 +623,12 @@ def test_devin_simular_posicao_igual_ao_real_com_fila_antiga(tmp_path, capsys):
     f = fila.Fila(str(compartilhada), antigas=[(str(antiga), "")])
     assert fila.executar("retry", ["1", "--simular"], f) == 0
     assert "Retry 1/2" in capsys.readouterr().out
-    assert not list(compartilhada.glob("*a.falhou"))
+    # Simular não importa o falho antigo (o nome do arquivo importado
+    # seria um hash novo; o contrato é o link antigo não aparecer aqui).
+    assert all(
+        Q1 not in caminho.read_text(encoding="utf-8")
+        for caminho in compartilhada.glob("*.falhou")
+    )
 
 
 def test_devin_retry_real_importa_falho_so_da_fila_antiga(tmp_path):

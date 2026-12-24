@@ -685,8 +685,8 @@ class _Resposta:
     def __exit__(self, *args: Any) -> None:
         return None
 
-    def read(self) -> bytes:
-        return self._corpo
+    def read(self, tamanho: int = -1) -> bytes:
+        return self._corpo if tamanho < 0 else self._corpo[:tamanho]
 
 
 def _com_rede(corpo: Any = None, erro: bool = False):
@@ -961,3 +961,219 @@ def test_cli_nome_mostra_tipo_artista_e_titulo() -> None:
             assert linhas[1].startswith("Link não reconhecido")
     finally:
         fila.buscar_nome = original
+
+
+# --- contrato da porta leve p/ qualquer porta (ultra-core/Atalho) ----------
+def test_nome_link_sem_slug_cache_vazio_consulta_e_grava_nomes_json(
+    tmp_path, monkeypatch, capsys
+) -> None:
+    """`play.qobuz.com/album/<id>` sem trecho legível, cache vazio."""
+    import json
+    import urllib.request
+
+    monkeypatch.setenv("QOBUZ_DL_FILA_REDE", "1")
+    monkeypatch.setattr(fila, "_ler_config", lambda: ("111", ""))
+    pedidos = []
+
+    def abrir(pedido, timeout=0):
+        pedidos.append((pedido.full_url, timeout))
+        return _Resposta({"title": "Esú\n\x1b[31m", "artist": {"name": "Baco\tExu"}})
+
+    monkeypatch.setattr(urllib.request, "urlopen", abrir)
+    link = "https://play.qobuz.com/album/0886446218915?token=segredo#x"
+    f = fila.Fila(str(tmp_path))
+    assert f.nomes() == {}
+    assert fila.executar("nome", [link], f) == 0
+    texto = capsys.readouterr().out
+    assert texto == "[ QOBUZ · ÁLBUM ] Baco Exu — Esú\n"
+    assert "segredo" not in texto and "\x1b" not in texto and "{" not in texto
+    assert pedidos[0][1] <= fila.BUSCA_TIMEOUT_S
+    gravado = json.loads((tmp_path / "nomes.json").read_text(encoding="utf-8"))
+    assert gravado == {"qobuz:album:0886446218915": "Baco Exu — Esú"}
+
+
+def test_nome_falha_da_api_degrada_com_motivo_curto_sem_vazar(
+    tmp_path, monkeypatch, capsys
+) -> None:
+    import io
+    import json
+    import urllib.error
+    import urllib.request
+
+    monkeypatch.setenv("QOBUZ_DL_FILA_REDE", "1")
+    monkeypatch.setattr(fila, "_ler_config", lambda: ("111", ""))
+
+    def abrir(pedido, timeout=0):
+        corpo = json.dumps(
+            {"message": '\x1b[31mfalhou https://x/?token=segredo {"token": "segredo"}'}
+        ).encode("utf-8")
+        raise urllib.error.HTTPError(pedido.full_url, 400, "x", {}, io.BytesIO(corpo))
+
+    monkeypatch.setattr(urllib.request, "urlopen", abrir)
+    f = fila.Fila(str(tmp_path))
+    assert fila.executar("nome", [ALBUM], f) == 0  # degrada, não trava
+    texto = capsys.readouterr().out
+    assert texto.splitlines()[0] == "[ QOBUZ · ÁLBUM ] abc123"
+    assert "Sem o nome: HTTP 400:" in texto
+    assert "segredo" not in texto and "\x1b" not in texto and "{" not in texto
+    assert f.nomes() == {}  # nada inventado no cache
+
+
+def test_buscar_nome_timeout_e_total_incluindo_tentativa_sem_token(
+    monkeypatch,
+) -> None:
+    import io
+    import urllib.error
+
+    monkeypatch.setenv("QOBUZ_DL_FILA_REDE", "1")
+    monkeypatch.setattr(fila, "_ler_config", lambda: ("111", "token-velho"))
+    prazos = []
+
+    def abrir(pedido, timeout=0):
+        prazos.append(timeout)
+        if "X-user-auth-token" in dict(pedido.header_items()):
+            time.sleep(0.2)  # recusa lenta consome parte do prazo total
+            raise urllib.error.HTTPError(
+                pedido.full_url, 400, "x", {}, io.BytesIO(b'{"message":"recusado"}')
+            )
+        return _Resposta({"title": "Esú", "artist": {"name": "Baco"}})
+
+    assert fila.buscar_nome(ALBUM, 0.3, abrir=abrir) == "Baco — Esú"
+    assert prazos[0] == 0.3
+    assert 0 < prazos[1] < 0.15  # só o que restou, nunca outro prazo inteiro
+
+    def abrir_timeout(pedido, timeout=0):
+        raise TimeoutError("timed out")
+
+    fila._ultimo_erro.clear()
+    assert fila.buscar_nome(ALBUM, 0.3, abrir=abrir_timeout) is None
+    assert fila.ultimo_erro() == "tempo esgotado ao consultar o Qobuz"
+
+
+def test_nomes_dos_links_orcamento_estourado_registra_motivo(tmp_path) -> None:
+    f = fila.Fila(str(tmp_path))
+    links = [ALBUM, FAIXA]
+
+    def buscar(link, timeout):
+        time.sleep(0.03)
+        return None
+
+    fila._ultimo_erro.clear()
+    assert f.nomes_dos_links(links, orcamento_s=0.01, buscar=buscar) == ["", ""]
+    assert fila.ultimo_erro() == "tempo esgotado ao consultar os nomes"
+
+
+def test_retry_simular_cache_vazio_sem_slug_mostra_nome_e_grava(
+    tmp_path, monkeypatch, capsys
+) -> None:
+    f = fila.Fila(str(tmp_path))
+    f.adicionar(ALBUM)
+    item = f.reivindicar()
+    assert item is not None
+    f.falhar(item, "login expirado")
+    monkeypatch.setattr(
+        fila, "buscar_nome", lambda link, timeout=0, abrir=None: "Baco — Esú"
+    )
+    assert fila.executar("retry", ["--simular"], f) == 0
+    texto = capsys.readouterr().out
+    assert "Retry · Baco — Esú" in texto
+    assert f.nomes() == {"qobuz:album:abc123": "Baco — Esú"}
+
+
+def test_consumir_cache_vazio_sem_slug_nomeia_resumo_mesmo_falhando(
+    tmp_path, monkeypatch
+) -> None:
+    """Item de outra porta: nome consultado antes, resumo não fica só no id."""
+    f = fila.Fila(str(tmp_path))
+    f.adicionar(ALBUM)
+    monkeypatch.setattr(
+        fila, "buscar_nome", lambda link, timeout=0, abrir=None: "Baco — Esú"
+    )
+
+    async def baixar(links):
+        raise RuntimeError("login expirado")
+
+    resultado = asyncio.run(fila.consumir(baixar, fila=f))
+    assert resultado.itens[0].nome == "Baco — Esú"
+    assert f.nomes() == {"qobuz:album:abc123": "Baco — Esú"}
+    assert f.falhos()[0].nome_legivel == "Baco — Esú"
+
+
+def test_texto_puro_e_motivo_curto_sanitizam_e_cortam() -> None:
+    assert fila._texto_puro("\x1b[31mA\n\tB\x1b[0m") == "A B"
+    assert fila._texto_puro("x" * 300, 10) == "x" * 10
+    motivo = fila._motivo_curto(
+        "falhou https://x/album/1?token=segredo app_id=111 " + "y" * 300
+    )
+    assert "segredo" not in motivo and "111" not in motivo
+    assert len(motivo) <= 140 and motivo.endswith("…")
+    assert fila.titulo_retry(1, 1, "0886446218915") == "Retry"  # nunca só o id
+
+
+def test_buscar_nome_do_dono_degrada_excecao_e_timeout() -> None:
+    def explode(link, timeout):
+        raise RuntimeError("quebrou ?token=segredo")
+
+    fila._ultimo_erro.clear()
+    assert fila._buscar_nome_do_dono(ALBUM, 1.0, explode) is None
+    assert "segredo" not in fila.ultimo_erro()
+
+    def demora(link, timeout):
+        raise TimeoutError("timed out")
+
+    assert fila._buscar_nome_do_dono(ALBUM, 1.0, demora) is None
+    assert fila.ultimo_erro() == "tempo esgotado ao consultar o nome"
+    assert fila._buscar_nome_do_dono(ALBUM, 0, demora) is None
+    # Resposta suja do dono volta em texto puro; id sozinho não é nome.
+    assert (
+        fila._buscar_nome_do_dono(ALBUM, 1.0, lambda *_: "\x1b[31mBaco\n— Esú")
+        == "Baco — Esú"
+    )
+    assert fila._buscar_nome_do_dono(ALBUM, 1.0, lambda *_: "123") is None
+
+
+def test_guardar_nomes_sem_trava_quando_utilidades_falha(tmp_path, monkeypatch) -> None:
+    import sys
+    import types
+
+    falso = types.ModuleType("qobuz_dl.auxiliares.utilidades")
+
+    def trava_quebrada(*args, **kwargs):
+        raise RuntimeError("sem trava")
+
+    falso.trava_de_arquivo = trava_quebrada  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "qobuz_dl.auxiliares.utilidades", falso)
+    f = fila.Fila(str(tmp_path))
+    f.guardar_nomes({"qobuz:album:abc123": "\x1b[31mBaco\n— Esú", "x": "123"})
+    assert f.nomes() == {"qobuz:album:abc123": "Baco — Esú"}
+
+
+def test_listar_grava_nome_aprendido_no_cache_compartilhado(
+    tmp_path, monkeypatch, capsys
+) -> None:
+    monkeypatch.setenv("QOBUZ_DL_FILA_REDE", "0")
+    f = fila.Fila(str(tmp_path))
+    f.adicionar(ALBUM)
+    item = f.reivindicar()
+    assert item is not None
+    f.falhar(item, "login expirado", nome="Baco — Esú")
+    assert f.nomes() == {}
+    assert fila.executar("listar", [], f) == 0
+    assert "[ QOBUZ · ÁLBUM ] Baco — Esú" in capsys.readouterr().out
+    assert f.nomes() == {"qobuz:album:abc123": "Baco — Esú"}
+
+
+def test_detalhe_do_json_sanitiza_nome_motivo_e_faltaram() -> None:
+    detalhe = fila.detalhe_do_json(
+        {
+            "nome": "\x1b[31mBaco\n— Esú",
+            "motivo": "falhou ?token=segredo",
+            "faltaram": [
+                {"numero": "3", "titulo": "Faixa\nX", "motivo": "token=segredo"}
+            ],
+        }
+    )
+    assert detalhe["nome"] == "Baco — Esú"
+    assert "segredo" not in detalhe["motivo"]
+    assert detalhe["faltaram"][0]["titulo"] == "Faixa X"
+    assert "segredo" not in detalhe["faltaram"][0]["motivo"]

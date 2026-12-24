@@ -292,6 +292,31 @@ _PARAMETRO_ID = {
 _SLUG = re.compile(
     r"/(?:album|artist|track|playlist|label)/([-\w]+)/\w+", re.IGNORECASE
 )
+_ANSI = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\))")
+_CONTROLE = re.compile(r"[\x00-\x1f\x7f-\x9f]+")
+_SEGREDO = re.compile(
+    r"(?i)[\"']?\b(user_auth_token|auth_token|access_token|token|app_id|"
+    r"api_key|password|senha)\b[\"']?\s*[:=]\s*[\"']?[^\s,;}\]\"']+"
+)
+_URL = re.compile(r"https?://[^\s]+")
+
+
+def _texto_puro(valor: object, limite: int = 200) -> str:
+    """Texto de uma linha p/ Atalho/ultra-core: sem ANSI/controle/quebra."""
+    texto = _CONTROLE.sub(" ", _ANSI.sub("", str(valor or "")))
+    texto = " ".join(texto.split())
+    return texto[:limite].rstrip() if limite > 0 else ""
+
+
+def _motivo_curto(valor: object) -> str:
+    """Motivo de falha curto e seguro: sem query/token/JSON/ANSI."""
+    texto = _texto_puro(valor, 500)
+    texto = _URL.sub(lambda achado: achado.group(0).split("?")[0].split("#")[0], texto)
+    texto = _SEGREDO.sub(r"\1=…", texto)
+    texto = " ".join(
+        texto.replace("{", " ").replace("}", " ").replace('"', " ").split()
+    )
+    return texto if len(texto) <= 140 else texto[:139].rstrip() + "…"
 
 
 def etiqueta_do_tipo(tipo: str, programa: str = "") -> str:
@@ -312,12 +337,13 @@ def rotulo_com_nome(link: str, nome: str = "") -> str:
     chave = chave_geral(link)
     if chave is None:
         return link_curto(link)
-    return f"{etiqueta_do_tipo(chave[1], chave[0])} {nome or chave[2]}"
+    limpo = _texto_puro(nome)
+    return f"{etiqueta_do_tipo(chave[1], chave[0])} {limpo or chave[2]}"
 
 
 def _corte_meio(texto: str, limite: int) -> str:
     """Corta no meio com reticências (começo e fim sobrevivem)."""
-    texto = " ".join(str(texto).split())
+    texto = _texto_puro(texto, max(limite, len(str(texto))))
     if len(texto) <= limite:
         return texto
     if limite < 5:
@@ -329,7 +355,7 @@ def _corte_meio(texto: str, limite: int) -> str:
 
 def encurtar_nome(nome: str, limite: int = TITULO_MAX) -> str:
     """``Artista — Título`` dentro de ``limite``, orçamento dividido."""
-    texto = " ".join(str(nome or "").split())
+    texto = _texto_puro(nome, max(limite, len(str(nome or ""))))
     if len(texto) <= limite:
         return texto
     artista, sep, titulo = texto.partition(" — ")
@@ -356,8 +382,8 @@ def titulo_retry(indice: int, total: int, nome: str = "") -> str:
     Posição entre os falhos só com mais de 1 (sem ``Retry 1/1``); sem
     nome conhecido, só a posição (nunca o ID sozinho na tela)."""
     base = f"Retry {indice}/{total}" if total > 1 else "Retry"
-    limpo = " ".join(str(nome or "").split())
-    if not limpo:
+    limpo = _texto_puro(nome)
+    if not limpo or limpo.isdigit():
         return base[:TITULO_MAX]
     prefixo = f"{base} · "
     return prefixo + encurtar_nome(limpo, TITULO_MAX - len(prefixo))
@@ -383,9 +409,11 @@ def _faltaram_dos_dados(dados: dict[str, Any]) -> list[dict[str, Any]]:
         if isinstance(bruto, list) and bruto:
             return [
                 {
-                    "numero": str(f.get("numero") or ""),
-                    "titulo": str(f.get("titulo") or f.get("nome") or ""),
-                    "motivo": str(f.get("motivo") or f.get("motivo_curto") or ""),
+                    "numero": _texto_puro(f.get("numero"), 20),
+                    "titulo": _texto_puro(f.get("titulo") or f.get("nome")),
+                    "motivo": _motivo_curto(
+                        f.get("motivo") or f.get("motivo_curto") or ""
+                    ),
                 }
                 for f in bruto
                 if isinstance(f, dict)
@@ -432,27 +460,29 @@ def detalhe_do_json(dados: Any) -> dict[str, Any]:
         )
         detalhe["faltaram"].extend(_faltaram_dos_dados(fonte))
         if not detalhe["motivo"]:
-            detalhe["motivo"] = str(
+            detalhe["motivo"] = _motivo_curto(
                 fonte.get("motivo") or fonte.get("motivo_curto") or ""
             )
 
     if len(itens) > 1:  # discografia/playlist de álbuns: soma, nome do 1º
-        detalhe["nome"] = str(itens[0].get("nome") or "")
+        detalhe["nome"] = _texto_puro(itens[0].get("nome"))
         detalhe["tipo"] = str(itens[0].get("tipo") or "")
         for item in itens:
             somar(item)
     elif len(itens) == 1:
-        detalhe["nome"] = str(itens[0].get("nome") or "")
+        detalhe["nome"] = _texto_puro(itens[0].get("nome"))
         detalhe["tipo"] = str(itens[0].get("tipo") or "")
         somar(itens[0])
     else:
-        detalhe["nome"] = str(dados.get("nome") or "")
+        detalhe["nome"] = _texto_puro(dados.get("nome"))
         detalhe["tipo"] = str(dados.get("tipo") or "")
         somar(dados)
     if not detalhe["nome"]:
-        detalhe["nome"] = str(dados.get("nome") or "")
+        detalhe["nome"] = _texto_puro(dados.get("nome"))
     if not detalhe["motivo"]:
-        detalhe["motivo"] = str(dados.get("motivo") or dados.get("motivo_curto") or "")
+        detalhe["motivo"] = _motivo_curto(
+            dados.get("motivo") or dados.get("motivo_curto") or ""
+        )
     if not detalhe["prontas"]:
         detalhe["prontas"] = detalhe["novas"] + detalhe["ja_estavam"]
     if not detalhe["total"] and detalhe["prontas"] and detalhe["faltaram"]:
@@ -624,7 +654,7 @@ def ultimo_erro() -> str:
 
 
 def _registrar_erro(texto: str) -> None:
-    _ultimo_erro.append(texto[:140])
+    _ultimo_erro.append(_motivo_curto(texto))
 
 
 def _nome_da_resposta(tipo: str, dados: Any) -> str:
@@ -633,13 +663,13 @@ def _nome_da_resposta(tipo: str, dados: Any) -> str:
         return ""
 
     def _nome(valor: Any) -> str:
-        return str(valor.get("name") or "").strip() if isinstance(valor, dict) else ""
+        return _texto_puro(valor.get("name")) if isinstance(valor, dict) else ""
 
     if tipo in ("album", "track"):
-        titulo = str(dados.get("title") or "").strip()
-        versao = str(dados.get("version") or "").strip()
+        titulo = _texto_puro(dados.get("title"))
+        versao = _texto_puro(dados.get("version"), 80)
         if titulo and versao:
-            titulo = f"{titulo} ({versao})"
+            titulo = _texto_puro(f"{titulo} ({versao})")
         if tipo == "album":
             artista = _nome(dados.get("artist"))
         else:
@@ -648,8 +678,9 @@ def _nome_da_resposta(tipo: str, dados: Any) -> str:
                 if isinstance(dados.get("album"), dict)
                 else None
             )
-        return f"{artista} — {titulo}" if artista and titulo else titulo or artista
-    return str(dados.get("name") or "").strip()
+        nome = f"{artista} — {titulo}" if artista and titulo else titulo or artista
+        return _texto_puro(nome)
+    return _texto_puro(dados.get("name"))
 
 
 def buscar_nome(
@@ -657,40 +688,62 @@ def buscar_nome(
 ) -> str | None:
     """Pergunta o nome à API do Qobuz. None se não deu (rede, id, resposta).
 
-    Tenta com o token da conta (como o programa faz) e, se o Qobuz o recusar,
-    uma vez sem ele. O motivo da falha fica em `ultimo_erro()`.
+    Contrato p/ qualquer porta (Atalho/ultra-core): no máximo
+    ``BUSCA_TIMEOUT_S`` no total -- a tentativa sem token, quando o token
+    da conta é recusado, usa só o tempo que restou, nunca outro prazo
+    inteiro. Falha degrada p/ None com motivo curto em `ultimo_erro()`
+    (texto puro, sem query/token/JSON/ANSI); nome nunca é inventado.
     """
     chave = chave_do_link(link)
-    if chave is None or not _rede_ligada() or timeout <= 0:
+    if chave is None or not _rede_ligada():
+        return None
+    if timeout <= 0:
+        _registrar_erro("tempo esgotado ao consultar o Qobuz")
         return None
     tipo, ident = chave
     chave_api, token = _ler_config()
     consulta = urllib.parse.urlencode({_PARAMETRO_ID[tipo]: ident, "app_id": chave_api})
     url = f"{API_BASE}/{tipo}/get?{consulta}"
     variantes = [token, ""] if token else [""]
-    for usar_token in variantes:
+    prazo = min(float(timeout), BUSCA_TIMEOUT_S)
+    fim = time.monotonic() + prazo
+    for posicao, usar_token in enumerate(variantes):
+        restante = prazo if posicao == 0 else fim - time.monotonic()
+        if restante <= 0:
+            _registrar_erro("tempo esgotado ao consultar o Qobuz")
+            return None
         cabecalhos = {"X-App-Id": chave_api, "User-Agent": "Mozilla/5.0"}
         if usar_token:
             cabecalhos["X-User-Auth-Token"] = usar_token
         pedido = urllib.request.Request(url, headers=cabecalhos)
         try:
-            with (abrir or urllib.request.urlopen)(pedido, timeout=timeout) as resposta:
-                dados = json.loads(resposta.read().decode("utf-8"))
+            with (abrir or urllib.request.urlopen)(
+                pedido, timeout=restante
+            ) as resposta:
+                corpo = resposta.read(1_000_001)
+                if len(corpo) > 1_000_000:
+                    _registrar_erro("resposta do Qobuz grande demais")
+                    return None
+                dados = json.loads(corpo.decode("utf-8"))
         except urllib.error.HTTPError as exc:
             mensagem = ""
             try:
                 mensagem = str(
-                    json.loads(exc.read().decode("utf-8")).get("message", "")
+                    json.loads(exc.read(8192).decode("utf-8")).get("message", "")
                 )
             except Exception:
                 pass  # corpo do erro ilegível: fica só o código HTTP
             _registrar_erro(f"HTTP {exc.code}" + (f": {mensagem}" if mensagem else ""))
-            continue  # com token recusado, tenta sem ele
+            continue  # com token recusado, tenta sem ele (no tempo que restou)
         except Exception as exc:  # sem rede, tempo esgotado, JSON ruim
-            _registrar_erro(f"{type(exc).__name__}: {exc}")
+            texto_exc = str(exc).lower()
+            if isinstance(exc, TimeoutError) or "timed out" in texto_exc:
+                _registrar_erro("tempo esgotado ao consultar o Qobuz")
+            else:
+                _registrar_erro(f"{type(exc).__name__}: {exc}")
             return None
         nome = _nome_da_resposta(tipo, dados)
-        if nome:
+        if nome and not nome.isdigit():
             return nome
         _registrar_erro("resposta sem nome")
         return None
@@ -699,10 +752,12 @@ def buscar_nome(
 
 def nome_do_slug(link: str) -> str:
     """Plano B sem rede: o trecho do link (`esu-baixo-eru` → `Esu Baixo Eru`)."""
-    achado = _SLUG.search(str(link))
+    achado = _SLUG.search(str(link).split("?")[0].split("#")[0])
     if achado is None:
         return ""
-    return " ".join(p.capitalize() for p in achado.group(1).split("-") if p)
+    return _texto_puro(
+        " ".join(p.capitalize() for p in achado.group(1).split("-") if p)
+    )
 
 
 _PUBLICADO: list[Any] = ["", 0.0, None]  # último texto, quando, Fila usada
@@ -1117,27 +1172,42 @@ def _buscar_nome_do_dono(
     """Nome legível perguntado ao dono do link (nunca inventado aqui).
 
     Qobuz: API pública daqui. Tidal: módulo leve do tidal-dl-ultra
-    (`tidal_dl.fila.buscar_nome`), se instalado; sem ele, None e o
-    rótulo fica `[ TIDAL · TIPO ] id`.
+    (`tidal_dl.fila.buscar_nome`), se instalado; sem ele, None, motivo
+    curto em `ultimo_erro()` e o rótulo fica `[ TIDAL · TIPO ] id`.
+    Prazo sempre curto (teto `BUSCA_TIMEOUT_S`) e resposta sempre
+    texto puro de uma linha, venha de qual dono vier.
     """
-    if buscar is not None:
-        return buscar(link, timeout)
-    programa = programa_do_link(link)
-    if programa == PROGRAMA_LOCAL:
-        return buscar_nome(link, timeout)
-    if programa == "tidal":
-        for nome_modulo in ("tidal_dl.auxiliares.fila", "tidal_dl.fila"):
-            try:
+    if timeout <= 0:
+        _registrar_erro("tempo esgotado ao consultar o nome")
+        return None
+    prazo = min(float(timeout), BUSCA_TIMEOUT_S)
+    try:
+        if buscar is not None:
+            achado = buscar(link, prazo)
+        elif programa_do_link(link) == PROGRAMA_LOCAL:
+            achado = buscar_nome(link, prazo)
+        elif programa_do_link(link) == "tidal":
+            achado = None
+            for nome_modulo in ("tidal_dl.auxiliares.fila", "tidal_dl.fila"):
                 if importlib.util.find_spec(nome_modulo) is None:
                     continue
                 modulo = importlib.import_module(nome_modulo)
                 funcao = getattr(modulo, "buscar_nome", None)
                 if callable(funcao):
-                    achado = funcao(link, timeout)
-                    return str(achado) if achado else None
-            except Exception:  # dono ausente/quebrado: sem nome, sem erro
-                return None
-    return None
+                    achado = funcao(link, prazo)
+                    break
+            else:
+                _registrar_erro("módulo do Tidal indisponível")
+        else:
+            return None
+    except Exception as exc:  # dono ausente/quebrado: degrada, não trava
+        if isinstance(exc, TimeoutError) or "timed out" in str(exc).lower():
+            _registrar_erro("tempo esgotado ao consultar o nome")
+        else:
+            _registrar_erro(f"{type(exc).__name__}: {exc}")
+        return None
+    limpo = _texto_puro(achado)
+    return limpo if limpo and not limpo.isdigit() else None
 
 
 class Fila:
@@ -1325,19 +1395,39 @@ class Fila:
                 dados = json.load(arquivo)
         except (OSError, ValueError):
             return {}
-        return (
-            {str(k): str(v) for k, v in dados.items()}
-            if isinstance(dados, dict)
-            else {}
-        )
+        if not isinstance(dados, dict):
+            return {}
+        # Cache compartilhado pode ter sido gravado por versão antiga:
+        # só nome de verdade, em texto puro, volta p/ a tela.
+        return {
+            str(k): limpo
+            for k, v in dados.items()
+            if (limpo := _texto_puro(v)) and not limpo.isdigit()
+        }
 
     def guardar_nome(self, chave: str, nome: str) -> None:
         self.guardar_nomes({chave: nome})
 
     def guardar_nomes(self, novos: dict[str, str]) -> None:
         """Guarda vários nomes no cache com UMA leitura e UMA gravação."""
-        if not novos:
+        limpos = {
+            str(chave): limpo
+            for chave, nome in novos.items()
+            if (limpo := _texto_puro(nome)) and not limpo.isdigit()
+        }
+        if not limpos:
             return
+
+        def gravar() -> None:
+            dados = self.nomes()
+            dados.update(limpos)
+            temporario = os.path.join(self.dir, f".tmp-nomes-{uuid.uuid4().hex}")
+            with open(temporario, "w", encoding="utf-8") as arquivo:
+                json.dump(dados, arquivo, ensure_ascii=False)
+            _com_retry_windows(
+                lambda: os.replace(temporario, os.path.join(self.dir, ARQUIVO_NOMES))
+            )
+
         try:
             self._garantir()
             # Ler-alterar-gravar sob trava entre processos (ponte de
@@ -1348,31 +1438,30 @@ class Fila:
             from qobuz_dl.auxiliares.utilidades import trava_de_arquivo
 
             with trava_de_arquivo(os.path.join(self.dir, ARQUIVO_NOMES), timeout=5.0):
-                dados = self.nomes()
-                dados.update(novos)
-                temporario = os.path.join(self.dir, f".tmp-nomes-{uuid.uuid4().hex}")
-                with open(temporario, "w", encoding="utf-8") as arquivo:
-                    json.dump(dados, arquivo, ensure_ascii=False)
-                _com_retry_windows(
-                    lambda: os.replace(
-                        temporario, os.path.join(self.dir, ARQUIVO_NOMES)
-                    )
-                )
-        except (OSError, TimeoutError):
-            pass  # o nome é só enfeite: sem cache, a próxima consulta refaz
+                gravar()
+        except Exception:
+            # Trava/import quebrado não pode derrubar o comando nem
+            # perder o nome: grava sem trava (cache é enfeite; no pior
+            # caso a próxima consulta refaz).
+            try:
+                self._garantir()
+                gravar()
+            except OSError:
+                pass
 
     @staticmethod
     def _indice_nome(chave: tuple[str, str, str]) -> str:
         return f"{chave[0]}:{chave[1]}:{chave[2]}"
 
     def _nome_no_cache(self, cache: dict[str, str], chave: tuple[str, str, str]) -> str:
-        guardado = cache.get(self._indice_nome(chave), "")
-        if guardado:
+        guardado = _texto_puro(cache.get(self._indice_nome(chave), ""))
+        if guardado and not guardado.isdigit():
             return guardado
         # Cache antigo do Qobuz (`album:id`, sem programa) continua valendo
         # p/ link do Qobuz; p/ Tidal nunca se inventa a partir dele.
         if chave[0] == PROGRAMA_LOCAL:
-            return cache.get(f"{chave[1]}:{chave[2]}", "")
+            antigo = _texto_puro(cache.get(f"{chave[1]}:{chave[2]}", ""))
+            return antigo if antigo and not antigo.isdigit() else ""
         return ""
 
     def nome_no_cache(self, link: str) -> str:
@@ -1383,8 +1472,9 @@ class Fila:
     def guardar_nome_do_link(self, link: str, nome: str) -> None:
         """Grava no cache o nome aprendido (JSON do dono/download)."""
         chave = chave_geral(link)
-        if chave and str(nome).strip():
-            self.guardar_nome(self._indice_nome(chave), str(nome).strip())
+        limpo = _texto_puro(nome)
+        if chave and limpo and not limpo.isdigit():
+            self.guardar_nome(self._indice_nome(chave), limpo)
 
     def nome_do_link(
         self,
@@ -1393,8 +1483,14 @@ class Fila:
         rede: bool = True,
         timeout: float = BUSCA_TIMEOUT_S,
         buscar: Callable[[str, float], str | None] | None = None,
+        usar_slug: bool = True,
     ) -> str:
-        """Nome legível: cache compartilhado → dono do link → slug → ``""``."""
+        """Nome legível: cache compartilhado → dono do link → slug → ``""``.
+
+        Nome real achado no dono é gravado em `nomes.json` (compartilhado
+        entre as portas); slug é só exibição e nunca vai p/ o cache.
+        ``usar_slug=False`` devolve só nome real (p/ gravar no item).
+        """
         chave = chave_geral(link)
         if chave is None:
             return ""
@@ -1406,7 +1502,9 @@ class Fila:
             if achado:
                 self.guardar_nome(self._indice_nome(chave), achado)
                 return achado
-        return nome_do_slug(link) if chave[0] == PROGRAMA_LOCAL else ""
+        if usar_slug and chave[0] == PROGRAMA_LOCAL:
+            return nome_do_slug(link)
+        return ""
 
     def nomes_dos_links(
         self,
@@ -1452,6 +1550,8 @@ class Fila:
                     nome = _buscar_nome_do_dono(link, restante, buscar) or ""
                     if nome:
                         novos[indice] = nome
+                else:
+                    _registrar_erro("tempo esgotado ao consultar os nomes")
             if not nome and programa_do_link(link) == PROGRAMA_LOCAL:
                 nome = nome_do_slug(link)
             for posicao in posicoes:
@@ -1460,19 +1560,32 @@ class Fila:
             self.guardar_nomes(novos)
         return resultado
 
-    def nome_do_item(self, item: Item) -> str:
-        """Nome conhecido do item sem rede: aprendido, parcial, cache ou slug."""
-        if item.nome_legivel and not item.nome_legivel.isdigit():
-            return item.nome_legivel
-        nome_parcial = str(item.parcial.get("nome") or "")
-        if nome_parcial and not nome_parcial.isdigit():
-            return nome_parcial
-        return self.nome_do_link(item.link, rede=False)
+    def nome_do_item(
+        self,
+        item: Item,
+        *,
+        rede: bool = False,
+        timeout: float = BUSCA_TIMEOUT_S,
+        buscar: Callable[[str, float], str | None] | None = None,
+    ) -> str:
+        """Nome do item: aprendido/parcial/cache, dono (se `rede`) ou slug.
+
+        Sem rede é a leitura de sempre (resumo/listar rápido). Com rede
+        (retry/banner, item que entrou por outra porta com o cache
+        vazio e link sem trecho legível) pergunta ao dono com prazo
+        curto e grava o nome real em `nomes.json`; falha degrada p/
+        slug/``""`` com motivo em `ultimo_erro()`, sem travar.
+        """
+        for candidato in (item.nome_legivel, str(item.parcial.get("nome") or "")):
+            limpo = _texto_puro(candidato)
+            if limpo and not limpo.isdigit():
+                return limpo
+        return self.nome_do_link(item.link, rede=rede, timeout=timeout, buscar=buscar)
 
     def guardar_detalhe(self, item: Item, detalhe: dict[str, Any]) -> None:
         """Grava nome/parcial aprendidos no item (vazio nunca apaga)."""
         mudou = False
-        nome = " ".join(str(detalhe.get("nome") or "").split())
+        nome = _texto_puro(detalhe.get("nome"))
         if nome and not nome.isdigit() and nome != item.nome_legivel:
             item.nome_legivel = nome
             mudou = True
@@ -2445,12 +2558,12 @@ async def delegar_item(
 def _nome_dos_dados(dados: dict[str, Any]) -> str:
     """Nome do JSON do dono (item ou primeiro lançamento), ou ``""``."""
     if dados.get("nome"):
-        return str(dados["nome"])
+        return _texto_puro(dados["nome"])
     itens = dados.get("itens")
     if isinstance(itens, list):
         for item in itens:
             if isinstance(item, dict) and item.get("nome"):
-                return str(item["nome"])
+                return _texto_puro(item["nome"])
     return ""
 
 
@@ -2718,6 +2831,18 @@ async def consumir(
             resultado.links += 1
             esperando = len(restantes) + f.contar_pendentes()
             total = resultado.links + esperando
+            # Nome antes de baixar: item que entrou por outra porta
+            # (ultra-core não consulta o dono) pode estar com o cache
+            # vazio e link sem trecho legível (`play.qobuz.com/album/<id>`).
+            # Pergunta ao dono com prazo curto e grava em `nomes.json`;
+            # falha degrada (banner/resumo seguem, motivo fica registrado)
+            # e slug nunca é gravado como nome real do item.
+            if chave_geral(link) is not None and not _texto_puro(
+                item_virtual.nome_legivel
+            ):
+                nome_real = f.nome_do_link(link, rede=True, usar_slug=False)
+                if nome_real:
+                    item_virtual.nome_legivel = nome_real
             if ao_link is not None:
                 ao_link(resultado.links, total, esperando)
             if ao_item is not None:
@@ -2793,12 +2918,14 @@ async def consumir(
             # Nome, nesta ordem: JSON do dono -> cache da fila -> nome
             # aprendido gravado no item -> slug (Qobuz). Nunca só o ID
             # quando algum nome existe.
-            nome_real = (
+            nome_real = _texto_puro(
                 _nome_dos_dados(dados)
                 or str(detalhe.get("nome") or "")
                 or f.nome_no_cache(link)
                 or item_virtual.nome_legivel
             )
+            if nome_real.isdigit():
+                nome_real = ""
             # Slug é só exibição: gravá-lo no cache impediria `fila nome`
             # de buscar o nome real depois.
             nome = nome_real or f.nome_do_link(link, rede=False)
@@ -2977,7 +3104,7 @@ async def consumir_falhos(
                 link=item.link,
                 programa=item.dono,
                 tipo=chave[1] if chave else "",
-                nome=str(detalhe.get("nome") or "") or f.nome_do_item(item),
+                nome=_texto_puro(detalhe.get("nome")) or f.nome_do_item(item),
                 ok=not motivo,
                 motivo=motivo,
                 detalhe=detalhe,
@@ -3050,7 +3177,7 @@ def resumo_retry_texto(
     for completo, itens in ((True, concluidos), (False, falhos)):
         for item in itens:
             detalhe = det(item)
-            nome = str(detalhe.get("nome") or "") or fila.nome_do_item(item)
+            nome = _texto_puro(detalhe.get("nome")) or fila.nome_do_item(item)
             rotulo = rotulo_com_nome(
                 item.link, nome if nome and not nome.isdigit() else ""
             )
@@ -3154,7 +3281,8 @@ def _comando_adicionar(fila: Fila, links: list[str], perfil: str | None = None) 
     _ultimo_erro.clear()
     adicoes = fila.adicionar_varios(links, perfil=perfil)
     nomes = fila.nomes_dos_links(
-        [a.link if a.resultado != "invalido" else "" for a in adicoes]
+        [a.link if a.resultado != "invalido" else "" for a in adicoes],
+        orcamento_s=LISTAR_ORCAMENTO_S,
     )
     textos = [_texto_adicao(a, nome) for a, nome in zip(adicoes, nomes)]
     print("\n\n".join(textos) + _aviso_sem_nome())
@@ -3185,14 +3313,29 @@ def _comando_listar(fila: Fila) -> int:
             if posicao and total_pos not in ("", "1")
             else ""
         )
-        linhas.append(f"Agora: {prefixo}{ao_vivo['nome'] or ao_vivo['titulo']}")
-        if ao_vivo["nome"] and ao_vivo["titulo"]:
-            linhas.append(f"       {ao_vivo['titulo']}")
+        nome_vivo = _texto_puro(ao_vivo["nome"])
+        titulo_vivo = _texto_puro(ao_vivo["titulo"])
+        linhas.append(f"Agora: {prefixo}{nome_vivo or titulo_vivo}")
+        if nome_vivo and titulo_vivo:
+            linhas.append(f"       {titulo_vivo}")
     todos = andamento + pendentes + falhos
     nomes = fila.nomes_dos_links(
         [item.link for item in todos], orcamento_s=LISTAR_ORCAMENTO_S
     )
-    nome_de = {id(item): nome or item.nome_legivel for item, nome in zip(todos, nomes)}
+    nome_de: dict[int, str] = {}
+    aprendidos: dict[str, str] = {}
+    for item, nome in zip(todos, nomes):
+        conhecido = _texto_puro(item.nome_legivel)
+        if conhecido.isdigit():
+            conhecido = ""
+        nome_de[id(item)] = nome or conhecido
+        # Nome aprendido no item também alimenta o cache compartilhado:
+        # a próxima porta (ultra-core/Tidal) já encontra em `nomes.json`.
+        chave = chave_geral(item.link)
+        if conhecido and chave is not None and not fila.nome_no_cache(item.link):
+            aprendidos[fila._indice_nome(chave)] = conhecido
+    if aprendidos:
+        fila.guardar_nomes(aprendidos)
     for titulo, itens in (
         ("Baixando", andamento),
         ("Esperando", pendentes),
@@ -3207,7 +3350,7 @@ def _comando_listar(fila: Fila) -> int:
             if item.perfil:
                 extras.append(f"perfil {item.perfil}")
             if item.motivo:
-                extras.append(item.motivo)
+                extras.append(_motivo_curto(item.motivo))
             extra = f" ({'; '.join(extras)})" if extras else ""
             linhas.append(
                 f"{n}. {rotulo_com_nome(item.link, nome_de[id(item)])}{extra}"
@@ -3217,9 +3360,16 @@ def _comando_listar(fila: Fila) -> int:
 
 
 def _comando_nome(fila: Fila, links: list[str]) -> int:
-    """Mostra `[ QOBUZ · ÁLBUM ] Artista — Título` (p/ o Atalho avisar antes)."""
+    """Mostra `[ QOBUZ · ÁLBUM ] Artista — Título` (p/ o Atalho avisar antes).
+
+    Contrato da porta leve p/ o ultra-core: `python3 -m qobuz_dl.fila
+    [--dir PASTA] nome LINK`, texto puro pt-BR de uma linha por link
+    (sem JSON/ANSI/query/token), prazo curto por consulta e orçamento
+    total, nome real gravado em `nomes.json`; falha degrada p/ tipo+id
+    com `Sem o nome: <motivo curto>` e código 0, sem travar/inventar.
+    """
     _ultimo_erro.clear()
-    nomes = fila.nomes_dos_links(links)
+    nomes = fila.nomes_dos_links(links, orcamento_s=LISTAR_ORCAMENTO_S)
     linhas = []
     for link, nome in zip(links, nomes):
         if chave_geral(link) is None:
@@ -3259,10 +3409,12 @@ def _parse_retry(argumentos: list[str]) -> tuple[int | None, bool, bool, bool] |
 
 
 def _comando_retry_simular(fila: Fila, somente: int | None) -> int:
-    """`retry --simular`: lista o que tentaria, sem baixar nem mexer.
+    """`retry --simular`: lista o que tentaria, sem baixar nem mexer nos itens.
 
-    Só leitura (vale mesmo com outro consumidor ativo); sem falha, o
-    mesmo texto do retry de verdade."""
+    Vale mesmo com outro consumidor ativo; sem falha, o mesmo texto do
+    retry de verdade. Nome de item com cache vazio é perguntado ao dono
+    (prazo/orçamento curtos) e gravado em `nomes.json` -- é o único
+    efeito, p/ a tela mostrar `Artista — Título`, não só a posição."""
     selecionados, total = selecionar_falhos(fila, somente, simular=True)
     if not total and somente is None:
         print(SEM_FALHA)
@@ -3275,8 +3427,16 @@ def _comando_retry_simular(fila: Fila, somente: int | None) -> int:
         )
         return 2
     ativo = perfil_ambiente(PROGRAMA_LOCAL)
-    for posicao, item in selecionados:
-        titulo = titulo_retry(posicao, total, fila.nome_do_item(item))
+    _ultimo_erro.clear()
+    nomes = fila.nomes_dos_links(
+        [item.link for _posicao, item in selecionados],
+        orcamento_s=LISTAR_ORCAMENTO_S,
+    )
+    sem_nome = False
+    for (posicao, item), nome in zip(selecionados, nomes):
+        nome = nome or fila.nome_do_item(item)
+        sem_nome = sem_nome or not nome
+        titulo = titulo_retry(posicao, total, nome)
         falta = falta_conhecida(item)
         detalhe_falta = (
             f" · {titulo_falta(falta).removeprefix('Retry · ')}" if falta else ""
@@ -3292,6 +3452,8 @@ def _comando_retry_simular(fila: Fila, somente: int | None) -> int:
         if item.perfil:
             destino += f" (perfil {item.perfil})"
         print(f"{titulo}{detalhe_falta} · {destino}")
+    if sem_nome and ultimo_erro():
+        print(f"Sem o nome: {ultimo_erro()}")
     return 0
 
 
