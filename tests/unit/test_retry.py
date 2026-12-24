@@ -640,3 +640,77 @@ def test_devin_retry_real_importa_falho_so_da_fila_antiga(tmp_path):
 
     resultado = asyncio.run(fila.consumir_falhos(baixar, f))
     assert tentados == [Q1] and len(resultado.concluidos) == 1
+
+
+def test_devin_retry_sem_eventos_continua_falho(qobuz_falso, capsys):
+    """Recusa antes de eventos (espaço) não remove o item da fila."""
+    f = fila.Fila()
+    _falho(f, Q1)
+    qobuz_falso.cenarios[Q1] = (0, 0, [])  # total 0: nenhum evento útil
+
+    # Cenário (0,0,[]) ainda emite lançamento vazio; simula recusa total:
+    async def recusa(urls):
+        qobuz_falso.baixados.extend(urls)
+
+    qobuz = qobuz_falso()
+    qobuz.download_list_of_urls = recusa
+    codigo = asyncio.run(cli._retry_fila(qobuz, _args_retry()))
+    saida = capsys.readouterr().out
+    assert codigo == 1
+    assert "não começou" in saida
+    assert [i.link for i in fila.Fila().falhos()] == [Q1]
+
+
+def test_devin_retry_respeita_destino_gravado_no_item(qobuz_falso, tmp_path, capsys):
+    f = fila.Fila()
+    item = _falho(f, Q1)
+    destino = str(tmp_path / "viagem")
+    item.flags = ["-d", destino]
+    f._regravar(item)
+    qobuz_falso.cenarios[Q1] = (1, 12, [])
+    qobuz = qobuz_falso()
+    qobuz.directory = str(tmp_path / "padrao")
+    vistos = []
+    original = qobuz.download_list_of_urls
+
+    async def espiao(urls):
+        vistos.append(qobuz.directory)
+        await original(urls)
+
+    qobuz.download_list_of_urls = espiao
+    codigo = asyncio.run(cli._retry_fila(qobuz, _args_retry()))
+    capsys.readouterr()
+    assert codigo == 0
+    assert vistos == [destino]
+    assert qobuz.directory == str(tmp_path / "padrao")  # restaurado
+
+
+def test_devin_retry_n_sem_falha_codigo_2(qobuz_falso, capsys, tmp_path):
+    f = fila.Fila(str(tmp_path / "fila"))
+    assert fila.executar("retry", ["1", "--simular"], f) == 2
+    assert "retry 1 não existe" in capsys.readouterr().err
+    codigo = asyncio.run(cli._retry_fila(qobuz_falso(), _args_retry("1")))
+    assert codigo == 2
+    assert "retry 1 não existe" in capsys.readouterr().out
+
+
+def test_devin_retry_so_tidal_sem_config_qobuz(tmp_path, monkeypatch):
+    """Entry point sem config.ini: delega sem exigir configuração Qobuz."""
+    registro = _tidal_falso(tmp_path, monkeypatch)
+    f = fila.Fila()
+    _falho(f, T_OK)
+    ambiente = dict(os.environ)
+    ambiente["HOME"] = str(tmp_path / "home-vazia")
+    ambiente["XDG_CONFIG_HOME"] = str(tmp_path / "home-vazia" / ".config")
+    feito = subprocess.run(
+        [sys.executable, "-m", "qobuz_dl", "fila", "retry"],
+        capture_output=True,
+        text=True,
+        env=ambiente,
+        check=False,
+        timeout=120,
+    )
+    assert feito.returncode == 0, feito.stdout + feito.stderr
+    assert "13/13" in feito.stdout
+    assert fila.Fila().falhos() == []
+    assert registro.exists()

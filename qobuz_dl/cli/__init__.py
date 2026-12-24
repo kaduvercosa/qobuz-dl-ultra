@@ -2397,6 +2397,12 @@ async def _retry_fila(qobuz: Any, arguments: Any) -> int:
         qobuz._fila_sem_mexer = True  # não limpar temporários de outro download
         if modo is not None:
             modo.sem_resumo = True
+        if somente is not None:
+            ui.emit_always(
+                f"retry {somente} não existe: a fila tem 0 falha(s) "
+                "(use qobuz-dl retry para todas)"
+            )
+            return 2
         ui.emit_always(_fila.SEM_FALHA)
         return 0
     coletor, fechar = _coletor_terminal(modo)
@@ -2433,7 +2439,33 @@ async def _retry_fila(qobuz: Any, arguments: Any) -> int:
                         f"login expirado/ausente no Qobuz ({login_falhou}): "
                         "rode `qobuz-dl login` e depois `qobuz-dl retry`"
                     )
-                await qobuz.download_list_of_urls([item.link])
+                destino_item = ""
+                for indice, flag in enumerate(flags_item):
+                    if flag in ("-d", "--directory") and indice + 1 < len(flags_item):
+                        destino_item = flags_item[indice + 1]
+                    elif flag.startswith(("-d=", "--directory=")):
+                        destino_item = flag.split("=", 1)[1]
+                destino_antes = getattr(qobuz, "directory", "")
+                if destino_item:
+                    qobuz.directory = destino_item
+                try:
+                    await qobuz.download_list_of_urls([item.link])
+                finally:
+                    if destino_item:
+                        qobuz.directory = destino_antes
+                detalhe_nativo = coletor.detalhe_link()
+                if not (
+                    detalhe_nativo.get("total")
+                    or detalhe_nativo.get("prontas")
+                    or detalhe_nativo.get("falhas")
+                ):
+                    # Recusa antes de qualquer evento (ex.: espaço
+                    # insuficiente): não baixou, continua falho.
+                    raise RuntimeError(
+                        "o download não começou (espaço insuficiente ou "
+                        "recusa do Qobuz): libere espaço e rode "
+                        "`qobuz-dl retry` de novo"
+                    )
             else:
                 # Delegado sempre em sessão externa do Atalho: captura o
                 # JSON interno (parcial mesmo com código 1) e o banner
@@ -2577,7 +2609,14 @@ async def _baixar_fontes(qobuz: Any, fontes: list[str], arguments: Any = None) -
             ao_item_fim=coletor.finalizar_item,
             restricoes=restricoes,
             detalhe_de=lambda _item: coletor.detalhe_link(),
-            flags_falha=[f for f in restricoes if f != "--dry-run"],
+            flags_falha=[
+                *[f for f in restricoes if f != "--dry-run"],
+                *(
+                    ["-d", str(qobuz.directory)]
+                    if getattr(qobuz, "directory", "")
+                    else []
+                ),
+            ],
         )
     except _fila.FilaOcupada as exc:
         fechar()
@@ -3175,6 +3214,29 @@ async def async_main() -> None:
         else:
             itens = [str(i) for i in getattr(offline_args, "items", [])]
         sys.exit(_fila.executar("retry", [*itens, "--simular"], _fila.Fila()))
+
+    if (
+        offline_command == "fila" and getattr(offline_args, "action", "") == "retry"
+    ) or (offline_command == "retry" and _retry_e_da_fila(offline_args)):
+        if _fila_so_delegados(offline_args):
+            # Só delegados (ou sem falho): não exige config/login do
+            # Qobuz p/ delegar ao dono nem p/ dizer que não há falha.
+            update_task.cancel()
+            from types import SimpleNamespace as _NS
+
+            from qobuz_dl import _partida
+            from qobuz_dl import atalho as _atalho_cedo
+
+            _partida.parar()
+            _modo_cedo = _atalho_cedo.preparar(offline_args, "", {})
+            _qobuz_cedo = _NS(directory="", _login_falhou="", _fila_sem_mexer=True)
+            try:
+                _codigo_cedo = await _retry_fila(_qobuz_cedo, offline_args)
+            except KeyboardInterrupt:
+                await _atalho_cedo.encerrar(_modo_cedo, False, True)
+                raise
+            await _atalho_cedo.encerrar(_modo_cedo, _codigo_cedo == 0)
+            sys.exit(_codigo_cedo)
 
     if offline_command == "fila" and getattr(offline_args, "action", "") not in (
         "baixar",

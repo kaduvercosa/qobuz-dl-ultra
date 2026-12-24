@@ -3242,7 +3242,7 @@ def _comando_retry_simular(fila: Fila, somente: int | None) -> int:
     Só leitura (vale mesmo com outro consumidor ativo); sem falha, o
     mesmo texto do retry de verdade."""
     selecionados, total = selecionar_falhos(fila, somente, simular=True)
-    if not total:
+    if not total and somente is None:
         print(SEM_FALHA)
         return 0
     if somente is not None and not selecionados:
