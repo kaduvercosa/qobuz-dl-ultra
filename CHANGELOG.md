@@ -13,10 +13,15 @@ padrão do projeto (`qobuz_dl/__init__.py`).
 Ao mudar algo, acrescente uma linha em **Não lançado** na mesma hora; ao
 publicar, renomeie a seção para a nova versão e a data.
 
+## Não lançado
+
+### Modificado
+- Sincronização pós-release da 2.8.2 (publicada no PyPI em 2026-12-25): README/README.en, SKILL, docs e fonte da wiki dizendo a versão atual publicada, distinguindo PyPI de `master` ainda não lançado. Sem mudança de comportamento nem de versão do pacote.
+
 ## [2.8.2] - 2026-12-25
 
 ### Corrigido
-- **Atalho paralelo em ordem total do álbum:** no paralelo as telas do banner intercalavam as faixas na ordem real dos eventos (`01 Download`, `02 Download`, `01 Letra`...). Agora cada item (faixa ou vídeo) tem buffer próprio de etapas e o banner mostra um item por vez, passo a passo e completo — Download → Capa → Letra/provedor + sincronizada → Tags → Pronta/Falha — na ordem total do álbum/playlist/fila, com faixas e vídeos na mesma numeração geral `[NN/TT]` (multi-disco `[DD.NN]`), 1 s por tela ≤ 32. Só a exibição é serializada: os downloads seguem em paralelo sem travar, nenhuma etapa é descartada por atraso do buffer (sem coalescência), Pronta/Falha saem na ordem do item sem aviso pulando a fila, o anel/heartbeat anda independente enquanto o item em exibição espera o terminal, predecessor silencioso (já existia/gap do `retry`) libera após settle curto e o dreno final mostra as pendentes em ordem com teto total p/ o resumo não atrasar. Espera/retry e travamento continuam preemptando sem consumir o segundo da tela. Bump `2.8.1` → `2.8.2` sobre `ultra-core>=0.10.5,<0.11` (ultra-core 0.10.5 publicado primeiro no PyPI, núcleo primeiro; sem tag/release/PyPI nesta preparação).
+- **Atalho paralelo em ordem total do álbum:** no paralelo as telas do banner intercalavam as faixas na ordem real dos eventos (`01 Download`, `02 Download`, `01 Letra`...). Agora cada item (faixa ou vídeo) tem buffer próprio de etapas e o banner mostra um item por vez, passo a passo e completo — Download → Capa → Letra/provedor + sincronizada → Tags → Pronta/Falha — na ordem total do álbum/playlist/fila, com faixas e vídeos na mesma numeração geral `[NN/TT]` (multi-disco `[DD.NN]`), 1 s por tela ≤ 32. Só a exibição é serializada: os downloads seguem em paralelo sem travar, nenhuma etapa é descartada por atraso do buffer (sem coalescência), Pronta/Falha saem na ordem do item sem aviso pulando a fila, o anel/heartbeat anda independente enquanto o item em exibição espera o terminal, predecessor silencioso (já existia/gap do `retry`) libera após settle curto e o dreno final mostra as pendentes em ordem com teto total p/ o resumo não atrasar. Espera/retry e travamento continuam preemptando sem consumir o segundo da tela. Bump `2.8.1` → `2.8.2` sobre `ultra-core>=0.10.5,<0.11` (ultra-core 0.10.5 publicado primeiro no PyPI, núcleo primeiro; 2.8.2 publicada no PyPI em 2026-12-25).
 - **Extra `speed`/`all` no iOS/a-Shell:** `rapidfuzz` e `brotli` (compilados, sem wheel iOS) ganham marcador `sys_platform != 'ios'` — no a-Shell o pip caía no sdist do rapidfuzz 4.0.1 e a instalação da 2.8.1 com `[all]`/`[speed]` falhava na metadata (`hatch_fancy_pypi_readme`); agora instala sem eles e o fuzzy usa o `difflib` da biblioteca padrão. Fora do iOS nada muda.
 
 ### Modificado
@@ -748,7 +753,8 @@ publicar, renomeie a seção para a nova versão e a data.
   número de álbuns baixados entra no histórico do modo interativo e o limite em
   `pick_download_targets` é convertido com segurança para inteiro ou `None`.
 
-[Não lançado]: https://github.com/kaduvercosa/qobuz-dl-ultra/compare/v2.8.1...HEAD
+[Não lançado]: https://github.com/kaduvercosa/qobuz-dl-ultra/compare/v2.8.2...HEAD
+[2.8.2]: https://github.com/kaduvercosa/qobuz-dl-ultra/compare/v2.8.1...v2.8.2
 [2.8.1]: https://github.com/kaduvercosa/qobuz-dl-ultra/compare/v2.8.0...v2.8.1
 [2.8.0]: https://github.com/kaduvercosa/qobuz-dl-ultra/compare/v2.7.12...v2.8.0
 [2.7.12]: https://github.com/kaduvercosa/qobuz-dl-ultra/compare/v2.7.9...v2.7.12
