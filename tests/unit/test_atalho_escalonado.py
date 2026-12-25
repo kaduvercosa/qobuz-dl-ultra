@@ -1013,3 +1013,25 @@ def test_playlist_repetida_ja_existia_nao_fecha_outra_ocorrencia():
         "[04/5] Quatro - Pronta ✓",
         "[05/5] Repete - Já existia ✓",
     ]
+
+
+def test_playlist_como_albuns_falha_fecha_bloco_da_faixa():
+    # --playlist-as-albums: link de playlist, faixa na pasta do
+    # álbum dela; etapa com nº do álbum (7), terminal com a posição
+    # na playlist (2) e falha: fecha o bloco da faixa, sem abrir
+    # bloco novo na posição 2 nem prender o banner.
+    agora = [100.0]
+    a = _novo(agora, concorrencia=5)
+    item = fila.Item(
+        "",
+        "",
+        "https://play.qobuz.com/playlist/x",
+        "andamento",
+        programa="qobuz",
+    )
+    a.definir_item(item, 1, 1, 0)
+    events.lancamento_iniciado("/m/Album", "Album", "Disco", "Artista", "1", 12)
+    events.fase("/m/Album", 7, "t7", "Sete", fase="baixando")
+    events.faixa("/m/Album", 2, "t7", "Sete", "Artista", "falha", "integridade")
+    telas = _drenar(a, agora)
+    assert telas[-2:] == ["[07/12] Sete - Download", "[07/12] Sete - Falha"]

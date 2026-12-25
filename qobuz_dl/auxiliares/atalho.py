@@ -641,6 +641,10 @@ class _Lancamento:
     pasta: str
     indice: int
     tipo: str = ""
+    # Pasta anunciada como playlist (posição manda no terminal);
+    # --playlist-as-albums anuncia álbum por faixa, mesmo com o
+    # link sendo playlist e `tipo` depois virando "playlist".
+    playlist_anunciada: bool = False
     titulo: str = ""
     artista: str = ""
     faixas: int = 0
@@ -1389,6 +1393,8 @@ class Atalho:
     def _lancamento_iniciado(self, ev: Mapping[str, Any]) -> None:
         lanc = self._obter(str(ev.get("pasta") or ""))
         lanc.tipo = str(ev.get("tipo") or lanc.tipo)
+        if lanc.tipo.strip().lower() == "playlist":
+            lanc.playlist_anunciada = True
         if not (lanc.rotulo in ("Faixa", "Vídeo") and lanc.faixas_nome):
             # Faixa avulsa: título/artista daqui são o cabeçalho da pasta
             # (o álbum), não a faixa -- nunca sobrescrevem o nome dela.
@@ -1681,7 +1687,12 @@ class Atalho:
         # vale a ocorrência mais antiga ainda sem terminal.
         ocorrencias = self._ocorrencias_tela.get(f"{lanc.chave}|{faixa_id}", [])
         pos_terminal = _posicao_numero(numero)
-        eh_playlist = lanc.tipo.strip().lower() == "playlist" or tipo_item == "playlist"
+        # Só a pasta DA playlist (anunciada como playlist): em
+        # --playlist-as-albums o link é playlist, mas cada faixa vai
+        # p/ a pasta do álbum dela, a etapa usa o nº do álbum e o
+        # terminal traz a posição -- casar por posição abriria outro
+        # bloco e deixaria o da faixa esperando p/ sempre.
+        eh_playlist = lanc.playlist_anunciada
         if (
             eh_playlist
             and pos_terminal is not None
