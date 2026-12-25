@@ -15,6 +15,9 @@ publicar, renomeie a seção para a nova versão e a data.
 
 ## Não lançado
 
+### Corrigido
+- **Extra `speed`/`all` no iOS/a-Shell:** `rapidfuzz` e `brotli` (compilados, sem wheel iOS) ganham marcador `sys_platform != 'ios'` — no a-Shell o pip caía no sdist do rapidfuzz 4.0.1 e a instalação da 2.8.1 com `[all]`/`[speed]` falhava na metadata (`hatch_fancy_pypi_readme`); agora instala sem eles e o fuzzy usa o `difflib` da biblioteca padrão. Fora do iOS nada muda. Sem bump nesta fatia (patch proposto: 2.8.2, aguardando decisão).
+
 ### Modificado
 - Sincronização pós-release da 2.8.1 (publicada no PyPI em 2026-12-25): README/README.en, SKILL, docs e fonte da wiki dizendo a versão atual publicada, distinguindo PyPI de `master` ainda não lançado; sidebar da wiki sem subitens de âncora vermelhos. Sem mudança de comportamento nem de versão do pacote.
 
