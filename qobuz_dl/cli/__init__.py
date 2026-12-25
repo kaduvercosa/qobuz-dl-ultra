@@ -2480,7 +2480,7 @@ def _coletor_terminal(modo: Any) -> Any:
     from qobuz_dl import atalho as _atalho
     from qobuz_dl import events as _events
 
-    coletor = _atalho.Atalho(executar=lambda _comando: 0, modo_retry=True)
+    coletor = _atalho.Atalho(executar=lambda _comando: 0, modo_retry=True, banner=False)
     _events.assinar(coletor.ao_evento)
     return coletor, (lambda: _events.desassinar(coletor.ao_evento))
 

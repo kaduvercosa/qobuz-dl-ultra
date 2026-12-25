@@ -225,16 +225,17 @@ def test_titulo_de_playlist_e_faixa_avulsa() -> None:
     events.desassinar(a.ao_evento)
 
 
-def test_falha_para_o_rodizio_e_depois_o_banner_volta() -> None:
+def test_falha_nao_pula_a_ordem_e_sai_na_vez_dela() -> None:
     agora, relogio = _relogio_manual()
     a = _novo(executar=_Gravador(), relogio=relogio)
     events.lancamento_iniciado("/m/A", "Album", "A", "X", "1", 4)
     events.faixa("/m/A", 3, "t3", "Três", "X", "falha", "erro")
-    assert a.titulo() == "⚠ 03 falhou · segue p/ 04"
-    agora[0] += atalho.ROTACAO_S + 0.1  # o rodízio não mexe no aviso
-    assert a.titulo() == "⚠ 03 falhou · segue p/ 04"
-    agora[0] += atalho.AVISO_S
-    assert not a.titulo().startswith("⚠")
+    # Sem aviso pulando a fila: enquanto os predecessores não emitem,
+    # o banner mostra o agregado com a falha; depois do settle, a
+    # tela Falha da faixa 3 sai na ordem dela.
+    assert a.titulo() == "0/4 prontas · ⚠ 1 falha"
+    agora[0] += atalho.ESPERA_PREDECESSOR_S
+    assert a.titulo() == "[03/4] Três - Falha"
     events.desassinar(a.ao_evento)
 
 
