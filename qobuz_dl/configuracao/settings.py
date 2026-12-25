@@ -148,16 +148,43 @@ def resolver_formato_local_letra(arguments, config, section):
         else:
             arquivo = None
         nenhum = embutir is False and arquivo is False
+        # `fetch_lyrics` é só buscar no download, não destino: com
+        # `embed_lyrics`/`no_lrc_files` explícitos (e sem
+        # `lyrics`/`save_lrc`), o local deriva deles, não da busca
+        # (senão `fetch_lyrics=false` + `embed_lyrics=true` viraria
+        # só arquivo e o retroativo deixaria de embutir).
+        if (
+            not config.has_option(section, "lyrics")
+            and not config.has_option(section, "save_lrc")
+            and (embutir is not None or arquivo is not None)
+            and not getattr(arguments, "lyrics_location", None)
+        ):
+            embutir_efetivo = True if embutir is None else embutir
+            arquivo_efetivo = True if arquivo is None else arquivo
+            if embutir_efetivo and arquivo_efetivo:
+                local = "ambos"
+            elif arquivo_efetivo:
+                local = "arquivo"
+            elif embutir_efetivo:
+                local = "embutida"
+    # Escolha explícita na CLI vence o legado sem destino.
+    if getattr(arguments, "lyrics_location", None):
+        nenhum = False
+    # Flags legadas só REMOVEM o destino: nunca ativam o outro.
     sem_embutir = bool(getattr(arguments, "no_embed_lyrics", False))
     sem_arquivo = getattr(arguments, "lrc_files", None) is False
     if sem_embutir and sem_arquivo:
         nenhum = True
     elif sem_embutir:
-        local = "arquivo"
-        nenhum = False
+        if local == "ambos":
+            local = "arquivo"
+        elif local == "embutida":
+            nenhum = True
     elif sem_arquivo:
-        local = "embutida"
-        nenhum = False
+        if local == "ambos":
+            local = "embutida"
+        elif local == "arquivo":
+            nenhum = True
     return formato, local, ttml_legado, nenhum
 
 

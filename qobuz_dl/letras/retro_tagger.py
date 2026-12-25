@@ -334,13 +334,46 @@ def inspect_existing_lyrics(file_path: str) -> dict:
             logger.debug(f"Falha ao ler arquivo .txt de letra externo: {e}")
 
     lyrics_content = (embedded or file_lyrics).strip()
+    # Só TTML (embutido ou sidecar) também é letra existente: presença,
+    # sincronia, idioma e bilíngue saem do documento, p/ o retroativo
+    # não tratar a faixa como vazia e gravar por cima sem comparar.
+    ttml_bilingue = False
+    ttml_only = False
+    if not lyrics_content and (embedded_ttml.strip() or os.path.exists(ttml_path)):
+        texto_ttml = embedded_ttml
+        if not texto_ttml.strip():
+            try:
+                with open(ttml_path, encoding="utf-8", errors="ignore") as f:
+                    texto_ttml = f.read()
+            except OSError:
+                texto_ttml = ""
+        try:
+            from qobuz_dl.letras.binilyrics import parse_ttml, to_line_lrc
+
+            documento = parse_ttml(texto_ttml)
+            if any(linha.text and linha.begin is not None for linha in documento.lines):
+                ttml_only = True
+                lyrics_content = to_line_lrc(documento).strip()
+                if not embedded_lang and documento.language:
+                    embedded_lang = str(documento.language).strip().lower() or None
+                traducoes = [
+                    idioma
+                    for idioma, textos in (documento.translations or {}).items()
+                    if textos
+                ]
+                if traducoes:
+                    ttml_bilingue = True
+                    if embedded_lang and "+" not in embedded_lang:
+                        embedded_lang = f"{embedded_lang}+{traducoes[0].lower()}"
+        except Exception as e:
+            logger.debug(f"Falha ao ler TTML existente de {file_path}: {e}")
     has_lyrics = bool(lyrics_content)
     language = embedded_lang or file_lang
     # Origem da letra ATUAL: campo proprio da tag, depois a linha "Letra:" do
     # COMMENT; para letra que so existe no .lrc, o cabecalho [by:] dele.
     if not has_lyrics:
         lyrics_source = None
-    elif embedded:
+    elif embedded or embedded_ttml.strip():
         lyrics_source = embedded_source or comment_source
     else:
         lyrics_source = file_source
@@ -352,7 +385,8 @@ def inspect_existing_lyrics(file_path: str) -> dict:
         # ("en+pt"), por dois versos diferentes no mesmo timestamp (formato
         # atual) ou pelo antigo marcador "»" / cabeçalho "--- TRADUÇÃO".
         if (
-            embedded_bilingual
+            ttml_bilingue
+            or embedded_bilingual
             or _has_repeated_timestamp(lyrics_content)
             or " » " in lyrics_content
             or re.search(r"\]\s*»\s", lyrics_content)
@@ -381,7 +415,7 @@ def inspect_existing_lyrics(file_path: str) -> dict:
             "automatica"
             if traducao_automatica
             else "humana"
-            if is_bilingual and embedded
+            if is_bilingual and (embedded or embedded_ttml.strip())
             else ""
         ),
         # True quando a letra ATUAL (embutida ou do .lrc/.txt) tem marcas de
@@ -396,6 +430,7 @@ def inspect_existing_lyrics(file_path: str) -> dict:
         "lrc_exists": os.path.exists(lrc_path),
         "ttml_exists": os.path.exists(ttml_path),
         "ttml_embedded": bool(embedded_ttml.strip()),
+        "ttml_only": ttml_only,
         "campo_traducao": campo_traducao,
         "language": language,
     }
@@ -1038,6 +1073,10 @@ async def process_retroactive_lyrics_async(
 
     target_lang = getattr(settings, "lyrics_translation_lang", "pt")
     lyrics_format = getattr(settings, "lyrics_format", "lrc")
+    if refazer_pausas and lyrics_format == "ttml":
+        # Pausa é da letra LRC: refazer grava a principal LRC (e o
+        # TTML escolhido), senão a LRC antiga ficaria intacta.
+        lyrics_format = "ambos"
     lyrics_location = getattr(settings, "lyrics_location", "embutida")
     destino_nenhum = bool(getattr(settings, "lyrics_destino_nenhum", False))
     # Derivados da matriz (snapshot/reversão): embutida e arquivo.
@@ -1419,6 +1458,53 @@ async def process_retroactive_lyrics_async(
                     display_name,
                     status_derivados,
                     desc_derivados,
+                    antes,
+                    derivados_texto if derivados_alterou else "",
+                    None,
+                    largura,
+                    simulado=dry_run,
+                )
+
+            # Só TTML, sincronizado e com os destinos TTML pedidos já
+            # presentes: é a letra existente (inclusive ajustada à mão);
+            # sem --force, não busca nem grava por cima.
+            if (
+                not refazer_pausas
+                and not force
+                and lyrics_state.get("ttml_only")
+                and lyrics_state.get("is_synced")
+                and lyrics_format == "ttml"
+                and not destino_nenhum
+                and (
+                    lyrics_location == "ambos"
+                    and lyrics_state.get("ttml_embedded")
+                    and lyrics_state.get("ttml_exists")
+                    or lyrics_location == "embutida"
+                    and lyrics_state.get("ttml_embedded")
+                    or lyrics_location == "arquivo"
+                    and lyrics_state.get("ttml_exists")
+                )
+            ):
+                if derivados_alterou:
+                    stats["updated_derivados"] += 1
+                    status_ttml = "ATUALIZADO -> DERIVADOS"
+                    desc_ttml = "Destinos da letra completados sem rede: " + (
+                        derivados_texto or "campo/TTML/sidecar"
+                    )
+                else:
+                    stats["unchanged_already_pt"] += 1
+                    status_ttml = "SEM ALTERAÇÃO"
+                    desc_ttml = (
+                        "Letra TTML sincronizada já presente nos destinos "
+                        "pedidos; nenhuma consulta externa necessária"
+                    )
+                status_counts[status_ttml] += 1
+                await _registrar_progresso(file_path, status_ttml)
+                return _bloco_faixa(
+                    rotulo,
+                    display_name,
+                    status_ttml,
+                    desc_ttml,
                     antes,
                     derivados_texto if derivados_alterou else "",
                     None,

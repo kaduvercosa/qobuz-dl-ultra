@@ -390,3 +390,47 @@ def test_assistente_estado_migra_legado_ttml(tmp_path):
     caminho.write_text("[qobuz]\nlyrics_ttml = true\n", encoding="utf-8")
     estado = assistente._carregar_estado(str(caminho))
     assert (estado.formato_letra, estado.local_letra) == ("ambos", "ambos")
+
+
+def test_resolver_flags_legadas_so_removem_nunca_ativam():
+    # arquivo + --no-lrc-files = nenhum (não vira embutida).
+    assert _resolver({"lyrics_location": "arquivo"}, {"lrc_files": False})[3] is True
+    assert (
+        _resolver({"lyrics_location": "embutida"}, {"no_embed_lyrics": True})[3] is True
+    )
+    assert (
+        _resolver({"lyrics_location": "ambos"}, {"lrc_files": False})[1] == "embutida"
+    )
+
+
+def test_resolver_cli_location_vence_legado_sem_destino():
+    formato, local, _legado, nenhum = _resolver(
+        {"lyrics": "false", "save_lrc": "false"},
+        {"lyrics_location": "arquivo"},
+    )
+    assert (local, nenhum) == ("arquivo", False)
+
+
+def test_resolver_fetch_lyrics_nao_e_destino():
+    # Buscar desligado no download não desliga embutir no retroativo.
+    _f, local, _l, nenhum = _resolver({"fetch_lyrics": "false", "embed_lyrics": "true"})
+    assert nenhum is False
+    assert local in ("embutida", "ambos")
+
+
+def test_inspect_so_ttml_e_letra_existente(tmp_path):
+    caminho = _flac_minimo(tmp_path / "so-ttml.flac")
+    audio = FLAC(caminho)
+    audio["TITLE"] = ["Faixa"]
+    audio["LYRICS_TTML"] = [
+        '<tt xmlns="http://www.w3.org/ns/ttml" xml:lang="en">'
+        '<body><div><p begin="00:01.000" end="00:05.000">Hello</p>'
+        '<p begin="00:05.000" end="00:09.000">World</p>'
+        "</div></body></tt>"
+    ]
+    audio.save()
+    estado = retro_tagger.inspect_existing_lyrics(caminho)
+    assert estado["has_lyrics"] is True
+    assert estado["is_synced"] is True
+    assert estado["ttml_only"] is True
+    assert estado["language"] == "en"
