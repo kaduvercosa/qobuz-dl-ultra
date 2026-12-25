@@ -252,3 +252,74 @@ def test_fila_varios_links_limpa_telas_do_anterior():
     assert "Download" in a.titulo()
     a.definir_item(item, 2, 2, 0)
     assert "Download" not in a.titulo()
+
+
+def test_devin_terminal_pendente_sobrevive_troca_de_link_e_final():
+    agora = [100.0]
+    comandos = []
+    a = atalho.Atalho(
+        executar=lambda c: comandos.append(c) or 0,
+        relogio=lambda: agora[0],
+        concorrencia=1,
+    )
+    events.assinar(a.ao_evento)
+    item = fila.Item(
+        "", "", "https://play.qobuz.com/album/x", "andamento", programa="qobuz"
+    )
+    a.definir_item(item, 1, 2, 1)
+    events.lancamento_iniciado("/m/A", "Album", "Disco", "Artista", "1", 3)
+    events.fase("/m/A", 1, "t1", "Um", fase="baixando")
+    assert "Download" in a.titulo()
+    events.faixa("/m/A", 1, "t1", "Um", "Artista", "concluido")
+    events.faixa("/m/A", 2, "t2", "Dois", "Artista", "falha", "timeout")
+    agora[0] += atalho.AVISO_S + 1
+    # Troca de link não descarta Pronta/Falha pendentes.
+    a.definir_item(item, 2, 2, 0)
+    telas = _drenar(a, agora)
+    assert any("Pronta ✓" in t for t in telas)
+    assert any("Dois - Falha" in t for t in telas)
+    # No fim, terminal pendente sai no banner antes de encerrar.
+    events.faixa("/m/A", 3, "t3", "Três", "Artista", "concluido")
+    a.finalizar(True)
+    assert any("Pronta" in c for c in comandos)
+
+
+def test_devin_percentual_so_da_faixa_baixando_agora():
+    agora = [100.0]
+    a = _novo(agora, concorrencia=1)
+    events.lancamento_iniciado("/m/A", "Album", "Disco", "Artista", "1", 10)
+    events.fase("/m/A", 1, "t1", "Um", fase="baixando")
+    events.fase("/m/A", 1, "t1", "Um", fase="tags")
+    events.faixa("/m/A", 1, "t1", "Um", "Artista", "concluido")
+    events.fase("/m/A", 2, "t2", "Dois", fase="baixando")
+    progresso_bytes.registrar("/m/A/02", 62, 100)
+    # Tela atrasada da faixa 1 não pega o % da faixa 2.
+    assert a.titulo() == "[01/10] Um - Download"
+    agora[0] += atalho.TELA_ETAPA_S
+    assert a.titulo() == "[01/10] Um - Tags"
+    agora[0] += atalho.TELA_ETAPA_S
+    assert a.titulo() == "[01/10] Um - Pronta ✓"
+    agora[0] += atalho.TELA_ETAPA_S
+    assert a.titulo() == "[02/10] Dois - Download 62%"
+
+
+def test_devin_avulsa_download_duplicado_nao_vira_paralelo():
+    agora = [100.0]
+    a = _novo(agora, concorrencia=1)
+    # Avulsa: fase sem pasta (faixa_iniciada) e depois com pasta.
+    events.fase("", 1, "t1", "Solta", fase="baixando")
+    events.lancamento_iniciado("/m/F", "faixa", "Solta", "Artista", "1", 1)
+    events.fase("/m/F", 1, "t1", "Solta", fase="baixando")
+    progresso_bytes.registrar("/m/F/01", 62, 100)
+    assert a.titulo() == "[01/1] Solta - Download 62%"
+    assert not a._telas  # uma tela só, sem duplicata
+
+
+def test_devin_playlist_capas_de_albuns_diferentes_mesma_pasta():
+    agora = [100.0]
+    a = _novo(agora, concorrencia=1)
+    events.lancamento_iniciado("/m/P", "playlist", "Minha", "", "1", 10)
+    events.fase("/m/P", "", "", "Álbum Um", fase="capa")
+    events.fase("/m/P", "", "", "Álbum Um", fase="capa")  # reaproveitada
+    events.fase("/m/P", "", "", "Álbum Dois", fase="capa")  # busca real
+    assert _drenar(a, agora) == ["Álbum Um - Capa", "Álbum Dois - Capa"]

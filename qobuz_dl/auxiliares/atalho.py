@@ -851,9 +851,13 @@ class Atalho:
 
     # -- fila escalonada de telas de etapa --------------------------------
     def _limpar_telas_locked(self) -> None:
-        self._telas = []
-        self._tela_atual = None
-        self._tela_desde = 0.0
+        # Troca de link: intermediária do anterior está velha e sai,
+        # mas Pronta/Falha pendente NUNCA some sem aparecer -- fica na
+        # fila e mostra no começo do próximo link, na ordem real.
+        self._telas = [tela for tela in self._telas if tela.terminal]
+        if self._tela_atual is not None and not self._tela_atual.terminal:
+            self._tela_atual = None
+            self._tela_desde = 0.0
         self._capas_tela = set()
         self._numero_tela = {}
 
@@ -888,12 +892,26 @@ class Atalho:
             terminal=terminal,
             criada_em=self._relogio(),
         )
+        id_tela = tela.chave.rsplit("|", 1)[-1]
         for outra in [self._tela_atual, *self._telas]:
+            if outra is None or outra.etapa != tela.etapa:
+                continue
+            # Mesma faixa/etapa: chave igual ou mesmo id com/sem pasta
+            # (faixa avulsa anuncia Download antes e depois da pasta).
             if (
-                outra is not None
-                and outra.chave == tela.chave
-                and outra.etapa == tela.etapa
+                outra.chave == tela.chave
+                and (not tela.nome or not outra.nome or outra.nome == tela.nome)
+            ) or (
+                tela.numero
+                and outra.numero
+                and id_tela
+                and outra.chave.rsplit("|", 1)[-1] == id_tela
             ):
+                # A versão com pasta sabe total/nome: enriquece a que
+                # já estava na fila em vez de duplicar a tela.
+                outra.numero = tela.numero or outra.numero
+                outra.total = max(outra.total, tela.total)
+                outra.nome = tela.nome or outra.nome
                 return
         self._telas.append(tela)
         self._coalescer_telas_locked()
@@ -932,7 +950,17 @@ class Atalho:
         if tela is None:
             return ""
         percentual = ""
-        if tela.fase == "baixando" and not self._paralelo():
+        # % é da transferência ativa: só entra se a tela de Download
+        # for da faixa que está baixando AGORA (tela atrasada na fila
+        # não pega o % da faixa seguinte).
+        id_tela = tela.chave.rsplit("|", 1)[-1]
+        if (
+            tela.fase == "baixando"
+            and not self._paralelo()
+            and self._faixa_atual.get("fase") == "baixando"
+            and id_tela
+            and id_tela == str(self._faixa_atual.get("id") or "")
+        ):
             fracoes = progresso_bytes.fracoes()
             if len(fracoes) == 1:
                 percentual = f" {int(fracoes[0] * 100)}%"
@@ -1024,6 +1052,9 @@ class Atalho:
                 # fase seguinte: não fica em voo p/ sempre (paralelo falso).
                 lanc.em_voo.pop("capa", None)
             lanc.em_voo[chave] = fase
+            # A mesma faixa pode ter anunciado a fase antes de a pasta
+            # existir (avulsa): migra, não conta duas em voo.
+            self._em_voo_sem_pasta.pop(chave, None)
             chave_pasta = lanc.chave
         elif fase == "esperando" and not (ev.get("id") or numero):
             # Espera de retry sem identidade da faixa: só a contagem
@@ -1042,6 +1073,7 @@ class Atalho:
             "titulo": str(ev.get("titulo") or ""),
             "fase": fase,
             "pasta": chave_pasta,
+            "id": chave,
         }
         rotulo = _ROTULO_FASE.get(fase, "Finalizando faixa")
         self._etapa = f"{rotulo} · faixa {numero.zfill(2)}" if numero else rotulo
@@ -1088,7 +1120,12 @@ class Atalho:
                     nome_tela,
                     etapa_tela,
                     fase=fase,
-                    chave_capa=f"capa|{chave_pasta}" if fase == "capa" else "",
+                    # Capa uma vez por álbum: pasta+nome, porque na
+                    # playlist álbuns diferentes dividem a pasta e a
+                    # capa de cada um é busca real, não reaproveitada.
+                    chave_capa=(
+                        f"capa|{chave_pasta}|{nome_tela}" if fase == "capa" else ""
+                    ),
                 )
         if fase == "esperando":
             tentativa = int(ev.get("tentativa") or 0)
@@ -2049,10 +2086,37 @@ class Atalho:
         if _ATIVO is self:
             _ATIVO = None
 
+    def _drenar_terminais_final(self) -> None:
+        """Mostra as Pronta/Falha ainda na fila antes de encerrar.
+
+        Orçamento total curto (~4 s): cada terminal pendente sai uma
+        vez, com pausa proporcional -- nunca somem sem aparecer, e um
+        álbum rápido (já existia) não trava o resultado por minutos.
+        """
+        with self._trava:
+            pendentes = [tela for tela in self._telas if tela.terminal]
+        if not pendentes:
+            return
+        pausa = min(0.5, 4.0 / len(pendentes))
+        for indice, tela in enumerate(pendentes):
+            with self._trava:
+                if tela in self._telas:
+                    self._telas.remove(tela)
+                self._tela_atual = tela
+                self._tela_desde = self._relogio()
+            try:
+                self._enviar(forcar=True)
+            except Exception as exc:
+                logger.debug("atalho: dreno final falhou (%s)", exc, exc_info=True)
+                return
+            if indice + 1 < len(pendentes):
+                time.sleep(pausa)
+
     def finalizar(self, ok: bool, interrompida: bool = False) -> None:
         """Último envio ao banner, resumo em texto e `progress --done`."""
         self.parar()
         try:
+            self._drenar_terminais_final()
             self._enviar()
         except Exception as exc:
             logger.debug("atalho: último envio falhou (%s)", exc, exc_info=True)
