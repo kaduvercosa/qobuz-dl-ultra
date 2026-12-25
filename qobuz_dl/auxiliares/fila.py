@@ -2194,16 +2194,19 @@ class Fila:
                         None,
                     )
                 if escolhido is None:
+                    # Endereço abreviado só remove se for único: dois
+                    # links que diferem só pela query mostram o mesmo
+                    # texto na listagem e apagar o primeiro seria
+                    # apagar o item errado.
                     curto = link_curto(texto, 10_000)
-                    escolhido = next(
-                        (
-                            item
-                            for item in candidatos
-                            if item.link.lower().startswith(("http://", "https://"))
-                            and link_curto(item.link, 10_000) == curto
-                        ),
-                        None,
-                    )
+                    iguais = [
+                        item
+                        for item in candidatos
+                        if item.link.lower().startswith(("http://", "https://"))
+                        and link_curto(item.link, 10_000) == curto
+                    ]
+                    if len(iguais) == 1:
+                        escolhido = iguais[0]
         if escolhido is None:
             return None
         try:

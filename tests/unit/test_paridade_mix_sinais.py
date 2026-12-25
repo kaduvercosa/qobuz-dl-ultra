@@ -375,3 +375,14 @@ def test_remover_mix_pelo_endereco_da_listagem(tmp_path):
     assert removido is not None
     assert removido.link == MIX_QUERY
     assert f.falhos() == []
+
+
+def test_remover_endereco_ambiguo_nao_apaga_errado(tmp_path):
+    f = fila.Fila(str(tmp_path))
+    f.registrar_falho("https://www.youtube.com/watch?v=AAA", "x")
+    f.registrar_falho("https://www.youtube.com/watch?v=BBB", "x")
+    assert f.remover("www.youtube.com/watch") is None
+    assert len(f.falhos()) == 2
+    removido = f.remover("https://www.youtube.com/watch?v=BBB")
+    assert removido is not None
+    assert removido.link.endswith("v=BBB")
