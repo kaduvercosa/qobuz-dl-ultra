@@ -1051,7 +1051,9 @@ class Atalho:
                 # A capa do álbum já foi buscada quando a faixa anda p/ a
                 # fase seguinte: não fica em voo p/ sempre (paralelo falso).
                 lanc.em_voo.pop("capa", None)
-            lanc.em_voo[chave] = fase
+                lanc.em_voo[chave] = fase
+            # Capa não é faixa em voo: o id dela é o álbum e contá-la
+            # criava paralelo falso (sumia o % do Download sequencial).
             # A mesma faixa pode ter anunciado a fase antes de a pasta
             # existir (avulsa): migra, não conta duas em voo.
             self._em_voo_sem_pasta.pop(chave, None)
@@ -1068,13 +1070,17 @@ class Atalho:
             self._em_voo_sem_pasta[chave] = fase
             chave_pasta = ""
         self._fase_atual = fase
-        self._faixa_atual = {
-            "numero": numero,
-            "titulo": str(ev.get("titulo") or ""),
-            "fase": fase,
-            "pasta": chave_pasta,
-            "id": chave,
-        }
+        if fase == "capa":
+            # Não rouba a faixa atual: o % do Download continua dela.
+            pass
+        else:
+            self._faixa_atual = {
+                "numero": numero,
+                "titulo": str(ev.get("titulo") or ""),
+                "fase": fase,
+                "pasta": chave_pasta,
+                "id": chave,
+            }
         rotulo = _ROTULO_FASE.get(fase, "Finalizando faixa")
         self._etapa = f"{rotulo} · faixa {numero.zfill(2)}" if numero else rotulo
         if fase != "esperando":

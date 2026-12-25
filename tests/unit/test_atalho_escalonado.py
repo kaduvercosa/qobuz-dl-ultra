@@ -341,3 +341,15 @@ def test_devin_dreno_final_nao_escondido_pelo_aviso_de_falha():
     a.finalizar(False)
     assert any("Um - Pronta" in c for c in comandos)
     assert any("Dois - Falha" in c for c in comandos)
+
+
+def test_devin_capa_nao_conta_em_voo_nem_rouba_percentual():
+    agora = [100.0]
+    a = _novo(agora, concorrencia=1)
+    events.lancamento_iniciado("/m/A", "Album", "Disco", "Artista", "1", 10)
+    events.fase("/m/A", "", "album1", "Disco", fase="capa")
+    events.fase("/m/A", 1, "t1", "Um", fase="baixando")
+    progresso_bytes.registrar("/m/A/01", 62, 100)
+    assert a.titulo() == "Disco - Capa"
+    agora[0] += atalho.TELA_ETAPA_S
+    assert a.titulo() == "[01/10] Um - Download 62%"
