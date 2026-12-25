@@ -406,8 +406,12 @@ def _diff_comentario(antes, depois):
             linhas.append(("-", linha_antiga, [linha_nova]))
         if diferenca.novo:
             linhas.append(("+", linha_nova, [linha_antiga]))
-        if grupos and grupos[-1][0] == cabecalho:
-            grupos[-1][1].extend(linhas)
+        # Uma categoria, um cabeçalho: mesmo se as diferenças um dia
+        # chegarem fora da ordem canônica, o grupo existente recebe
+        # as linhas em vez de abrir outro cabeçalho igual.
+        existente = next((g for g in grupos if g[0] == cabecalho), None)
+        if existente is not None:
+            existente[1].extend(linhas)
         else:
             grupos.append((cabecalho, linhas))
     return grupos, not diferencas
@@ -485,9 +489,14 @@ def format_tag_diff(
                 out.append(f"    {MUTED}{cabecalho}{OFF}")
                 for sinal, linha, outras in linhas:
                     cor = YELLOW if sinal == "-" else GREEN
-                    out.append(
-                        f"    {cor}{sinal} {_short_vs(linha, outras, max_value)}{OFF}"
+                    # Link vai inteiro (nunca cortado com "…"): é o
+                    # endereço que a pessoa copia/clica.
+                    exibida = (
+                        linha
+                        if "http://" in linha or "https://" in linha
+                        else _short_vs(linha, outras, max_value)
                     )
+                    out.append(f"    {cor}{sinal} {exibida}{OFF}")
         else:
             out.append(f"{GREEN}~ {key}:{OFF}")
             matcher = difflib.SequenceMatcher(None, old, new, autojunk=False)
@@ -536,15 +545,22 @@ def diff_campos(before_text, after_text, max_value: int = 100) -> list:
                 old = ["fora da ordem canônica (endereço fixo)"]
                 new = ["ordem canônica aplicada (categorias 01–08)"]
             else:
-                old, new = [], []
-                for cabecalho, linhas in grupos:
-                    if any(sinal == "-" for sinal, _linha, _o in linhas):
-                        old.append(cabecalho)
-                    if any(sinal == "+" for sinal, _linha, _o in linhas):
-                        new.append(cabecalho)
+                # Um valor multilinha por lado, SEM linha de cabeçalho
+                # própria: o renderizador do painel destrincha o
+                # COMMENT e põe o cabeçalho de cada categoria uma vez
+                # por lado; cabeçalho nosso + valor por slot duplicava
+                # ("04 LINKS DO SERVIÇO" repetido antes de cada link).
+                # Link vai inteiro, nunca cortado com "…".
+                lados: dict[str, list[str]] = {"-": [], "+": []}
+                for _cabecalho, linhas in grupos:
                     for sinal, linha, outras in linhas:
-                        destino = old if sinal == "-" else new
-                        destino.append(_short_vs(linha, outras, max_value))
+                        lados[sinal].append(
+                            linha
+                            if "http://" in linha or "https://" in linha
+                            else _short_vs(linha, outras, max_value)
+                        )
+                old = ["\n".join(lados["-"])] if lados["-"] else []
+                new = ["\n".join(lados["+"])] if lados["+"] else []
             diffs.append(ui.DiffCampo(str(key), antigos=old, novos=new))
             continue
         if in_before and in_after and len(old) + len(new) > 2:

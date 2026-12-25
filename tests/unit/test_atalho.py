@@ -180,7 +180,7 @@ def test_faixas_esperadas_dao_o_total_desde_o_inicio() -> None:
     events.lancamento_iniciado("/m/A", "faixa", "Um", "X", "1", 1)
     events.faixa("/m/A", 1, "t1", "Um", "X", "concluido")
     assert a._totais() == (1, 4)
-    assert a.titulo() == "Faixa 1/4 · X"
+    assert a.titulo() == "[01/4] Um - Pronta ✓"  # escalonado: nome + etapa
     events.desassinar(a.ao_evento)
 
 
@@ -194,24 +194,18 @@ def _relogio_manual(inicio: float = 100.0):
 
 
 def test_titulo_gira_entre_andamento_etapa_e_nome() -> None:
+    # Escalonado (2026-12-25): sem evento de etapa, tela de progresso do
+    # início; com etapa, nome da música + etapa inteira, sem rotação.
     agora, relogio = _relogio_manual()
     a = _novo(executar=_Gravador(), esperados=3, relogio=relogio)
     assert a.titulo() == "Qobuz · lendo o link · 0 s"
     events.lancamento_iniciado("/m/A", "Album", "Disco", "Artista", "1", 12)
+    assert a.titulo() == "Álbum 1/3 · 0/12 · Artista"
+    events.fase("/m/A", 1, "t1", "Um", fase="baixando")
+    assert a.titulo() == "[01/12] Um - Download"
     events.faixa("/m/A", 1, "t1", "Um", "Artista", "concluido")
-    a.espelhar("  ├─ Gravando tags e capa")
-    # Progresso é a tela-casa (metade do tempo): prog, faixa, prog, nome...
-    assert a.titulo() == "Álbum 1/3 · 1/12 · Artista"
-    agora[0] += atalho.ROTACAO_S
-    assert a.titulo() == "02/12"
-    agora[0] += atalho.ROTACAO_S
-    assert a.titulo() == "Álbum 1/3 · 1/12 · Artista"
-    agora[0] += atalho.ROTACAO_S
-    assert a.titulo() == "Artista — Disco"
-    agora[0] += atalho.ROTACAO_S
-    assert a.titulo() == "Álbum 1/3 · 1/12 · Artista"
-    agora[0] += atalho.ROTACAO_S
-    assert a.titulo() == "Gravando tags"  # mapa curto, não a linha crua
+    agora[0] += atalho.TELA_ETAPA_S
+    assert a.titulo() == "[01/12] Um - Pronta ✓"
     events.desassinar(a.ao_evento)
 
 

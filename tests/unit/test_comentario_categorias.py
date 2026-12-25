@@ -15,7 +15,7 @@ import mutagen.id3 as id3
 import pytest
 from mutagen.flac import FLAC
 
-from qobuz_dl import lyrics_comment, metadata, retro_tags
+from qobuz_dl import lyrics_comment, metadata, retro_tags, ui
 from qobuz_dl.settings import QobuzDLSettings
 from qobuz_dl.tags import comentario, link_tags
 
@@ -453,12 +453,74 @@ class TestApiDaPonte:
             {"COMMENT": ["Fonte: Qobuz\nCapa: Apple/iTunes"]},
         )
         assert len(diffs) == 1
-        assert any("06 CAPA" in linha for linha in diffs[0].novos)
+        # Sem cabeçalho próprio no valor: quem põe "06 CAPA" (uma vez
+        # por lado) é o renderizador; aqui só o slot que mudou.
+        assert diffs[0].novos == ("Capa             : Apple/iTunes",)
+        assert all("06 CAPA" not in linha for linha in diffs[0].antigos)
         reordenado = retro_tags.diff_campos(
             {"COMMENT": ["Capa: Qobuz\nFonte: Qobuz"]},
             {"COMMENT": ["Fonte: Qobuz\nCapa: Qobuz"]},
         )
         assert any("ordem canônica" in linha for linha in reordenado[0].novos)
+
+    def test_diff_renderizado_cabecalho_uma_vez_tela_estreita_e_larga(self):
+        # Regressão: cabeçalho nosso + um valor por slot fazia o
+        # renderizador repetir "04 LINKS DO SERVIÇO" antes de cada
+        # link (e o cabeçalho saía duas vezes seguidas). Só slots
+        # alterados, link inteiro, nas duas larguras.
+        link_antes = "https://open.qobuz.com/track/" + "1" * 90
+        link_depois = "https://open.qobuz.com/track/" + "2" * 90
+        antes = {
+            "COMMENT": (
+                "Fonte: Qobuz\nQualidade: 16b/44.1kHz\n"
+                f"Faixa Qobuz: {link_antes}\n"
+                "Álbum Qobuz: https://open.qobuz.com/album/aaa\n"
+                "Letra: LRCLIB (sincronizada)"
+            )
+        }
+        depois = {
+            "COMMENT": (
+                "Fonte: Qobuz\nQualidade: 24b/96kHz\n"
+                f"Faixa Qobuz: {link_depois}\n"
+                "Álbum Qobuz: https://open.qobuz.com/album/bbb\n"
+                "Letra: Musixmatch (sincronizada)"
+            )
+        }
+        diffs = retro_tags.diff_campos(antes, depois)
+        for largura in (40, 100):
+            linhas = ui.Apresentacao(largura=largura).bloco_item(
+                ui.BlocoItem("Faixa teste", status="alterado", diffs=diffs)
+            )
+            texto = "\n".join(linhas)
+            for cabecalho in ("02 QUALIDADE", "04 LINKS DO SERVIÇO", "07 LETRA"):
+                # Uma vez no lado "-" e uma no "+": nunca duplicado.
+                assert texto.count(cabecalho) == 2, (largura, cabecalho, texto)
+            assert "01 ORIGEM" not in texto  # Fonte não mudou: fora do diff
+            assert "Fonte" not in texto
+            # Link inteiro e copiável (pode quebrar de linha no
+            # estreito, mas sem "…" nem pedaço faltando).
+            assert "…" not in texto
+            assert link_antes in texto.replace("\n", "").replace(" ", "")
+            assert link_depois in texto.replace("\n", "").replace(" ", "")
+        # format_tag_diff (texto puro): mesmo contrato.
+        puro = "\n".join(retro_tags.format_tag_diff(antes, depois))
+        assert puro.count("04 LINKS DO SERVIÇO") == 1
+        assert link_antes in puro and link_depois in puro
+        assert "Fonte" not in puro
+
+    def test_diff_reordenacao_explicativa_uma_vez_renderizado(self):
+        diffs = retro_tags.diff_campos(
+            {"COMMENT": "Capa: Qobuz\nFonte: Qobuz"},
+            {"COMMENT": "Fonte: Qobuz\nCapa: Qobuz"},
+        )
+        for largura in (40, 100):
+            texto = "\n".join(
+                ui.Apresentacao(largura=largura).bloco_item(
+                    ui.BlocoItem("Faixa", status="alterado", diffs=diffs)
+                )
+            )
+            assert texto.count("ordem canônica aplicada") == 1
+            assert "06 CAPA" not in texto and "01 ORIGEM" not in texto
 
     def test_aplicar_link_tags_arquivo_invalido_nao_quebra(self, tmp_path):
         falso = tmp_path / "a.flac"

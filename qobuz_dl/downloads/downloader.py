@@ -3852,6 +3852,15 @@ class Download:
             display_total,
         ) or format_track_label(track_metadata, total_discs)
         desc = f"[{track_no}] {track_title}"
+        # Etapa Download da fila escalonada do Atalho (nome + etapa):
+        # vale p/ álbum, playlist (posição nela) e faixa avulsa.
+        events.fase(
+            root_dir,
+            track_no,
+            track_metadata.get("id") or "",
+            track_title,
+            fase="baixando",
+        )
 
         FALLBACK_TIERS_LOCAL = TIERS_QUALIDADE
         # Nomes dos tiers TENTADOS (teto do nível, rotulado como
@@ -4426,6 +4435,37 @@ class Download:
                 lyrics_executor(getattr(self.settings, "max_workers", 1)),
                 _inject_lyrics_and_print,
             )
+            # Fonte/sincronia só quando o resultado chega (nunca antes):
+            # telas escalonadas Letra -> fonte -> Letra sync, ou Sem letra.
+            if isinstance(resultado_letras, dict) and resultado_letras.get("success"):
+                fonte_letra = str(resultado_letras.get("source") or "").strip()
+                if fonte_letra:
+                    events.fase(
+                        root_dir,
+                        track_no,
+                        track_metadata.get("id") or "",
+                        track_title,
+                        fase="letra",
+                        detalhe=fonte_letra,
+                    )
+                if resultado_letras.get("synchronized"):
+                    events.fase(
+                        root_dir,
+                        track_no,
+                        track_metadata.get("id") or "",
+                        track_title,
+                        fase="letra",
+                        detalhe="sync",
+                    )
+            else:
+                events.fase(
+                    root_dir,
+                    track_no,
+                    track_metadata.get("id") or "",
+                    track_title,
+                    fase="letra",
+                    detalhe="sem_letra",
+                )
             if letras_out is not None:
                 letras_out.update(
                     _build_letras_report(

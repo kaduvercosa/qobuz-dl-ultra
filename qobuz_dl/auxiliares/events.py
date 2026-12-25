@@ -17,9 +17,10 @@
 #   sessao_iniciada     comando, versao
 #   lancamento_iniciado pasta, tipo, titulo, artista, id, faixas
 #   faixa               pasta, numero, id, titulo, artista, situacao, motivo,
-#                       motivo_curto, nova
-#   fase                pasta, numero, id, titulo, fase, detalhe (mapa curto
-#                       do Atalho: baixando/letra/capa/tags/esperando/...)
+#                       motivo_curto, nova, tipo (faixa/vídeo, quando houver)
+#   fase                pasta, numero, id, titulo, fase, detalhe, tipo
+#                       (mapa curto do Atalho: baixando/letra/capa/tags/...;
+#                       na letra, detalhe = fonte, "sync" ou "sem_letra")
 #   lancamento_concluido pasta, tipo, titulo, artista, id, completo, resumo, ...
 #   sessao_concluida    ok, duracao_s, lancamentos, faixas_novas, faixas_falhas...
 # ==============================================================================
@@ -339,6 +340,7 @@ def faixa(
     artista: Any = "",
     situacao: str = "",
     motivo: str = "",
+    tipo: str = "",
 ) -> None:
     estado = _situacao(situacao)
     ja_existia = MOTIVO_EXISTENTE.lower() in (motivo or "").lower()
@@ -356,6 +358,7 @@ def faixa(
         motivo=motivo or "",
         motivo_curto=motivo_curto(motivo) if estado == "falha" else "",
         nova=nova,
+        tipo=str(tipo or ""),
     )
 
 
@@ -369,6 +372,7 @@ def fase(
     tentativa: int = 0,
     tentativas: int = 0,
     espera_s: float = 0.0,
+    tipo: str = "",
 ) -> None:
     """Faixa/lançamento entrou numa fase em voo (baixando, letra, tags...).
 
@@ -390,6 +394,7 @@ def fase(
         tentativa=max(0, int(tentativa or 0)),
         tentativas=max(0, int(tentativas or 0)),
         espera_s=max(0.0, float(espera_s or 0.0)),
+        tipo=str(tipo or ""),
     )
 
 

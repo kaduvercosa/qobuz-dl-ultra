@@ -114,29 +114,38 @@ def test_sequencial_faixa_atual_com_percentual():
     events.fase("/m/A", 7, "t7", "Hootie Frutti", fase="baixando")
     progresso_bytes.registrar("/m/A/07", 62, 100)
     telas = _telas(a, agora)
-    assert "07/13 · Hootie Frutti · 62%" in telas
-    assert "KATSEYE — WILD" in telas
+    # Escalonado: prontas na ordem e Download da atual com % (sequencial).
+    assert telas[0] == "[01/13] F1 - Pronta ✓"
+    assert "[07/13] Hoot…utti - Download 62%" in telas  # nome corta, etapa inteira
 
 
 def test_paralelo_agregado_em_voo_ultima_pronta_e_falha():
+    # Escalonado no paralelo: eventos reais na ordem, nome + etapa por
+    # faixa, sem agregado "4 baixando · 1 na letra" e sem % de uma só.
     agora = [100.0]
     a = _novo(relogio=lambda: agora[0], concorrencia=5)
     events.lancamento_iniciado("/m/A", "Album", "WILD", "KATSEYE", "1", 13)
-    for n in range(1, 8):
-        events.faixa("/m/A", n, f"t{n}", f"F{n}", "KATSEYE", "concluido")
-    events.faixa("/m/A", 7, "t7", "Hootie Frutti", "KATSEYE", "concluido")
     for n in (8, 9, 10, 11):
         events.fase("/m/A", n, f"t{n}", f"F{n}", fase="baixando")
     events.fase("/m/A", 12, "t12", "F12", fase="letra")
-    agora[0] += atalho.AVISO_S + 1  # sai do aviso, se houver
-    telas = _telas(a, agora)
-    assert any("baixando" in t and "na letra" in t for t in telas), telas
-    assert any(t.startswith("✓ 07 Hootie Frutti") for t in telas), telas
-    assert not any("%" in t for t in telas)  # % de uma faixa só enganaria
-    events.faixa("/m/A", 8, "t8", "F8", "KATSEYE", "falha", "timeout")
+    events.faixa("/m/A", 8, "t8", "F8", "KATSEYE", "concluido")
+    telas = []
+    for _ in range(6):
+        telas.append(a.titulo())
+        agora[0] += atalho.TELA_ETAPA_S
+    assert telas == [
+        "[08/13] F8 - Download",
+        "[09/13] F9 - Download",
+        "[10/13] F10 - Download",
+        "[11/13] F11 - Download",
+        "[12/13] F12 - Letra",
+        "[08/13] F8 - Pronta ✓",
+    ]
+    assert not any("%" in t or "baixando" in t for t in telas)
+    events.faixa("/m/A", 9, "t9", "F9", "KATSEYE", "falha", "timeout")
+    assert a.titulo().startswith("⚠ 09 falhou")  # aviso preempta 8 s
     agora[0] += atalho.AVISO_S + 1
-    telas = _telas(a, agora)
-    assert any("prontas · ⚠ 1 falha" in t for t in telas), telas
+    assert a.titulo() == "[09/13] F9 - Falha"  # terminal nunca descartada
 
 
 def test_um_em_voo_vale_sequencial_mesmo_com_concorrencia():
