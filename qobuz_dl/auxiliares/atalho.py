@@ -1672,18 +1672,57 @@ class Atalho:
         # Tela terminal do buffer ordenado (nunca descartada):
         # número/total/nome lembrados da fase (playlist: posição nela).
         chave_tela = f"{lanc.chave}|{faixa_id or numero}"
-        # Terminal não traz a posição na playlist: vale p/ a ocorrência
-        # mais antiga ainda sem terminal (repetida sai nas duas
-        # posições, em ordem, não as duas na primeira).
+        # Repetida na playlist: o terminal traz a POSIÇÃO dela
+        # (playlist_track_number), então casa com a ocorrência dessa
+        # posição -- a que achou o arquivo reservado e virou "Já
+        # existia" sem emitir Download não fecha o bloco da outra que
+        # ainda baixa; sem etapa nessa posição, nasce bloco terminal
+        # dela. Fora da playlist (álbum: número local/multidisco),
+        # vale a ocorrência mais antiga ainda sem terminal.
         ocorrencias = self._ocorrencias_tela.get(f"{lanc.chave}|{faixa_id}", [])
-        while ocorrencias:
-            candidata = ocorrencias[0]
-            bloco_cand = self._blocos.get(self._bloco_por_item.get(candidata, ""))
-            if bloco_cand is not None and bloco_cand.terminal_recebido:
-                ocorrencias.pop(0)
-                continue
-            chave_tela = ocorrencias.pop(0)
-            break
+        pos_terminal = _posicao_numero(numero)
+        eh_playlist = lanc.tipo.strip().lower() == "playlist" or tipo_item == "playlist"
+        if (
+            eh_playlist
+            and pos_terminal is not None
+            and pos_terminal[1] == 0
+            and 1 <= pos_terminal[0] <= max(lanc.faixas, pos_terminal[0])
+            and lanc.faixas
+        ):
+            casou = None
+            for candidata in list(ocorrencias):
+                numero_cand = candidata.rsplit("|", 2)[-2]
+                if _posicao_numero(numero_cand) != pos_terminal:
+                    continue
+                bloco_cand = self._blocos.get(self._bloco_por_item.get(candidata, ""))
+                if bloco_cand is not None and bloco_cand.terminal_recebido:
+                    ocorrencias.remove(candidata)
+                    continue
+                casou = candidata
+                break
+            if casou is not None:
+                ocorrencias.remove(casou)
+                chave_tela = casou
+            elif (
+                len(ocorrencias) == 1
+                and situacao == "concluido"
+                and bool(ev.get("nova", True))
+            ):
+                # Ocorrência única baixando e terminal novo: é dela,
+                # mesmo se o número vier como nº da faixa no álbum
+                # (posição lembrada da fase manda na tela).
+                chave_tela = ocorrencias.pop(0)
+            else:
+                chave_tela = f"{lanc.chave}|{numero}|{faixa_id}"
+        else:
+            while ocorrencias:
+                candidata = ocorrencias[0]
+                bloco_cand = self._blocos.get(self._bloco_por_item.get(candidata, ""))
+                if bloco_cand is not None and bloco_cand.terminal_recebido:
+                    ocorrencias.pop(0)
+                    continue
+                chave_tela = ocorrencias.pop(0)
+                break
         lembrado = self._numero_tela.get(chave_tela)
         if lembrado is None and numero:
             lembrado = self._numero_tela.get(f"{lanc.chave}|{numero}")

@@ -902,9 +902,9 @@ def test_playlist_faixa_repetida_duas_posicoes():
     ]
     for pos, tid, nome in dados:
         events.fase("/m/P", pos, tid, nome, fase="baixando")
-    for _pos, tid, nome in reversed(dados):
-        # Terminal traz o número do álbum de origem, não a posição.
-        events.faixa("/m/P", 7, tid, nome, "Artista", "concluido")
+    for pos, tid, nome in reversed(dados):
+        # Terminal de playlist traz a posição dela na lista.
+        events.faixa("/m/P", pos, tid, nome, "Artista", "concluido")
     telas = _drenar(a, agora)
     assert telas == [
         "[01/5] Um - Download",
@@ -970,3 +970,46 @@ def test_coletor_terminal_sem_banner_nao_drena_com_pausa(monkeypatch):
     a.definir_item(item_t, 2, 2, 0)
     assert pausas == []
     assert not a._telas
+
+
+def test_playlist_repetida_ja_existia_nao_fecha_outra_ocorrencia():
+    # Posição 2 baixando; posição 5 acha o arquivo reservado e vira
+    # "Já existia" sem emitir Download: o resultado é da posição 5,
+    # não fecha o bloco da 2 antes de ela terminar.
+    agora = [100.0]
+    a = _novo(agora, concorrencia=5)
+    events.lancamento_iniciado("/m/P", "playlist", "Lista", "", "p1", 5)
+    for pos, tid, nome in (
+        (1, "t1", "Um"),
+        (2, "tx", "Repete"),
+        (3, "t3", "Três"),
+        (4, "t4", "Quatro"),
+    ):
+        events.fase("/m/P", pos, tid, nome, fase="baixando")
+    events.faixa(
+        "/m/P",
+        5,
+        "tx",
+        "Repete",
+        "Artista",
+        "concluido",
+        motivo="Arquivo já existente",
+    )
+    for pos, tid, nome in (
+        (4, "t4", "Quatro"),
+        (3, "t3", "Três"),
+        (2, "tx", "Repete"),
+        (1, "t1", "Um"),
+    ):
+        events.faixa("/m/P", pos, tid, nome, "Artista", "concluido")
+    assert _drenar(a, agora) == [
+        "[01/5] Um - Download",
+        "[01/5] Um - Pronta ✓",
+        "[02/5] Repete - Download",
+        "[02/5] Repete - Pronta ✓",
+        "[03/5] Três - Download",
+        "[03/5] Três - Pronta ✓",
+        "[04/5] Quatro - Download",
+        "[04/5] Quatro - Pronta ✓",
+        "[05/5] Repete - Já existia ✓",
+    ]
