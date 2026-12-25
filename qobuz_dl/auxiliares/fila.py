@@ -200,6 +200,21 @@ def _eh_fonte_qobuz_relativa(fonte: str) -> bool:
     return _FONTE_QOBUZ_RELATIVA.match(str(fonte).strip()) is not None
 
 
+def _dono_fonte_inicial(fonte: str) -> str:
+    """Dono de uma fonte inicial de `dl LINK @fila`/`fila baixar LINK`.
+
+    Link reconhecido: o dono dele. Fonte nativa sem domínio (relativa
+    do Qobuz ou arquivo de lista): Qobuz. O resto (ex.: mix do Tidal)
+    fica sem dono — nunca vira Qobuz por padrão no resumo/retry.
+    """
+    programa = programa_do_link(fonte)
+    if programa:
+        return programa
+    if _eh_fonte_qobuz_relativa(fonte) or os.path.isfile(str(fonte).strip()):
+        return PROGRAMA_LOCAL
+    return ""
+
+
 def chave_geral(link: str) -> tuple[str, str, str] | None:
     """(programa, tipo, id) de um link Qobuz ou Tidal; None se de nenhum.
 
@@ -2066,8 +2081,7 @@ class Fila:
                 arquivo.write(
                     _texto_item(
                         str(link).strip(),
-                        programa_do_link(link)
-                        or (PROGRAMA_LOCAL if _eh_fonte_qobuz_relativa(link) else ""),
+                        _dono_fonte_inicial(link),
                         perfil,
                         tentativas=1,
                         motivo=motivo,
@@ -2143,11 +2157,17 @@ class Fila:
                 escolhido = pendentes[posicao - 1]
         else:
             chave = chave_geral(texto)
-            if chave is not None:
-                for item in pendentes + self.falhos():
-                    if chave_geral(item.link) == chave:
-                        escolhido = item
-                        break
+            for item in pendentes + self.falhos():
+                if chave is not None:
+                    achou = chave_geral(item.link) == chave
+                else:
+                    # Falho sem dono (ex.: mix do Tidal dado como fonte
+                    # inicial): sem chave, o próprio link (sem query)
+                    # identifica o item p/ ele poder sair da fila.
+                    achou = link_curto(item.link, 10_000) == link_curto(texto, 10_000)
+                if achou:
+                    escolhido = item
+                    break
         if escolhido is None:
             return None
         try:
@@ -2530,8 +2550,11 @@ def resolver_programa(programa: str) -> list[str] | None:
 
     Mesma ordem do orquestrador do ultra-core: config/env explícito ->
     comando curto/longo no PATH -> módulo Python instalado (a-Shell).
+    Programa desconhecido (item sem dono) devolve None, sem KeyError.
     """
-    info = _INFO_PROGRAMA[programa]
+    info = _INFO_PROGRAMA.get(programa)
+    if info is None:
+        return None
     explicito = _executavel_configurado(programa)
     if explicito:
         try:
@@ -2597,8 +2620,15 @@ def tem_destino_guardado(flags: Iterable[str]) -> bool:
 def comando_delegacao(
     item: Item, *, sessao_atalho: bool = True, extra_flags: Iterable[str] = ()
 ) -> list[str]:
-    """Linha de comando do dono p/ um item (levanta ProgramaAusente)."""
+    """Linha de comando do dono p/ um item (levanta ProgramaAusente).
+
+    Item sem dono (link que nenhum dos dois programas reconhece, ex.:
+    mix do Tidal) não delega: RuntimeError com o motivo em texto puro,
+    p/ o retry registrar a falha real em vez de um KeyError.
+    """
     programa = item.dono
+    if programa not in _INFO_PROGRAMA:
+        raise RuntimeError(f"link não reconhecido: {link_curto(item.link)}")
     base = resolver_programa(programa)
     if base is None:
         raise ProgramaAusente(instrucao_instalacao(programa))
@@ -2643,7 +2673,13 @@ def ambiente_delegacao(
     ambiente[ENV_FILA_DIR] = diretorio
     if resultado:
         ambiente[ENV_RESULTADO] = resultado
-    env_perfil = str(_INFO_PROGRAMA[item.dono]["env_perfil"])
+    info = _INFO_PROGRAMA.get(item.dono)
+    if info is None:
+        # Sem dono: nenhum perfil vaza p/ uma delegação que não existe.
+        for outro in _INFO_PROGRAMA.values():
+            ambiente.pop(str(outro["env_perfil"]), None)
+        return ambiente
+    env_perfil = str(info["env_perfil"])
     if item.perfil:
         ambiente[env_perfil] = item.perfil
     else:
@@ -3060,14 +3096,10 @@ async def consumir(
                     "",
                     link,
                     "pendente",
-                    programa=chave[0]
-                    if chave
-                    else (PROGRAMA_LOCAL if _eh_fonte_qobuz_relativa(link) else ""),
-                    perfil=perfil_ambiente(chave[0])
-                    if chave
-                    else (
-                        perfil_ambiente(PROGRAMA_LOCAL)
-                        if _eh_fonte_qobuz_relativa(link)
+                    programa=_dono_fonte_inicial(link),
+                    perfil=(
+                        perfil_ambiente(_dono_fonte_inicial(link))
+                        if _dono_fonte_inicial(link)
                         else ""
                     ),
                 )
@@ -3964,7 +3996,12 @@ def _comando_retry_simular(fila: Fila, somente: int | None) -> int:
         detalhe_falta = (
             f" · {titulo_falta(falta).removeprefix('Retry · ')}" if falta else ""
         )
-        if item.dono == PROGRAMA_LOCAL and item.perfil == ativo:
+        if item.dono not in _INFO_PROGRAMA:
+            destino = (
+                "link não reconhecido (continuaria falho; remova com "
+                "`qobuz-dl fila remover LINK`)"
+            )
+        elif item.dono == PROGRAMA_LOCAL and item.perfil == ativo:
             destino = "baixaria aqui (Qobuz)"
         elif resolver_programa(item.dono) is None:
             destino = (
