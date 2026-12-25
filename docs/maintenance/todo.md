@@ -22,7 +22,9 @@
 
 ## Concluído recentemente
 
-- [x] Rótulo da letra no Atalho em 2026-12-25 (2.8.1 preparada, sem tag): resultado da letra num evento só (`provedor`/`sincronizada`/`traducao`) e etapa `LRCRED - sincronizada` (tradução: `Musixmatch sync/tradução`; sem letra sem provedor inventado), nome cortado e etapa inteira em ≤ 32 no sequencial/paralelo/fila/retry; pin segue `ultra-core>=0.10.2,<0.11` nesta fatia (pin novo só depois do núcleo publicar). Validação em aparelho real segue pendente com o dono.
+- [x] Pin do núcleo na 2.8.1 em 2026-12-25: `ultra-core>=0.10.4,<0.11` em pyproject/requirements/teste de dependências, docstrings das pontes e docs (CHANGELOG `[2.8.1] - 2026-12-25`, cabeçalho do SKILL, README/README.en escalonado+letra, wiki-fonte), com ultra-core 0.10.4 confirmado no PyPI antes (núcleo primeiro); lançamento da 2.8.1 na sequência, release de corpo vazio e notas integrais do changelog automático.
+
+- [x] Rótulo da letra no Atalho em 2026-12-25 (2.8.1 preparada, sem tag): resultado da letra num evento só (`provedor`/`sincronizada`/`traducao`) e etapa `LRCRED - sincronizada` (tradução: `Musixmatch sync/tradução`; sem letra sem provedor inventado), nome cortado e etapa inteira em ≤ 32 no sequencial/paralelo/fila/retry; pin subiu depois p/ `ultra-core>=0.10.4,<0.11` com o núcleo 0.10.4 publicado. Validação em aparelho real segue pendente com o dono.
 
 - [x] Fechamento da 2.8.1 preparado em 2026-12-24: anel cumulativo do Atalho (timeout do iOS), heartbeat só no Atalho, mix do Tidal/sinais do PR #125, bump `2.8.0` → `2.8.1`, CHANGELOG `[2.8.1] - 2026-12-24`, pin `ultra-core>=0.10.2,<0.11` (ultra-core 0.10.2 publicado primeiro) e README/docs/wiki-fonte/SKILL sincronizados; PyPI segue 2.8.0 até a tag/release `v2.8.1` (corpo vazio, notas do changelog automático) publicar. Validação em aparelho real (álbum pelo Atalho sem timeout) segue pendente com o dono.
 
