@@ -1081,7 +1081,9 @@ class Atalho:
             programa = str(getattr(item, "dono", "") or getattr(item, "programa", ""))
             self._itens_fila.append(
                 {
-                    "programa": programa or "qobuz",
+                    # Sem dono (link não reconhecido, ex.: mix do
+                    # Tidal) fica "" — nunca vira Qobuz no resumo.
+                    "programa": programa,
                     "tipo": str(getattr(item, "tipo", "") or ""),
                     "link": str(getattr(item, "link", "") or ""),
                     "nome": nome or str(getattr(item, "nome_legivel", "") or ""),
@@ -1902,7 +1904,7 @@ class Atalho:
         resultado: list[dict[str, Any]] = []
         for item in itens:
             dados = item.get("dados") or {}
-            programa = str(item.get("programa") or "qobuz")
+            programa = str(item.get("programa") or "")
             tipo = str(item.get("tipo") or "")
             if programa == "qobuz" and not item.get("delegado"):
                 inicio = int(item.get("lancs_inicio") or 0)
@@ -2255,11 +2257,21 @@ class Atalho:
         blocos: list[str] = []
         for item in itens:
             rotulo_tipo = self._ROTULOS_TIPO.get(
-                str(item["tipo"]).lower(), str(item["tipo"] or "Álbum")
+                str(item["tipo"]).lower(), str(item["tipo"] or "Link")
             )
-            linhas = [f"[ {str(item['programa']).upper()} · {rotulo_tipo.upper()} ]"]
+            programa_item = str(item["programa"] or "").upper()
+            etiqueta_item = (
+                f"[ {programa_item} · {rotulo_tipo.upper()} ]"
+                if programa_item
+                else f"[ {rotulo_tipo.upper()} ]"
+            )
+            linhas = [etiqueta_item]
             marca = MARCA_OK if item["ok"] else MARCA_ATENCAO
             nome_bruto = str(item["nome"] or "")
+            if not nome_bruto and not item["tipo"]:
+                # Sem tipo/dono (link não reconhecido): o link curto,
+                # sem query — nunca um tipo inventado com o ID.
+                nome_bruto = link_curto(str(item["link"]), NOME_MAX)
             if not nome_bruto:
                 # Só então o ID, com tipo e programa (nunca o ID sozinho).
                 ident = str(item["link"]).rstrip("/").rsplit("/", 1)[-1]

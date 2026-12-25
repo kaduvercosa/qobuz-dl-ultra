@@ -649,12 +649,21 @@ def sinais_encerramento(
     *,
     sinais: Sequence[int] | None = None,
 ) -> Iterator[None]:
-    """SIGTERM/SIGINT chamam ``callback(sinal)``; fora da thread principal, no-op."""
+    """SIGTERM/SIGINT chamam ``callback(sinal)``; fora da thread principal, no-op.
+
+    Sinal repetido na lista entra uma vez só: na segunda instalação o
+    "anterior" seria o próprio handler daqui e a restauração o deixaria
+    instalado para sempre.
+    """
+    alvos = (
+        list(dict.fromkeys(sinais))
+        if sinais is not None
+        else [signal.SIGTERM, signal.SIGINT]
+    )
     if _nucleo is not None:
-        with _nucleo.sinais_encerramento(callback, sinais=sinais):
+        with _nucleo.sinais_encerramento(callback, sinais=alvos):
             yield
         return
-    alvos = list(sinais) if sinais is not None else [signal.SIGTERM, signal.SIGINT]
     if threading.current_thread() is not threading.main_thread():
         yield
         return
@@ -671,7 +680,8 @@ def sinais_encerramento(
     finally:
         for numero, anterior in anteriores.items():
             with contextlib.suppress(OSError, ValueError):
-                signal.signal(numero, anterior)
+                if signal.getsignal(numero) is _handler and anterior is not None:
+                    signal.signal(numero, anterior)
 
 
 def exemplos_hooks() -> str:

@@ -1864,15 +1864,17 @@ class Download:
         abort_event.clear()
 
         original_sigint = None
+        sigint_instalado = False
+
+        def custom_sigint_handler(_sig: Any, _frame: Any) -> None:
+            """Handle Ctrl+C during downloads."""
+            abort_event.set()
+            raise KeyboardInterrupt
+
         try:
             original_sigint = signal.getsignal(signal.SIGINT)
-
-            def custom_sigint_handler(_sig: Any, _frame: Any) -> None:
-                """Handle Ctrl+C during downloads."""
-                abort_event.set()
-                raise KeyboardInterrupt
-
             signal.signal(signal.SIGINT, custom_sigint_handler)
+            sigint_instalado = True
         except Exception as e:
             logger.debug(f"Nao foi possivel instalar handler de SIGINT: {e}")
 
@@ -2170,7 +2172,15 @@ class Download:
                 ui.error("CTRL+C Interceptado: Protegendo arquivos e pastas...")
         finally:
             try:
-                if original_sigint:
+                # `is not None`, nunca verdade: SIG_DFL é 0 e o teste
+                # antigo não restaurava, vazando o handler do download
+                # para o resto do processo. Só restaura se o atual
+                # ainda é o daqui (outro handler não é atropelado).
+                if (
+                    sigint_instalado
+                    and original_sigint is not None
+                    and signal.getsignal(signal.SIGINT) is custom_sigint_handler
+                ):
                     signal.signal(signal.SIGINT, original_sigint)
             except Exception as e:
                 logger.debug(

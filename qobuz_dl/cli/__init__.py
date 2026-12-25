@@ -1877,7 +1877,15 @@ def _apos_download(arguments: Any, pasta: str) -> None:
 
 
 async def _handle_commands(qobuz: QobuzDL, arguments: Any) -> None:
-    """Roteia argumentos para o comando apropriado."""
+    """Roteia argumentos para o comando apropriado.
+
+    Os handlers de SIGINT/SIGTERM valem só durante o comando: ao sair
+    (sucesso, recusa de assinatura, erro ou SystemExit) os anteriores
+    voltam — inclusive ``SIG_DFL``. Sem isso o handler daqui vazava
+    para o resto do processo (outro comando no mesmo processo, teste,
+    uso como biblioteca) apontando para a pasta deste comando. Fora da
+    thread principal instalar sinal é no-op, como no SIGTERM de antes.
+    """
 
     def sigint_handler(_sig: Any, _frame: Any) -> None:
         ui.error("Download interrompido manualmente pelo usuário.")
@@ -1887,8 +1895,6 @@ async def _handle_commands(qobuz: QobuzDL, arguments: Any) -> None:
         except Exception as e:
             logger.debug(f"Falha ao limpar arquivos parciais no CTRL+C: {e}")
         sys.exit(130)  # Ctrl+C = 130 nos dois programas
-
-    signal.signal(signal.SIGINT, sigint_handler)
 
     def sigterm_handler(_sig: Any, _frame: Any) -> None:
         # SIGTERM (systemd/NAS/Termux fechando): mesma limpeza do Ctrl+C,
@@ -1900,9 +1906,25 @@ async def _handle_commands(qobuz: QobuzDL, arguments: Any) -> None:
             logger.debug(f"Falha ao limpar arquivos parciais no SIGTERM: {e}")
         sys.exit(143)
 
-    with contextlib.suppress(OSError, ValueError, AttributeError):
-        signal.signal(signal.SIGTERM, sigterm_handler)
+    instalados: dict[Any, tuple[Any, Any]] = {}
+    for numero, handler in (
+        (signal.SIGINT, sigint_handler),
+        (signal.SIGTERM, sigterm_handler),
+    ):
+        with contextlib.suppress(OSError, ValueError, AttributeError):
+            instalados[numero] = (signal.signal(numero, handler), handler)
+    try:
+        await _rotear_comandos(qobuz, arguments)
+    finally:
+        for numero, (anterior, handler) in instalados.items():
+            with contextlib.suppress(OSError, ValueError, AttributeError):
+                # Só restaura se o handler atual ainda é o daqui: quem
+                # instalou outro durante o comando não é atropelado.
+                if signal.getsignal(numero) is handler and anterior is not None:
+                    signal.signal(numero, anterior)
 
+
+async def _rotear_comandos(qobuz: QobuzDL, arguments: Any) -> None:
     DOWNLOAD_COMMANDS = {
         "dl",
         "lucky",
@@ -2727,7 +2749,7 @@ async def _baixar_fontes(qobuz: Any, fontes: list[str], arguments: Any = None) -
             marca = "⚠" if not registro.ok else "✓"
             nome_reg = registro.nome or str((registro.detalhe or {}).get("nome") or "")
             linhas.append(
-                f"{marca} [{registro.programa.upper()}] "
+                f"{marca} [{registro.programa.upper() or 'LINK'}] "
                 f"{_fila.rotulo_com_nome(registro.link, nome_reg)}"
             )
             if not registro.ok and registro.motivo:
