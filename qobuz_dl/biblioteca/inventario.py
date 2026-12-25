@@ -100,17 +100,18 @@ class Inventario:
         return any(parte in ignorar for parte in relativo.split(os.sep)[:-1])
 
     def stems_com_lrc(self) -> set[str]:
-        """Stems (caminho sem extensão) com ``.lrc`` não vazio ao lado.
+        """Stems com sidecar de letra (``.lrc``/``.ttml``) não vazio.
 
-        O relatório só abre o ``.lrc`` para conferir conteúdo quando
-        ele existe e tem tamanho; sem isto, cada faixa sem letra
-        embutida pagava um ``open`` que falhava.
+        O nome fica por compatibilidade. O relatório só abre o sidecar
+        para conferir conteúdo quando ele existe e tem tamanho; sem
+        isto, cada faixa sem letra embutida pagava um ``open`` que
+        falhava.
         """
         return {
             os.path.splitext(e.caminho)[0]
             for e in self.entradas
             if not e.eh_pasta
-            and e.nome.lower().endswith(".lrc")
+            and e.nome.lower().endswith((".lrc", ".ttml"))
             and e.tamanho > 0
             and not e.eh_link
         }

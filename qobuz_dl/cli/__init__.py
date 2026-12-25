@@ -63,6 +63,7 @@ from qobuz_dl.configuracao.paths import (
 from qobuz_dl.configuracao.settings import (
     QobuzDLSettings,
     _provedores_de_letra_da_config,
+    resolver_formato_local_letra,
 )
 from qobuz_dl.downloads.downloader import DEFAULT_FOLDER, DEFAULT_TRACK
 from qobuz_dl.downloads.fileio import replace_atomic
@@ -914,7 +915,7 @@ def _handle_lyrics_undo(arguments: Any, base_dir: str) -> int:
                 pares=[
                     ui.Par(
                         str(run["id"]),
-                        f"{run['files']} arquivo(s) de áudio + {run['lrc']} .lrc, "
+                        f"{run['files']} arquivo(s) de áudio + {run['lrc']} .lrc/.ttml, "
                         f"pasta {run['root']}"
                         + (
                             " (interrompida no meio da gravação)"
@@ -968,9 +969,9 @@ def _handle_lyrics_undo(arguments: Any, base_dir: str) -> int:
     ap = ui.apresentacao()
     falhas = result["errors"] + result["verify_failed"] + result["lrc_errors"]
     restaurados = (
-        f"{result['would_restore']} áudio(s), {result['lrc_would_restore']} .lrc"
+        f"{result['would_restore']} áudio(s), {result['lrc_would_restore']} .lrc/.ttml"
         if dry_run
-        else f"{result['restored']} áudio(s), {result['lrc_restored']} .lrc"
+        else f"{result['restored']} áudio(s), {result['lrc_restored']} .lrc/.ttml"
     )
     ap.emitir(
         ap.resumo(
@@ -4223,10 +4224,16 @@ async def _async_main_sem_vigia() -> None:
             default_folder,
             avisar=True,
         )
-        lrc_pref = not config.getboolean(section, "no_lrc_files", fallback=False)
-        embed_pref = config.getboolean(section, "embed_lyrics", fallback=True)
+        _fmt, _loc, _ttml, _nenhum = resolver_formato_local_letra(
+            arguments, config, section
+        )
         trans_lang = config.get(section, "lyrics_translation_lang", fallback="pt")
-        watch_settings = QobuzDLSettings(lrc_files=lrc_pref, embed_lyrics=embed_pref)
+        watch_settings = QobuzDLSettings(
+            lyrics_format=_fmt,
+            lyrics_location=_loc,
+            lyrics_ttml=_ttml,
+            lyrics_destino_nenhum=_nenhum,
+        )
         watch_settings.lyrics_translation_lang = trans_lang
         watch_settings.fetch_translation = config.getboolean(
             section, "fetch_translation", fallback=True
@@ -4284,14 +4291,19 @@ async def _async_main_sem_vigia() -> None:
         target_dir = _resolve_lyrics_dir(informed_lyrics_dir or default_folder)
         if not informed_lyrics_dir:
             _avisar_pasta_padrao(target_dir)
-        lrc_pref = not config.getboolean(section, "no_lrc_files", fallback=False)
-        embed_pref = config.getboolean(section, "embed_lyrics", fallback=True)
+        _fmt, _loc, _ttml, _nenhum = resolver_formato_local_letra(
+            arguments, config, section
+        )
         trans_lang = config.get(section, "lyrics_translation_lang", fallback="pt")
         lyrics_workers = getattr(arguments, "max_workers", None) or config.get(
             section, "max_workers", fallback="3"
         )
         local_settings = QobuzDLSettings(
-            lrc_files=lrc_pref, embed_lyrics=embed_pref, max_workers=lyrics_workers
+            lyrics_format=_fmt,
+            lyrics_location=_loc,
+            lyrics_ttml=_ttml,
+            lyrics_destino_nenhum=_nenhum,
+            max_workers=lyrics_workers,
         )
         local_settings.lyrics_translation_lang = trans_lang
         local_settings.fetch_translation = config.getboolean(

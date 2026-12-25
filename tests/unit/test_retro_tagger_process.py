@@ -700,7 +700,7 @@ async def test_mostra_legenda_de_cores_e_destino_da_gravacao(ambiente):
     await ambiente(resposta_orig=None, estados=[_estado(has=True, lang="pt")])
     texto = ambiente.texto()
     assert "Legenda das cores:" in texto
-    assert "Gravação : metadata + arquivo .lrc" in texto
+    assert "Gravação : LRC embutida + arquivo .lrc" in texto
 
 
 async def test_engine_recebe_indice_da_faixa_e_modo_silencioso(ambiente):

@@ -620,6 +620,36 @@ def _add_traducao_automatica_arg(parser: Any) -> None:
     )
 
 
+def _add_formato_local_letra_args(parser: Any) -> None:
+    """--lyrics-format/--lyrics-location: formato x local independentes."""
+    parser.add_argument(
+        "--lyrics-format",
+        dest="lyrics_format",
+        choices=["lrc", "ttml", "ambos"],
+        default=argparse.SUPPRESS,
+        metavar="FORMATO",
+        help=(
+            "formato da letra: lrc (principal intercalada original/tradução "
+            "no mesmo timestamp), ttml ou ambos (também lyrics_format no "
+            "config.ini; padrão: lrc). TTML embutido vai no campo "
+            "LYRICS_TTML e em arquivo é sidecar .ttml"
+        ),
+    )
+    parser.add_argument(
+        "--lyrics-location",
+        dest="lyrics_location",
+        choices=["embutida", "arquivo", "ambos"],
+        default=argparse.SUPPRESS,
+        metavar="LOCAL",
+        help=(
+            "local da letra: embutida (nas tags), arquivo (sidecar "
+            ".lrc/.ttml ao lado do áudio) ou ambos (também "
+            "lyrics_location no config.ini; padrão: embutida). Destino "
+            "fora da escolha nunca apaga letra já existente"
+        ),
+    )
+
+
 def lyrics_args(subparsers: Any, default_folder: Any = None) -> Any:
     """Define the 'lyrics' subcommand and its arguments."""
     lyrics = subparsers.add_parser(
@@ -637,6 +667,7 @@ def lyrics_args(subparsers: Any, default_folder: Any = None) -> Any:
     )
     _add_provedor_arg(lyrics)
     _add_traducao_automatica_arg(lyrics)
+    _add_formato_local_letra_args(lyrics)
     lyrics.add_argument(
         "--force",
         action="store_true",
@@ -681,7 +712,7 @@ def lyrics_args(subparsers: Any, default_folder: Any = None) -> Any:
         default=False,
         help=(
             "SIMULA: consulta as fontes e mostra o que seria feito em cada faixa, "
-            "sem gravar letra, .lrc nem progresso (também vale para --undo)"
+            "sem gravar letra, .lrc/.ttml nem progresso (também vale para --undo)"
         ),
     )
     skip = lyrics.add_mutually_exclusive_group()
@@ -737,7 +768,7 @@ def lyrics_args(subparsers: Any, default_folder: Any = None) -> Any:
         default=None,
         metavar="ID",
         help=(
-            "desfaz uma execução do lyrics (letras embutidas e .lrc; a mais "
+            "desfaz uma execução do lyrics (letras embutidas e .lrc/.ttml; a mais "
             "recente, ou a do ID dado; veja --undo-list) e não consulta o Qobuz"
         ),
     )
@@ -772,7 +803,9 @@ def tags_args(subparsers: Any, default_folder: Any = None) -> Any:
             "arquivos de áudio que EXISTEM no dispositivo, a partir dos metadados "
             "atuais do Qobuz. Também tenta trocar a capa embutida por uma capa "
             "em alta resolução da Apple/iTunes, mas só quando a correspondência "
-            "é validada (sem certeza, a capa atual é mantida). Não mexe em letras. "
+            "é validada (sem certeza, a capa atual é mantida). Não busca nem "
+            "apaga letras: LYRICS, LYRICS_TTML, campo de tradução e o COMMENT "
+            "são preservados (letra é o comando `lyrics`). "
             "Com --calcular-replaygain, preenche localmente GAIN/PEAK ausentes ou "
             "zerados usando FFmpeg, sem substituir valores válidos. "
             "Escolha o que alterar: --tags-only (só tags), --covers-only (só capas) "
@@ -1256,7 +1289,7 @@ def add_common_arg(
         dest="lrc_files",
         action="store_false",
         default=argparse.SUPPRESS,
-        help="não salva letras sincronizadas em arquivos .lrc externos",
+        help="não salva a letra em arquivo externo (.lrc/.ttml); vale só embutida (legado de --lyrics-location embutida)",
     )
     custom_parser.add_argument(
         "-q",
@@ -1407,7 +1440,7 @@ def add_common_arg(
         dest="no_embed_lyrics",
         action="store_true",
         default=argparse.SUPPRESS,
-        help="não embute letras nas tags do arquivo de áudio (salva apenas como .lrc/.txt)",
+        help="não embute letras nas tags do arquivo de áudio (salva apenas em arquivo .lrc/.ttml; legado de --lyrics-location arquivo)",
     )
     _add_provedor_arg(custom_parser)
     custom_parser.add_argument(
@@ -1422,6 +1455,7 @@ def add_common_arg(
         ),
     )
     _add_traducao_automatica_arg(custom_parser)
+    _add_formato_local_letra_args(custom_parser)
     custom_parser.add_argument(
         "--multi-tags",
         dest="multi_value_tags",

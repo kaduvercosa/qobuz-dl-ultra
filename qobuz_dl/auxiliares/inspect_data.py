@@ -480,10 +480,12 @@ def agrupar_tags(campos: dict, tags: dict) -> list:
     usados = set()
     for chave in tags:
         canon = _chave_canonica(chave)
-        if canon in _CAMPOS_AGRUPADOS or canon in (
-            "letra",
-            "letra_sinc",
-            "comentario",
+        nome = str(chave).upper().rsplit(":", 1)[-1]
+        if (
+            canon in _CAMPOS_AGRUPADOS
+            or canon in ("letra", "letra_sinc", "comentario")
+            or nome == "LYRICS_TTML"
+            or re.fullmatch(r"LYRICS-[A-Z]{2,3}(?:-[A-Z]{4})?", nome)
         ):
             usados.add(chave)
     outras = [(chave, valor) for chave, valor in tags.items() if chave not in usados]
@@ -626,31 +628,49 @@ def _tecnico(audio, caminho: str, ext: str) -> dict:
 # --------------------------------------------------------------------------
 # Letras
 # --------------------------------------------------------------------------
-def _letras(caminho: str, campos: dict) -> dict:
+def _letras(caminho: str, campos: dict, tags: Optional[dict] = None) -> dict:
     texto = campos.get("letra", "")
     sinc = bool(campos.get("letra_sinc")) or len(_LRC.findall(texto)) >= 2
     previa = next((l.strip() for l in texto.splitlines() if l.strip()), "")
     previa = re.sub(r"^\[[^\]]*\]\s*", "", previa)
     base = os.path.splitext(caminho)[0]
-    lrc = base + ".lrc"
-    lado = None
-    if os.path.isfile(lrc):
+
+    def _lado(extensao: str):
+        caminho_lado = base + extensao
+        if not os.path.isfile(caminho_lado):
+            return None
         try:
-            with open(lrc, encoding="utf-8", errors="replace") as arq:
+            with open(caminho_lado, encoding="utf-8", errors="replace") as arq:
                 conteudo = arq.read()
         except OSError:
             conteudo = ""
-        lado = {
-            "arquivo": os.path.basename(lrc),
+        return {
+            "arquivo": os.path.basename(caminho_lado),
             "linhas": len([l for l in conteudo.splitlines() if l.strip()]),
-            "sincronizada": len(_LRC.findall(conteudo)) >= 2,
+            "sincronizada": len(_LRC.findall(conteudo)) >= 2
+            or "<tt" in conteudo[:2000].lower(),
         }
+
+    ttml_embutido = False
+    campo_traducao = ""
+    for chave, valor in (tags or {}).items():
+        nome = str(chave).upper().rsplit(":", 1)[-1]
+        if nome == "LYRICS_TTML" and str(valor).strip():
+            ttml_embutido = True
+        elif (
+            re.fullmatch(r"LYRICS-[A-Z]{2,3}(?:-[A-Z]{4})?", nome)
+            and str(valor).strip()
+        ):
+            campo_traducao = nome
     return {
         "embutida": bool(texto or campos.get("letra_sinc")),
         "sincronizada": sinc,
         "linhas": len([l for l in texto.splitlines() if l.strip()]),
         "previa": previa[:80],
-        "lrc": lado,
+        "lrc": _lado(".lrc"),
+        "ttml": _lado(".ttml"),
+        "ttml_embutido": ttml_embutido,
+        "campo_traducao": campo_traducao,
     }
 
 
@@ -731,7 +751,11 @@ def _diagnostico(
         has_lyrics=bool(
             letras
             and (
-                letras.get("embutida") or (letras.get("lrc") or {}).get("linhas", 0) > 0
+                letras.get("embutida")
+                or letras.get("ttml_embutido")
+                or letras.get("campo_traducao")
+                or (letras.get("lrc") or {}).get("linhas", 0) > 0
+                or (letras.get("ttml") or {}).get("linhas", 0) > 0
             )
         ),
     )
@@ -756,7 +780,7 @@ def ler_arquivo(caminho: str) -> dict:
     tags = _fundir(brutas)
     campos = _campos(tags)
     capas = _capas(audio)
-    letras = _letras(caminho, campos)
+    letras = _letras(caminho, campos, tags)
     tecnico = _tecnico(audio, caminho, ext)
     info = audio.info
     return {

@@ -204,6 +204,9 @@ class TestInspectExistingLyricsFlac:
             "source": None,
             "content": "",
             "lrc_exists": False,
+            "ttml_exists": False,
+            "ttml_embedded": False,
+            "campo_traducao": "",
             "language": None,
         }
 

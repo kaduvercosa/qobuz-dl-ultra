@@ -1,12 +1,14 @@
-"""Registro para DESFAZER o comando `lyrics` (letra embutida e arquivos .lrc).
+"""Registro para DESFAZER o comando `lyrics` (letra embutida e sidecars .lrc/.ttml).
 
 Reaproveita o `tags_journal` para o BLOCO DE METADADOS do áudio (onde fica a letra
 embutida) e acrescenta, na mesma pasta da execução, o `lrc.jsonl`: para cada
-.lrc criado ou alterado, guarda o conteúdo anterior (ou "não existia").
+sidecar de letra (.lrc/.ttml) criado ou alterado, guarda o conteúdo
+anterior (ou "não existia"). O nome do arquivo e os contadores
+`lrc_*` ficam por compatibilidade com execuções antigas.
 
 Layout em <config>/lyrics/tags_undo/<AAAAMMDD_HHMMSS>/:
   meta.json, journal.jsonl, blobs/  -- do tags_journal (metadados do áudio)
-  lrc.jsonl                         -- um registro por .lrc alterado
+  lrc.jsonl                         -- um registro por sidecar alterado
 
 Seguro em paralelo: ``snapshot`` e ``record`` não guardam estado entre as chamadas.
 """
@@ -41,6 +43,14 @@ def _base(config_dir: str) -> str:
 
 def _lrc_path(audio_path: str) -> str:
     return os.path.splitext(audio_path)[0] + ".lrc"
+
+
+def _ttml_path(audio_path: str) -> str:
+    return os.path.splitext(audio_path)[0] + ".ttml"
+
+
+def _sidecar_paths(audio_path: str) -> tuple[str, str]:
+    return _lrc_path(audio_path), _ttml_path(audio_path)
 
 
 def _read_lrc(lrc_path: str) -> Optional[_Lrc]:
@@ -90,10 +100,11 @@ def _write_bytes_atomic(path: str, data: bytes) -> None:
 
 @dataclass
 class Snapshot:
-    """Estado de um arquivo de áudio (e do seu .lrc) ANTES de gravar a letra."""
+    """Estado do áudio e dos sidecars (.lrc/.ttml) ANTES de gravar."""
 
     head: Optional[tags_journal.Head]
     lrc: Optional[_Lrc]
+    ttml: Optional[_Lrc] = None
 
 
 class LyricsJournal:
@@ -118,13 +129,15 @@ class LyricsJournal:
 
     @property
     def recorded(self) -> int:
-        """Arquivos de áudio + .lrc que a execução alterou."""
+        """Arquivos de áudio + sidecars que a execução alterou."""
         return self.journal.recorded + self.lrc_recorded
 
     def snapshot(self, audio_path: str) -> Snapshot:
-        """Guarda o estado de ``audio_path`` e do .lrc dele, antes de gravar."""
+        """Guarda o estado de ``audio_path`` e dos sidecars dele."""
         return Snapshot(
-            self.journal.snapshot(audio_path), _read_lrc(_lrc_path(audio_path))
+            self.journal.snapshot(audio_path),
+            _read_lrc(_lrc_path(audio_path)),
+            _read_lrc(_ttml_path(audio_path)),
         )
 
     def record(self, audio_path: str, snap: Snapshot) -> bool:
@@ -132,11 +145,15 @@ class LyricsJournal:
         changed = False
         if snap.head is not None:
             changed = self.journal.record_change(audio_path, snap.head)
-        if snap.lrc is not None:
-            lrc_path = _lrc_path(audio_path)
-            after = _read_lrc(lrc_path)
-            if after is not None and after != snap.lrc:
-                self._commit_lrc(lrc_path, snap.lrc, after)
+        for caminho, antes in (
+            (_lrc_path(audio_path), snap.lrc),
+            (_ttml_path(audio_path), snap.ttml),
+        ):
+            if antes is None:
+                continue
+            after = _read_lrc(caminho)
+            if after is not None and after != antes:
+                self._commit_lrc(caminho, antes, after)
                 changed = True
         return changed
 
@@ -162,7 +179,7 @@ def _read_entries(run_dir: str) -> list[dict[str, Any]]:
 
 
 def list_runs(config_dir: str) -> list[dict[str, Any]]:
-    """Execuções guardadas, da mais recente à mais antiga (com a contagem de .lrc)."""
+    """Execuções guardadas, da mais recente à mais antiga (sidecars)."""
     base = _base(config_dir)
     runs: list[dict[str, Any]] = tags_journal.list_runs(base)
     for run in runs:

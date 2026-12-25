@@ -179,6 +179,44 @@ class LyricsEngine(_nucleo.LyricsEngine):
         # fechá-la, como acontecia antes da extração.
         self._owns_session = owns_session
 
+    def _deliver(
+        self, file_path: Any, candidate: Any, result: Any, *args: Any, **kwargs: Any
+    ) -> Any:
+        # Tradução não pedida (`lyrics_translation_lang` vazio, ex.:
+        # `fetch_translation = false`) não entra nem como campo
+        # `LYRICS-<LANG>`/TTML: o núcleo preserva a única tradução
+        # inequívoca do TTML da fonte na estruturada, mas aqui a
+        # escolha do usuário manda. Principal já intercalada
+        # (idioma ``orig+trad``) fica como está.
+        quer_traducao = bool(
+            getattr(self.settings, "lyrics_translation_lang", "") or ""
+        )
+        estruturada = getattr(candidate, "estruturada", None)
+        idioma = str(getattr(candidate, "language", "") or "")
+        if (
+            not quer_traducao
+            and estruturada is not None
+            and getattr(estruturada, "tem_traducao", False)
+            and "+" not in idioma
+        ):
+            from dataclasses import replace
+
+            linhas = tuple(
+                replace(linha, traducao=None) for linha in estruturada.linhas
+            )
+            candidate = replace(
+                candidate,
+                bilingual=False,
+                translation_kind="",
+                estruturada=replace(
+                    estruturada,
+                    linhas=linhas,
+                    idioma_traducao="",
+                    tipo_traducao="",
+                ),
+            )
+        return super()._deliver(file_path, candidate, result, *args, **kwargs)
+
     def fetch_and_inject(self, *args: Any, **kwargs: Any) -> Any:
         # Quiet/Atalho da UI valem p/ as linhas da letra mesmo quando
         # quem chama não passa quiet: linha intermediária de letra não

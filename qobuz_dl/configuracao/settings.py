@@ -16,6 +16,9 @@ from qobuz_dl.constants import (
 from qobuz_dl.provedores_letra import (  # noqa: F401  (reexporta para quem já importa daqui)
     PROVEDORES_DE_LETRA,
     PROVEDORES_ROTULOS,
+    DestinosLetra,
+    normalizar_formato_letra,
+    normalizar_local_letra,
     normalizar_provedores_de_letra,
 )
 from qobuz_dl.utils import normalize_label_filter
@@ -102,15 +105,60 @@ def _parse_various_artists_aliases(value) -> frozenset:
     )
 
 
-def _embed_lyrics_config(arguments, config, section) -> bool:
-    """--no-embed-lyrics força False; `lyrics` canônico manda sobre
-    `embed_lyrics` antigo; sem nenhum dos dois, o padrão histórico é True
-    (fetch_lyrics sozinho não desliga embutir)."""
-    if getattr(arguments, "no_embed_lyrics", False):
-        return False
-    if config.has_option(section, "lyrics"):
-        return valor_bool(config, section, "lyrics", True)
-    return config.getboolean(section, "embed_lyrics", fallback=True)
+def resolver_formato_local_letra(arguments, config, section):
+    """Formato/local da letra: CLI > config.ini > padrão ``lrc``+``embutida``.
+
+    A leitura do config.ini passa pela tabela do núcleo
+    (``valor_tipado``), que já migra o legado sem quebrar arquivo
+    antigo: ``lyrics_ttml = true`` vira ``ambos``/``ambos`` e
+    ``lyrics``/``save_lrc`` (ou ``embed_lyrics``/``no_lrc_files``)
+    explícitos derivam o local. Valor inválido levanta ``ErroConfig``
+    nomeando a chave e os valores aceitos -- nunca fallback silencioso.
+    As flags legadas ``--no-embed-lyrics``/``--no-lrc-files`` removem
+    o destino correspondente do local resolvido (as duas juntas =
+    nenhum destino). ``lyrics_word_sync`` é independente dos dois.
+
+    Devolve ``(lyrics_format, lyrics_location, lyrics_ttml,
+    nenhum_destino)``.
+    """
+    formato_cfg = valor_tipado(config, section, "lyrics_format", None)
+    local_cfg = valor_tipado(config, section, "lyrics_location", None)
+    ttml_legado = valor_bool(config, section, "lyrics_ttml", False)
+    formato = normalizar_formato_letra(
+        getattr(arguments, "lyrics_format", None) or formato_cfg or "lrc"
+    )
+    local = normalizar_local_letra(
+        getattr(arguments, "lyrics_location", None) or local_cfg or "embutida"
+    )
+    nenhum = False
+    if not config.has_option(section, "lyrics_location") and not ttml_legado:
+        # Legado com os dois destinos desligados (assistente com
+        # letras desligadas): a migração do núcleo devolveria
+        # "embutida"; aqui o destino é nenhum, como sempre foi.
+        if config.has_option(section, "lyrics"):
+            embutir = valor_bool(config, section, "lyrics", True)
+        elif config.has_option(section, "embed_lyrics"):
+            embutir = config.getboolean(section, "embed_lyrics", fallback=True)
+        else:
+            embutir = None
+        if config.has_option(section, "save_lrc"):
+            arquivo = valor_bool(config, section, "save_lrc", True)
+        elif config.has_option(section, "no_lrc_files"):
+            arquivo = not config.getboolean(section, "no_lrc_files", fallback=False)
+        else:
+            arquivo = None
+        nenhum = embutir is False and arquivo is False
+    sem_embutir = bool(getattr(arguments, "no_embed_lyrics", False))
+    sem_arquivo = getattr(arguments, "lrc_files", None) is False
+    if sem_embutir and sem_arquivo:
+        nenhum = True
+    elif sem_embutir:
+        local = "arquivo"
+        nenhum = False
+    elif sem_arquivo:
+        local = "embutida"
+        nenhum = False
+    return formato, local, ttml_legado, nenhum
 
 
 def _merge_bool_opt_out(arguments, dest, config_value):
@@ -257,6 +305,12 @@ class QobuzDLSettings:
     no_album_url_tag: bool
 
     # Letras
+    # Formato x local independentes (padrão lrc + embutida);
+    # lrc_files/embed_lyrics são derivados da matriz, p/ compatibilidade.
+    lyrics_format: str
+    lyrics_location: str
+    lyrics_ttml: bool  # legada: migra p/ ambos/ambos (só sobe o padrão)
+    lyrics_destino_nenhum: bool
     lrc_files: bool
     embed_lyrics: bool
     _lyrics_translation_lang: str  # use a propriedade lyrics_translation_lang
@@ -388,8 +442,53 @@ class QobuzDLSettings:
         self.no_replaygain_tag = kwargs.get("no_replaygain_tag", False)
         self.no_album_url_tag = kwargs.get("no_album_url_tag", False)
 
-        self.lrc_files = kwargs.get("lrc_files", True)
-        self.embed_lyrics = kwargs.get("embed_lyrics", True)
+        # Formato/local da letra (desenho aprovado): padrão
+        # lrc + embutida (principal intercalada original/tradução no
+        # mesmo timestamp, como o Neutron mostra; TTML é opcional).
+        # Kwargs legados lrc_files/embed_lyrics sem formato/local
+        # derivam o local; lyrics_ttml=true só sobe o padrão p/
+        # ambos/ambos, sem apagar destino nem sobrescrever escolha
+        # explícita. Valor inválido é ValueError claro do núcleo.
+        _formato_bruto = kwargs.get("lyrics_format")
+        _local_bruto = kwargs.get("lyrics_location")
+        _formato_explicito = _formato_bruto is not None
+        _local_explicito = _local_bruto is not None
+        _nenhum = bool(kwargs.get("lyrics_destino_nenhum", False))
+        if (
+            _formato_bruto is None
+            and _local_bruto is None
+            and ("lrc_files" in kwargs or "embed_lyrics" in kwargs)
+        ):
+            _embutir = bool(kwargs.get("embed_lyrics", True))
+            _arquivo = bool(kwargs.get("lrc_files", True))
+            _formato_bruto = "lrc"
+            if _embutir and _arquivo:
+                _local_bruto = "ambos"
+            elif _arquivo:
+                _local_bruto = "arquivo"
+            else:
+                _local_bruto = "embutida"
+                _nenhum = _nenhum or not _embutir
+        self.lyrics_format = normalizar_formato_letra(_formato_bruto or "lrc")
+        self.lyrics_location = normalizar_local_letra(_local_bruto or "embutida")
+        self.lyrics_ttml = bool(kwargs.get("lyrics_ttml", False))
+        if self.lyrics_ttml:
+            # Só eixo não informado sobe p/ ambos: escolha explícita
+            # (inclusive lrc/embutida) manda sobre o legado.
+            if not _formato_explicito and self.lyrics_format == "lrc":
+                self.lyrics_format = "ambos"
+            if not _local_explicito and self.lyrics_location == "embutida":
+                self.lyrics_location = "ambos"
+            if not (_formato_explicito and _local_explicito):
+                _nenhum = False
+        self.lyrics_destino_nenhum = _nenhum
+        _destinos = self.destinos_da_letra()
+        self.lrc_files = bool(
+            (_destinos.lrc_arquivo or _destinos.ttml_arquivo) and not _nenhum
+        )
+        self.embed_lyrics = bool(
+            (_destinos.lrc_embutida or _destinos.ttml_embutida) and not _nenhum
+        )
         self.lyrics_translation_lang = kwargs.get("lyrics_translation_lang", "pt")
         self.fetch_translation = kwargs.get("fetch_translation", True)
         # Pipeline de download (rede e pós-processamento se sobrepõem) e teto
@@ -476,6 +575,26 @@ class QobuzDLSettings:
                 f"({self.before_date}): nenhum lançamento entra no intervalo"
             )
 
+    def destinos_da_letra(self) -> DestinosLetra:
+        """Matriz formato x local resolvida (quatro destinos)."""
+        return DestinosLetra(formato=self.lyrics_format, local=self.lyrics_location)
+
+    def texto_destino_letra(self) -> str:
+        """Destino da letra em texto curto (cabeçalho/resumo)."""
+        if self.lyrics_destino_nenhum:
+            return "nada (embutida e arquivo desligados)"
+        destinos = self.destinos_da_letra()
+        partes = []
+        if destinos.lrc_embutida:
+            partes.append("LRC embutida")
+        if destinos.ttml_embutida:
+            partes.append("TTML embutido (LYRICS_TTML)")
+        if destinos.lrc_arquivo:
+            partes.append("arquivo .lrc")
+        if destinos.ttml_arquivo:
+            partes.append("arquivo .ttml")
+        return " + ".join(partes)
+
     @property
     def lyrics_translation_lang(self) -> str:
         """Idioma da tradução das letras; vazio = NÃO procurar tradução.
@@ -498,6 +617,12 @@ class QobuzDLSettings:
         # # Prefere a seção [qobuz], mas permite configparser sem essa seção usando DEFAULT.
         """Create QobuzDLSettings from argparse Namespace and ConfigParser."""
         section = "qobuz" if config.has_section("qobuz") else "DEFAULT"
+        (
+            _lyrics_format,
+            _lyrics_location,
+            _lyrics_ttml,
+            _lyrics_nenhum,
+        ) = resolver_formato_local_letra(arguments, config, section)
 
         kwargs = {
             "email": config.get(section, "email", fallback=""),
@@ -676,14 +801,14 @@ class QobuzDLSettings:
                 if getattr(arguments, "no_sentinel", False)
                 else config.getboolean(section, "write_sentinel", fallback=True)
             ),
-            # # Compatibilidade entre o nome positivo lrc_files e a opção negativa no_lrc_files.
-            "lrc_files": _merge_bool_opt_out(
-                arguments,
-                "lrc_files",
-                valor_bool(config, section, "save_lrc", True),
-            ),
-            # # --no-embed-lyrics força False; caso contrário, usa o valor do config.ini.
-            "embed_lyrics": _embed_lyrics_config(arguments, config, section),
+            # Formato/local independentes (padrão lrc+embutida);
+            # legado lyrics_ttml/lyrics/save_lrc migra na leitura e
+            # --no-lrc-files/--no-embed-lyrics removem o destino.
+            # lrc_files/embed_lyrics derivam da matriz no __init__.
+            "lyrics_format": _lyrics_format,
+            "lyrics_location": _lyrics_location,
+            "lyrics_ttml": _lyrics_ttml,
+            "lyrics_destino_nenhum": _lyrics_nenhum,
             # Prioridade: idioma da conta > preferência antiga > pt
             "lyrics_translation_lang": (
                 config.get(section, "account_language", fallback="").strip().lower()

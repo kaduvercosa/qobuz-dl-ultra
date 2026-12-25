@@ -4,7 +4,7 @@
 #   tidal-dl-ultra 0.5.1 (desenho aprovado pelo dono): boas-vindas em caixa,
 #   1 cor de destaque (já aplicada e gravada), 2 login embutido (OAuth pelo
 #   navegador / e-mail + token do Web Player / pular), 3 pasta validada,
-#   4 qualidade, 5 nomes com exemplo, 6 preferências (letras/.lrc/tradução/
+#   4 qualidade, 5 nomes com exemplo, 6 preferências (letras formato/local/tradução/
 #   Genius/paralelos/layout), com resumo e confirmação no fim e próximos
 #   passos curtos -- sem despejar a home.
 #
@@ -306,6 +306,8 @@ class _Estado:
     formato_faixa: str = DEFAULT_TRACK
     letras: bool = True
     salvar_lrc: bool = False
+    formato_letra: str = "lrc"
+    local_letra: str = "embutida"
     traducao: bool = True
     traducao_automatica: bool = False
     paralelos: int = 3
@@ -362,6 +364,20 @@ def _carregar_estado(config_file: str) -> _Estado:
         estado.salvar_lrc = estado.get_bool("save_lrc", False)
     else:
         estado.salvar_lrc = not estado.get_bool("no_lrc_files", True)
+    # Formato/local efetivos (migração do legado); inválido cai no
+    # padrão da pergunta -- o erro claro aparece nos comandos/doctor.
+    try:
+        from qobuz_dl.settings import resolver_formato_local_letra
+
+        formato, local, _legado, nenhum = resolver_formato_local_letra(
+            {}, config, SECAO
+        )
+        estado.formato_letra = formato
+        estado.local_letra = local
+        if nenhum:
+            estado.letras = False
+    except Exception:  # ErroConfig: erro claro fica p/ comandos/doctor
+        estado.formato_letra, estado.local_letra = "lrc", "embutida"
     estado.traducao = estado.get_bool("fetch_translation", True)
     estado.traducao_automatica = estado.get_bool("lyrics_auto_translation", False)
     try:
@@ -921,17 +937,46 @@ def _etapa_nomes(estado: _Estado) -> None:
 def _etapa_preferencias(estado: _Estado) -> None:
     _titulo_etapa(6, "PREFERÊNCIAS")
     estado.letras = _sim_nao(
-        "Baixar e embutir letras junto com as faixas? (s/n) "
+        "Baixar letras junto com as faixas? (s/n) "
         f"[Enter = {'s' if estado.letras else 'n'}]",
         padrao_sim=estado.letras,
     )
     ui.emit_always("")
     if estado.letras:
-        estado.salvar_lrc = _sim_nao(
-            "Salvar também os arquivos de letra (.lrc/.txt)? (s/n) "
-            f"[Enter = {'s' if estado.salvar_lrc else 'n'}]",
-            padrao_sim=estado.salvar_lrc,
+        formatos = {"1": "lrc", "2": "ttml", "3": "ambos"}
+        padrao_formato = next(
+            (n for n, v in formatos.items() if v == estado.formato_letra), "1"
         )
+        escolha = _escolha(
+            [
+                "Formato da letra:",
+                "  1. LRC (principal intercalada original + tradução)",
+                "  2. TTML (tradução no cabeçalho, palavra por palavra)",
+                "  3. Ambos (LRC e TTML)",
+                f"  [Enter = {padrao_formato}]",
+            ],
+            formatos,
+            padrao_formato,
+        )
+        estado.formato_letra = formatos[escolha]
+        ui.emit_always("")
+        locais = {"1": "embutida", "2": "arquivo", "3": "ambos"}
+        padrao_local = next(
+            (n for n, v in locais.items() if v == estado.local_letra), "1"
+        )
+        escolha = _escolha(
+            [
+                "Onde gravar a letra:",
+                "  1. Embutida no arquivo de áudio",
+                "  2. Arquivo separado (.lrc/.ttml ao lado)",
+                "  3. Ambos (embutida e arquivo separado)",
+                f"  [Enter = {padrao_local}]",
+            ],
+            locais,
+            padrao_local,
+        )
+        estado.local_letra = locais[escolha]
+        estado.salvar_lrc = estado.local_letra in ("arquivo", "ambos")
         ui.emit_always("")
         if estado.idioma_detectado and estado.idioma_conta:
             estado.traducao = _sim_nao(
@@ -1049,7 +1094,7 @@ def _resumo(estado: _Estado) -> bool:
     else:
         login_txt = "depois, com " + _accent("qobuz-dl login")
     if estado.letras:
-        letras_txt = "sim"
+        letras_txt = f"sim ({estado.formato_letra} em {estado.local_letra})"
         if estado.traducao and estado.idioma_conta:
             letras_txt += f", com tradução em {estado.idioma_conta}"
         elif estado.traducao:
@@ -1088,12 +1133,15 @@ def _aplicar_respostas(estado: _Estado) -> None:
     estado.set("default_quality", estado.qualidade)
     estado.set("folder_format", estado.formato_pasta)
     estado.set("track_format", estado.formato_faixa)
+    estado.set("lyrics", "true" if estado.letras else "false")
     estado.set("fetch_lyrics", "true" if estado.letras else "false")
-    estado.set("embed_lyrics", "true" if estado.letras else "false")
-    estado.set(
-        "no_lrc_files",
-        "false" if (estado.letras and estado.salvar_lrc) else "true",
-    )
+    estado.set("lyrics_format", estado.formato_letra)
+    estado.set("lyrics_location", estado.local_letra)
+    embutir = estado.letras and estado.local_letra in ("embutida", "ambos")
+    arquivo = estado.letras and estado.local_letra in ("arquivo", "ambos")
+    estado.set("embed_lyrics", "true" if embutir else "false")
+    estado.set("save_lrc", "true" if arquivo else "false")
+    estado.set("no_lrc_files", "false" if arquivo else "true")
     estado.set(
         "fetch_translation",
         "true" if (estado.letras and estado.traducao) else "false",

@@ -202,14 +202,17 @@ def _has_repeated_timestamp(lrc_text: Any) -> bool:
 
 def inspect_existing_lyrics(file_path: str) -> dict:
     """
-    Inspeciona letras embutidas e arquivos .lrc/.txt sem modificar o audio.
+    Inspeciona letras embutidas e sidecars .lrc/.ttml/.txt, sem modificar.
     """
     ext = os.path.splitext(file_path)[1].lower()
     base_name = os.path.splitext(file_path)[0]
     lrc_path = f"{base_name}.lrc"
+    ttml_path = f"{base_name}.ttml"
     txt_path = f"{base_name}.txt"
 
     embedded = ""
+    embedded_ttml = ""
+    campo_traducao = ""
     embedded_lang = None
     embedded_bilingual = False
     embedded_source = None
@@ -230,6 +233,16 @@ def inspect_existing_lyrics(file_path: str) -> dict:
         embedded_bilingual = (
             _primeiro_tag(leitura.tags, "LYRICS_BILINGUAL").strip() == "1"
         )
+        embedded_ttml = _primeiro_tag(leitura.tags, "LYRICS_TTML")
+        campo_traducao = next(
+            (
+                chave
+                for chave, valores in leitura.tags.items()
+                if re.fullmatch(r"LYRICS-[A-Z]{2,3}(?:-[A-Z]{4})?", str(chave).upper())
+                and any(str(v).strip() for v in valores)
+            ),
+            "",
+        )
     elif ext == ".flac":
         try:
             audio_flac = FLAC(file_path)
@@ -248,6 +261,21 @@ def inspect_existing_lyrics(file_path: str) -> dict:
             bil_vals = audio_flac.get("LYRICS_BILINGUAL")
             if bil_vals:
                 embedded_bilingual = str(bil_vals[0]).strip() == "1"
+            ttml_vals = audio_flac.get("LYRICS_TTML")
+            if ttml_vals:
+                embedded_ttml = str(ttml_vals[0])
+            tags_flac: Any = audio_flac.tags or {}
+            campo_traducao = next(
+                (
+                    chave.upper()
+                    for chave, valores in tags_flac.items()
+                    if re.fullmatch(
+                        r"LYRICS-[A-Z]{2,3}(?:-[A-Z]{4})?", str(chave).upper()
+                    )
+                    and any(str(v).strip() for v in valores)
+                ),
+                "",
+            )
         except Exception as e:
             logger.debug(f"Falha ao ler letra/idioma embutidos no FLAC: {e}")
     elif ext == ".mp3":
@@ -272,6 +300,14 @@ def inspect_existing_lyrics(file_path: str) -> dict:
                 if txxx.text:
                     embedded_bilingual = str(txxx.text[0]).strip() == "1"
                     break
+            for txxx in audio_id3.getall("TXXX"):
+                desc = str(getattr(txxx, "desc", "") or "").upper()
+                if desc == "LYRICS_TTML" and txxx.text:
+                    embedded_ttml = str(txxx.text[0])
+                elif re.fullmatch(r"LYRICS-[A-Z]{2,3}(?:-[A-Z]{4})?", desc) and any(
+                    str(v).strip() for v in txxx.text
+                ):
+                    campo_traducao = desc
         except Exception as e:
             logger.debug(f"Falha ao ler letra/idioma embutidos no MP3 (USLT/TXXX): {e}")
 
@@ -358,6 +394,9 @@ def inspect_existing_lyrics(file_path: str) -> dict:
         "source": lyrics_source,
         "content": lyrics_content,
         "lrc_exists": os.path.exists(lrc_path),
+        "ttml_exists": os.path.exists(ttml_path),
+        "ttml_embedded": bool(embedded_ttml.strip()),
+        "campo_traducao": campo_traducao,
         "language": language,
     }
 
@@ -588,6 +627,7 @@ _STATUS_TEXTO = {
     "UPGRADE -> SYNC": "texto simples → sincronizada",
     "UPGRADE -> SYNC BILINGUE": "texto simples → sincronizada bilíngue",
     "ATUALIZADO -> PAUSAS": "pausas ♪ ♪ ♪ refeitas",
+    "ATUALIZADO -> DERIVADOS": "destinos da letra completados (campo/TTML/sidecar)",
     "CORRIGIDO": "letra trocada pela nativa do Qobuz",
     "CORRIGIDO -> BILINGUE": "letra trocada pela versão bilíngue do Qobuz",
     "PRIORIDADE": "origem trocada por uma de maior prioridade",
@@ -601,6 +641,7 @@ _RESUMO_STATUS = (
     ("texto simples → sincronizada", ("UPGRADE -> SYNC", "UPGRADE -> SYNC BILINGUE")),
     ("ganharam a tradução (bilíngue)", ("ATUALIZADO -> BILINGUE",)),
     ("pausas ♪ ♪ ♪ refeitas", ("ATUALIZADO -> PAUSAS",)),
+    ("destinos da letra completados", ("ATUALIZADO -> DERIVADOS",)),
     ("letras novas inseridas", ("ATUALIZADO",)),
     ("letras novas por outros provedores", ("ATUALIZADO (FALLBACK)",)),
     ("trocadas pela nativa do Qobuz", ("CORRIGIDO", "CORRIGIDO -> BILINGUE")),
@@ -645,6 +686,12 @@ def _descrever_letra(estado: dict) -> str:
         )
     origem = str(estado.get("source") or "").strip()
     partes.append(f"via {origem}" if origem else "origem não registrada")
+    if estado.get("campo_traducao"):
+        partes.append(f"campo {estado['campo_traducao']}")
+    if estado.get("ttml_embedded"):
+        partes.append("TTML embutido")
+    if estado.get("ttml_exists"):
+        partes.append("arquivo .ttml")
     return " · ".join(partes)
 
 
@@ -666,7 +713,89 @@ def _descrever_resultado(resultado: Any) -> str:
         )
     if resultado.get("source"):
         partes.append(f"via {resultado['source']}")
+    if resultado.get("translation_field"):
+        partes.append(f"campo {resultado['translation_field']}")
+    if resultado.get("embedded_ttml"):
+        partes.append("TTML embutido")
+    if resultado.get("saved_ttml"):
+        partes.append("arquivo .ttml")
+    if resultado.get("saved_external"):
+        partes.append("arquivo .lrc")
     return " · ".join(partes)
+
+
+def _aplicar_derivados_da_letra(
+    file_path: str,
+    settings: Any,
+    *,
+    dry_run: bool = False,
+    journal: Any = None,
+) -> tuple[bool, str]:
+    """Completa destinos formato x local da letra já gravada, sem rede.
+
+    Delega ao ``aplicar_derivados_letra`` do núcleo: só acrescenta o
+    que falta e deriva de forma inequívoca (campo ``LYRICS-<LANG>``,
+    ``LYRICS_TTML``, sidecars ``.lrc``/``.ttml``, principal derivada
+    do TTML embutido), nunca apaga nem substitui existente e é
+    idempotente. ``dry_run`` aplica numa cópia temporária (com os
+    sidecars) e só reporta. Com ``journal``, snapshot/record cobrem
+    metadados e sidecars p/ o ``--undo``. Devolve ``(alterou, texto)``.
+    """
+    if getattr(settings, "lyrics_destino_nenhum", False):
+        return False, ""
+    try:
+        from ultra_core.letras.ttml import aplicar_derivados_letra
+    except Exception:  # núcleo anterior fora da faixa: sem derivados
+        return False, ""
+    formato = getattr(settings, "lyrics_format", None)
+    local = getattr(settings, "lyrics_location", None)
+    if formato is None and local is None:
+        embutir = bool(getattr(settings, "embed_lyrics", True))
+        arquivo = bool(getattr(settings, "lrc_files", False))
+        formato = "lrc"
+        local = "ambos" if embutir and arquivo else "arquivo" if arquivo else "embutida"
+        if not embutir and not arquivo:
+            return False, ""
+
+    def _texto(resultado: Any) -> str:
+        partes = []
+        if getattr(resultado, "principal_acrescentada", False):
+            partes.append("principal LRC derivada do TTML embutido")
+        if getattr(resultado, "campo_acrescentado", False):
+            partes.append(f"campo {resultado.campo_traducao}")
+        if getattr(resultado, "ttml_embutido_acrescentado", False):
+            partes.append("TTML embutido (LYRICS_TTML)")
+        if getattr(resultado, "lrc_acrescentado", False):
+            partes.append("arquivo .lrc")
+        if getattr(resultado, "ttml_acrescentado", False):
+            partes.append("arquivo .ttml")
+        if not partes and getattr(resultado, "comentario_atualizado", False):
+            partes.append("COMMENT (slot da letra) atualizado")
+        return " + ".join(partes)
+
+    try:
+        if dry_run:
+            import shutil
+            import tempfile
+
+            with tempfile.TemporaryDirectory(prefix="qdl_derivados_") as pasta:
+                copia = os.path.join(pasta, os.path.basename(file_path))
+                shutil.copy2(file_path, copia)
+                for extensao in (".lrc", ".ttml"):
+                    origem = os.path.splitext(file_path)[0] + extensao
+                    if os.path.isfile(origem):
+                        shutil.copy2(origem, os.path.splitext(copia)[0] + extensao)
+                resultado = aplicar_derivados_letra(copia, formato=formato, local=local)
+            return bool(resultado.alterou), _texto(resultado)
+        with _trava_do_lrc(file_path):
+            snap = journal.snapshot(file_path) if journal is not None else None
+            resultado = aplicar_derivados_letra(file_path, formato=formato, local=local)
+            if journal is not None and snap is not None and resultado.alterou:
+                journal.record(file_path, snap)
+        return bool(resultado.alterou), _texto(resultado)
+    except Exception as exc:  # derivados nunca derrubam o retroativo
+        logger.debug("Derivados da letra falharam em %s: %s", file_path, exc)
+        return False, ""
 
 
 def _motivo_troca(estado: dict, esperado: str) -> str:
@@ -908,20 +1037,30 @@ async def process_retroactive_lyrics_async(
     progress = _progresso_do_modo(progress, refazer_pausas)
 
     target_lang = getattr(settings, "lyrics_translation_lang", "pt")
-    save_lrc = getattr(settings, "lrc_files", True)
-    embed_lyrics = getattr(settings, "embed_lyrics", True)
+    lyrics_format = getattr(settings, "lyrics_format", "lrc")
+    lyrics_location = getattr(settings, "lyrics_location", "embutida")
+    destino_nenhum = bool(getattr(settings, "lyrics_destino_nenhum", False))
+    # Derivados da matriz (snapshot/reversão): embutida e arquivo.
+    embed_lyrics = bool(getattr(settings, "embed_lyrics", True))
+    save_lrc = bool(getattr(settings, "lrc_files", False))
+    save_ttml = lyrics_format in ("ttml", "ambos") and lyrics_location in (
+        "arquivo",
+        "ambos",
+    )
 
     lang_display = (
         target_lang.upper() if target_lang else "ORIGINAL (Sem traducao forcada)"
     )
-    if embed_lyrics and save_lrc:
-        destino = "metadata + arquivo .lrc"
+    if hasattr(settings, "texto_destino_letra"):
+        destino = settings.texto_destino_letra()
+    elif embed_lyrics and save_lrc:
+        destino = "LRC embutida + arquivo .lrc"
     elif embed_lyrics:
-        destino = "só no metadata"
+        destino = "LRC embutida"
     elif save_lrc:
-        destino = "só em arquivo .lrc"
+        destino = "arquivo .lrc"
     else:
-        destino = "nada (metadata e .lrc desligados)"
+        destino = "nada (embutida e arquivo desligados)"
     n_workers = _lyrics_workers(settings)
 
     # Cabeçalho no desenho único: painel com conteúdo + legenda.
@@ -1015,6 +1154,8 @@ async def process_retroactive_lyrics_async(
             "deferred": 0,
             "updated_pausas": 0,
             "unchanged_pausas": 0,
+            "updated_derivados": 0,
+            "derivados_sem_troca": 0,
         }
         # Quantas faixas terminaram em cada status (alimenta o resumo final).
         status_counts: collections.Counter = collections.Counter()
@@ -1186,6 +1327,25 @@ async def process_retroactive_lyrics_async(
             antes = _descrever_letra(lyrics_state)
             display_name = f"{artist} - {title}" if artist else title
 
+            # Destinos formato x local da letra já gravada: completa
+            # sem rede o que falta (campo/TTML/sidecar), sem apagar
+            # nada. --force/--refazer-pausas têm fluxo próprio.
+            derivados_alterou, derivados_texto = False, ""
+            if (
+                not refazer_pausas
+                and not force
+                and has_lyrics
+                and lyrics_state.get("is_synced")
+            ):
+                derivados_alterou, derivados_texto = await rodar(
+                    "escrita",
+                    _aplicar_derivados_da_letra,
+                    file_path,
+                    settings,
+                    dry_run=dry_run,
+                    journal=None if dry_run else journal,
+                )
+
             idioma_existente = {
                 parte.strip() for parte in existing_lang.split("+") if parte.strip()
             }
@@ -1239,19 +1399,31 @@ async def process_retroactive_lyrics_async(
                     or lyrics_state.get("translation_kind") == "humana"
                 )
             ):
-                stats["unchanged_already_pt"] += 1
-                status_counts["SEM ALTERAÇÃO"] += 1
-                await _registrar_progresso(file_path, "SEM ALTERAÇÃO")
+                if derivados_alterou:
+                    stats["updated_derivados"] += 1
+                    status_derivados = "ATUALIZADO -> DERIVADOS"
+                    desc_derivados = "Destinos da letra completados sem rede: " + (
+                        derivados_texto or "campo/TTML/sidecar"
+                    )
+                else:
+                    stats["unchanged_already_pt"] += 1
+                    status_derivados = "SEM ALTERAÇÃO"
+                    desc_derivados = (
+                        f"Letra sincronizada do Qobuz já contém {target_lang.upper()}; "
+                        "nenhuma consulta externa necessária"
+                    )
+                status_counts[status_derivados] += 1
+                await _registrar_progresso(file_path, status_derivados)
                 return _bloco_faixa(
                     rotulo,
                     display_name,
-                    "SEM ALTERAÇÃO",
-                    f"Letra sincronizada do Qobuz já contém {target_lang.upper()}; "
-                    "nenhuma consulta externa necessária",
+                    status_derivados,
+                    desc_derivados,
                     antes,
-                    "",
+                    derivados_texto if derivados_alterou else "",
                     None,
                     largura,
+                    simulado=dry_run,
                 )
 
             # IDs gravados pelo downloader sao confiaveis; busca textual e usada
@@ -1387,6 +1559,9 @@ async def process_retroactive_lyrics_async(
                 --dry-run (só não grava).
                 """
                 nonlocal resultado
+                if destino_nenhum:
+                    resultado = {"success": False}
+                    return resultado
                 extra: dict = {"dry_run": True} if dry_run else {}
                 diario = None if dry_run else journal
                 exigir_humana = (
@@ -1435,6 +1610,7 @@ async def process_retroactive_lyrics_async(
                         snap_local = _lj.Snapshot(
                             _tj.read_head(file_path),
                             _lj._read_lrc(_lj._lrc_path(file_path)),
+                            _lj._read_lrc(_lj._ttml_path(file_path)),
                         )
                         # Sem cópia verificável do que o motor altera, não
                         # grava: uma candidata recusada ficaria embutida
@@ -1451,6 +1627,13 @@ async def process_retroactive_lyrics_async(
                         if save_lrc and snap_local.lrc is None:
                             logger.debug(
                                 "Retroativo não grava %s: .lrc ilegível "
+                                "para snapshot de reversão.",
+                                file_path,
+                            )
+                            return {"success": False}
+                        if save_ttml and snap_local.ttml is None:
+                            logger.debug(
+                                "Retroativo não grava %s: .ttml ilegível "
                                 "para snapshot de reversão.",
                                 file_path,
                             )
@@ -1474,8 +1657,8 @@ async def process_retroactive_lyrics_async(
                         artist=artist,
                         track=title,
                         album=album,
-                        save_lrc=save_lrc,
-                        embed_lyrics=embed_lyrics,
+                        lyrics_format=lyrics_format,
+                        lyrics_location=lyrics_location,
                         qobuz_lyrics_response=orig,
                         qobuz_translation_response=trans,
                         track_number=index,
@@ -1506,14 +1689,22 @@ async def process_retroactive_lyrics_async(
                                         len(atual.data),
                                         snap_local.head.rodape,
                                     )
-                            if snap_local.lrc is not None:
-                                lrc_path = _lj._lrc_path(file_path)
-                                if _lj._read_lrc(lrc_path) != snap_local.lrc:
-                                    existia, conteudo = snap_local.lrc
+                            for caminho_sidecar, estado_sidecar in (
+                                (_lj._lrc_path(file_path), snap_local.lrc),
+                                (_lj._ttml_path(file_path), snap_local.ttml),
+                            ):
+                                if estado_sidecar is None:
+                                    continue
+                                if _lj._read_lrc(caminho_sidecar) != estado_sidecar:
+                                    existia, conteudo = estado_sidecar
                                     if existia and conteudo is not None:
-                                        _lj._write_bytes_atomic(lrc_path, conteudo)
-                                    elif not existia and os.path.exists(lrc_path):
-                                        os.remove(lrc_path)
+                                        _lj._write_bytes_atomic(
+                                            caminho_sidecar, conteudo
+                                        )
+                                    elif not existia and os.path.exists(
+                                        caminho_sidecar
+                                    ):
+                                        os.remove(caminho_sidecar)
                         return dict(res, success=False)
                     if diario and snap is not None:
                         diario.record(file_path, snap)
@@ -1767,6 +1958,17 @@ async def process_retroactive_lyrics_async(
                     stats["unchanged_no_trans_yet"] += 1
                     desc = "Já possui letra; o Qobuz não tem letra sincronizada para esta faixa"
 
+            if derivados_alterou and status == "SEM ALTERAÇÃO":
+                # A letra não trocou, mas destinos faltantes foram
+                # completados sem rede: conta como atualização.
+                stats["updated_derivados"] += 1
+                stats["derivados_sem_troca"] += 1
+                status = "ATUALIZADO -> DERIVADOS"
+                desc = (
+                    (desc + "; " if desc else "")
+                    + "destinos completados sem rede: "
+                    + (derivados_texto or "campo/TTML/sidecar")
+                )
             await _registrar_progresso(file_path, status)
             status_counts[status] += 1
             stats["upgraded_to_sync"] += status.startswith("UPGRADE")
@@ -1908,12 +2110,14 @@ async def process_retroactive_lyrics_async(
             + stats["updated_bilingual_direct"]
             + stats["updated_fallback"]
             + stats["updated_pausas"]
+            + stats["updated_derivados"]
         )
         sem_alteracao = (
             stats["unchanged_already_bilingual"]
             + stats["unchanged_already_pt"]
             + stats["unchanged_no_trans_yet"]
             + stats["unchanged_pausas"]
+            - stats["derivados_sem_troca"]
         )
 
         linhas_resumo = []
