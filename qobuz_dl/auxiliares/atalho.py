@@ -12,22 +12,31 @@
 #   título e numa fração e chama `progress`.
 #
 #   O banner tem UMA linha de título de 32 caracteres (o iOS já escreve
-#   "N of M" embaixo). Progresso ESCALONADO (aprovado 2026-12-25, sobre
-#   o desenho de 2026-12-23): fila única de telas de etapa na ordem real
-#   dos eventos -- `[01/10] Nome da música - Download`, depois Capa,
-#   Letra, provedor + sincronia numa tela só (`LRCRED - sincronizada`,
-#   com tradução `Musixmatch sync/tradução`), Tags, Pronta -- igual no
-#   sequencial e no paralelo (eventos intercalados, sem agregado por
-#   fase nem rotação por relógio entre telas diferentes). Toda tela
-#   <= 32: o nome corta no meio e a etapa vai INTEIRA (etapa longa de
-#   letra perde o `[NN/TT]`/prefixo de fila antes de perder o nome);
-#   prefixo só quando informa (`Fila 1/1` fora). % de download só
-#   acompanha a tela de Download no
-#   sequencial; no paralelo quem mostra avanço é o anel. Se a fila de
-#   telas atrasar, intermediárias da mesma faixa coalescem na mais
-#   recente ainda não mostrada -- Pronta/Falha (e Já existia) nunca são
-#   descartadas. Sem evento de etapa, vale a tela de progresso/nome do
-#   início. Falha (8 s), espera/retry e travamento preemptam na hora.
+#   "N of M" embaixo). Progresso ESCALONADO ORDENADO (aprovado
+#   2026-12-25, sobre o desenho de 2026-12-23): cada item (faixa ou
+#   vídeo) tem um buffer próprio de etapas e o banner mostra um item
+#   por vez, passo a passo e completo, na ordem total do álbum/
+#   playlist/fila -- `[01/10] Nome - Download`, depois Capa, Letra,
+#   provedor + sincronia numa tela só (`LRCRED - sincronizada`, com
+#   tradução `Musixmatch sync/tradução`), Tags, Pronta/Falha, e só
+#   então o item seguinte, mesmo no paralelo (os downloads seguem em
+#   paralelo; só a EXIBIÇÃO é serializada, sem travar worker nenhum).
+#   Faixas e vídeos dividem a mesma numeração geral `[NN/TT]` do
+#   álbum/playlist (multi-disco `[DD.NN]`), nunca numeração separada
+#   por tipo nem pela ordem de conclusão. Toda tela <= 32: o nome
+#   corta no meio e a etapa vai INTEIRA (etapa longa de letra perde o
+#   `[NN/TT]`/prefixo de fila antes de perder o nome); prefixo só
+#   quando informa (`Fila 1/1` fora). % de download só acompanha a
+#   tela de Download no sequencial; no paralelo quem mostra avanço é
+#   o anel (heartbeat independente do buffer: enquanto o item em
+#   exibição espera o terminal, o anel anda pelos bytes/batida).
+#   Nenhuma etapa é descartada por atraso do buffer -- Pronta/Falha
+#   (e Já existia) saem na ordem do item, sem aviso pulando a fila.
+#   Cada tela fica 1 s no banner; o buffer não trava download nem
+#   resumo (no fim, o dreno das pendentes tem teto total curto).
+#   Sem evento de etapa, vale a tela de progresso/nome do início.
+#   Espera/retry e travamento preemptam na hora (não são etapas) e a
+#   tela do item volta depois, sem consumir a etapa.
 #
 #   Ligado por `--atalho` (ou QOBUZ_DL_ATALHO=1). Desligado por padrão.
 #
@@ -136,9 +145,17 @@ _VERDADEIRO = frozenset({"1", "true", "yes", "on", "sim", "s"})
 
 INTERVALO_S = 0.5  # no máximo 2 atualizações do banner por segundo
 ROTACAO_S = 2.5  # rotação das telas sem etapa (início/retry) e compat
-TELA_ETAPA_S = 1.0  # tempo mínimo de cada tela de etapa da fila escalonada
-ATRASO_COALESCER_S = 8.0  # tela intermediária mais velha que isto coalesce
-AVISO_S = 8.0  # quanto tempo uma falha fica parada no banner
+TELA_ETAPA_S = 1.0  # cada tela de etapa fica 1 s no banner (nem backlog acelera)
+# Dreno final: mostra as telas pendentes em ordem, mas com teto total
+# p/ o resumo não atrasar demais atrás de um buffer grande.
+DRENO_FINAL_S = 4.0
+# Predecessor sem evento (já existia pulado em silêncio, gap do retry,
+# troca de disco) não segura o banner p/ sempre no paralelo: depois
+# disto o menor item bufferizado é liberado. No sequencial não há
+# espera: se o item seguinte já emitiu, o anterior já passou.
+ESPERA_PREDECESSOR_S = 2.5
+ATRASO_COALESCER_S = ESPERA_PREDECESSOR_S  # nome antigo (compat); não coalesce mais
+AVISO_S = 8.0  # quanto tempo um aviso (álbum parcial) fica parado no banner
 TITULO_MAX = 32  # o banner do iOS corta em ~30 caracteres
 ETAPA_MAX = 32
 NOME_MAX = 40  # nomes no resumo final
@@ -663,9 +680,9 @@ class _Lancamento:
 
 @dataclass
 class _TelaEtapa:
-    """Uma tela da fila escalonada: nome da música + etapa inteira."""
+    """Uma tela do buffer ordenado: nome do item + etapa inteira."""
 
-    chave: str  # faixa (pasta+id/número) p/ coalescer e deduplicar
+    chave: str  # item (pasta+id/número) p/ deduplicar
     numero: str
     total: int
     nome: str
@@ -673,6 +690,51 @@ class _TelaEtapa:
     fase: str = ""
     terminal: bool = False  # Pronta/Falha/Já existia: nunca descartar
     criada_em: float = 0.0
+    bloco: str = ""  # ocorrência do item dona desta tela (buffer dela)
+    prefixo: str = ""  # `Fila i/N · `/`Retry i/N · ` do link dela
+
+
+@dataclass
+class _BlocoTelas:
+    """Buffer de etapas de UM item (faixa/vídeo/capa), na ordem dele.
+
+    O banner só sai de um bloco quando o terminal dele já foi exibido
+    (ou o escopo fechou sem terminal): etapas de itens seguintes
+    ficam bufferizadas, sem intercalar e sem travar o download.
+    """
+
+    chave: str  # ocorrência única (item + geração)
+    item: str  # chave do item (pasta|id)
+    escopo: str  # link + pasta do lançamento
+    ordem: tuple  # (link, lançamento, posição geral, chegada)
+    posicao: tuple | None = None  # (n, 0) ou (disco, n) no álbum/playlist
+    chegada: float = 0.0
+    terminal_recebido: bool = False
+    terminal_exibido: bool = False
+    fechado: bool = False  # escopo/link encerrou: sem etapa nova esperada
+
+
+@dataclass
+class _EscopoTelas:
+    """Ordem esperada dentro de um lançamento de um link da fila."""
+
+    chave: str
+    posicional: bool = False  # álbum/playlist: ordem é a numeração geral
+    esperado: tuple | None = None  # próxima posição geral a exibir
+    fechado: bool = False
+    aguardar_ate: float = 0.0  # settle do 1º item do retry (gap conhecido)
+
+
+def _posicao_numero(numero: str) -> tuple | None:
+    """Posição geral do número exibido: `02/10`->(2,0), `01.03`->(1,3)."""
+    texto = str(numero or "").strip().strip("[]")
+    achado = re.fullmatch(r"(\d+)(?:/(\d+))?", texto)
+    if achado:
+        return (int(achado.group(1)), 0)
+    achado = re.fullmatch(r"(\d+)\.(\d+)", texto)
+    if achado:
+        return (int(achado.group(1)), int(achado.group(2)))
+    return None
 
 
 # Fase interna -> etapa curta e INTEIRA da tela escalonada.
@@ -856,10 +918,20 @@ class Atalho:
         self._espera_com_prazo = False
         self._lancs_inicio_link = 0  # agregado do banner é por link da fila
         self._em_voo_sem_pasta: dict[str, str] = {}  # fase antes de haver pasta
-        # Fila escalonada de telas de etapa (ordem real dos eventos).
+        # Buffer ordenado de telas: pendentes de todos os itens; a
+        # exibição anda um item por vez, 1 s por tela, na ordem total.
         self._telas: list[_TelaEtapa] = []
         self._tela_atual: _TelaEtapa | None = None
         self._tela_desde = 0.0
+        self._percentual_tela = ""
+        self._tela_congelada = False
+        self._tela_restante_s = TELA_ETAPA_S
+        self._blocos: dict[str, _BlocoTelas] = {}  # ocorrência -> buffer
+        self._bloco_por_item: dict[str, str] = {}  # item -> ocorrência viva
+        self._escopos: dict[str, _EscopoTelas] = {}
+        self._seq_bloco = 0
+        self._link_seq = 0  # geração do link da fila (ordem entre links)
+        self._link_definido: int | None = None
         self._capas_tela: set[str] = set()  # capa uma vez por pasta/link
         self._numero_tela: dict[str, tuple[str, int, str, str]] = {}
         self.emite_sessao = False  # True quando nenhum hook abriu a sessão de eventos
@@ -897,17 +969,130 @@ class Atalho:
         self._atual = chave
         return lanc
 
-    # -- fila escalonada de telas de etapa --------------------------------
-    def _limpar_telas_locked(self) -> None:
-        # Troca de link: intermediária do anterior está velha e sai,
-        # mas Pronta/Falha pendente NUNCA some sem aparecer -- fica na
-        # fila e mostra no começo do próximo link, na ordem real.
-        self._telas = [tela for tela in self._telas if tela.terminal]
-        if self._tela_atual is not None and not self._tela_atual.terminal:
-            self._tela_atual = None
-            self._tela_desde = 0.0
+    # -- buffer ordenado de telas de etapa -------------------------------
+    def _trocar_link_telas_locked(self, indice: int) -> None:
+        """Novo link da fila: fecha o escopo anterior, sem descartar tela.
+
+        As etapas bufferizadas do link anterior saem completas, na
+        ordem, antes das do link novo (ordem da fila). Só a dedup de
+        capa e o número lembrado recomeçam por link.
+        """
+        if self._link_definido == indice:
+            return  # definir_link + definir_item do mesmo link
+        self._link_definido = indice
+        self._link_seq += 1
+        for escopo in self._escopos.values():
+            escopo.fechado = True
+        for bloco in self._blocos.values():
+            bloco.fechado = True
         self._capas_tela = set()
         self._numero_tela = {}
+
+    def _escopo_locked(self, chave: str, posicional: bool) -> _EscopoTelas:
+        escopo = self._escopos.get(chave)
+        if escopo is None:
+            escopo = _EscopoTelas(chave=chave, posicional=posicional)
+            self._escopos[chave] = escopo
+        elif posicional:
+            escopo.posicional = True
+        return escopo
+
+    def _bloco_locked(
+        self,
+        chave: str,
+        escopo_chave: str,
+        lanc_indice: int,
+        posicao: tuple | None,
+        posicional: bool,
+        *,
+        capa: bool = False,
+    ) -> _BlocoTelas:
+        """Buffer vivo do item, criando a ocorrência na ordem total."""
+        atual = self._bloco_por_item.get(chave)
+        if atual is not None:
+            bloco = self._blocos[atual]
+            if not bloco.terminal_exibido:
+                return bloco
+            # Item repetido depois de exibido (mesmo álbum de novo na
+            # fila): ocorrência nova, depois de tudo que já existe.
+        self._seq_bloco += 1
+        chegada = self._seq_bloco
+        if capa:
+            # Capa do álbum: antes do 1º item se nada começou; se já
+            # há item em exibição no escopo, entra no buffer dele
+            # (antes do terminal); senão, entre o último pendente e o
+            # próximo -- nunca intercala outro item.
+            corrente = self._bloco_atual_locked()
+            if (
+                corrente is not None
+                and corrente.escopo == escopo_chave
+                and not corrente.terminal_exibido
+            ):
+                return corrente
+            pendentes = [
+                self._blocos[t.bloco]
+                for t in self._telas
+                if t.bloco in self._blocos
+                and self._blocos[t.bloco].escopo == escopo_chave
+            ]
+            if pendentes:
+                ultimo = max(pendentes, key=lambda b: b.ordem)
+                ordem = ultimo.ordem[:4] + (chegada,)
+                posicao_bloco = ultimo.posicao
+            else:
+                ordem = (self._link_seq, lanc_indice, 0, 0, chegada)
+                posicao_bloco = (0, 0)
+        elif posicional and posicao is not None:
+            ordem = (self._link_seq, lanc_indice, posicao[0], posicao[1], chegada)
+            posicao_bloco = posicao
+        elif posicao is not None and not posicional and lanc_indice == 0:
+            # Sem lançamento conhecido (terminal solto): numeração geral.
+            ordem = (self._link_seq, 0, posicao[0], posicao[1], chegada)
+            posicao_bloco = posicao
+        else:
+            # Faixa/vídeo avulso: ordem da fila/chegada, mesmo que o
+            # número exibido seja a posição dela no álbum de origem.
+            ordem = (self._link_seq, lanc_indice, 0, 0, chegada)
+            posicao_bloco = None
+        bloco = _BlocoTelas(
+            chave=f"{chave}#{chegada}",
+            item=chave,
+            escopo=escopo_chave,
+            ordem=ordem,
+            posicao=posicao_bloco,
+            chegada=self._relogio(),
+            fechado=capa,
+        )
+        self._blocos[bloco.chave] = bloco
+        self._bloco_por_item[chave] = bloco.chave
+        if self.concorrencia == 1 and not capa:
+            # Sequencial: item novo no mesmo escopo prova que o
+            # anterior acabou, mesmo se o terminal dele não emitiu
+            # (já existia silencioso) -- fecha o buffer dele p/ a
+            # exibição não ficar esperando um terminal que não vem.
+            for outro in self._blocos.values():
+                if outro.escopo == escopo_chave and outro.chave != bloco.chave:
+                    outro.fechado = True
+        escopo = self._escopos.get(escopo_chave)
+        if (
+            escopo is not None
+            and escopo.posicional
+            and escopo.esperado is None
+            and not capa
+        ):
+            if self.modo_retry:
+                # Gap do retry é conhecido: só um settle p/ um número
+                # menor que chegue logo atrás não ficar p/ depois.
+                if self.concorrencia != 1:
+                    escopo.aguardar_ate = self._relogio() + ESPERA_PREDECESSOR_S
+            elif posicao is not None:
+                escopo.esperado = (1, 1) if posicao[1] else (1, 0)
+        return bloco
+
+    def _bloco_atual_locked(self) -> _BlocoTelas | None:
+        if self._tela_atual is None:
+            return None
+        return self._blocos.get(self._tela_atual.bloco)
 
     def _enfileirar_tela_locked(
         self,
@@ -919,8 +1104,15 @@ class Atalho:
         fase: str = "",
         terminal: bool = False,
         chave_capa: str = "",
+        escopo: str = "",
+        lanc_indice: int = 0,
+        tipo_escopo: str = "",
     ) -> None:
-        """Entra na fila na ordem real; duplicata igual não repete a tela."""
+        """Bufferiza a etapa no item dela; duplicata não repete a tela.
+
+        Só anexa ao buffer (nunca espera exibição): o download em
+        paralelo não trava por causa do banner.
+        """
         nome = " ".join(str(nome or "").split())
         etapa = " ".join(str(etapa or "").split())
         if not etapa:
@@ -939,12 +1131,16 @@ class Atalho:
             fase=fase,
             terminal=terminal,
             criada_em=self._relogio(),
+            prefixo=self._prefixo_fila(),
         )
         id_tela = tela.chave.rsplit("|", 1)[-1]
         for outra in [self._tela_atual, *self._telas]:
             if outra is None or outra.etapa != tela.etapa:
                 continue
-            # Mesma faixa/etapa: chave igual ou mesmo id com/sem pasta
+            bloco_outra = self._blocos.get(outra.bloco)
+            if bloco_outra is not None and bloco_outra.terminal_exibido:
+                continue  # ocorrência antiga já exibida não deduplica a nova
+            # Mesmo item/etapa: chave igual ou mesmo id com/sem pasta
             # (faixa avulsa anuncia Download antes e depois da pasta).
             if (
                 outra.chave == tela.chave
@@ -956,51 +1152,142 @@ class Atalho:
                 and outra.chave.rsplit("|", 1)[-1] == id_tela
             ):
                 # A versão com pasta sabe total/nome: enriquece a que
-                # já estava na fila em vez de duplicar a tela.
+                # já estava no buffer em vez de duplicar a tela.
                 outra.numero = tela.numero or outra.numero
                 outra.total = max(outra.total, tela.total)
                 outra.nome = tela.nome or outra.nome
+                if terminal and bloco_outra is not None:
+                    bloco_outra.terminal_recebido = True
+                    bloco_outra.fechado = True
                 return
+        tipo = str(tipo_escopo or "").strip().lower()
+        posicional = tipo in ("album", "álbum", "playlist")
+        escopo_chave = f"{self._link_seq}|{escopo}"
+        self._escopo_locked(escopo_chave, posicional)
+        bloco = self._bloco_locked(
+            chave,
+            escopo_chave,
+            lanc_indice,
+            _posicao_numero(tela.numero),
+            posicional,
+            capa=fase == "capa",
+        )
+        tela.bloco = bloco.chave
+        if terminal:
+            bloco.terminal_recebido = True
+            bloco.fechado = True
         self._telas.append(tela)
-        self._coalescer_telas_locked()
 
-    def _coalescer_telas_locked(self) -> None:
-        """Atrasou: intermediária velha da mesma faixa sai, fica a recente.
+    def _bloco_liberado_locked(self, bloco: _BlocoTelas, agora: float) -> bool:
+        """O bloco pode começar a exibir agora (ordem total respeitada)?"""
+        escopo = self._escopos.get(bloco.escopo)
+        if escopo is None or escopo.fechado:
+            return True
+        if bloco.fechado and bloco.posicao in (None, (0, 0)):
+            return True  # capa/avulso fechado não espera predecessor
+        if agora < escopo.aguardar_ate:
+            return False
+        if not escopo.posicional or escopo.esperado is None or bloco.posicao is None:
+            return True
+        if bloco.posicao <= escopo.esperado:
+            return True
+        # Predecessor ainda sem evento: no sequencial ele já passou
+        # em silêncio; no paralelo, espera o settle (pode ser race de
+        # evento ou já-existia silencioso) e então libera o menor.
+        if self.concorrencia == 1 or agora - bloco.chegada >= ESPERA_PREDECESSOR_S:
+            escopo.esperado = bloco.posicao
+            return True
+        return False
 
-        Pronta/Falha/Já existia nunca são descartadas, e a ordem das
-        que ficam é a ordem real dos eventos.
+    def _bloco_encerrado_locked(self, bloco: _BlocoTelas) -> bool:
+        """Buffer exibido por inteiro: pode passar ao próximo item."""
+        if bloco.terminal_exibido:
+            return True
+        if not bloco.fechado:
+            return False
+        return not any(t.bloco == bloco.chave for t in self._telas)
+
+    def _avancar_esperado_locked(self, bloco: _BlocoTelas) -> None:
+        escopo = self._escopos.get(bloco.escopo)
+        if escopo is None or not escopo.posicional or bloco.posicao is None:
+            return
+        if escopo.esperado is not None and bloco.posicao < escopo.esperado:
+            return
+        pos = bloco.posicao
+        escopo.esperado = (pos[0], pos[1] + 1) if pos[1] else (pos[0] + 1, 0)
+
+    def _proxima_tela_locked(self, agora: float) -> _TelaEtapa | None:
+        """Próxima tela a exibir, sem intercalar item.
+
+        Item em exibição termina primeiro (terminal por último dentro
+        dele); só então o menor buffer liberado na ordem total entra.
         """
-        agora = self._relogio()
-        ultimas: dict[str, int] = {}
-        for indice, tela in enumerate(self._telas):
-            if not tela.terminal:
-                ultimas[tela.chave] = indice
-        self._telas = [
-            tela
-            for indice, tela in enumerate(self._telas)
-            if tela.terminal
-            or ultimas.get(tela.chave) == indice
-            or agora - tela.criada_em <= ATRASO_COALESCER_S
-        ]
+        corrente = self._bloco_atual_locked()
+        if corrente is not None and not self._bloco_encerrado_locked(corrente):
+            do_corrente = [t for t in self._telas if t.bloco == corrente.chave]
+            if not do_corrente:
+                return None  # espera o terminal dele; anel segue andando
+            escolhida = min(do_corrente, key=lambda t: (t.terminal, t.criada_em))
+            self._telas.remove(escolhida)
+            return escolhida
+        if corrente is not None:
+            self._avancar_esperado_locked(corrente)
+        candidatos: dict[str, _BlocoTelas] = {}
+        for tela in self._telas:
+            bloco = self._blocos.get(tela.bloco)
+            if bloco is not None:
+                candidatos[bloco.chave] = bloco
+        for bloco in sorted(candidatos.values(), key=lambda b: b.ordem):
+            if not self._bloco_liberado_locked(bloco, agora):
+                # Menor da ordem ainda aguardando predecessor: um
+                # bloco de outro escopo/link posterior também espera
+                # (ordem da fila), salvo escopo já fechado.
+                escopo = self._escopos.get(bloco.escopo)
+                if escopo is not None and not escopo.fechado:
+                    return None
+                continue
+            do_bloco = [t for t in self._telas if t.bloco == bloco.chave]
+            escolhida = min(do_bloco, key=lambda t: (t.terminal, t.criada_em))
+            self._telas.remove(escolhida)
+            return escolhida
+        return None
+
+    def _congelar_tela_locked(self, agora: float) -> None:
+        """Preempção não consome o segundo da tela em exibição."""
+        if self._tela_atual is not None and not self._tela_congelada:
+            decorrido = agora - self._tela_desde
+            self._tela_restante_s = max(0.0, TELA_ETAPA_S - decorrido)
+            self._tela_congelada = True
 
     def _tela_escalonada_locked(self, limite: int, agora: float) -> str:
-        """Tela de etapa atual (avança a fila pelo tempo mínimo), ou ''."""
-        self._coalescer_telas_locked()
-        if self._tela_atual is None and self._telas:
-            self._tela_atual = self._telas.pop(0)
-            self._tela_desde = agora
-        if self._telas and agora - self._tela_desde >= TELA_ETAPA_S:
-            # Uma tela por tique: Pronta/Falha nunca pulam a exibição,
-            # mesmo se o relógio saltar (tique real é de 0,5 s).
-            self._tela_atual = self._telas.pop(0)
-            self._tela_desde = agora
+        """Tela ordenada atual: avança no máximo 1 por segundo, ou ''."""
+        if self._tela_congelada:
+            # Retoma de onde parou: só falta o resto do segundo dela.
+            self._tela_desde = agora - (TELA_ETAPA_S - self._tela_restante_s)
+            self._tela_congelada = False
+        if self._tela_atual is None:
+            proxima = self._proxima_tela_locked(agora)
+            if proxima is not None:
+                self._tela_atual = proxima
+                self._tela_desde = agora
+        elif agora - self._tela_desde >= TELA_ETAPA_S:
+            # Uma tela por vez, 1 s cada: Pronta/Falha nunca pulam a
+            # exibição, mesmo se o relógio saltar (tique é de 0,5 s).
+            proxima = self._proxima_tela_locked(agora)
+            if proxima is not None:
+                self._tela_atual = proxima
+                self._tela_desde = agora
         tela = self._tela_atual
         if tela is None:
             return ""
+        if tela.terminal:
+            bloco = self._blocos.get(tela.bloco)
+            if bloco is not None:
+                bloco.terminal_exibido = True
         percentual = ""
         # % é da transferência ativa: só entra se a tela de Download
-        # for da faixa que está baixando AGORA (tela atrasada na fila
-        # não pega o % da faixa seguinte).
+        # for da faixa que está baixando AGORA (tela bufferizada não
+        # pega o % de outra faixa; no paralelo quem anda é o anel).
         id_tela = tela.chave.rsplit("|", 1)[-1]
         if (
             tela.fase == "baixando"
@@ -1012,6 +1299,7 @@ class Atalho:
             fracoes = progresso_bytes.fracoes()
             if len(fracoes) == 1:
                 percentual = f" {int(fracoes[0] * 100)}%"
+        self._percentual_tela = percentual
         return self._formatar_tela(tela, limite, percentual)
 
     @staticmethod
@@ -1034,8 +1322,22 @@ class Atalho:
         # Orçamento: cabeçalho + nome + " - " + etapa inteira.
         fixo = len(etapa) + (len(cabeca) + 1 if cabeca else 0) + 3
         disponivel = limite - fixo
-        if nome and (disponivel >= 4 or 1 <= len(nome) <= disponivel):
-            partes = [p for p in (cabeca, _meio(nome, disponivel)) if p]
+        if nome and (disponivel >= 2 or 1 <= len(nome) <= disponivel):
+            if len(nome) <= disponivel:
+                nome_exibido = nome
+            elif disponivel >= 5:
+                nome_exibido = _meio(nome, disponivel)
+            else:
+                # Pouco espaço (prefixo + numeração geral + etapa):
+                # começo do nome + … identifica melhor que o meio.
+                cabeca_nome, usado = [], 0
+                for grupo in _aglomerados(nome):
+                    if usado + len(grupo) > disponivel - 1:
+                        break
+                    cabeca_nome.append(grupo)
+                    usado += len(grupo)
+                nome_exibido = "".join(cabeca_nome).rstrip() + "…"
+            partes = [p for p in (cabeca, nome_exibido) if p]
             return " ".join(partes) + f" - {etapa}"
         # Etapa longa (resultado da letra: `BetterLyrics -
         # sincronizada`): `[NN/TT]` + nome + etapa não cabe em 32.
@@ -1140,8 +1442,9 @@ class Atalho:
         rotulo = _ROTULO_FASE.get(fase, "Finalizando faixa")
         self._etapa = f"{rotulo} · faixa {numero.zfill(2)}" if numero else rotulo
         if fase != "esperando":
-            # Tela escalonada: nome da música + etapa inteira, na ordem
-            # real. O resultado da letra chega num evento só com
+            # Tela ordenada: nome do item + etapa inteira, no buffer
+            # dele (exibição na ordem total, sem intercalar). O
+            # resultado da letra chega num evento só com
             # provedor/sincronizada/traducao: a etapa é `LRCRED -
             # sincronizada`, nunca fonte e sincronia em telas
             # separadas, e nada é inventado antes de saber.
@@ -1195,6 +1498,11 @@ class Atalho:
                     # capa de cada um é busca real, não reaproveitada.
                     chave_capa=(
                         f"capa|{chave_pasta}|{nome_tela}" if fase == "capa" else ""
+                    ),
+                    escopo=chave_pasta,
+                    lanc_indice=lanc_fase.indice if lanc_fase is not None else 0,
+                    tipo_escopo=(
+                        lanc_fase.tipo if lanc_fase is not None else tipo_tela
                     ),
                 )
         if fase == "esperando":
@@ -1271,14 +1579,8 @@ class Atalho:
                 "motivo_curto": str(ev.get("motivo_curto") or "")
                 or events.motivo_curto(ev.get("motivo")),
             }
-            if numero and lanc.faixas and numero.isdigit():
-                proxima = int(numero) + 1
-                segue = f"segue p/ {proxima:02d}" if proxima <= lanc.faixas else "segue"
-            else:
-                segue = "segue"
-            self._avisar(
-                f"⚠ {numero.zfill(2)} falhou · {segue}" if numero else "⚠ Faixa falhou"
-            )
+            # Sem aviso pulando a fila: a tela Falha deste item sai
+            # na ordem dele, depois das etapas dos itens anteriores.
         else:
             lanc.falhas.pop(faixa_id, None)
             lanc.falhas_detalhe.pop(faixa_id, None)
@@ -1289,7 +1591,7 @@ class Atalho:
                 pronta = f"{numero.zfill(2)} {titulo}".strip()
                 lanc.ultima_pronta = pronta
                 self._ultima_pronta = pronta
-        # Tela terminal da fila escalonada (nunca coalescida/descartada):
+        # Tela terminal do buffer ordenado (nunca descartada):
         # número/total/nome lembrados da fase (playlist: posição nela).
         chave_tela = f"{lanc.chave}|{faixa_id or numero}"
         lembrado = self._numero_tela.get(chave_tela)
@@ -1323,6 +1625,9 @@ class Atalho:
             etapa_terminal,
             fase="terminal",
             terminal=True,
+            escopo=lanc.chave,
+            lanc_indice=lanc.indice,
+            tipo_escopo=lanc.tipo or tipo_ev,
         )
 
     def _lancamento_concluido(self, ev: Mapping[str, Any]) -> None:
@@ -1341,6 +1646,16 @@ class Atalho:
         lanc.resumo = dict(ev.get("resumo") or {})
         lanc.fim = self._relogio()
         lanc.em_voo.clear()
+        # Lançamento fechou: predecessor silencioso não segura mais o
+        # buffer; os itens dele saem completos, na ordem, e libera o
+        # próximo lançamento/link.
+        escopo_chave = f"{self._link_seq}|{lanc.chave}"
+        escopo = self._escopos.get(escopo_chave)
+        if escopo is not None:
+            escopo.fechado = True
+        for bloco in self._blocos.values():
+            if bloco.escopo == escopo_chave:
+                bloco.fechado = True
         for detalhe in ev.get("falhas_detalhe") or []:
             if not isinstance(detalhe, dict):
                 continue
@@ -1369,6 +1684,13 @@ class Atalho:
                     or events.motivo_curto(detalhe.get("motivo")),
                 }
         if lanc.completo:
+            self._etapa = "Concluído"
+        elif self._telas or (
+            self._tela_atual is not None and not self._tela_atual.terminal
+        ):
+            # Ainda há etapas bufferizadas p/ mostrar em ordem; o
+            # parcial já aparece nas telas Falha e no resumo final,
+            # sem aviso pulando na frente delas.
             self._etapa = "Concluído"
         else:
             est = self._estatisticas(lanc)
@@ -1405,7 +1727,7 @@ class Atalho:
             self._paralelo_visto = False
             self._ultima_pronta = ""
             self._espera_texto = ""
-            self._limpar_telas_locked()
+            self._trocar_link_telas_locked(indice)
             self._comecar_link_anel_locked(indice)
 
     def _comecar_link_anel_locked(self, indice: int) -> None:
@@ -1507,7 +1829,7 @@ class Atalho:
             self._paralelo_visto = False
             self._ultima_pronta = ""
             self._espera_texto = ""
-            self._limpar_telas_locked()
+            self._trocar_link_telas_locked(indice)
             self._comecar_link_anel_locked(indice)
             programa = str(getattr(item, "dono", "") or getattr(item, "programa", ""))
             self._itens_fila.append(
@@ -1540,7 +1862,15 @@ class Atalho:
             # salvas): o resumo vem do JSON dele, não dos lançamentos
             # locais (que ficam vazios).
             self._itens_fila[-1]["delegado"] = self._banner_pausado
-            return self._anel_offset, self.escala
+            resultado = (self._anel_offset, self.escala)
+            # Backlog do link nativo anterior sai em ordem ANTES de o
+            # delegado assumir o banner; senão as telas velhas
+            # apareceriam depois das do programa dono, fora da ordem
+            # da fila. Teto total curto: não trava a fila.
+            dreno = self._coletar_dreno_locked() if self._banner_pausado else []
+        if dreno:
+            self._enviar_dreno(dreno)
+        return resultado
 
     def finalizar_item(self, registro: Any) -> None:
         """Fecha o item atual com o resultado (nativo ou JSON do delegado)."""
@@ -1832,32 +2162,37 @@ class Atalho:
     def _titulo_com_prefixo_locked(self) -> str:
         """Título com prefixo de fila/retry, <= 32, etapa inteira.
 
+        O prefixo é o do link DONO da tela exibida: backlog do link
+        anterior continua `Fila 1/2 ·` mesmo com o link 2 já baixando.
         Etapa longa (resultado da letra) não cabe com prefixo + nome
         em 32: nessa tela o prefixo sai (ele volta nas telas
         seguintes) em vez de a etapa ser cortada ou o nome sumir.
-        Aviso/espera/travamento preemptando mantêm o prefixo.
+        Aviso/espera/travamento preemptando mantêm o prefixo atual.
         """
-        prefixo = self._prefixo_fila()
-        limite = TITULO_MAX - len(prefixo)
-        texto = self._titulo_locked(limite)
-        if not prefixo:
-            return texto
         agora = self._relogio()
         preemptando = (
             self.travamento
             or (self._aviso and agora < self._aviso_ate)
             or (self._espera_texto and agora < self._espera_fim)
         )
-        tela = self._tela_atual
-        if (
-            not preemptando
-            and tela is not None
-            and self._lancs.get(self._atual) is not None
-            and len(tela.etapa) + 7 > limite
-        ):
+        if not preemptando and self._lancs.get(self._atual) is not None:
             escalonada = self._tela_escalonada_locked(TITULO_MAX, agora)
-            if escalonada:
-                return escalonada
+            tela = self._tela_atual
+            if escalonada and tela is not None:
+                prefixo = tela.prefixo
+                if not prefixo:
+                    return escalonada
+                limite = TITULO_MAX - len(prefixo)
+                if len(tela.etapa) + 7 > limite:
+                    return escalonada
+                return prefixo + self._formatar_tela(
+                    tela, limite, self._percentual_tela
+                )
+        prefixo = self._prefixo_fila()
+        limite = TITULO_MAX - len(prefixo)
+        texto = self._titulo_locked(limite)
+        if not prefixo:
+            return texto
         return _meio(prefixo + texto, TITULO_MAX)
 
     def titulo(self) -> str:
@@ -2008,13 +2343,13 @@ class Atalho:
         limite = max(8, limite)
         agora = self._relogio()
         if self.travamento:
-            self._tela_desde = agora  # preempção não consome a tela da fila
+            self._congelar_tela_locked(agora)
             return _meio("⚠ Travou · sem sinal de vida", limite)
         if self._aviso and agora < self._aviso_ate:
-            self._tela_desde = agora
+            self._congelar_tela_locked(agora)
             return _meio(self._aviso, limite)  # falha: fica parada 8 s
         if self._espera_texto and agora < self._espera_fim:
-            self._tela_desde = agora
+            self._congelar_tela_locked(agora)
             restante = int(self._espera_fim - agora + 0.999)
             texto = self._espera_texto
             if texto.startswith("Nova tentativa") or texto == "Aguardando":
@@ -2184,35 +2519,65 @@ class Atalho:
         if _ATIVO is self:
             _ATIVO = None
 
-    def _drenar_terminais_final(self) -> None:
-        """Mostra as Pronta/Falha ainda na fila antes de encerrar.
+    def _coletar_dreno_locked(self) -> list[_TelaEtapa]:
+        """Telas pendentes em ordem total, p/ drenar. Chamar com a trava."""
+        self._aviso = ""
+        self._espera_texto = ""
+        for escopo in self._escopos.values():
+            escopo.fechado = True
+            escopo.aguardar_ate = 0.0
+        for bloco in self._blocos.values():
+            bloco.fechado = True
+        pendentes: list[_TelaEtapa] = []
+        atual = self._tela_atual
+        if atual is not None and self._telas:
+            bloco_atual = self._blocos.get(atual.bloco)
+            if not (
+                atual.terminal
+                and bloco_atual is not None
+                and bloco_atual.terminal_exibido
+            ):
+                pendentes.append(atual)
+        agora = self._relogio()
+        while self._telas:
+            proxima = self._proxima_tela_locked(agora)
+            if proxima is None:  # defensivo: fechado sempre libera
+                proxima = self._telas.pop(0)
+            pendentes.append(proxima)
+            self._tela_atual = proxima
+            if proxima.terminal:
+                bloco_terminal = self._blocos.get(proxima.bloco)
+                if bloco_terminal is not None:
+                    bloco_terminal.terminal_exibido = True
+        return pendentes
 
-        Orçamento total curto (~4 s): cada terminal pendente sai uma
-        vez, com pausa proporcional -- nunca somem sem aparecer, e um
-        álbum rápido (já existia) não trava o resultado por minutos.
+    def _enviar_dreno(self, pendentes: list[_TelaEtapa]) -> None:
+        """Mostra o dreno em ordem, com teto total `DRENO_FINAL_S`.
+
+        Durante o download cada tela fica 1 s; no dreno a pausa
+        encolhe com o backlog p/ resumo/fila não atrasarem demais.
         """
-        with self._trava:
-            # Aviso/espera já preemptaram durante a rodada; no dreno
-            # final não escondem os resultados pendentes.
-            self._aviso = ""
-            self._espera_texto = ""
-            pendentes = [tela for tela in self._telas if tela.terminal]
         if not pendentes:
             return
-        pausa = min(0.5, 4.0 / len(pendentes))
+        pausa = min(0.5, DRENO_FINAL_S / len(pendentes))
         for indice, tela in enumerate(pendentes):
             with self._trava:
-                if tela in self._telas:
-                    self._telas.remove(tela)
                 self._tela_atual = tela
                 self._tela_desde = self._relogio()
+                self._tela_congelada = False
             try:
                 self._enviar(forcar=True)
             except Exception as exc:
-                logger.debug("atalho: dreno final falhou (%s)", exc, exc_info=True)
+                logger.debug("atalho: dreno falhou (%s)", exc, exc_info=True)
                 return
             if indice + 1 < len(pendentes):
                 time.sleep(pausa)
+
+    def _drenar_terminais_final(self) -> None:
+        """Mostra as telas ainda bufferizadas, em ordem, antes de encerrar."""
+        with self._trava:
+            pendentes = self._coletar_dreno_locked()
+        self._enviar_dreno(pendentes)
 
     def finalizar(self, ok: bool, interrompida: bool = False) -> None:
         """Último envio ao banner, resumo em texto e `progress --done`."""
