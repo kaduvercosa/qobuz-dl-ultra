@@ -200,6 +200,37 @@ def _has_repeated_timestamp(lrc_text: Any) -> bool:
     return False
 
 
+def _idioma_alvo_presente(alvo: str, existentes: set[str]) -> bool:
+    """Alvo presente nos idiomas da letra, com equivalência regional.
+
+    ``pt`` é atendido por ``pt-BR`` (e vice-versa), mas subtag de
+    escrita explícita é respeitada: ``zh-Hant`` não é atendido por
+    ``zh-Hans`` nem por ``zh`` sem escrita.
+    """
+    if not alvo:
+        return False
+    partes_alvo = [parte.lower() for parte in alvo.split("-") if parte]
+    if not partes_alvo:
+        return False
+    escrita_alvo = next(
+        (parte for parte in partes_alvo[1:] if len(parte) == 4 and parte.isalpha()),
+        None,
+    )
+    for existente in existentes:
+        partes = [parte.lower() for parte in existente.split("-") if parte]
+        if not partes or partes[0] != partes_alvo[0]:
+            continue
+        if escrita_alvo is None:
+            return True
+        escrita_existente = next(
+            (parte for parte in partes[1:] if len(parte) == 4 and parte.isalpha()),
+            None,
+        )
+        if escrita_existente == escrita_alvo:
+            return True
+    return False
+
+
 def inspect_existing_lyrics(file_path: str) -> dict:
     """
     Inspeciona letras embutidas e sidecars .lrc/.ttml/.txt, sem modificar.
@@ -1400,12 +1431,10 @@ async def process_retroactive_lyrics_async(
                 RANK_QOBUZ_SYNCED,
                 RANK_QOBUZ_BILINGUAL,
             }
-            # Idioma-base: pt-BR já contém pt (não pede tradução p/
-            # o próprio idioma nem autoriza troca só pelo sufixo).
-            idioma_alvo_presente = bool(
-                target_lang
-                and target_lang.lower().split("-")[0]
-                in {parte.split("-")[0] for parte in idioma_existente}
+            # Idioma-base com escrita respeitada: pt-BR já contém pt,
+            # mas zh-Hans não atende pedido zh-Hant.
+            idioma_alvo_presente = _idioma_alvo_presente(
+                target_lang or "", idioma_existente
             )
 
             pausas_atuais = pause_marks(lyrics_state.get("content"))

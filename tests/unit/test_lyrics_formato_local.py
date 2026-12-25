@@ -434,3 +434,169 @@ def test_inspect_so_ttml_e_letra_existente(tmp_path):
     assert estado["is_synced"] is True
     assert estado["ttml_only"] is True
     assert estado["language"] == "en"
+
+
+def test_idioma_alvo_regiao_equivale_mas_escrita_nao():
+    presente = retro_tagger._idioma_alvo_presente
+    assert presente("pt", {"pt-br"}) is True
+    assert presente("pt-BR", {"pt"}) is True
+    assert presente("zh-Hant", {"zh-hans"}) is False
+    assert presente("zh-Hant", {"zh"}) is False
+    assert presente("zh-Hant", {"zh-hant-tw"}) is True
+    assert presente("", {"pt"}) is False
+    assert presente("-", {"pt"}) is False
+    assert presente("pt", {"en", ""}) is False
+
+
+def _ttml(lang="en", traducao=None):
+    head = ""
+    if traducao:
+        head = (
+            "<head><metadata><iTunesMetadata "
+            'xmlns="http://music.apple.com/lyric-ttml-internal">'
+            f'<translations><translation type="subtitle" xml:lang="{traducao}">'
+            '<text for="L1">Olá</text></translation></translations>'
+            "</iTunesMetadata></metadata></head>"
+        )
+    return (
+        f'<tt xmlns="http://www.w3.org/ns/ttml" xml:lang="{lang}">{head}'
+        '<body><div><p xml:id="L1" begin="00:01.000" end="00:05.000">'
+        "Hello</p></div></body></tt>"
+    )
+
+
+def test_inspect_so_ttml_sidecar_bilingue_e_origem_externa(tmp_path):
+    caminho = _flac_minimo(tmp_path / "sidecar.flac")
+    audio = FLAC(caminho)
+    audio["TITLE"] = ["Faixa"]
+    audio.save()
+    sidecar = os.path.splitext(caminho)[0] + ".ttml"
+    with open(sidecar, "w", encoding="utf-8") as arq:
+        arq.write(_ttml("en", "pt-BR"))
+    estado = retro_tagger.inspect_existing_lyrics(caminho)
+    assert estado["ttml_only"] is True
+    assert estado["is_bilingual"] is True
+    assert estado["language"] == "en+pt-br"
+
+    # TTML embutido não mascara a origem do .lrc externo inspecionado.
+    caminho2 = _flac_minimo(tmp_path / "externa.flac")
+    audio = FLAC(caminho2)
+    audio["TITLE"] = ["Faixa"]
+    audio["LYRICS_TTML"] = [_ttml("en")]
+    audio["LYRICS_SOURCE"] = ["qobuz"]
+    audio.save()
+    with open(os.path.splitext(caminho2)[0] + ".lrc", "w", encoding="utf-8") as arq:
+        arq.write("[by:LRCLIB]\n[la:pt]\n[00:01.00]Olá\n")
+    estado2 = retro_tagger.inspect_existing_lyrics(caminho2)
+    assert estado2["ttml_only"] is False
+    assert estado2["source"] == "LRCLIB"
+
+
+def test_descrever_resultado_nomeia_campo_ttml_e_sidecars():
+    texto = retro_tagger._descrever_resultado(
+        {
+            "source": "qobuz",
+            "bilingual": True,
+            "translation_field": "LYRICS-PT",
+            "embedded_ttml": True,
+            "saved_ttml": True,
+            "saved_external": True,
+        }
+    )
+    assert "campo LYRICS-PT" in texto
+    assert "TTML embutido" in texto
+    assert "arquivo .ttml" in texto
+    assert "arquivo .lrc" in texto
+
+
+def test_derivados_settings_legadas_e_dry_run_com_sidecar(tmp_path):
+    caminho = _flac_com_letra(tmp_path)
+    with open(os.path.splitext(caminho)[0] + ".lrc", "w", encoding="utf-8") as arq:
+        arq.write(LRC_BILINGUE)
+    legada = SimpleNamespace(embed_lyrics=True, lrc_files=True)
+    alterou, _ = retro_tagger._aplicar_derivados_da_letra(caminho, legada, dry_run=True)
+    assert isinstance(alterou, bool)
+    nenhum = SimpleNamespace(embed_lyrics=False, lrc_files=False)
+    assert retro_tagger._aplicar_derivados_da_letra(caminho, nenhum) == (False, "")
+
+
+async def _rodar_retro(tmp_path, monkeypatch, settings):
+    saida = []
+    chamadas = {"engine": 0, "qobuz": 0}
+    monkeypatch.setattr(
+        retro_tagger.ui, "emit", lambda texto="", end="\n": saida.append(texto)
+    )
+
+    class Engine:
+        def __init__(self, *a, **k):
+            pass
+
+        def fetch_and_inject(self, **kwargs):
+            chamadas["engine"] += 1
+            return {"success": False}
+
+        def close(self):
+            pass
+
+    async def sem_qobuz(*a, **k):
+        chamadas["qobuz"] += 1
+        return None
+
+    monkeypatch.setattr(retro_tagger, "LyricsEngine", Engine)
+    monkeypatch.setattr(retro_tagger, "extract_track_id", lambda p: "100")
+    monkeypatch.setattr(retro_tagger, "fetch_qobuz_lyrics_raw", sem_qobuz)
+    await retro_tagger.process_retroactive_lyrics_async(
+        str(tmp_path), None, settings=settings
+    )
+    return " ".join("\n".join(saida).replace("│", " ").split()), chamadas
+
+
+async def test_retro_so_ttml_ptbr_nao_busca_traducao_pt(tmp_path, monkeypatch):
+    caminho = _flac_minimo(tmp_path / "Faixa.flac")
+    audio = FLAC(caminho)
+    audio["TITLE"] = ["Faixa"]
+    audio["ARTIST"] = ["Artista"]
+    audio["LYRICS_TTML"] = [_ttml("pt-BR")]
+    audio.save()
+    antes = FLAC(caminho)["LYRICS_TTML"][0]
+    settings = QobuzDLSettings(
+        lyrics_format="ttml",
+        lyrics_location="embutida",
+        lyrics_translation_lang="pt",
+        lyrics_auto_translation=True,
+    )
+    texto, chamadas = await _rodar_retro(tmp_path, monkeypatch, settings)
+    assert "Sem alterações" in texto
+    assert chamadas == {"engine": 0, "qobuz": 0}
+    assert FLAC(caminho)["LYRICS_TTML"][0] == antes
+
+
+async def test_retro_so_ttml_completa_destino_derivado(tmp_path, monkeypatch):
+    caminho = _flac_minimo(tmp_path / "Faixa.flac")
+    audio = FLAC(caminho)
+    audio["TITLE"] = ["Faixa"]
+    audio["ARTIST"] = ["Artista"]
+    audio["LYRICS_TTML"] = [_ttml("en")]
+    audio.save()
+    settings = QobuzDLSettings(
+        lyrics_format="ttml",
+        lyrics_location="ambos",
+        lyrics_translation_lang="pt",
+    )
+    texto, chamadas = await _rodar_retro(tmp_path, monkeypatch, settings)
+    assert "destinos da letra completados" in texto
+    assert chamadas["engine"] == 0
+    assert os.path.isfile(os.path.splitext(caminho)[0] + ".ttml")
+
+
+async def test_retro_qobuz_completo_completa_derivados(tmp_path, monkeypatch):
+    caminho = _flac_com_letra(tmp_path)
+    settings = QobuzDLSettings(
+        lyrics_format="ambos",
+        lyrics_location="ambos",
+        lyrics_translation_lang="pt",
+    )
+    texto, chamadas = await _rodar_retro(tmp_path, monkeypatch, settings)
+    assert "destinos da letra completados" in texto
+    assert chamadas["engine"] == 0
+    assert "LYRICS_TTML" in FLAC(caminho)
