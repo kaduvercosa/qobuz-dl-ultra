@@ -720,6 +720,7 @@ class _EscopoTelas:
 
     chave: str
     posicional: bool = False  # álbum/playlist: ordem é a numeração geral
+    seq: int = 0  # chegada do 1º bloco: ordem entre lançamentos do link
     esperado: tuple | None = None  # próxima posição geral a exibir
     fechado: bool = False
     aguardar_ate: float = 0.0  # settle do 1º item do retry (gap conhecido)
@@ -818,10 +819,14 @@ class Atalho:
         concorrencia: int = 0,
         modo_retry: bool = False,
         silenciar_saida: bool = False,
+        banner: bool = True,
     ) -> None:
         # Só o Atalho de verdade silencia a saída (resultado = resumo).
         # Coletor de terminal/delegado sem --atalho mantém a saída ao vivo.
         self.silenciar_saida = silenciar_saida
+        # Coletor de terminal (sem --atalho) não tem banner: drenar
+        # telas invisíveis com pausa só atrasaria a fila.
+        self.banner = banner
         self.esperados = max(0, int(esperados))  # lançamentos prometidos pelos links
         self.faixas_esperadas = max(0, int(faixas_esperadas))
         self.com_json = com_json
@@ -934,6 +939,9 @@ class Atalho:
         self._link_definido: int | None = None
         self._capas_tela: set[str] = set()  # capa uma vez por pasta/link
         self._numero_tela: dict[str, tuple[str, int, str, str]] = {}
+        self._ocorrencias_tela: dict[str, list[str]] = {}
+        self._seq_ordem = 0  # ordem global lançamento/avulsa no link
+        self._escopo_geracao: dict[str, int] = {}
         self.emite_sessao = False  # True quando nenhum hook abriu a sessão de eventos
 
     # -- eventos -----------------------------------------------------------
@@ -987,11 +995,22 @@ class Atalho:
             bloco.fechado = True
         self._capas_tela = set()
         self._numero_tela = {}
+        self._ocorrencias_tela = {}
+
+    def _proxima_seq_ordem(self) -> int:
+        self._seq_ordem += 1
+        return self._seq_ordem
+
+    def _escopo_chave(self, pasta: str) -> str:
+        geracao = self._escopo_geracao.get(pasta, 0)
+        return f"{self._link_seq}|{pasta}#{geracao}"
 
     def _escopo_locked(self, chave: str, posicional: bool) -> _EscopoTelas:
         escopo = self._escopos.get(chave)
         if escopo is None:
-            escopo = _EscopoTelas(chave=chave, posicional=posicional)
+            escopo = _EscopoTelas(
+                chave=chave, posicional=posicional, seq=self._proxima_seq_ordem()
+            )
             self._escopos[chave] = escopo
         elif posicional:
             escopo.posicional = True
@@ -1017,6 +1036,10 @@ class Atalho:
             # fila): ocorrência nova, depois de tudo que já existe.
         self._seq_bloco += 1
         chegada = self._seq_bloco
+        escopo_obj = self._escopos.get(escopo_chave)
+        seq_escopo = (
+            escopo_obj.seq if escopo_obj is not None else self._proxima_seq_ordem()
+        )
         if capa:
             # Capa do álbum: antes do 1º item se nada começou; se já
             # há item em exibição no escopo, entra no buffer dele
@@ -1040,19 +1063,29 @@ class Atalho:
                 ordem = ultimo.ordem[:4] + (chegada,)
                 posicao_bloco = ultimo.posicao
             else:
-                ordem = (self._link_seq, lanc_indice, 0, 0, chegada)
+                ordem = (self._link_seq, seq_escopo, 0, 0, chegada)
                 posicao_bloco = (0, 0)
         elif posicional and posicao is not None:
-            ordem = (self._link_seq, lanc_indice, posicao[0], posicao[1], chegada)
+            # Álbum/playlist: lançamento pela chegada do 1º bloco dele
+            # (não pela pasta: avulsa do álbum A depois da B não volta
+            # p/ junto da primeira A), posição geral dentro dele.
+            ordem = (self._link_seq, seq_escopo, posicao[0], posicao[1], chegada)
             posicao_bloco = posicao
         elif posicao is not None and not posicional and lanc_indice == 0:
             # Sem lançamento conhecido (terminal solto): numeração geral.
-            ordem = (self._link_seq, 0, posicao[0], posicao[1], chegada)
+            ordem = (
+                self._link_seq,
+                self._proxima_seq_ordem(),
+                posicao[0],
+                posicao[1],
+                chegada,
+            )
             posicao_bloco = posicao
         else:
-            # Faixa/vídeo avulso: ordem da fila/chegada, mesmo que o
-            # número exibido seja a posição dela no álbum de origem.
-            ordem = (self._link_seq, lanc_indice, 0, 0, chegada)
+            # Faixa/vídeo avulso: ordem da fila/chegada de cada
+            # ocorrência, mesmo que o número exibido seja a posição
+            # dela no álbum de origem e a pasta se repita (A, B, A).
+            ordem = (self._link_seq, self._proxima_seq_ordem(), 0, 0, chegada)
             posicao_bloco = None
         bloco = _BlocoTelas(
             chave=f"{chave}#{chegada}",
@@ -1147,7 +1180,7 @@ class Atalho:
                 and (not tela.nome or not outra.nome or outra.nome == tela.nome)
             ) or (
                 tela.numero
-                and outra.numero
+                and outra.numero == tela.numero
                 and id_tela
                 and outra.chave.rsplit("|", 1)[-1] == id_tela
             ):
@@ -1162,7 +1195,7 @@ class Atalho:
                 return
         tipo = str(tipo_escopo or "").strip().lower()
         posicional = tipo in ("album", "álbum", "playlist")
-        escopo_chave = f"{self._link_seq}|{escopo}"
+        escopo_chave = self._escopo_chave(escopo)
         self._escopo_locked(escopo_chave, posicional)
         bloco = self._bloco_locked(
             chave,
@@ -1362,6 +1395,20 @@ class Atalho:
             lanc.titulo = str(ev.get("titulo") or lanc.titulo)
             lanc.artista = str(ev.get("artista") or lanc.artista)
         lanc.faixas = max(lanc.faixas, int(ev.get("faixas") or 0))
+        # Escopo nasce no anúncio do lançamento: a ordem entre álbuns
+        # é a dos lançamentos, mesmo se as fases do 2º chegarem antes.
+        # Mesmo álbum de novo depois de concluído: geração nova, p/
+        # não voltar p/ junto da primeira vez (A, B, A).
+        escopo_chave = self._escopo_chave(lanc.chave)
+        anterior = self._escopos.get(escopo_chave)
+        if anterior is not None and anterior.fechado:
+            self._escopo_geracao[lanc.chave] = (
+                self._escopo_geracao.get(lanc.chave, 0) + 1
+            )
+            escopo_chave = self._escopo_chave(lanc.chave)
+        self._escopo_locked(
+            escopo_chave, lanc.tipo.strip().lower() in ("album", "álbum", "playlist")
+        )
         self._etapa = ""
         if (
             self._itens_fila
@@ -1403,6 +1450,24 @@ class Atalho:
         numero = str(ev.get("numero") or "").strip()
         chave = str(ev.get("id") or numero or fase)
         pasta = str(ev.get("pasta") or "")
+        if pasta and numero:
+            # Multidisco com pasta por disco: a fase vem da subpasta
+            # física (`Álbum/CD 01`, número `01.01`) e o terminal da
+            # pasta do álbum (número local). Sem normalizar, etapa e
+            # resultado caem em blocos/escopos diferentes e o banner
+            # espera um terminal que nunca chega ao bloco ativo.
+            pos = _posicao_numero(numero)
+            pai, _, ultimo = pasta.rstrip("/\\").rpartition("/")
+            disco = re.fullmatch(r"[^0-9]+?\s*0*(\d+)", ultimo)
+            if (
+                pos is not None
+                and pos[1]
+                and pai
+                and disco is not None
+                and int(disco.group(1)) == pos[0]
+                and events._chave_pasta(pai) in self._lancs
+            ):
+                pasta = pai
         if pasta:
             lanc = self._obter(pasta)
             if fase != "capa":
@@ -1475,7 +1540,20 @@ class Atalho:
             tipo_tela = str(ev.get("tipo") or "").strip().lower()
             if not tipo_tela and lanc_fase is not None:
                 tipo_tela = lanc_fase.tipo.strip().lower()
-            chave_tela = f"{chave_pasta}|{chave}"
+            # Ocorrência = pasta+número+id: a mesma gravação duas
+            # vezes na playlist são dois itens (posições distintas),
+            # não um bloco só com os resultados juntos.
+            chave_tela = (
+                f"{chave_pasta}|{numero}|{chave}"
+                if numero
+                else f"{chave_pasta}|{chave}"
+            )
+            if numero and chave_pasta:
+                ocorrencias = self._ocorrencias_tela.setdefault(
+                    f"{chave_pasta}|{chave}", []
+                )
+                if chave_tela not in ocorrencias:
+                    ocorrencias.append(chave_tela)
             if numero or nome_tela:
                 self._numero_tela[chave_tela] = (
                     numero,
@@ -1594,6 +1672,18 @@ class Atalho:
         # Tela terminal do buffer ordenado (nunca descartada):
         # número/total/nome lembrados da fase (playlist: posição nela).
         chave_tela = f"{lanc.chave}|{faixa_id or numero}"
+        # Terminal não traz a posição na playlist: vale p/ a ocorrência
+        # mais antiga ainda sem terminal (repetida sai nas duas
+        # posições, em ordem, não as duas na primeira).
+        ocorrencias = self._ocorrencias_tela.get(f"{lanc.chave}|{faixa_id}", [])
+        while ocorrencias:
+            candidata = ocorrencias[0]
+            bloco_cand = self._blocos.get(self._bloco_por_item.get(candidata, ""))
+            if bloco_cand is not None and bloco_cand.terminal_recebido:
+                ocorrencias.pop(0)
+                continue
+            chave_tela = ocorrencias.pop(0)
+            break
         lembrado = self._numero_tela.get(chave_tela)
         if lembrado is None and numero:
             lembrado = self._numero_tela.get(f"{lanc.chave}|{numero}")
@@ -1649,7 +1739,7 @@ class Atalho:
         # Lançamento fechou: predecessor silencioso não segura mais o
         # buffer; os itens dele saem completos, na ordem, e libera o
         # próximo lançamento/link.
-        escopo_chave = f"{self._link_seq}|{lanc.chave}"
+        escopo_chave = self._escopo_chave(lanc.chave)
         escopo = self._escopos.get(escopo_chave)
         if escopo is not None:
             escopo.fechado = True
@@ -2557,8 +2647,8 @@ class Atalho:
         Durante o download cada tela fica 1 s; no dreno a pausa
         encolhe com o backlog p/ resumo/fila não atrasarem demais.
         """
-        if not pendentes:
-            return
+        if not pendentes or not self.banner:
+            return  # sem banner, nada a mostrar: sem pausa invisível
         pausa = min(0.5, DRENO_FINAL_S / len(pendentes))
         for indice, tela in enumerate(pendentes):
             with self._trava:

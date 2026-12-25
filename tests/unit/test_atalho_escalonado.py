@@ -846,3 +846,127 @@ def test_backlog_nativo_drena_em_ordem_antes_de_delegar(monkeypatch):
     assert not a._telas
     assert a._banner_pausado
     assert sum(pausas) <= atalho.DRENO_FINAL_S
+
+
+def test_multidisco_pasta_por_disco_nao_prende_banner():
+    # Caminho real: fase vem da subpasta física `CD 01` com número
+    # 01.01; terminal vem da pasta do álbum com número local. Etapa e
+    # resultado são o mesmo item: banner anda sem esperar o dreno.
+    agora = [100.0]
+    a = _novo(agora, concorrencia=5)
+    events.lancamento_iniciado("/m/Album", "Album", "Disco", "Artista", "1", 4)
+    for disco, n, nome in (
+        (1, 1, "Um"),
+        (2, 1, "Três"),
+        (1, 2, "Dois"),
+        (2, 2, "Quatro"),
+    ):
+        events.fase(
+            f"/m/Album/CD {disco:02d}",
+            f"{disco:02d}.{n:02d}",
+            f"t{disco}{n}",
+            nome,
+            fase="baixando",
+        )
+    for disco, n, nome in (
+        (2, 1, "Três"),
+        (1, 1, "Um"),
+        (2, 2, "Quatro"),
+        (1, 2, "Dois"),
+    ):
+        events.faixa("/m/Album", n, f"t{disco}{n}", nome, "Artista", "concluido")
+    assert _drenar(a, agora) == [
+        "[01.01] Um - Download",
+        "[01.01] Um - Pronta ✓",
+        "[01.02] Dois - Download",
+        "[01.02] Dois - Pronta ✓",
+        "[02.01] Três - Download",
+        "[02.01] Três - Pronta ✓",
+        "[02.02] Quatro - Download",
+        "[02.02] Quatro - Pronta ✓",
+    ]
+
+
+def test_playlist_faixa_repetida_duas_posicoes():
+    # Mesma gravação nas posições 2 e 5: dois itens, resultados nas
+    # duas posições em ordem (não os dois juntos na primeira).
+    agora = [100.0]
+    a = _novo(agora, concorrencia=5)
+    events.lancamento_iniciado("/m/P", "playlist", "Lista", "", "p1", 5)
+    dados = [
+        (1, "t1", "Um"),
+        (2, "tx", "Repete"),
+        (3, "t3", "Três"),
+        (4, "t4", "Quatro"),
+        (5, "tx", "Repete"),
+    ]
+    for pos, tid, nome in dados:
+        events.fase("/m/P", pos, tid, nome, fase="baixando")
+    for _pos, tid, nome in reversed(dados):
+        # Terminal traz o número do álbum de origem, não a posição.
+        events.faixa("/m/P", 7, tid, nome, "Artista", "concluido")
+    telas = _drenar(a, agora)
+    assert telas == [
+        "[01/5] Um - Download",
+        "[01/5] Um - Pronta ✓",
+        "[02/5] Repete - Download",
+        "[02/5] Repete - Pronta ✓",
+        "[03/5] Três - Download",
+        "[03/5] Três - Pronta ✓",
+        "[04/5] Quatro - Download",
+        "[04/5] Quatro - Pronta ✓",
+        "[05/5] Repete - Download",
+        "[05/5] Repete - Pronta ✓",
+    ]
+
+
+def test_avulsas_mesmo_album_nao_passam_na_frente():
+    # Links avulsos A, B, A com backlog de exibição: a terceira não
+    # volta p/ junto da primeira só porque divide a pasta do álbum.
+    agora = [100.0]
+    a = _novo(agora, concorrencia=1)
+    for pasta, numero, tid, nome in (
+        ("/m/A", 5, "ta1", "Primeira"),
+        ("/m/B", 2, "tb1", "Segunda"),
+        ("/m/A", 3, "ta2", "Terceira"),
+    ):
+        events.fase(pasta, numero, tid, nome, fase="baixando")
+        events.faixa(pasta, numero, tid, nome, "Artista", "concluido")
+    telas = _drenar(a, agora)
+    assert [t.split(" - ")[0] for t in telas] == [
+        "[5] Primeira",
+        "[5] Primeira",
+        "[2] Segunda",
+        "[2] Segunda",
+        "[3] Terceira",
+        "[3] Terceira",
+    ]
+
+
+def test_coletor_terminal_sem_banner_nao_drena_com_pausa(monkeypatch):
+    # `fila baixar` no terminal: coletor sem banner não pausa a fila
+    # drenando telas invisíveis antes de delegar p/ o Tidal.
+    agora = [100.0]
+    pausas = []
+    monkeypatch.setattr(atalho.time, "sleep", pausas.append)
+    a = atalho.Atalho(
+        executar=lambda c: 0,
+        relogio=lambda: agora[0],
+        concorrencia=5,
+        banner=False,
+    )
+    events.assinar(a.ao_evento)
+    item_q = fila.Item(
+        "", "", "https://play.qobuz.com/album/x", "andamento", programa="qobuz"
+    )
+    item_t = fila.Item(
+        "", "", "https://tidal.com/browse/album/y", "andamento", programa="tidal"
+    )
+    a.definir_item(item_q, 1, 2, 1)
+    events.lancamento_iniciado("/m/A", "Album", "Disco", "Artista", "1", 2)
+    for n, nome in ((1, "Um"), (2, "Dois")):
+        events.fase("/m/A", n, f"t{n}", nome, fase="baixando")
+        events.faixa("/m/A", n, f"t{n}", nome, "Artista", "concluido")
+    a.definir_item(item_t, 2, 2, 0)
+    assert pausas == []
+    assert not a._telas
