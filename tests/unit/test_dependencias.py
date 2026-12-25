@@ -175,6 +175,16 @@ class TestExtras:
         declarado = meta["optional-dependencies"]["all"][0]
         assert "dev" not in declarado
 
+    def test_speed_nao_instala_compilado_no_ios(self, meta):
+        """rapidfuzz/brotli nao tem wheel iOS: sem marcador, o pip do
+        a-Shell cai no sdist do rapidfuzz e a instalacao com [all]/[speed]
+        falha na metadata (relato 2026-12-25). No iOS o fuzzy usa difflib."""
+        speed = meta["optional-dependencies"]["speed"]
+        assert speed == [
+            "rapidfuzz; sys_platform != 'ios'",
+            "brotli; sys_platform != 'ios'",
+        ], f"extra speed sem marcador iOS: {speed}"
+
     def test_features_opcionais_nao_estao_no_nucleo(self, meta):
         nucleo = {
             re.split(r"[<>=!\[; ]", d)[0].strip().lower() for d in meta["dependencies"]

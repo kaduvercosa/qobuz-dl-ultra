@@ -85,8 +85,13 @@ keyring = [
     "keyring",
 ]
 speed = [
-    "rapidfuzz",
-    "brotli",
+    # Compilados, sem wheel iOS no PyPI: no a-Shell o pip caía no sdist
+    # do rapidfuzz (metadata hatch_fancy_pypi_readme ausente no build
+    # isolado de lá) e a instalação inteira falhava (relato 2026-12-25,
+    # 2.8.1 com [all]/[speed]). Fora do iOS segue igual; no iOS o
+    # fuzzy usa o difflib da biblioteca padrão (auxiliares/fuzzy.py).
+    "rapidfuzz; sys_platform != 'ios'",
+    "brotli; sys_platform != 'ios'",
 ]
 covers = [
     # Sem piso de versao DE PROPOSITO (como o cryptography): no a-Shell o Pillow
