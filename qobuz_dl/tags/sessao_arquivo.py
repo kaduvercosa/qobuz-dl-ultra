@@ -1,6 +1,6 @@
 """Ponte de parse único: um arquivo aberto uma vez, um save só.
 
-O ultra-core 0.10.0 (pin atual ``ultra-core>=0.10.2,<0.11``; faixa 0.10 desde a
+O ultra-core 0.10.0 (pin atual ``ultra-core>=0.10.4,<0.11``; faixa 0.10 desde a
 2.8.0) traz ``SessaoArquivo``/``ler_arquivo``/``gravar_tags_e_letra``/
 ``qualidade_de_objeto``: tags + qualidade real + duração + capa do
 mesmo objeto mutagen e gravação de tags + letra + capa num save só.

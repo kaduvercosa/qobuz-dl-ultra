@@ -1,7 +1,7 @@
 # Cross-platform: Windows, macOS, Linux, iOS/a-Shell e Termux
 
 Adoção da fatia cross-platform do núcleo (`ultra_core.plataforma`,
-PR #34 do ultra-core). Na 2.8.1 o pin é `ultra-core>=0.10.2,<0.11` (na 2.8.0 era `>=0.10.0`)
+PR #34 do ultra-core). Na 2.8.1 o pin é `ultra-core>=0.10.4,<0.11` (na 2.8.0 era `>=0.10.0`)
 (núcleo 0.10.0 publicado primeiro): `qobuz_dl/auxiliares/plataforma.py` é uma **ponte
 de compatibilidade** que delega ao núcleo quando ele tem as
 primitivas e usa reserva local equivalente com um núcleo anterior à
