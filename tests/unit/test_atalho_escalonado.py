@@ -323,3 +323,21 @@ def test_devin_playlist_capas_de_albuns_diferentes_mesma_pasta():
     events.fase("/m/P", "", "", "Álbum Um", fase="capa")  # reaproveitada
     events.fase("/m/P", "", "", "Álbum Dois", fase="capa")  # busca real
     assert _drenar(a, agora) == ["Álbum Um - Capa", "Álbum Dois - Capa"]
+
+
+def test_devin_dreno_final_nao_escondido_pelo_aviso_de_falha():
+    agora = [100.0]
+    comandos = []
+    a = atalho.Atalho(
+        executar=lambda c: comandos.append(c) or 0,
+        relogio=lambda: agora[0],
+        concorrencia=1,
+    )
+    events.assinar(a.ao_evento)
+    events.lancamento_iniciado("/m/A", "Album", "Disco", "Artista", "1", 2)
+    events.faixa("/m/A", 1, "t1", "Um", "Artista", "concluido")
+    events.faixa("/m/A", 2, "t2", "Dois", "Artista", "falha", "timeout")
+    # Aviso de falha ativo: o dreno final mostra os resultados mesmo assim.
+    a.finalizar(False)
+    assert any("Um - Pronta" in c for c in comandos)
+    assert any("Dois - Falha" in c for c in comandos)

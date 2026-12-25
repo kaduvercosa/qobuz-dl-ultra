@@ -2094,6 +2094,10 @@ class Atalho:
         álbum rápido (já existia) não trava o resultado por minutos.
         """
         with self._trava:
+            # Aviso/espera já preemptaram durante a rodada; no dreno
+            # final não escondem os resultados pendentes.
+            self._aviso = ""
+            self._espera_texto = ""
             pendentes = [tela for tela in self._telas if tela.terminal]
         if not pendentes:
             return

@@ -5741,11 +5741,14 @@ async def _get_cover_and_embed(
     if not precisa_salva and not precisa_embed:
         return _COVER_SOURCES.get(chave_origem)
 
+    # Nome da tela é o ÁLBUM (não a faixa): na playlist, faixas do
+    # mesmo álbum reusam a capa do cache e o Atalho deduplica por
+    # pasta+álbum -- título da faixa repetiria a tela Capa à toa.
     events.fase(
         str(dirn),
         "",
-        "",
-        str(track_title or album or ""),
+        str(chave_cache or upc or ""),
+        str(album or track_title or ""),
         fase="capa",
         detalhe="Consultando Apple · capa" if og_cover else "Buscando capa",
     )
