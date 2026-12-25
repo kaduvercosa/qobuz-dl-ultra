@@ -22,6 +22,8 @@
 
 ## Concluído recentemente
 
+- [ ] Preparação da 2.8.2 em 2026-12-25 (sem tag/release/PyPI/wiki): bump `2.8.1` → `2.8.2` e pin `ultra-core>=0.10.5,<0.11` (pyproject/requirements/teste de dependências/docstrings das pontes), CHANGELOG `[2.8.2] - 2026-12-25` com PR #130 (extra `speed` no iOS) e PR #131 (Atalho paralelo em ordem total), README/README.en/docs/wiki-fonte/SKILL sincronizados distinguindo PyPI 2.8.1 de master preparada. Falta: ultra-core 0.10.5 no PyPI (núcleo primeiro) → CI/devin/codecov verdes no PR de preparação → merge → release `v2.8.2` de corpo vazio + changelog automático integral → PyPI confirmado + clean install → wiki republicada. Branch `release/2.8.0` divergida mantida (4 commits únicos, PR #123 fechado sem merge; sem prova de conteúdo substituído, não apagar). Validação em aparelho real segue pendente com o dono.
+
 - [x] Lançamento da 2.8.1 em 2026-12-25: PR #128 (pin `ultra-core>=0.10.4,<0.11`) mergeado com CI/devin/codecov verdes, release `v2.8.1` criada com corpo vazio sobre `fff55cb`, Publish e Changelog automático verdes, corpo editado só com o artifact integral (8.151 bytes), PyPI 2.8.1 confirmado e clean install do PyPI (ultra-core 0.10.4). Wiki republicada depois do PyPI confirmado, com sidebar sem links vermelhos de âncora. Validação em aparelho real segue pendente com o dono.
 
 - [x] Pin do núcleo na 2.8.1 em 2026-12-25: `ultra-core>=0.10.4,<0.11` em pyproject/requirements/teste de dependências, docstrings das pontes e docs (CHANGELOG `[2.8.1] - 2026-12-25`, cabeçalho do SKILL, README/README.en escalonado+letra, wiki-fonte), com ultra-core 0.10.4 confirmado no PyPI antes (núcleo primeiro); lançamento da 2.8.1 na sequência, release de corpo vazio e notas integrais do changelog automático.

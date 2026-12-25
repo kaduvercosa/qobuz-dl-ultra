@@ -2,7 +2,7 @@
 
 Desenho aprovado (2026-12-23): vigia no núcleo
 (``ultra_core.demora``, ultra-core PR #59), adaptador fino nos
-programas. O pin atual é ``ultra-core>=0.10.4,<0.11`` (faixa 0.10 desde a 2.8.0) e o
+programas. O pin atual é ``ultra-core>=0.10.5,<0.11`` (faixa 0.10 desde a 2.8.0) e o
 núcleo publicado tem ``demora``, mas o vigia dele ainda não cumpre
 o contrato deste programa (quiet/desligado/postfix/Atalho/env):
 a API pública segue a reserva local abaixo, com as assinaturas e
