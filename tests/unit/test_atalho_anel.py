@@ -471,4 +471,67 @@ def test_partida_delegado_continua_da_base() -> None:
         "ULTRA_DL_FILA_ANEL": "20000/20000",
     }
     with mock.patch.dict(os.environ, ambiente):
-        assert _partida.fracao() == (20001, 20006)
+        assert _partida.fracao() == (20001, 20007)
+
+
+def test_guard_envio_final_nao_conta_ultimo_item_de_novo() -> None:
+    # `finalizar` envia sem abrir outro item: o último álbum já entrou
+    # no offset ao fechar e não pode somar outra vez (37000, não 54000).
+    guard = _GuardAShell()
+    a = _novo(executar=guard, batida=0, escala=1000)
+    _album(a, 1, 20, 2)
+    _album(a, 2, 17, 2)
+    a._enviar(forcar=True)
+    assert guard.rejeicoes == []
+    assert guard.pares()[-1] == (37000, 37000)
+    _fim(a)
+
+
+def test_guard_delegado_por_flags_mesmo_perfil_zero_rejeicoes() -> None:
+    # Item Qobuz com flags salvas (`-q 6`) é delegado pelo consumidor
+    # mesmo no perfil atual: o pai pausa o banner e avança o offset
+    # pelo total/anel do JSON do filho, senão o próximo álbum (17)
+    # ficava abaixo do piso que o filho deixou no a-Shell (20006).
+    from qobuz_dl import fila
+
+    guard = _GuardAShell()
+    a = _novo(executar=guard, batida=0, escala=1000)
+    item = fila.Item(
+        "",
+        "",
+        "https://play.qobuz.com/album/com-flags",
+        "andamento",
+        programa="qobuz",
+        flags=["-q", "6"],
+    )
+    base, escala = a.definir_item(item, 1, 2, 1)
+    assert (base, escala) == ((0, 0), 1000)
+    assert a._banner_pausado is True
+    assert a._itens_fila[-1]["delegado"] is True
+    ambiente = fila.ambiente_delegacao(
+        item, 1, 2, "/tmp/fila", anel_base=base, anel_escala=escala, token_ativo="tok"
+    )
+    with mock.patch.dict(os.environ, ambiente):
+        filho = atalho.Atalho(executar=guard, batida=0)
+        events.assinar(filho.ao_evento)
+        events.lancamento_iniciado("/m/F", "Album", "Disco", "Artista", "7", 20)
+        for i in range(1, 21):
+            events.faixa("/m/F", i, f"tf{i}", "Faixa", "Artista", "concluido")
+            filho._enviar()
+        filho._enviar(forcar=True)
+        _texto, dados = filho.resumo(ok=True)
+        events.desassinar(filho.ao_evento)
+    assert dados["total"] == 20
+    a.finalizar_item(
+        fila.ItemResultado(
+            link=item.link, programa="qobuz", tipo="album", ok=True, dados=dados
+        )
+    )
+    _album(a, 2, 17, 2)
+    a._enviar(forcar=True)
+    assert guard.rejeicoes == []
+    pares = guard.pares()
+    assert [n for n, _ in pares] == sorted(n for n, _ in pares)
+    assert [m for _, m in pares] == sorted(m for _, m in pares)
+    assert pares[-1][0] >= 37000
+    _fim(a)

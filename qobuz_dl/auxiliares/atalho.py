@@ -745,7 +745,7 @@ class Atalho:
             # Delegado: continua o anel cumulativo do consumidor (base e
             # escala do ambiente da sessão externa), nunca do zero.
             self._anel_offset = base_anel_ambiente()
-            # A partida do delegado já mandou base+etapa (até base+5):
+            # A partida do delegado já mandou base+etapa (até base+6):
             # o piso nasce aí p/ o primeiro envio não voltar atrás.
             self._piso_anel = self._anel_offset[0] + len(_partida.ETAPAS)
             escala_consumidor = escala_anel_ambiente()
@@ -1110,6 +1110,10 @@ class Atalho:
             unidades = max(self._anel_m, self._anel_n, total_link * self.escala)
         unidades = max(unidades, self.escala) + self._anel_correcao
         self._anel_correcao = 0
+        # O item fechado já entrou no offset: a base local passa a ser
+        # tudo o que os lançamentos somam, p/ `_totais` não devolver o
+        # mesmo item outra vez no envio final (`finalizar`).
+        self._anel_base = (self._feitas_max, self._total_max)
         offset = self._anel_offset[0] + unidades
         self._anel_offset = (offset, offset)
         self._piso_anel = max(self._piso_anel, offset)
@@ -1172,11 +1176,19 @@ class Atalho:
                 }
             )
             perfil_item = str(getattr(item, "perfil", "") or "")
-            self._banner_pausado = programa not in ("", "qobuz") or (
-                perfil_item != os.environ.get("QOBUZ_DL_PROFILE", "").strip()
+            # Delegado também quando o consumidor delega o próprio Qobuz
+            # pelas flags salvas no item (mesmo perfil): quem avisa o iOS
+            # é o filho, e o offset avança pelo total/anel do JSON dele
+            # -- sem a marca, o pai descartava esse total, reservava só
+            # uma faixa e o próximo link ficava abaixo do piso do filho.
+            self._banner_pausado = (
+                programa not in ("", "qobuz")
+                or perfil_item != os.environ.get("QOBUZ_DL_PROFILE", "").strip()
+                or (programa == "qobuz" and bool(getattr(item, "flags", None)))
             )
-            # Delegado (outro programa OU outro perfil Qobuz): o resumo vem
-            # do JSON dele, não dos lançamentos locais (que ficam vazios).
+            # Delegado (outro programa, outro perfil Qobuz ou flags
+            # salvas): o resumo vem do JSON dele, não dos lançamentos
+            # locais (que ficam vazios).
             self._itens_fila[-1]["delegado"] = self._banner_pausado
             return self._anel_offset, self.escala
 
@@ -1399,6 +1411,12 @@ class Atalho:
         fechados + anel local): `done` e denominador nunca diminuem,
         mesmo trocando de link/retry/delegado.
         """
+        if self.fila_ativa and self._anel_link_fechado and self._itens_fila:
+            # Item da fila já fechado: só o offset acumulado. Recalcular
+            # o item somava suas faixas de novo (37000 -> 54000 no envio
+            # final) e a batida inflaria o total sem link aberto. Direto
+            # e sessão delegada sem item local não entram aqui.
+            return self._anel_global((0, 0))
         feitas, total = self._totais()
         esc = self.escala
         if esc <= 1:

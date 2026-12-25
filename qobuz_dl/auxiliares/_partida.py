@@ -38,12 +38,13 @@ INTERVALO_S = 2.0  # de quanto em quanto tempo o título é renovado
 FASE_INICIAL = "carregando"
 # Etapas da partida, na ordem. No iPad o banner do Atalho só mostra o botão de
 # parar e o ANEL de progresso (o título não aparece); por isso cada etapa também
-# avança o anel (1/6, 2/6...), que nunca fecha: o download assume depois.
+# avança o anel (1/7, 2/7...), que nunca fecha: o download assume depois.
 ETAPAS = (
     FASE_INICIAL,
     "lendo a configuração",
     "preparando",
     "entrando na conta",
+    "indexando a biblioteca",
     "lendo o link",
 )
 
@@ -55,6 +56,7 @@ _estado: dict[str, Any] = {
     "tarefa": None,
     "funcionou": False,  # algum `progress` já deu certo (então uma falha é passageira)
     "ultima_fracao": None,
+    "passo": 1,  # último passo conhecido (fase nova não encolhe o anel)
 }
 
 
@@ -104,12 +106,16 @@ def _base_anel() -> tuple[int, int]:
 
 
 def fracao() -> tuple[int, int]:
-    """(etapa atual, total) do anel; fase desconhecida fica na etapa 1.
+    """(etapa atual, total) do anel; fase desconhecida mantém o passo.
 
-    Na sessão externa delegada, soma a base cumulativa da rodada.
+    Recalcular fase fora do mapa como etapa 1 inflava o denominador só
+    naquele envio (piso) e ele encolhia na fase seguinte. Na sessão
+    externa delegada, soma a base cumulativa da rodada.
     """
     fase_atual = str(_estado["fase"])
-    passo = ETAPAS.index(fase_atual) + 1 if fase_atual in ETAPAS else 1
+    if fase_atual in ETAPAS:
+        _estado["passo"] = ETAPAS.index(fase_atual) + 1
+    passo = int(_estado.get("passo") or 1)
     base_n, base_m = _base_anel()
     return base_n + passo, base_m + len(ETAPAS) + 1
 
@@ -132,6 +138,7 @@ def ligar(
     _estado["ligado"] = True
     _estado["ultimo"] = None
     _estado["ultima_fracao"] = None
+    _estado["passo"] = 1
     _enviar()
     return True
 
@@ -220,4 +227,5 @@ def reiniciar() -> None:
         funcionou=False,
         ultima_fracao=None,
         piso_anel=0,
+        passo=1,
     )

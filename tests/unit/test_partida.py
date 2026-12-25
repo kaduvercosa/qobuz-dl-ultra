@@ -31,7 +31,7 @@ def test_ligar_avisa_na_hora_e_ja_mexe_o_anel() -> None:
     g = _Gravador()
     assert _partida.ligar(executar=g) is True
     assert g.comandos[0].startswith("progress --title 'Qobuz · carregando · ")
-    assert g.comandos[1] == "progress 1/6"  # o anel nunca fica vazio na partida
+    assert g.comandos[1] == "progress 1/7"  # o anel nunca fica vazio na partida
     _limpo()
 
 
@@ -61,7 +61,7 @@ def test_fase_troca_o_titulo_so_quando_muda() -> None:
     _partida.fase("entrando na conta")
     assert len(g.comandos) == 2  # título + anel
     assert "entrando na conta" in g.comandos[0]
-    assert g.comandos[1] == "progress 4/6"
+    assert g.comandos[1] == "progress 4/7"
     _partida.fase("entrando na conta")  # igual: não repete
     assert len(g.comandos) == 2
     _limpo()
@@ -74,7 +74,7 @@ def test_anel_avanca_a_cada_etapa_e_nunca_fecha() -> None:
     for etapa in _partida.ETAPAS[1:]:
         _partida.fase(etapa)
     aneis = [c for c in g.comandos if c.startswith("progress ") and "/" in c]
-    assert aneis == [f"progress {n}/6" for n in range(1, 6)]
+    assert aneis == [f"progress {n}/7" for n in range(1, 7)]
     _limpo()
 
 
@@ -269,3 +269,25 @@ def test_partida_antecipada_nao_mexe_em_comando_que_nao_baixa(monkeypatch) -> No
 
 def test_partida_antecipada_desligada_nao_faz_nada(monkeypatch) -> None:
     assert _rodar_partida_antecipada(monkeypatch, ["dl", "L"], None) == []
+
+
+def test_anel_da_partida_nao_encolhe_na_indexacao_nem_em_fase_nova() -> None:
+    # Sequência real da CLI: login -> indexando a biblioteca -> lendo o
+    # link. A indexação fora do mapa inflava o total (5/10) e ele
+    # encolhia no passo seguinte (5/6); fase desconhecida mantém o
+    # passo em vez de recalcular um total temporário.
+    _limpo()
+    g = _Gravador()
+    _partida.ligar(executar=g)
+    for etapa in (
+        "lendo a configuração",
+        "preparando",
+        "entrando na conta",
+        "indexando a biblioteca",
+        "fase que ainda não existe",
+        "lendo o link",
+    ):
+        _partida.fase(etapa)
+    aneis = [c for c in g.comandos if c.startswith("progress ") and "/" in c]
+    assert aneis == [f"progress {n}/7" for n in range(1, 7)]
+    _limpo()
