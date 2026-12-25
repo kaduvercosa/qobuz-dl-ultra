@@ -49,8 +49,9 @@ def _rodar(caminho, **kwargs):
     return asyncio.run(assistente.executar(str(caminho), **kwargs))
 
 
-# Começar, login pulado, pasta, qualidade, nomes, preferências, resumo.
-_PADRAO = ["", "3", "", "", "", "", "", "", "", "", "", "", ""]
+# Começar, login pulado, pasta, qualidade, nomes, preferências
+# (letras + formato + local + tradução + Genius + paralelos + layout), resumo.
+_PADRAO = ["", "3", "", "", "", "", "", "", "", "", "", "", "", ""]
 
 
 def test_fluxo_completo_pulando_login(tmp_path, monkeypatch, capsys):
@@ -81,6 +82,12 @@ def test_fluxo_completo_pulando_login(tmp_path, monkeypatch, capsys):
     assert salvo.get("qobuz", "directory") == "Qobuz Downloads"
     assert salvo.get("qobuz", "default_quality") == "27"
     assert salvo.getboolean("qobuz", "fetch_translation") is False
+    # Padrão aprovado da letra: lrc + embutida (sem sidecar).
+    assert salvo.get("qobuz", "lyrics_format") == "lrc"
+    assert salvo.get("qobuz", "lyrics_location") == "embutida"
+    assert salvo.getboolean("qobuz", "save_lrc") is False
+    assert "Formato da letra:" in out
+    assert "Onde gravar a letra:" in out
     assert not salvo.has_option("qobuz", "assistente_incompleto")
     # Chaves silenciosas continuam gravadas via preencher.
     assert salvo.has_option("qobuz", "musicbrainz")
@@ -104,7 +111,8 @@ def test_login_oauth_embutido_com_armazenamento(tmp_path, monkeypatch, capsys):
 
     # Começar, OAuth, armazenamento=arquivo, resto no padrão.
     _responder(
-        monkeypatch, ["", "1", "2", "", "", "", "", "", "", "", "", "", "", "", ""]
+        monkeypatch,
+        ["", "1", "2", "", "", "", "", "", "", "", "", "", "", "", "", "", ""],
     )
     assert _rodar(caminho, obter_oauth=oauth_ok) == 0
     out = capsys.readouterr().out
@@ -136,6 +144,8 @@ def test_login_manual_falho_troca_para_pular(tmp_path, monkeypatch, capsys):
         "conta@example.com",
         "token-errado",
         "n",  # não tentar de novo: segue sem login
+        "",
+        "",
         "",
         "",
         "",
@@ -187,7 +197,9 @@ def test_login_existente_mantido_e_valores_atuais(tmp_path, monkeypatch, capsys)
         encoding="utf-8",
     )
     # Começar, manter login, resto Enter (valores atuais como padrão).
-    _responder(monkeypatch, ["", "", "", "", "", "", "", "", "", "", "", "", "", ""])
+    _responder(
+        monkeypatch, ["", "", "", "", "", "", "", "", "", "", "", "", "", "", "", ""]
+    )
     assert _rodar(caminho) == 0
     out = capsys.readouterr().out
     assert "Você já está logado (conta@example.com, pelo navegador)" in out
@@ -222,7 +234,9 @@ def test_interrupcao_retoma_sem_repetir_cor_e_login(tmp_path, monkeypatch, capsy
         raise AssertionError("cor não pode se repetir na retomada")
 
     # Retomada: começar + etapas 3-6 + resumo, sem cor nem login.
-    _responder(monkeypatch, ["", "", "", "", "", "", "", "", "", "", "", "", ""])
+    _responder(
+        monkeypatch, ["", "", "", "", "", "", "", "", "", "", "", "", "", "", ""]
+    )
     assert _rodar(caminho, escolher_cor_fn=cor_nao_repete) == 0
     out = capsys.readouterr().out
     assert "Retomando da etapa 3" in out
@@ -274,7 +288,24 @@ def test_pasta_invalida_repete(tmp_path, monkeypatch):
     arquivo = tmp_path / "arquivo.txt"
     arquivo.write_text("x", encoding="utf-8")
     caminho = tmp_path / "config.ini"
-    respostas = ["", "3", str(arquivo), "", "", "", "", "", "", "", "", "", "", ""]
+    respostas = [
+        "",
+        "3",
+        str(arquivo),
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+        "",
+    ]
     _responder(monkeypatch, respostas)
     assert _rodar(caminho) == 0
     assert _ler(caminho).get("qobuz", "directory") == "Qobuz Downloads"

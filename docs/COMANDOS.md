@@ -56,7 +56,7 @@ Busca interativa: procura faixas/álbuns e escolhe o que baixar na hora.
 | `-sq`, `--skip-quality` |  | não pergunta a qualidade no fim da seleção: usa a de -q ou do default_quality (também interactive_skip_quality no config.ini) |  |
 | `--filter-label` | `GRAVADORA` | Baixa só lançamentos desta gravadora (nome, ID numérico ou URL da gravadora no Qobuz) |  |
 | `-d`, `--directory` | `PASTA` | diretório para os downloads (padrão: "~/Qobuz Downloads") | `~/Qobuz Downloads` |
-| `--no-lrc-files` |  | não salva letras sincronizadas em arquivos .lrc externos |  |
+| `--no-lrc-files` |  | não salva a letra em arquivo externo (.lrc/.ttml); vale só embutida (legado de --lyrics-location embutida) |  |
 | `-q`, `--quality` | `QUALIDADE` | "qualidade" do áudio (5, 6, 7, 27) [320, LOSSLESS, 24B<=96KHZ, 24B>96KHZ] (padrão: 27) | `27` |
 | `--albums-only` |  | não baixa singles, EPs ou lançamentos de vários artistas (VA) |  |
 | `--no-m3u` |  | não cria arquivos .m3u ao baixar playlists |  |
@@ -76,10 +76,12 @@ Busca interativa: procura faixas/álbuns e escolhe o que baixar na hora.
 | `--delay` | `SEGUNDOS` | Aguarda uma quantidade específica de segundos entre o download das faixas (aceita frações, ex.: 0.5). |  |
 | `--playlist-as-albums` |  | Baixa itens de playlist usando a estrutura de pastas do álbum de origem. |  |
 | `--no-lyrics` |  | desativa a busca e injeção automática de letras para esta sessão. |  |
-| `--no-embed-lyrics` |  | não embute letras nas tags do arquivo de áudio (salva apenas como .lrc/.txt) |  |
+| `--no-embed-lyrics` |  | não embute letras nas tags do arquivo de áudio (salva apenas em arquivo .lrc/.ttml; legado de --lyrics-location arquivo) |  |
 | `--provedor`, `--lyrics-provider` | `NOME` | busca letras só nesta fonte: qobuz, lrcred, betterlyrics, binilyrics, lyricsplus, simpmusic, musixmatch, lrclib, unison, kugou ou megalobiz (vários: separe por vírgula ou repita a opção; a ordem da cascata não muda). Sem a opção, usa todas. SimpMusic requer um YouTube video ID disponível nos metadados. Também lê lyrics_providers do config.ini |  |
 | `--lyrics-word-sync` |  | grava letras sincronizadas por palavra (LRC estendido) quando a fonte oferece (TTML de BiniLyrics, LrcRed/BetterLyrics ou LyricsPlus); a maioria dos players só lê por linha |  |
 | `--lyrics-auto-translation` |  | tradução automática opt-in pelo Google Tradutor web não oficial: as linhas da letra são enviadas ao Google e ela só entra quando nenhuma fonte traz tradução humana (ou lyrics_auto_translation = true no config.ini; padrão desligado) |  |
+| `--lyrics-format` | `FORMATO` | formato da letra: lrc (principal intercalada original/tradução no mesmo timestamp), ttml ou ambos (também lyrics_format no config.ini; padrão: lrc). TTML embutido vai no campo LYRICS_TTML e em arquivo é sidecar .ttml |  |
+| `--lyrics-location` | `LOCAL` | local da letra: embutida (nas tags), arquivo (sidecar .lrc/.ttml ao lado do áudio) ou ambos (também lyrics_location no config.ini; padrão: embutida). Destino fora da escolha nunca apaga letra já existente |  |
 | `--multi-tags` |  | grava artistas, compositores e gêneros como tags múltiplas de verdade no próprio campo (vários valores separados, sem campos plurais extras); desligado, grava texto único "A, B" |  |
 | `--no-multi-tags` |  | desativa temporariamente a divisão de metadados em múltiplas tags (sobrescreve config.ini) |  |
 | `--booklet-only` |  | baixa apenas o Encarte Digital (Digital Booklet) e os PDFs extras (pula faixas) |  |
@@ -163,7 +165,7 @@ Baixa por URL de álbum, faixa, artista, gravadora ou playlist do Qobuz, ou um a
 | `--notificar` |  | avisa o fim do download com notificação do sistema (opt-in; também notificar = true no config.ini) |  |
 | `--no-sentinel` |  | não grava o arquivo .streamrip.json (sentinela de dedup) nas pastas dos álbuns |  |
 | `-d`, `--directory` | `PASTA` | diretório para os downloads (padrão: "~/Qobuz Downloads") | `~/Qobuz Downloads` |
-| `--no-lrc-files` |  | não salva letras sincronizadas em arquivos .lrc externos |  |
+| `--no-lrc-files` |  | não salva a letra em arquivo externo (.lrc/.ttml); vale só embutida (legado de --lyrics-location embutida) |  |
 | `-q`, `--quality` | `QUALIDADE` | "qualidade" do áudio (5, 6, 7, 27) [320, LOSSLESS, 24B<=96KHZ, 24B>96KHZ] (padrão: 27) | `27` |
 | `--albums-only` |  | não baixa singles, EPs ou lançamentos de vários artistas (VA) |  |
 | `--no-m3u` |  | não cria arquivos .m3u ao baixar playlists |  |
@@ -183,10 +185,12 @@ Baixa por URL de álbum, faixa, artista, gravadora ou playlist do Qobuz, ou um a
 | `--delay` | `SEGUNDOS` | Aguarda uma quantidade específica de segundos entre o download das faixas (aceita frações, ex.: 0.5). |  |
 | `--playlist-as-albums` |  | Baixa itens de playlist usando a estrutura de pastas do álbum de origem. |  |
 | `--no-lyrics` |  | desativa a busca e injeção automática de letras para esta sessão. |  |
-| `--no-embed-lyrics` |  | não embute letras nas tags do arquivo de áudio (salva apenas como .lrc/.txt) |  |
+| `--no-embed-lyrics` |  | não embute letras nas tags do arquivo de áudio (salva apenas em arquivo .lrc/.ttml; legado de --lyrics-location arquivo) |  |
 | `--provedor`, `--lyrics-provider` | `NOME` | busca letras só nesta fonte: qobuz, lrcred, betterlyrics, binilyrics, lyricsplus, simpmusic, musixmatch, lrclib, unison, kugou ou megalobiz (vários: separe por vírgula ou repita a opção; a ordem da cascata não muda). Sem a opção, usa todas. SimpMusic requer um YouTube video ID disponível nos metadados. Também lê lyrics_providers do config.ini |  |
 | `--lyrics-word-sync` |  | grava letras sincronizadas por palavra (LRC estendido) quando a fonte oferece (TTML de BiniLyrics, LrcRed/BetterLyrics ou LyricsPlus); a maioria dos players só lê por linha |  |
 | `--lyrics-auto-translation` |  | tradução automática opt-in pelo Google Tradutor web não oficial: as linhas da letra são enviadas ao Google e ela só entra quando nenhuma fonte traz tradução humana (ou lyrics_auto_translation = true no config.ini; padrão desligado) |  |
+| `--lyrics-format` | `FORMATO` | formato da letra: lrc (principal intercalada original/tradução no mesmo timestamp), ttml ou ambos (também lyrics_format no config.ini; padrão: lrc). TTML embutido vai no campo LYRICS_TTML e em arquivo é sidecar .ttml |  |
+| `--lyrics-location` | `LOCAL` | local da letra: embutida (nas tags), arquivo (sidecar .lrc/.ttml ao lado do áudio) ou ambos (também lyrics_location no config.ini; padrão: embutida). Destino fora da escolha nunca apaga letra já existente |  |
 | `--multi-tags` |  | grava artistas, compositores e gêneros como tags múltiplas de verdade no próprio campo (vários valores separados, sem campos plurais extras); desligado, grava texto único "A, B" |  |
 | `--no-multi-tags` |  | desativa temporariamente a divisão de metadados em múltiplas tags (sobrescreve config.ini) |  |
 | `--booklet-only` |  | baixa apenas o Encarte Digital (Digital Booklet) e os PDFs extras (pula faixas) |  |
@@ -343,7 +347,7 @@ Baixa os N primeiros resultados de uma busca no Qobuz, sem passar URL.
 | `-n`, `--number` | `N` | número de resultados para baixar (padrão: 1) | `1` |
 | `BUSCA` | `BUSCA` | termo de busca |  |
 | `-d`, `--directory` | `PASTA` | diretório para os downloads (padrão: "~/Qobuz Downloads") | `~/Qobuz Downloads` |
-| `--no-lrc-files` |  | não salva letras sincronizadas em arquivos .lrc externos |  |
+| `--no-lrc-files` |  | não salva a letra em arquivo externo (.lrc/.ttml); vale só embutida (legado de --lyrics-location embutida) |  |
 | `-q`, `--quality` | `QUALIDADE` | "qualidade" do áudio (5, 6, 7, 27) [320, LOSSLESS, 24B<=96KHZ, 24B>96KHZ] (padrão: 27) | `27` |
 | `--albums-only` |  | não baixa singles, EPs ou lançamentos de vários artistas (VA) |  |
 | `--no-m3u` |  | não cria arquivos .m3u ao baixar playlists |  |
@@ -363,10 +367,12 @@ Baixa os N primeiros resultados de uma busca no Qobuz, sem passar URL.
 | `--delay` | `SEGUNDOS` | Aguarda uma quantidade específica de segundos entre o download das faixas (aceita frações, ex.: 0.5). |  |
 | `--playlist-as-albums` |  | Baixa itens de playlist usando a estrutura de pastas do álbum de origem. |  |
 | `--no-lyrics` |  | desativa a busca e injeção automática de letras para esta sessão. |  |
-| `--no-embed-lyrics` |  | não embute letras nas tags do arquivo de áudio (salva apenas como .lrc/.txt) |  |
+| `--no-embed-lyrics` |  | não embute letras nas tags do arquivo de áudio (salva apenas em arquivo .lrc/.ttml; legado de --lyrics-location arquivo) |  |
 | `--provedor`, `--lyrics-provider` | `NOME` | busca letras só nesta fonte: qobuz, lrcred, betterlyrics, binilyrics, lyricsplus, simpmusic, musixmatch, lrclib, unison, kugou ou megalobiz (vários: separe por vírgula ou repita a opção; a ordem da cascata não muda). Sem a opção, usa todas. SimpMusic requer um YouTube video ID disponível nos metadados. Também lê lyrics_providers do config.ini |  |
 | `--lyrics-word-sync` |  | grava letras sincronizadas por palavra (LRC estendido) quando a fonte oferece (TTML de BiniLyrics, LrcRed/BetterLyrics ou LyricsPlus); a maioria dos players só lê por linha |  |
 | `--lyrics-auto-translation` |  | tradução automática opt-in pelo Google Tradutor web não oficial: as linhas da letra são enviadas ao Google e ela só entra quando nenhuma fonte traz tradução humana (ou lyrics_auto_translation = true no config.ini; padrão desligado) |  |
+| `--lyrics-format` | `FORMATO` | formato da letra: lrc (principal intercalada original/tradução no mesmo timestamp), ttml ou ambos (também lyrics_format no config.ini; padrão: lrc). TTML embutido vai no campo LYRICS_TTML e em arquivo é sidecar .ttml |  |
+| `--lyrics-location` | `LOCAL` | local da letra: embutida (nas tags), arquivo (sidecar .lrc/.ttml ao lado do áudio) ou ambos (também lyrics_location no config.ini; padrão: embutida). Destino fora da escolha nunca apaga letra já existente |  |
 | `--multi-tags` |  | grava artistas, compositores e gêneros como tags múltiplas de verdade no próprio campo (vários valores separados, sem campos plurais extras); desligado, grava texto único "A, B" |  |
 | `--no-multi-tags` |  | desativa temporariamente a divisão de metadados em múltiplas tags (sobrescreve config.ini) |  |
 | `--booklet-only` |  | baixa apenas o Encarte Digital (Digital Booklet) e os PDFs extras (pula faixas) |  |
@@ -442,16 +448,18 @@ Varre uma pasta já baixada e injeta letras/traduções que estejam faltando.
 | `PASTA` | `PASTA` | O diretório local contendo os arquivos a serem escaneados (padrão: "~/Qobuz Downloads") |  |
 | `--provedor`, `--lyrics-provider` | `NOME` | busca letras só nesta fonte: qobuz, lrcred, betterlyrics, binilyrics, lyricsplus, simpmusic, musixmatch, lrclib, unison, kugou ou megalobiz (vários: separe por vírgula ou repita a opção; a ordem da cascata não muda). Sem a opção, usa todas. SimpMusic requer um YouTube video ID disponível nos metadados. Também lê lyrics_providers do config.ini |  |
 | `--lyrics-auto-translation` |  | tradução automática opt-in pelo Google Tradutor web não oficial: as linhas da letra são enviadas ao Google e ela só entra quando nenhuma fonte traz tradução humana (ou lyrics_auto_translation = true no config.ini; padrão desligado) |  |
+| `--lyrics-format` | `FORMATO` | formato da letra: lrc (principal intercalada original/tradução no mesmo timestamp), ttml ou ambos (também lyrics_format no config.ini; padrão: lrc). TTML embutido vai no campo LYRICS_TTML e em arquivo é sidecar .ttml |  |
+| `--lyrics-location` | `LOCAL` | local da letra: embutida (nas tags), arquivo (sidecar .lrc/.ttml ao lado do áudio) ou ambos (também lyrics_location no config.ini; padrão: embutida). Destino fora da escolha nunca apaga letra já existente |  |
 | `--force` |  | substitui letras já existentes (igual ao tidal-dl-ultra) |  |
 | `--limit` | `N` | limita a N arquivos |  |
 | `--max-workers`, `--concurrency` | `N` | arquivos processados ao mesmo tempo (padrão: 3; 1 = sequencial; também lê max_workers do config.ini). O máximo efetivo é 3, porque os provedores de letra limitam requisições |  |
 | `--watch` |  | fica observando a PASTA e injeta letras nos arquivos de áudio novos que aparecerem (precisa do extra: pip install 'qobuz-dl-ultra[watch]'); é o mesmo que a flag global --watch |  |
-| `--dry-run` |  | SIMULA: consulta as fontes e mostra o que seria feito em cada faixa, sem gravar letra, .lrc nem progresso (também vale para --undo) |  |
+| `--dry-run` |  | SIMULA: consulta as fontes e mostra o que seria feito em cada faixa, sem gravar letra, .lrc/.ttml nem progresso (também vale para --undo) |  |
 | `--resume` |  | continua uma execução interrompida (CTRL+C, queda de rede) e refaz as faixas adiadas ou com falha: pula as que já foram feitas |  |
 | `--incremental` |  | só processa arquivos novos ou alterados desde a última execução do lyrics nesta pasta (mais as adiadas ou com falha) |  |
 | `--refazer-pausas` |  | refaz as pausas ♪ ♪ ♪ das letras do Qobuz já gravadas, pela regra atual (só pausas de 3 s ou mais, com o fim do verso conhecido). Só olha arquivos cuja letra já tem o símbolo e só regrava os que mudam; não insere nem troca nenhuma outra letra. Combine com --dry-run para ver antes |  |
 | `--no-undo` |  | não guarda o estado anterior das letras; sem isso cada execução cria um registro para desfazer (são mantidas as 5 últimas) |  |
-| `--undo` | `ID` | desfaz uma execução do lyrics (letras embutidas e .lrc; a mais recente, ou a do ID dado; veja --undo-list) e não consulta o Qobuz |  |
+| `--undo` | `ID` | desfaz uma execução do lyrics (letras embutidas e .lrc/.ttml; a mais recente, ou a do ID dado; veja --undo-list) e não consulta o Qobuz |  |
 | `--undo-list` |  | lista as execuções do lyrics que podem ser desfeitas |  |
 | `--undo-force` |  | com --undo: restaura mesmo arquivos alterados depois do lyrics |  |
 | `-v`, `--verbose` |  | mostra mensagens de diagnóstico (nível DEBUG) |  |
@@ -514,7 +522,7 @@ Sincroniza uma pasta local com uma playlist do Qobuz (baixa o que falta, remove 
 | `URL` |  | URL da playlist do Qobuz (ex. https://play.qobuz.com/playlist/12345) |  |
 | `--yes`, `-y` |  | Pula o aviso de confirmação antes de deletar/baixar |  |
 | `-d`, `--directory` | `PASTA` | diretório para os downloads (padrão: "~/Qobuz Downloads") | `~/Qobuz Downloads` |
-| `--no-lrc-files` |  | não salva letras sincronizadas em arquivos .lrc externos |  |
+| `--no-lrc-files` |  | não salva a letra em arquivo externo (.lrc/.ttml); vale só embutida (legado de --lyrics-location embutida) |  |
 | `-q`, `--quality` | `QUALIDADE` | "qualidade" do áudio (5, 6, 7, 27) [320, LOSSLESS, 24B<=96KHZ, 24B>96KHZ] (padrão: 27) | `27` |
 | `--albums-only` |  | não baixa singles, EPs ou lançamentos de vários artistas (VA) |  |
 | `--no-m3u` |  | não cria arquivos .m3u ao baixar playlists |  |
@@ -534,10 +542,12 @@ Sincroniza uma pasta local com uma playlist do Qobuz (baixa o que falta, remove 
 | `--delay` | `SEGUNDOS` | Aguarda uma quantidade específica de segundos entre o download das faixas (aceita frações, ex.: 0.5). |  |
 | `--playlist-as-albums` |  | Baixa itens de playlist usando a estrutura de pastas do álbum de origem. |  |
 | `--no-lyrics` |  | desativa a busca e injeção automática de letras para esta sessão. |  |
-| `--no-embed-lyrics` |  | não embute letras nas tags do arquivo de áudio (salva apenas como .lrc/.txt) |  |
+| `--no-embed-lyrics` |  | não embute letras nas tags do arquivo de áudio (salva apenas em arquivo .lrc/.ttml; legado de --lyrics-location arquivo) |  |
 | `--provedor`, `--lyrics-provider` | `NOME` | busca letras só nesta fonte: qobuz, lrcred, betterlyrics, binilyrics, lyricsplus, simpmusic, musixmatch, lrclib, unison, kugou ou megalobiz (vários: separe por vírgula ou repita a opção; a ordem da cascata não muda). Sem a opção, usa todas. SimpMusic requer um YouTube video ID disponível nos metadados. Também lê lyrics_providers do config.ini |  |
 | `--lyrics-word-sync` |  | grava letras sincronizadas por palavra (LRC estendido) quando a fonte oferece (TTML de BiniLyrics, LrcRed/BetterLyrics ou LyricsPlus); a maioria dos players só lê por linha |  |
 | `--lyrics-auto-translation` |  | tradução automática opt-in pelo Google Tradutor web não oficial: as linhas da letra são enviadas ao Google e ela só entra quando nenhuma fonte traz tradução humana (ou lyrics_auto_translation = true no config.ini; padrão desligado) |  |
+| `--lyrics-format` | `FORMATO` | formato da letra: lrc (principal intercalada original/tradução no mesmo timestamp), ttml ou ambos (também lyrics_format no config.ini; padrão: lrc). TTML embutido vai no campo LYRICS_TTML e em arquivo é sidecar .ttml |  |
+| `--lyrics-location` | `LOCAL` | local da letra: embutida (nas tags), arquivo (sidecar .lrc/.ttml ao lado do áudio) ou ambos (também lyrics_location no config.ini; padrão: embutida). Destino fora da escolha nunca apaga letra já existente |  |
 | `--multi-tags` |  | grava artistas, compositores e gêneros como tags múltiplas de verdade no próprio campo (vários valores separados, sem campos plurais extras); desligado, grava texto único "A, B" |  |
 | `--no-multi-tags` |  | desativa temporariamente a divisão de metadados em múltiplas tags (sobrescreve config.ini) |  |
 | `--booklet-only` |  | baixa apenas o Encarte Digital (Digital Booklet) e os PDFs extras (pula faixas) |  |
@@ -730,7 +740,7 @@ Sincroniza os favoritos da conta com o catálogo local (novos/removidos) e baixa
 | `--yes`, `-y` |  | não pede confirmação antes de baixar |  |
 | `--no-sentinel` |  | não grava o arquivo .streamrip.json nas pastas dos álbuns |  |
 | `-d`, `--directory` | `PASTA` | diretório para os downloads (padrão: "~/Qobuz Downloads") | `~/Qobuz Downloads` |
-| `--no-lrc-files` |  | não salva letras sincronizadas em arquivos .lrc externos |  |
+| `--no-lrc-files` |  | não salva a letra em arquivo externo (.lrc/.ttml); vale só embutida (legado de --lyrics-location embutida) |  |
 | `-q`, `--quality` | `QUALIDADE` | "qualidade" do áudio (5, 6, 7, 27) [320, LOSSLESS, 24B<=96KHZ, 24B>96KHZ] (padrão: 27) | `27` |
 | `--albums-only` |  | não baixa singles, EPs ou lançamentos de vários artistas (VA) |  |
 | `--no-m3u` |  | não cria arquivos .m3u ao baixar playlists |  |
@@ -750,10 +760,12 @@ Sincroniza os favoritos da conta com o catálogo local (novos/removidos) e baixa
 | `--delay` | `SEGUNDOS` | Aguarda uma quantidade específica de segundos entre o download das faixas (aceita frações, ex.: 0.5). |  |
 | `--playlist-as-albums` |  | Baixa itens de playlist usando a estrutura de pastas do álbum de origem. |  |
 | `--no-lyrics` |  | desativa a busca e injeção automática de letras para esta sessão. |  |
-| `--no-embed-lyrics` |  | não embute letras nas tags do arquivo de áudio (salva apenas como .lrc/.txt) |  |
+| `--no-embed-lyrics` |  | não embute letras nas tags do arquivo de áudio (salva apenas em arquivo .lrc/.ttml; legado de --lyrics-location arquivo) |  |
 | `--provedor`, `--lyrics-provider` | `NOME` | busca letras só nesta fonte: qobuz, lrcred, betterlyrics, binilyrics, lyricsplus, simpmusic, musixmatch, lrclib, unison, kugou ou megalobiz (vários: separe por vírgula ou repita a opção; a ordem da cascata não muda). Sem a opção, usa todas. SimpMusic requer um YouTube video ID disponível nos metadados. Também lê lyrics_providers do config.ini |  |
 | `--lyrics-word-sync` |  | grava letras sincronizadas por palavra (LRC estendido) quando a fonte oferece (TTML de BiniLyrics, LrcRed/BetterLyrics ou LyricsPlus); a maioria dos players só lê por linha |  |
 | `--lyrics-auto-translation` |  | tradução automática opt-in pelo Google Tradutor web não oficial: as linhas da letra são enviadas ao Google e ela só entra quando nenhuma fonte traz tradução humana (ou lyrics_auto_translation = true no config.ini; padrão desligado) |  |
+| `--lyrics-format` | `FORMATO` | formato da letra: lrc (principal intercalada original/tradução no mesmo timestamp), ttml ou ambos (também lyrics_format no config.ini; padrão: lrc). TTML embutido vai no campo LYRICS_TTML e em arquivo é sidecar .ttml |  |
+| `--lyrics-location` | `LOCAL` | local da letra: embutida (nas tags), arquivo (sidecar .lrc/.ttml ao lado do áudio) ou ambos (também lyrics_location no config.ini; padrão: embutida). Destino fora da escolha nunca apaga letra já existente |  |
 | `--multi-tags` |  | grava artistas, compositores e gêneros como tags múltiplas de verdade no próprio campo (vários valores separados, sem campos plurais extras); desligado, grava texto único "A, B" |  |
 | `--no-multi-tags` |  | desativa temporariamente a divisão de metadados em múltiplas tags (sobrescreve config.ini) |  |
 | `--booklet-only` |  | baixa apenas o Encarte Digital (Digital Booklet) e os PDFs extras (pula faixas) |  |

@@ -81,7 +81,7 @@ AUDIO_EXTENSIONS = (".flac", ".mp3")
 JOURNAL_DIRNAME = "organize_undo"
 # Relacionados da faixa: mesmo stem, renomeados junto (caixa-insensível).
 # ``.missing.txt`` vem antes de ``.txt`` para casar o sufixo mais longo.
-SIDECAR_SUFFIXES = (".missing.txt", ".lrc", ".txt", ".cue", ".log", ".nfo")
+SIDECAR_SUFFIXES = (".missing.txt", ".lrc", ".ttml", ".txt", ".cue", ".log", ".nfo")
 # Capa da faixa: mesmo stem + imagem (``01. Um.jpg`` ao lado do áudio).
 _CAPA_FAIXA_EXTENSOES = (".jpg", ".jpeg", ".png", ".webp")
 _KEEP_RUNS = 5

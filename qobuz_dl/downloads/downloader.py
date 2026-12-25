@@ -1067,10 +1067,16 @@ def _build_letras_report(
         idioma_original = lang.split("+")[0]
 
     destino_partes = []
-    if resultado.get("embedded"):
+    if resultado.get("embedded_lrc") or (
+        resultado.get("embedded") and not resultado.get("embedded_ttml")
+    ):
         destino_partes.append("metadata")
+    if resultado.get("embedded_ttml"):
+        destino_partes.append("TTML embutido")
     if resultado.get("saved_external"):
         destino_partes.append(".lrc/.txt")
+    if resultado.get("saved_ttml"):
+        destino_partes.append(".ttml")
 
     return {
         "situacao": situacao,
@@ -1083,6 +1089,9 @@ def _build_letras_report(
         ),
         "fonte": resultado.get("source") or "",
         "destino": " + ".join(destino_partes),
+        "formato": resultado.get("lyrics_format") or "",
+        "local": resultado.get("lyrics_location") or "",
+        "campo_traducao": resultado.get("translation_field") or "",
         "observacao": resultado.get("error") or "",
     }
 
@@ -4411,14 +4420,38 @@ class Download:
                 escreve juntas no fim; cada fonte tem um orcamento de espera
                 e e' pulada se passar dele.
                 """
+                if getattr(self.settings, "lyrics_destino_nenhum", False):
+                    # Embutida e arquivo desligados: nenhum destino,
+                    # nenhuma busca (e nada existente é apagado).
+                    return {
+                        "success": False,
+                        "source": None,
+                        "language": None,
+                        "synchronized": False,
+                        "bilingual": False,
+                        "translation_kind": "",
+                        "embedded": False,
+                        "saved_external": False,
+                        "saved_ttml": False,
+                        "embedded_lrc": False,
+                        "embedded_ttml": False,
+                        "lyrics_format": getattr(self.settings, "lyrics_format", "lrc"),
+                        "lyrics_location": getattr(
+                            self.settings, "lyrics_location", "embutida"
+                        ),
+                        "translation_field": None,
+                        "error": None,
+                    }
                 with vigiar("buscando letra", item=track_title, motivo="aguardando"):
                     resultado_letras = self.lyrics_engine.fetch_and_inject(
                         file_path=final_file,
                         artist=search_artist,
                         track=track_title,
                         album=search_album,
-                        save_lrc=not self.no_lrc_files,
-                        embed_lyrics=getattr(self.settings, "embed_lyrics", True),
+                        lyrics_format=getattr(self.settings, "lyrics_format", "lrc"),
+                        lyrics_location=getattr(
+                            self.settings, "lyrics_location", "embutida"
+                        ),
                         qobuz_lyrics_response=qobuz_lyrics_response,
                         qobuz_translation_response=qobuz_translation_response,
                         track_number=track_no,

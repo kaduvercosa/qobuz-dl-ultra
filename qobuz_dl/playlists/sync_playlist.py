@@ -525,9 +525,10 @@ async def sync_playlist(qobuz_dl, url, folder, auto_confirm=False):
             else:
                 deletions_ok = False
 
-            lrc_path = os.path.splitext(fpath)[0] + ".lrc"
-            if os.path.isfile(lrc_path) and not _remove_orphan(lrc_path):
-                deletions_ok = False
+            for extensao in (".lrc", ".ttml"):
+                sidecar_path = os.path.splitext(fpath)[0] + extensao
+                if os.path.isfile(sidecar_path) and not _remove_orphan(sidecar_path):
+                    deletions_ok = False
 
         remove_links(target_folder, orphan_links)
 

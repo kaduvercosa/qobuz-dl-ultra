@@ -102,6 +102,11 @@ _PADROES_QOBUZ: dict[str, str] = {
     "embedded_art_size": "org",
     "saved_art_size": "org",
     "only_synced_lyrics": "false",
+    # Formato x local da letra, independentes (padrão aprovado
+    # lrc + embutida; TTML opcional). lyrics_ttml=true legado migra
+    # p/ ambos/ambos na leitura e não entra no completar.
+    "lyrics_format": "lrc",
+    "lyrics_location": "embutida",
     "lyrics_word_sync": "false",
     # Tradução automática opt-in (Google Tradutor web não oficial;
     # padrão desligado, igual ao tidal-dl-ultra). Com o ultra-core
@@ -231,6 +236,8 @@ FORA_DA_TABELA: frozenset[str] = frozenset(
         "fetch_lyrics",
         "embed_lyrics",
         "no_lrc_files",
+        "lyrics",
+        "save_lrc",
         "fetch_translation",
         "lyrics_translation_lang",
         "disable_keyring",
@@ -267,9 +274,28 @@ def faltando(cfg: configparser.ConfigParser, secao: str) -> dict[str, str]:
 
 
 def preencher(secao_cfg: configparser.SectionProxy) -> list[str]:
-    """Grava na seção as opções que faltam; devolve as chaves acrescentadas."""
+    """Grava na seção as opções que faltam; devolve as chaves acrescentadas.
+
+    ``lyrics_format``/``lyrics_location`` não nascem por cima de
+    legado explícito (``lyrics_ttml``/``lyrics``/``save_lrc``/
+    ``embed_lyrics``/``no_lrc_files``): a leitura migra o legado e
+    gravar o padrão mudaria o destino de quem já tinha escolha.
+    """
     acrescentadas: list[str] = []
+    legado_letra = any(
+        chave in secao_cfg
+        for chave in (
+            "lyrics_ttml",
+            "lyrics",
+            "save_lrc",
+            "embed_lyrics",
+            "no_lrc_files",
+            "fetch_lyrics",
+        )
+    )
     for chave, valor in CONFIG_PADROES.items():
+        if chave in ("lyrics_format", "lyrics_location") and legado_letra:
+            continue
         if chave not in secao_cfg:
             secao_cfg[chave] = valor
             acrescentadas.append(chave)

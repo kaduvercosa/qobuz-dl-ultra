@@ -507,16 +507,17 @@ def _rewrite_m3u(pl_dir: Any, mapping: Any) -> None:
 
 
 def _move_or_drop_lrc(src: Any, dst: Any) -> None:
-    """.lrc ao lado do arquivo apagado: vai pro álbum se lá não houver, senão some."""
-    s = os.path.splitext(src)[0] + ".lrc"
-    if not os.path.isfile(s):
-        return
-    d = os.path.splitext(dst)[0] + ".lrc"
-    with contextlib.suppress(OSError):
-        if os.path.exists(d):
-            os.remove(s)
-        else:
-            replace_atomic(s, d)
+    """Sidecars (.lrc/.ttml) do arquivo apagado: vão pro álbum ou somem."""
+    for extensao in (".lrc", ".ttml"):
+        s = os.path.splitext(src)[0] + extensao
+        if not os.path.isfile(s):
+            continue
+        d = os.path.splitext(dst)[0] + extensao
+        with contextlib.suppress(OSError):
+            if os.path.exists(d):
+                os.remove(s)
+            else:
+                replace_atomic(s, d)
 
 
 def _prune_empty_dirs(start: Any, stop: Any) -> None:

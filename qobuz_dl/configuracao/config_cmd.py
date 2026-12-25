@@ -74,6 +74,8 @@ OCULTO = "<redacted>"
 # precisa saber do `--nova`.
 OPCOES_COM_LISTA: dict[str, tuple[str, ...]] = {
     "interactive_layout": ui.LAYOUTS_INTERATIVOS,
+    "lyrics_format": ("lrc", "ttml", "ambos"),
+    "lyrics_location": ("embutida", "arquivo", "ambos"),
 }
 
 # Preferências comuns, agrupadas por tarefa e com opções legíveis. O menu
@@ -168,9 +170,23 @@ _PREFERENCIAS: tuple[dict[str, Any], ...] = (
     },
     {
         "grupo": "Tags, letras e capas",
-        "rotulo": "Salvar arquivo .lrc separado",
-        "chave": "save_lrc",
-        "opcoes": (("true", "Sim"), ("false", "Não")),
+        "rotulo": "Formato da letra",
+        "chave": "lyrics_format",
+        "opcoes": (
+            ("lrc", "LRC (principal intercalada original + tradução)"),
+            ("ttml", "TTML (tradução no cabeçalho, palavra por palavra)"),
+            ("ambos", "LRC e TTML"),
+        ),
+    },
+    {
+        "grupo": "Tags, letras e capas",
+        "rotulo": "Onde gravar a letra",
+        "chave": "lyrics_location",
+        "opcoes": (
+            ("embutida", "Embutida no arquivo de áudio"),
+            ("arquivo", "Arquivo separado (.lrc/.ttml ao lado)"),
+            ("ambos", "Embutida e arquivo separado"),
+        ),
     },
     {
         "grupo": "Tags, letras e capas",

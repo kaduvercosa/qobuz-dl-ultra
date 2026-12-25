@@ -1227,6 +1227,20 @@ def _mostrar_letras(letras: Any) -> None:
         )
     else:
         painel.kv("Arquivo .lrc ao lado", "nenhum")
+    if letras.get("campo_traducao"):
+        painel.kv("Campo de tradução", f"sim ({letras['campo_traducao']})")
+    painel.kv(
+        "TTML embutido (LYRICS_TTML)",
+        "sim" if letras.get("ttml_embutido") else "não",
+    )
+    ttml = letras.get("ttml")
+    if ttml:
+        painel.kv(
+            "Arquivo .ttml ao lado",
+            f"{ttml['arquivo']} ({ttml['linhas']} linhas)",
+        )
+    else:
+        painel.kv("Arquivo .ttml ao lado", "nenhum")
     painel.emit(lead=False)
 
 

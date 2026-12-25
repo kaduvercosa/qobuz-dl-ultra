@@ -58,7 +58,10 @@ class TestDefaults:
         assert s.default_limit == 500  # padrão do assistente (lote 1)
         assert s.no_m3u is False
         assert s.embed_art is False
-        assert s.lrc_files is True
+        # Padrão aprovado: lrc + embutida (sem sidecar .lrc).
+        assert s.lyrics_format == "lrc"
+        assert s.lyrics_location == "embutida"
+        assert s.lrc_files is False
         assert s.embed_lyrics is True
         assert s.multiple_disc_prefix == "CD"
         assert s.fallback_folder_format == DEFAULT_FOLDER
@@ -233,13 +236,16 @@ class TestFromArgumentsConfigparser:
 
         assert s.lrc_files is False
 
-    def test_lrc_files_liga_por_padrao_sem_no_lrc_files(self):
+    def test_padrao_sem_config_e_lrc_embutida_sem_sidecar(self):
         args = _args()
         config = _config()
 
         s = QobuzDLSettings.from_arguments_configparser(args, config)
 
-        assert s.lrc_files is True
+        assert s.lyrics_format == "lrc"
+        assert s.lyrics_location == "embutida"
+        assert s.lrc_files is False
+        assert s.embed_lyrics is True
 
     def test_no_embed_lyrics_no_cli_forca_false_mesmo_com_config_true(self):
         args = _args(no_embed_lyrics=True)

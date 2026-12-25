@@ -22,6 +22,8 @@
 
 ## Concluído recentemente
 
+- [ ] Preparação da 2.8.3 em 2026-12-25: `lyrics_format`/`lyrics_location` + TTML opcional sobre ultra-core 0.10.6 (já no PyPI, núcleo primeiro), bump/pin e sincronia README/README.en/docs/wiki-fonte/SKILL/CHANGELOG distinguindo PyPI 2.8.2 de master 2.8.3 preparada; lançamento (release de corpo vazio + changelog automático integral + PyPI + wiki só depois) na sequência aprovada. Validação em aparelho/conta real segue pendente com o dono.
+
 - [x] Lançamento da 2.8.2 em 2026-12-25: ultra-core 0.10.5 no PyPI primeiro (núcleo primeiro), PR #132 mergeado verde (CI/devin/codecov), release `v2.8.2` de corpo vazio + changelog automático integral (3.783 bytes), PyPI 2.8.2 confirmado com clean install (ultra-core 0.10.5), sincronização pós-release de README/README.en/docs/wiki-fonte/SKILL/todo/CHANGELOG e wiki republicada só depois do PyPI. Branch `release/2.8.0` divergida mantida (4 commits únicos, PR #123 fechado sem merge; sem prova de conteúdo substituído, não apagar). Validação em aparelho real segue pendente com o dono.
 
 - [x] Lançamento da 2.8.1 em 2026-12-25: PR #128 (pin `ultra-core>=0.10.4,<0.11`) mergeado com CI/devin/codecov verdes, release `v2.8.1` criada com corpo vazio sobre `fff55cb`, Publish e Changelog automático verdes, corpo editado só com o artifact integral (8.151 bytes), PyPI 2.8.1 confirmado e clean install do PyPI (ultra-core 0.10.4). Wiki republicada depois do PyPI confirmado, com sidebar sem links vermelhos de âncora. Validação em aparelho real segue pendente com o dono.

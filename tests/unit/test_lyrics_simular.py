@@ -33,7 +33,7 @@ def _buscar(eng, **extra):
 
 def test_motor_em_simulacao_acha_a_letra_mas_nao_grava():
     eng = _engine()
-    res = _buscar(eng, dry_run=True)
+    res = _buscar(eng, dry_run=True, lyrics_location="ambos")
     assert res["success"] and res["source"] == "Fake" and res["language"] == "en"
     assert res["embedded"] and res["saved_external"]
     eng._inject_metadata.assert_not_called()
@@ -42,7 +42,7 @@ def test_motor_em_simulacao_acha_a_letra_mas_nao_grava():
 
 def test_motor_sem_simulacao_continua_gravando():
     eng = _engine()
-    assert _buscar(eng)["success"]
+    assert _buscar(eng, lyrics_location="ambos")["success"]
     eng._inject_metadata.assert_called_once()
     eng._save_lrc_file.assert_called_once()
 

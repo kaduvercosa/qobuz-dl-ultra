@@ -258,6 +258,24 @@ def check_config(config_file: str) -> list[Check]:
                     "(use um nome, ex.: red/vermelho, ou R;G;B)",
                 )
             )
+    # Formato/local da letra efetivos (com migração do legado
+    # lyrics_ttml/lyrics/save_lrc): inválido é FAIL com os aceitos.
+    try:
+        from qobuz_dl.settings import resolver_formato_local_letra
+
+        formato, local, legado_ttml, nenhum = resolver_formato_local_letra(
+            {}, cfg, section
+        )
+        detalhe = (
+            "nenhum destino (embutida e arquivo desligados)"
+            if nenhum
+            else f"lyrics_format={formato}, lyrics_location={local}"
+        )
+        if legado_ttml:
+            detalhe += " (lyrics_ttml=true legado migrado)"
+        out.append(Check(PASS, "Letras (formato/local)", detalhe))
+    except Exception as exc:  # ErroConfig do núcleo / ValueError
+        out.append(Check(FAIL, "Letras (formato/local)", str(exc)))
     from qobuz_dl import auth as _auth
 
     disable_kr = _auth.resolver_disable_keyring(cfg, section)

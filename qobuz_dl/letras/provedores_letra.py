@@ -20,13 +20,31 @@ from ultra_core.letras.provedores import (
     _APELIDOS_PROVEDOR as _APELIDOS_PROVEDOR,
 )
 from ultra_core.letras.provedores import (
+    FORMATOS_LETRA as FORMATOS_LETRA,
+)
+from ultra_core.letras.provedores import (
+    LOCAIS_LETRA as LOCAIS_LETRA,
+)
+from ultra_core.letras.provedores import (
     PROVEDORES_DE_LETRA as PROVEDORES_DE_LETRA,
 )
 from ultra_core.letras.provedores import (
     PROVEDORES_ROTULOS as PROVEDORES_ROTULOS,
 )
 from ultra_core.letras.provedores import (
+    DestinosLetra as DestinosLetra,
+)
+from ultra_core.letras.provedores import (
     OpcoesLetra as OpcoesLetra,
+)
+from ultra_core.letras.provedores import (
+    destinos_letra as destinos_letra,
+)
+from ultra_core.letras.provedores import (
+    normalizar_formato_letra as normalizar_formato_letra,
+)
+from ultra_core.letras.provedores import (
+    normalizar_local_letra as normalizar_local_letra,
 )
 from ultra_core.letras.provedores import (
     normalizar_provedores_de_letra as normalizar_provedores_de_letra,

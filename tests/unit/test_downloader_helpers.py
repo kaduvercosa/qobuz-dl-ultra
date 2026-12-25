@@ -38,6 +38,9 @@ def test_build_letras_report_success_bilingual():
         "traducao_disponivel": True,
         "fonte": "lrclib",
         "destino": "metadata + .lrc/.txt",
+        "formato": "",
+        "local": "",
+        "campo_traducao": "",
         "observacao": "",
     }
 

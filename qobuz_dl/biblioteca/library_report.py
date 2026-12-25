@@ -313,14 +313,19 @@ def diagnose(
 
 
 def _has_lrc_sidecar(path: str) -> bool:
-    """A letra externa conta como presente se o .lrc irmão não estiver vazio."""
-    try:
-        with open(
-            os.path.splitext(path)[0] + ".lrc", encoding="utf-8", errors="replace"
-        ) as handle:
-            return any(line.strip() for line in handle)
-    except OSError:
-        return False
+    """Letra externa presente se o sidecar irmão (.lrc/.ttml) tem conteúdo."""
+    for extensao in (".lrc", ".ttml"):
+        try:
+            with open(
+                os.path.splitext(path)[0] + extensao,
+                encoding="utf-8",
+                errors="replace",
+            ) as handle:
+                if any(line.strip() for line in handle):
+                    return True
+        except OSError:
+            continue
+    return False
 
 
 def inspect_file(path: str, *, stems_com_lrc: Optional[set] = None) -> dict:
