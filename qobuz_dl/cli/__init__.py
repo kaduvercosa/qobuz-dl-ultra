@@ -2582,6 +2582,7 @@ async def _retry_fila(qobuz: Any, arguments: Any) -> int:
                     and not _fila.tem_destino_guardado(flags_item)
                 ):
                     extras_retry = ["-d", destino_sessao]
+                anel_base, anel_escala = coletor.base_anel_atual()
                 dados = await _fila.delegar_item(
                     item,
                     posicao,
@@ -2590,6 +2591,9 @@ async def _retry_fila(qobuz: Any, arguments: Any) -> int:
                     sessao_atalho=True,
                     modo=_fila.MODO_RETRY,
                     extra_flags=extras_retry,
+                    anel_base=anel_base,
+                    anel_escala=anel_escala,
+                    token_ativo=fila_obj.token_ativo,
                 )
                 detalhe_dono = _fila.detalhe_do_json(dados)
                 if not detalhe_dono["completo"]:
@@ -3394,17 +3398,47 @@ _AGUARDA_USUARIO = {
     "watch",
     "config",
     "cfg",
-    # Download/fila já instrumentam os waits de dentro (retry, letras,
-    # capa, MusicBrainz): o vigia do modo é fundo, sem permanente.
+}
+
+# Download/fila/retry NÃO ganham vigia do modo inteiro: no terminal a
+# árvore de downloads paralelos/barra já é o progresso, e a linha viva
+# de fundo (`[*] processando a fila: aguardando · 12s`) intercalava na
+# árvore como heartbeat -- heartbeat é do Atalho (banner/`progress`),
+# não do terminal. Espera real de dentro (retry/429, letras, capa,
+# MusicBrainz, travas) continua avisando pelo próprio ponto, conforme
+# o desenho; no Atalho o banner segue igual.
+_SEM_VIGIA_DO_MODO = {
     "dl",
     "download",
     "fun",
     "lucky",
+    "search",
+    "interactive",
+    "i",
+    "sync-playlist",
+    "sp",
+    "import-playlist",
+    "ip",
+    "sync-favorites",
+    "sf",
     "fila",
     "retry",
     "adicionar",
     "add",
 }
+
+
+def _vigia_do_modo(argv: list[str]) -> tuple[str, str, bool] | None:
+    """(operação, serviço, aguardando_usuário) do vigia do modo, ou None.
+
+    None = sem heartbeat do modo (download/fila/retry/adicionar): só os
+    avisos de demora reais instrumentados dentro do download.
+    """
+    comando = _find_command(argv) or "dl"
+    if comando in _SEM_VIGIA_DO_MODO:
+        return None
+    aguardando = comando in _AGUARDA_USUARIO
+    return _OPERACOES_DEMORA.get(comando, "processando"), "", aguardando
 
 
 def _configurar_demora_da_cli(argv: list[str]) -> Any:
@@ -3453,31 +3487,32 @@ async def async_main() -> None:
 
     O vigia do modo cobre o despacho inteiro (organize, inspect,
     duplicates, cleanup, doctor, reconcile, tags, lyrics, sync, watch,
-    hooks, login, fila, retry, download...); os waits conhecidos de
-    dentro (retry/429, letras, capa, MusicBrainz, travas) instrumentam
-    os próprios pontos e agregam no mesmo aviso. Resumo de esperas
-    >= 30 s sai no fim, mesmo com ``SystemExit`` do comando.
+    hooks, login...), menos download/fila/retry/adicionar: no terminal
+    quem mostra progresso é a árvore/barra e heartbeat é só do Atalho
+    (banner/`progress`); os waits conhecidos de dentro (retry/429,
+    letras, capa, MusicBrainz, travas) instrumentam os próprios pontos
+    e agregam no mesmo aviso. Resumo de esperas >= 30 s sai no fim,
+    mesmo com ``SystemExit`` do comando.
     """
+    from contextlib import nullcontext
+
     from qobuz_dl.auxiliares.demora import vigia_padrao, vigiar_async
 
     argv = list(sys.argv[1:])
     _configurar_demora_da_cli(argv)
-    comando = _find_command(argv) or "dl"
-    operacao = _OPERACOES_DEMORA.get(comando, "processando")
-    # sync-favorites --every: a pausa entre rodadas é o desenho do
-    # modo; o vigia do comando não gera permanente por ela (a espera
-    # conhecida interna mostra a contagem).
-    aguardando = comando in _AGUARDA_USUARIO or (
-        comando in ("sync-favorites", "sf")
-        and any(arg == "--every" or arg.startswith("--every=") for arg in argv)
-    )
-    try:
-        async with vigiar_async(
+    vigia_modo = _vigia_do_modo(argv)
+    if vigia_modo is None:
+        contexto: Any = nullcontext()
+    else:
+        operacao, servico, aguardando = vigia_modo
+        contexto = vigiar_async(
             operacao,
-            servico="Qobuz" if comando in ("dl", "download", "fun", "lucky") else "",
+            servico=servico,
             motivo="usuario" if aguardando else "processando",
             aguardando_usuario=aguardando,
-        ):
+        )
+    try:
+        async with contexto:
             await _async_main_sem_vigia()
     finally:
         vigia_padrao().emitir_resumo()

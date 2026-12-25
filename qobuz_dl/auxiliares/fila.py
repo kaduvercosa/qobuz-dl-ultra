@@ -130,6 +130,16 @@ MODO_RETRY = "retry"
 SEM_FALHA = "Nenhuma falha para repetir."  # retry sem falho: texto, código 0
 TITULO_MAX = 32  # banner do iOS: toda tela do retry cabe em 32
 ENV_RESULTADO = "ULTRA_DL_FILA_RESULTADO"
+# Anel cumulativo da rodada: base (feito/total em unidades do anel) que o
+# consumidor passa ao delegado p/ o `progress` dele continuar de onde a
+# rodada parou -- o a-Shell guarda o maior `done` da sessão e rejeita um
+# menor, então link novo nunca pode zerar o anel (20000/20000 e depois um
+# álbum de 17 faixas em 17000 nunca avançava: timeout do iOS).
+ENV_ANEL = "ULTRA_DL_FILA_ANEL"
+ENV_ANEL_ESCALA = "ULTRA_DL_FILA_ANEL_ESCALA"
+# Token do dono da marca `ativo`: só quem reservou renova/apaga a marca;
+# o delegado recebe o token do consumidor p/ renovar a mesma marca.
+ENV_TOKEN_ATIVO = "ULTRA_DL_FILA_TOKEN_ATIVO"
 _PERFIL_VALIDO = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$")
 _PERFIL_RESERVADO = {"con", "prn", "aux", "nul"}
 
@@ -278,6 +288,30 @@ def posicao_sessao(ambiente: Any = None) -> tuple[int, int] | None:
         return (1, 1)
     indice, total = int(achado.group(1)), int(achado.group(2))
     return (max(1, indice), max(1, total, indice))
+
+
+def base_anel_ambiente(ambiente: Any = None) -> tuple[int, int]:
+    """Base cumulativa do anel da sessão externa (`ULTRA_DL_FILA_ANEL=n/m`).
+
+    Sem sessão/base válida devolve ``(0, 0)``: anel novo, como antes.
+    """
+    amb = os.environ if ambiente is None else ambiente
+    if str(amb.get(ENV_SESSAO, "")).strip() not in ("1", "true", "sim"):
+        return (0, 0)
+    achado = re.fullmatch(r"(\d+)/(\d+)", str(amb.get(ENV_ANEL, "")).strip())
+    if achado is None:
+        return (0, 0)
+    feito, total = int(achado.group(1)), int(achado.group(2))
+    return (feito, max(total, feito))
+
+
+def escala_anel_ambiente(ambiente: Any = None) -> int:
+    """Escala do anel combinada com o consumidor (0 = usar a própria)."""
+    amb = os.environ if ambiente is None else ambiente
+    if str(amb.get(ENV_SESSAO, "")).strip() not in ("1", "true", "sim"):
+        return 0
+    bruto = str(amb.get(ENV_ANEL_ESCALA, "")).strip()
+    return int(bruto) if bruto.isdigit() else 0
 
 
 def link_curto(link: str, limite: int = 40) -> str:
@@ -1369,6 +1403,11 @@ class Fila:
         # item reivindicado/limpo por outro processo falha no rename e é
         # pulado. None = sem snapshot.
         self._snapshot_pendentes: list[Item] | None = None
+        # Token do dono da marca `ativo` que ESTE objeto reservou/renova.
+        # Delegado herda o token do consumidor pelo ambiente e renova a
+        # marca dele; objeto sem token nunca rouba nem apaga marca alheia.
+        self._token_ativo = str(os.environ.get(ENV_TOKEN_ATIVO, "")).strip()
+        self._reservou_ativo = False
 
     # -- arquivos ----------------------------------------------------------
     def _garantir(self) -> None:
@@ -2076,10 +2115,32 @@ class Fila:
 
         Arquivo de lista grava o caminho absoluto: o retry pode rodar
         de outra pasta com um homônimo e não pode trocar o pedido.
+
+        Dedup: o mesmo pedido (link+perfil+flags) já na fila não duplica
+        -- falho existente só ganha tentativa/motivo/nome novos, pendente
+        ou em andamento continua sendo o pedido (nada a registrar).
         """
         if os.path.isfile(str(link).strip()):
             link = os.path.abspath(str(link).strip())
         try:
+            chave = chave_geral(link)
+            if chave is not None:
+                pendentes, andamento, falhos = self._listar_sem_migrar()
+                for existente in pendentes + andamento:
+                    if (
+                        chave_geral(existente.link) == chave
+                        and existente.perfil == perfil
+                        and list(existente.flags) == list(flags)
+                    ):
+                        return
+                for existente in falhos:
+                    if (
+                        chave_geral(existente.link) == chave
+                        and existente.perfil == perfil
+                        and list(existente.flags) == list(flags)
+                    ):
+                        self.falhar(existente, motivo, nome=nome)
+                        return
             self._garantir()
             base = self._base_nova()
             temporario = os.path.join(self.dir, f".tmp-{base}")
@@ -2467,21 +2528,116 @@ class Fila:
     def _caminho_ativo(self) -> str:
         return os.path.join(self.dir, ARQUIVO_ATIVO)
 
-    def marcar_ativo(self) -> None:
+    @property
+    def token_ativo(self) -> str:
+        """Token do dono da marca (p/ passar ao delegado), ou ``""``."""
+        return self._token_ativo if self._reservou_ativo else ""
+
+    def _token_da_marca(self) -> str:
+        """Token gravado na marca `ativo` (``""`` = marca antiga/sem dono)."""
+        try:
+            with open(self._caminho_ativo, encoding="utf-8") as arquivo:
+                linhas = arquivo.read().splitlines()
+        except OSError:
+            return ""
+        return linhas[1].strip() if len(linhas) > 1 else ""
+
+    def _gravar_marca(self, token: str) -> None:
+        self._garantir()
+        temporario = os.path.join(self.dir, f".tmp-ativo-{uuid.uuid4().hex}")
+        with open(temporario, "w", encoding="utf-8") as arquivo:
+            arquivo.write(f"{self._relogio():.0f}\n{token}\n")
+        _com_retry_windows(lambda: os.replace(temporario, self._caminho_ativo))
+
+    def reservar_ativo(self) -> bool:
+        """Reserva a marca `ativo` ANTES de recuperar órfão/baixar.
+
+        False se outro consumidor já detém a marca (recente): quem chama
+        não mexe em `.andamento` alheio. A criação é exclusiva
+        (``O_EXCL``); marca vencida é retirada e a criação repetida, então
+        dois consumidores que largam juntos não reservam os dois.
+        """
+        if self.esta_ativo():
+            return False
+        token = uuid.uuid4().hex
         try:
             self._garantir()
-            temporario = os.path.join(self.dir, f".tmp-ativo-{uuid.uuid4().hex}")
-            with open(temporario, "w", encoding="utf-8") as arquivo:
-                arquivo.write(f"{self._relogio():.0f}\n")
-            _com_retry_windows(lambda: os.replace(temporario, self._caminho_ativo))
+            for _tentativa in range(3):
+                try:
+                    descritor = os.open(
+                        self._caminho_ativo, os.O_CREAT | os.O_EXCL | os.O_WRONLY
+                    )
+                except FileExistsError:
+                    if self.esta_ativo():
+                        return False  # outro reservou/renovou agora
+                    # Marca vencida (comando morto): retira e tenta de novo.
+                    try:
+                        os.rename(
+                            self._caminho_ativo,
+                            self._caminho_ativo + f".vencida-{uuid.uuid4().hex}",
+                        )
+                    except OSError:
+                        return self.esta_ativo() is False and self._confirmar(token)
+                    continue
+                with os.fdopen(descritor, "w", encoding="utf-8") as arquivo:
+                    arquivo.write(f"{self._relogio():.0f}\n{token}\n")
+                return self._confirmar(token)
+        except OSError as exc:
+            logger.debug("fila: não consegui reservar a marca (%s)", exc)
+        return False
+
+    def _confirmar(self, token: str) -> bool:
+        if self._token_da_marca() != token:
+            return False  # outro consumidor venceu a corrida
+        self._token_ativo = token
+        self._reservou_ativo = True
+        # Mesmo processo (vigia de saída forçada) e delegado encontram o
+        # token do dono pelo ambiente, sem objeto compartilhado.
+        os.environ[ENV_TOKEN_ATIVO] = token
+        return True
+
+    def marcar_ativo(self) -> None:
+        """Renova a marca se ela é nossa (ou cria, sem dono recente).
+
+        Marca recente de outro dono nunca é roubada: delegado renova com
+        o token do consumidor (ambiente), consumidor renova com o token
+        que reservou. Sem token e sem marca recente, cria uma nova (o
+        caminho antigo de quem só marca presença).
+        """
+        try:
+            dono = self._token_da_marca()
+            if self.esta_ativo() and dono and dono != self._token_ativo:
+                return  # marca alheia recente: não rouba
+            if not self._token_ativo:
+                self._token_ativo = uuid.uuid4().hex
+                self._reservou_ativo = True
+            self._gravar_marca(self._token_ativo)
         except OSError as exc:
             logger.debug("fila: não consegui renovar a marca (%s)", exc)
 
     def limpar_ativo(self) -> None:
+        """Apaga a marca só se ela é nossa (token confere).
+
+        Delegado (sessão externa, token herdado) nunca apaga a marca do
+        consumidor; o próprio consumidor -- inclusive outro objeto no
+        mesmo processo, com o token do ambiente -- apaga a sua.
+        """
+        if not self._token_ativo:
+            return
+        if not self._reservou_ativo and str(os.environ.get(ENV_SESSAO, "")).strip() in (
+            "1",
+            "true",
+            "sim",
+        ):
+            return
         try:
-            _com_retry_windows(lambda: os.remove(self._caminho_ativo))
+            if self._token_da_marca() == self._token_ativo:
+                _com_retry_windows(lambda: os.remove(self._caminho_ativo))
+                if os.environ.get(ENV_TOKEN_ATIVO, "") == self._token_ativo:
+                    os.environ.pop(ENV_TOKEN_ATIVO, None)
         except OSError:
             pass  # a marca já não existe: nada a limpar
+        self._reservou_ativo = False
 
     def esta_ativo(self) -> bool:
         try:
@@ -2692,6 +2848,9 @@ def ambiente_delegacao(
     diretorio: str,
     resultado: str = "",
     modo: str = "",
+    anel_base: tuple[int, int] = (0, 0),
+    anel_escala: int = 0,
+    token_ativo: str = "",
 ) -> dict[str, str]:
     """Ambiente da sessão externa: posição na fila + perfil do item.
 
@@ -2699,12 +2858,30 @@ def ambiente_delegacao(
     prefixar o banner com `Fila i/N ·`, suprimir o resumo do link e
     devolver só o JSON p/ o consumidor agregar. A pasta da fila vai junto
     p/ andamento/nomes serem os compartilhados; o perfil do consumidor
-    nunca vaza p/ o dono (vale o do item, ou o padrão dele).
+    nunca vaza p/ o dono (vale o do item, ou o padrão dele). A base do
+    anel cumulativo (`ULTRA_DL_FILA_ANEL=n/m` + escala) faz o `progress`
+    do dono continuar acima do maior `done` já enviado na rodada, e o
+    token do dono da marca `ativo` faz o delegado renovar a marca do
+    consumidor em vez de criar/roubar outra.
     """
     ambiente = dict(os.environ)
     ambiente["PYTHONIOENCODING"] = "utf-8"
     ambiente[ENV_SESSAO] = "1"
     ambiente[ENV_POSICAO] = f"{indice}/{total}"
+    base_n, base_m = int(anel_base[0]), int(anel_base[1])
+    if base_n > 0 or base_m > 0:
+        ambiente[ENV_ANEL] = f"{base_n}/{max(base_m, base_n)}"
+    else:
+        ambiente.pop(ENV_ANEL, None)
+    if anel_escala > 0:
+        ambiente[ENV_ANEL_ESCALA] = str(int(anel_escala))
+    else:
+        ambiente.pop(ENV_ANEL_ESCALA, None)
+    token = token_ativo or str(ambiente.get(ENV_TOKEN_ATIVO, "")).strip()
+    if token:
+        ambiente[ENV_TOKEN_ATIVO] = token
+    else:
+        ambiente.pop(ENV_TOKEN_ATIVO, None)
     if modo:
         ambiente[ENV_MODO] = modo
     else:
@@ -2767,6 +2944,9 @@ async def delegar_item(
     executar: Callable[..., Awaitable[Any]] | None = None,
     extra_flags: Iterable[str] = (),
     modo: str = "",
+    anel_base: tuple[int, int] = (0, 0),
+    anel_escala: int = 0,
+    token_ativo: str = "",
 ) -> dict[str, Any]:
     """Roda o programa dono p/ um item; devolve o JSON dele (ou {}).
 
@@ -2788,7 +2968,15 @@ async def delegar_item(
             diretorio, f".resultado-{uuid.uuid4().hex}.json"
         )
     ambiente = ambiente_delegacao(
-        item, indice, total, diretorio, resultado=arquivo_resultado, modo=modo
+        item,
+        indice,
+        total,
+        diretorio,
+        resultado=arquivo_resultado,
+        modo=modo,
+        anel_base=anel_base,
+        anel_escala=anel_escala,
+        token_ativo=token_ativo,
     )
     try:
         if executar is not None:  # costura de teste
@@ -2920,6 +3108,8 @@ async def _rodar_ios(
 
     def _renovar() -> None:
         fila_local = Fila(diretorio)
+        # Renova a marca do consumidor (token dele), nunca cria outra.
+        fila_local._token_ativo = str(ambiente.get(ENV_TOKEN_ATIVO, "")).strip()
         while not parar.wait(5.0):
             fila_local.marcar_ativo()
 
@@ -3044,7 +3234,9 @@ async def consumir(
     *,
     delegar: Callable[..., Awaitable[dict[str, Any]]] | None = None,
     sessao_atalho: bool = False,
-    ao_item: Callable[[Item, int, int, int], None] | None = None,
+    ao_item: (
+        Callable[[Item, int, int, int], tuple[tuple[int, int], int] | None] | None
+    ) = None,
     ao_item_fim: Callable[[ItemResultado], None] | None = None,
     restricoes: Iterable[str] = (),
     detalhe_de: Callable[[Item | None], dict[str, Any]] | None = None,
@@ -3062,19 +3254,20 @@ async def consumir(
       e a fila segue; `qobuz-dl retry` baixa o que faltou (`repetir`
       só devolve). Ctrl+C devolve o item à fila.
     * `ao_link(i, total, esperando)` avisa o banner; `ao_item`/`ao_item_fim`
-      alimentam o anel por link e o resumo final único.
+      alimentam o anel cumulativo da rodada e o resumo final único.
     """
     f = fila or Fila()
-    if f.esta_ativo():
+    f._antes_de_ler()  # importa a fila antiga (só sem consumidor ativo)
+    # Reserva ANTES de recuperar órfão: `.andamento` de outro consumidor
+    # vivo nunca volta à fila pelas nossas mãos.
+    if not f.reservar_ativo():
         raise FilaOcupada(
             "Outro download da fila já está rodando "
             f"(se ele foi encerrado, aguarde {ATIVO_VALIDADE_S:.0f} s)."
         )
-    f._antes_de_ler()  # importa a fila antiga antes de recuperar andamento
     voltaram = f.recuperar_andamento()
     if voltaram:
         logger.debug("fila: %d link(s) de uma execução anterior voltaram", voltaram)
-    f.marcar_ativo()
 
     async def _bater() -> None:
         while True:
@@ -3181,8 +3374,14 @@ async def consumir(
                     item_virtual.nome_legivel = nome_real
             if ao_link is not None:
                 ao_link(resultado.links, total, esperando)
+            anel_base: tuple[int, int] = (0, 0)
+            anel_escala = 0
             if ao_item is not None:
-                ao_item(item_virtual, resultado.links, total, esperando)
+                # O banner devolve a base cumulativa do anel p/ o
+                # delegado continuar acima do maior `done` da rodada.
+                retorno = ao_item(item_virtual, resultado.links, total, esperando)
+                if isinstance(retorno, tuple) and len(retorno) == 2:
+                    anel_base, anel_escala = retorno
             antes = problemas() if problemas is not None else 0
             motivo = ""
             dados: dict[str, Any] = {}
@@ -3225,6 +3424,9 @@ async def consumir(
                         f.dir,
                         sessao_atalho=sessao_atalho,
                         extra_flags=extras,
+                        anel_base=anel_base,
+                        anel_escala=anel_escala,
+                        token_ativo=f.token_ativo,
                     )
                 elif (
                     item_virtual.dono == PROGRAMA_LOCAL
@@ -3404,23 +3606,26 @@ async def consumir_falhos(
     `FilaOcupada` com outro consumidor ativo (avisa sem mexer) e
     `ValueError` se `somente` não apontar p/ um falho existente."""
     f = fila or Fila()
-    if f.esta_ativo():
+    f._antes_de_ler()  # importa a fila antiga (só sem consumidor ativo)
+    # Reserva ANTES de recuperar órfão (ver `consumir`).
+    if not f.reservar_ativo():
         raise FilaOcupada(
             "Outro download da fila já está rodando "
             f"(se ele foi encerrado, aguarde {ATIVO_VALIDADE_S:.0f} s)."
         )
-    f._antes_de_ler()  # importa a fila antiga antes de recuperar andamento
-    selecionados, total = selecionar_falhos(f, somente)
-    # Órfão de retry só aparece depois de recuperar; selecionar de novo
-    # se a recuperação trouxe falho que a 1ª leitura não viu.
-    if f.recuperar_andamento():
+    try:
+        # Órfão de retry só aparece depois de recuperar; selecionar
+        # depois da recuperação já enxerga o falho que voltou.
+        f.recuperar_andamento()
         selecionados, total = selecionar_falhos(f, somente)
-    if somente is not None and total and not selecionados:
-        raise ValueError(
-            f"retry {somente} não existe: a fila tem {total} falha(s) "
-            f"(use qobuz-dl retry 1..{total} ou qobuz-dl retry para todas)"
-        )
-    f.marcar_ativo()
+        if somente is not None and total and not selecionados:
+            raise ValueError(
+                f"retry {somente} não existe: a fila tem {total} falha(s) "
+                f"(use qobuz-dl retry 1..{total} ou qobuz-dl retry para todas)"
+            )
+    except BaseException:
+        f.limpar_ativo()
+        raise
 
     async def _bater() -> None:
         while True:

@@ -33,6 +33,14 @@
 #       (mesmo com o progresso real parado ou atrás do anel); se a reserva
 #       acabar, o total cresce (o `progress` permite) para o anel nunca parar;
 #     * o anel nunca volta atrás e só fecha quando todas as faixas ficam prontas.
+#   O anel é CUMULATIVO na rodada inteira (fila/retry/delegado): o a-Shell
+#   guarda o maior `done` da sessão e rejeita um menor, então link novo
+#   soma um offset ao anterior em vez de zerar (álbum de 20 faixas fecha
+#   em 20000/20000 e o seguinte, de 17, anda de 20000 a 37000/37000 --
+#   zerado, ele nunca passaria dos 20000 e o iOS cancelava por timeout).
+#   Delegado recebe a base pelo ambiente da sessão externa
+#   (`ULTRA_DL_FILA_ANEL=n/m` + escala) e o consumidor avança o offset
+#   pelo total final do JSON interno dele. Denominador nunca diminui.
 #   QOBUZ_DL_ATALHO_ESCALA=1 volta a contar só faixas; QOBUZ_DL_ATALHO_BATIDA_S=0
 #   desliga o avanço de 8 s.
 #
@@ -82,8 +90,10 @@ from qobuz_dl.auxiliares import _partida, events, vigia
 from qobuz_dl.auxiliares.fila import (
     ENV_MODO,
     MODO_RETRY,
+    base_anel_ambiente,
     encerrar_andamento,
     encurtar_nome,
+    escala_anel_ambiente,
     link_curto,
     posicao_sessao,
     publicar_andamento,
@@ -697,11 +707,19 @@ class Atalho:
             else max(1, min(int(escala), ESCALA_MAX))
         )
         self.batida = batida_do_ambiente() if batida is None else max(0.0, batida)
-        self._anel_n = 0  # maiores valores REAIS vistos: nunca voltam atrás
+        self._anel_n = 0  # maiores valores REAIS do link: nunca voltam atrás
         self._anel_m = 0
         self._anel_parado_desde = self._inicio
         self._batidas = 0  # unidades que a batida já somou à parada atual
-        self._anel_enviado: tuple[int, int] = (0, 0)
+        self._anel_enviado: tuple[int, int] = (0, 0)  # local (sem offset)
+        # Anel cumulativo da rodada: offset dos links já fechados (ou da
+        # base que o consumidor passou ao delegado pelo ambiente). O
+        # `done` enviado é offset + local e nunca diminui na sessão.
+        self._anel_offset = (0, 0)
+        self._anel_correcao = 0  # auto-cura do `_enviar` (reset esquecido)
+        self._piso_anel = 0  # maior `done` já enviado ao `progress`
+        self._anel_link_indice = 0  # link que o anel local está contando
+        self._anel_link_fechado = True  # offset já avançou p/ o link atual
         self._progress_ok = False  # algum `progress` já funcionou
         self.travamento = ""  # preenchido pelo vigia se o download parou
         self.vigia: vigia.Vigia | None = None
@@ -724,8 +742,17 @@ class Atalho:
         if self.sessao_fila is not None:
             self.fila_ativa = True
             self._fila_indice, self._fila_total = self.sessao_fila
+            # Delegado: continua o anel cumulativo do consumidor (base e
+            # escala do ambiente da sessão externa), nunca do zero.
+            self._anel_offset = base_anel_ambiente()
+            # A partida do delegado já mandou base+etapa (até base+5):
+            # o piso nasce aí p/ o primeiro envio não voltar atrás.
+            self._piso_anel = self._anel_offset[0] + len(_partida.ETAPAS)
+            escala_consumidor = escala_anel_ambiente()
+            if escala is None and escala_consumidor > 0:
+                self.escala = max(1, min(escala_consumidor, ESCALA_MAX))
         self._itens_fila: list[dict[str, Any]] = []
-        self._anel_base = (0, 0)  # (feitas,total) antes do link atual: anel por link
+        self._anel_base = (0, 0)  # (feitas,total) antes do link atual
         self._banner_pausado = False  # delegado dono do banner durante a delegação
         self.resultado_arquivo = resultado_arquivo or os.environ.get(
             "ULTRA_DL_FILA_RESULTADO", ""
@@ -1030,10 +1057,19 @@ class Atalho:
             self._paralelo_visto = False
             self._ultima_pronta = ""
             self._espera_texto = ""
-            self._reiniciar_anel_locked()
+            self._comecar_link_anel_locked(indice)
 
-    def _reiniciar_anel_locked(self) -> None:
-        """Anel por link: o próximo link começa do zero (resumo acumula)."""
+    def _comecar_link_anel_locked(self, indice: int) -> None:
+        """Começa o anel local do link sem zerar o cumulativo da rodada.
+
+        `definir_link` + `definir_item` do mesmo link chamam duas vezes:
+        a segunda é no-op. Link anterior sem `finalizar_item` fecha aqui
+        com o que o anel local viu (offset avança, nunca volta).
+        """
+        if indice == self._anel_link_indice and not self._anel_link_fechado:
+            return
+        if not self._anel_link_fechado:
+            self._fechar_link_anel_locked()
         feitas = sum(self._feitas_lanc(lanc) for lanc in self._lancs.values())
         total = sum(
             max(lanc.faixas, len(lanc.terminais)) for lanc in self._lancs.values()
@@ -1043,9 +1079,49 @@ class Atalho:
         self._anel_base = (self._feitas_max, self._total_max)
         self._anel_n = self._anel_m = 0
         self._anel_enviado = (0, 0)
-        self._ultima_fracao = None
         self._batidas = 0
         self._anel_parado_desde = self._relogio()
+        self._anel_link_indice = indice
+        self._anel_link_fechado = False
+
+    def _fechar_link_anel_locked(self, dados: Any = None) -> None:
+        """Fecha o link: offset avança o total dele (anel cumulativo).
+
+        Nativo: denominador local final (batida inclusa). Delegado: total
+        final do JSON interno (ou o `anel` final que ele reportou, se a
+        auto-cura dele andou além). Link sem total conhecido avança uma
+        faixa, p/ o `done` nunca ficar parado atrás do piso.
+        """
+        if self._anel_link_fechado:
+            return
+        self._anel_link_fechado = True
+        unidades = 0
+        if isinstance(dados, dict) and dados:
+            total_json = max(
+                _inteiro(dados.get("faixas") or dados.get("total")),
+                _prontas_dos_dados(dados) + _inteiro(dados.get("falhas")),
+            )
+            unidades = total_json * self.escala
+            anel_final = dados.get("anel")
+            if isinstance(anel_final, (list, tuple)) and len(anel_final) == 2:
+                unidades = max(unidades, _inteiro(anel_final[0]) - self._anel_offset[0])
+        if not unidades:
+            _feitas, total_link = self._totais()
+            unidades = max(self._anel_m, self._anel_n, total_link * self.escala)
+        unidades = max(unidades, self.escala) + self._anel_correcao
+        self._anel_correcao = 0
+        offset = self._anel_offset[0] + unidades
+        self._anel_offset = (offset, offset)
+        self._piso_anel = max(self._piso_anel, offset)
+        self._anel_n = self._anel_m = 0
+        self._anel_enviado = (0, 0)
+        self._batidas = 0
+        self._anel_parado_desde = self._relogio()
+
+    def base_anel_atual(self) -> tuple[tuple[int, int], int]:
+        """(base cumulativa, escala) p/ passar ao delegado deste link."""
+        with self._trava:
+            return self._anel_offset, self.escala
 
     def definir_item(
         self,
@@ -1057,11 +1133,12 @@ class Atalho:
         retry: bool = False,
         nome: str = "",
         falta: int = 0,
-    ) -> None:
+    ) -> tuple[tuple[int, int], int]:
         """Começa um item da fila única (programa dono pode ser o Tidal).
 
         Item delegado pausa o banner daqui: quem avisa o iOS é o programa
-        dono, em sessão externa com prefixo `Fila i/N ·`.
+        dono, em sessão externa com prefixo `Fila i/N ·`. Devolve a base
+        cumulativa do anel + escala p/ o consumidor passar ao delegado.
         """
         with self._trava:
             self.fila_ativa = True
@@ -1077,7 +1154,7 @@ class Atalho:
             self._paralelo_visto = False
             self._ultima_pronta = ""
             self._espera_texto = ""
-            self._reiniciar_anel_locked()
+            self._comecar_link_anel_locked(indice)
             programa = str(getattr(item, "dono", "") or getattr(item, "programa", ""))
             self._itens_fila.append(
                 {
@@ -1101,6 +1178,7 @@ class Atalho:
             # Delegado (outro programa OU outro perfil Qobuz): o resumo vem
             # do JSON dele, não dos lançamentos locais (que ficam vazios).
             self._itens_fila[-1]["delegado"] = self._banner_pausado
+            return self._anel_offset, self.escala
 
     def finalizar_item(self, registro: Any) -> None:
         """Fecha o item atual com o resultado (nativo ou JSON do delegado)."""
@@ -1162,6 +1240,11 @@ class Atalho:
                 atual["programa"] = str(registro.programa)
             if getattr(registro, "tipo", ""):
                 atual["tipo"] = str(registro.tipo)
+            # Offset cumulativo avança o total deste link (delegado: o
+            # total final do JSON interno dele).
+            self._fechar_link_anel_locked(
+                dados if atual.get("delegado") and isinstance(dados, dict) else None
+            )
 
     def registrar_link_falho(self, link: str) -> None:
         with self._trava:
@@ -1312,11 +1395,14 @@ class Atalho:
         parado ou atrás do anel; se a reserva acabar, o total cresce. O anel só
         fecha com todas as faixas prontas e o que já foi enviado nunca volta.
         Com `escala` 1 é o modo antigo: uma unidade por faixa pronta.
+        O retorno é o anel CUMULATIVO da rodada (offset dos links já
+        fechados + anel local): `done` e denominador nunca diminuem,
+        mesmo trocando de link/retry/delegado.
         """
         feitas, total = self._totais()
         esc = self.escala
         if esc <= 1:
-            return feitas, total
+            return self._anel_global((feitas, total))
         agora = self._relogio()
         parado = self._anel_parado_desde
         if total <= 0:
@@ -1332,7 +1418,7 @@ class Atalho:
                 m = max(m, self._anel_enviado[1], n)
                 self._anel_n, self._anel_m = n, m
                 self._anel_enviado = (n, m)
-            return self._anel_enviado
+            return self._anel_global(self._anel_enviado)
         parcial = int(progresso_bytes.parcial() * esc * FRACAO_BYTES_ANEL)
         real_m = total * esc
         real_n = min(feitas * esc + parcial, real_m)
@@ -1352,7 +1438,13 @@ class Atalho:
         self._anel_n, self._anel_m = n, m
         self._anel_parado_desde = parado
         self._anel_enviado = (n, m)
-        return n, m
+        return self._anel_global((n, m))
+
+    def _anel_global(self, local: tuple[int, int]) -> tuple[int, int]:
+        """Anel local + offset cumulativo (+ correção da auto-cura)."""
+        n = self._anel_offset[0] + local[0] + self._anel_correcao
+        m = self._anel_offset[1] + local[1] + self._anel_correcao
+        return n, max(m, n)
 
     def _prefixo_fila(self) -> str:
         """`Fila i/N · ` só quando informa (N > 1); `Fila 1/1` não gasta tela.
@@ -1590,6 +1682,15 @@ class Atalho:
             prefixo = self._prefixo_fila()
             titulo = prefixo + self._titulo_locked(TITULO_MAX - len(prefixo))
             fracao = self._anel_locked()
+            # Defesa piso/auto-cura: se algum caminho esqueceu o offset
+            # (reset do anel local, partida do delegado), o `done` nunca
+            # sai menor que o maior já enviado -- desloca o anel inteiro
+            # p/ cima do piso e guarda a correção p/ os próximos envios
+            # e p/ o fechamento do link.
+            if fracao[1] > 0 and fracao[0] < self._piso_anel:
+                delta = self._piso_anel - fracao[0] + 1
+                self._anel_correcao += delta
+                fracao = (fracao[0] + delta, fracao[1] + delta)
             atual = self._lancs.get(self._atual)
             nome = atual.nome if atual is not None else ""
         # No iPad o banner só mostra o anel: o texto vai também para o `listar`.
@@ -1599,8 +1700,10 @@ class Atalho:
             if agora - self._ativo_renovado_em >= 5.0:
                 self._ativo_renovado_em = agora
                 try:
-                    from qobuz_dl.fila import Fila as _Fila
+                    from qobuz_dl.auxiliares.fila import Fila as _Fila
 
+                    # Token do consumidor no ambiente: renova a marca
+                    # dele, nunca cria/rouba outra.
                     _Fila().marcar_ativo()
                 except Exception:  # marca é cortesia; download segue
                     pass
@@ -1640,6 +1743,8 @@ class Atalho:
             return  # não marca como enviado: o próximo tique repete
         self._ultimo_titulo = titulo
         self._ultima_fracao = fracao
+        if fracao[1] > 0:
+            self._piso_anel = max(self._piso_anel, fracao[0])
 
     async def _laco(self) -> None:
         while True:
@@ -2199,7 +2304,11 @@ class Atalho:
             }
         if self.sessao_fila is not None:
             # Sessão externa: resumo do link suprimido, só o JSON p/ o
-            # consumidor agregar no resumo único dele.
+            # consumidor agregar no resumo único dele. `total` e o anel
+            # final vão junto p/ o offset cumulativo dele avançar certo.
+            dados["total"] = faixas
+            with self._trava:
+                dados["anel"] = list(self._anel_locked())
             return json.dumps(dados, ensure_ascii=False, separators=(",", ":")), dados
         duracao = self._relogio() - self._inicio
         tempo = _duracao_texto(duracao)

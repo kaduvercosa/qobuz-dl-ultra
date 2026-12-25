@@ -2,7 +2,7 @@
 
 A primitiva de link/painel ``LINKS`` do desenho aprovado (o mesmo
 do tidal-dl-ultra) vive aqui, equivalente, por detecção de recurso
-(pin ``ultra-core>=0.10.0,<0.11`` desde a 2.8.0). Se o núcleo
+(pin atual ``ultra-core>=0.10.2,<0.11``; faixa 0.10 desde a 2.8.0). Se o núcleo
 passar a expô-la para este programa, apague este módulo e troque os chamadores
 (``inspector``, ``sync_playlist``, ``artist_review``, ``oauth`` e o
 ``tidal-login`` do ``cli``) pela do núcleo, sem mudar o desenho.

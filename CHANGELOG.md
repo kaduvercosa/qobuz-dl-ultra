@@ -13,10 +13,12 @@ padrão do projeto (`qobuz_dl/__init__.py`).
 Ao mudar algo, acrescente uma linha em **Não lançado** na mesma hora; ao
 publicar, renomeie a seção para a nova versão e a data.
 
-## Não lançado
+## [2.8.1] - 2026-12-24
 
 ### Corrigido
-- **Mix do Tidal via Qobuz e restauração de handlers de sinal:** link `tidal.com/browse/mix/...` continua recusado no `adicionar`/`nome` (nenhum dos dois programas baixa mix; nada de mix inventado do Qobuz), mas, se entrar como fonte inicial de `dl LINK @fila`/`fila baixar LINK`, o falho sem dono não quebra mais o resto: `retry --simular` avisa em texto puro em vez de `KeyError`, o `retry` registra `link não reconhecido` como motivo real, `fila remover "LINK"` alcança o item e o resumo do Atalho/terminal mostra `[ LINK ]` com o link curto (sem query), nunca `[ QOBUZ · ÁLBUM ]` inventado. Na mesma classe, quem instala handler de sinal restaura o anterior ao sair: o CLI devolve SIGINT/SIGTERM anteriores ao fim do comando (inclusive na recusa de assinatura), o downloader restaura também `SIG_DFL` (0, que o teste de verdade antigo pulava) e `sinais_encerramento` com o mesmo sinal repetido não deixa o próprio handler instalado. Sem lançamento nesta fatia.
+- **Mix do Tidal via Qobuz e restauração de handlers de sinal:** link `tidal.com/browse/mix/...` continua recusado no `adicionar`/`nome` (nenhum dos dois programas baixa mix; nada de mix inventado do Qobuz), mas, se entrar como fonte inicial de `dl LINK @fila`/`fila baixar LINK`, o falho sem dono não quebra mais o resto: `retry --simular` avisa em texto puro em vez de `KeyError`, o `retry` registra `link não reconhecido` como motivo real, `fila remover "LINK"` alcança o item e o resumo do Atalho/terminal mostra `[ LINK ]` com o link curto (sem query), nunca `[ QOBUZ · ÁLBUM ]` inventado. Na mesma classe, quem instala handler de sinal restaura o anterior ao sair: o CLI devolve SIGINT/SIGTERM anteriores ao fim do comando (inclusive na recusa de assinatura), o downloader restaura também `SIG_DFL` (0, que o teste de verdade antigo pulava) e `sinais_encerramento` com o mesmo sinal repetido não deixa o próprio handler instalado.
+- **Anel do Atalho cumulativo na rodada (timeout do iOS):** o anel zerava entre links da fila/`retry`/delegado e o a-Shell, que guarda o maior `done` da sessão e rejeita um menor, congelava o progresso (álbum de 20 faixas fechava em 20000/20000 e o seguinte, de 17, nunca passava de 17000: o iOS cancelava o Long Command por timeout). Agora cada link soma um offset ao anterior (20000 → 37000/37000), o delegado recebe a base e a escala pelo ambiente da sessão externa (`ULTRA_DL_FILA_ANEL`/`ULTRA_DL_FILA_ANEL_ESCALA`, partida inclusa) e o consumidor avança o offset pelo total final do JSON interno dele; denominador nunca diminui e o `_enviar` tem piso com auto-cura se algum caminho esquecer o offset. Marca `ativo` ganha token do dono (só quem reservou renova/apaga; delegado renova a do consumidor), a reserva acontece antes de recuperar órfão `.andamento` e `registrar_falho` deduplica o mesmo pedido. Sem chunking nem linha nova. Bump `2.8.0` → `2.8.1` sobre `ultra-core>=0.10.2,<0.11` (ultra-core 0.10.2 publicado primeiro).
+- **Heartbeat só no Atalho, não no terminal:** `qdl fila baixar` sem `--atalho` imprimia `[*] processando a fila: aguardando · Ns` intercalado na árvore de downloads paralelos. Download/fila/`retry`/`adicionar` não ganham mais vigia do modo inteiro no terminal (quem mostra progresso é a árvore/barra; heartbeat é o banner/`progress` do Atalho); espera real de dentro (429/retry, letras, capa, MusicBrainz, travas) continua avisando pelo próprio ponto, conforme o desenho, e o Atalho segue com banner/`progress` iguais.
 
 ## [2.8.0] - 2026-12-24
 
@@ -735,7 +737,8 @@ publicar, renomeie a seção para a nova versão e a data.
   número de álbuns baixados entra no histórico do modo interativo e o limite em
   `pick_download_targets` é convertido com segurança para inteiro ou `None`.
 
-[Não lançado]: https://github.com/kaduvercosa/qobuz-dl-ultra/compare/v2.8.0...HEAD
+[Não lançado]: https://github.com/kaduvercosa/qobuz-dl-ultra/compare/v2.8.1...HEAD
+[2.8.1]: https://github.com/kaduvercosa/qobuz-dl-ultra/compare/v2.8.0...v2.8.1
 [2.8.0]: https://github.com/kaduvercosa/qobuz-dl-ultra/compare/v2.7.12...v2.8.0
 [2.7.12]: https://github.com/kaduvercosa/qobuz-dl-ultra/compare/v2.7.9...v2.7.12
 [2.7.10]: https://github.com/kaduvercosa/qobuz-dl-ultra/compare/v2.7.9...v2.7.10

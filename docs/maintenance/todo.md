@@ -22,6 +22,8 @@
 
 ## Concluído recentemente
 
+- [x] Fechamento da 2.8.1 preparado em 2026-12-24: anel cumulativo do Atalho (timeout do iOS), heartbeat só no Atalho, mix do Tidal/sinais do PR #125, bump `2.8.0` → `2.8.1`, CHANGELOG `[2.8.1] - 2026-12-24`, pin `ultra-core>=0.10.2,<0.11` (ultra-core 0.10.2 publicado primeiro) e README/docs/wiki-fonte/SKILL sincronizados; PyPI segue 2.8.0 até a tag/release `v2.8.1` (corpo vazio, notas do changelog automático) publicar. Validação em aparelho real (álbum pelo Atalho sem timeout) segue pendente com o dono.
+
 - [x] Fechamento da 2.8.0 preparado em 2026-12-24: bump `2.7.12` → `2.8.0`, CHANGELOG `[2.8.0] - 2026-12-24` com o acumulado desde a 2.7.12, pin `ultra-core>=0.10.0,<0.11` (ultra-core 0.10.0 publicado primeiro) e README/docs/wiki-fonte/SKILL sincronizados; PyPI segue 2.7.12 até a tag/release `v2.8.0` (corpo vazio, notas do changelog automático) publicar.
 
 - [x] Sincronização da 2.7.12 em 2026-12-22: `__version__`, seção `[2.7.12]` do CHANGELOG e cabeçalho do `SKILL.md` alinhados depois de a 2.7.11 falhar nos testes de sincronia de versão; documentação que ainda dizia 2.7.10 (README, funcionalidades, wiki em staging, SKILL.md e este arquivo) corrigida para 2.7.12, pin `ultra-core>=0.9.1,<0.10` mantido sem subir o piso.

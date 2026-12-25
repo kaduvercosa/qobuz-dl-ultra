@@ -1,7 +1,7 @@
 # Cross-platform: Windows, macOS, Linux, iOS/a-Shell e Termux
 
 Adoção da fatia cross-platform do núcleo (`ultra_core.plataforma`,
-PR #34 do ultra-core). Na 2.8.0 o pin é `ultra-core>=0.10.0,<0.11`
+PR #34 do ultra-core). Na 2.8.1 o pin é `ultra-core>=0.10.2,<0.11` (na 2.8.0 era `>=0.10.0`)
 (núcleo 0.10.0 publicado primeiro): `qobuz_dl/auxiliares/plataforma.py` é uma **ponte
 de compatibilidade** que delega ao núcleo quando ele tem as
 primitivas e usa reserva local equivalente com um núcleo anterior à
@@ -139,7 +139,7 @@ manual uma vez.
 
 ## Aviso de demora (a partir da 2.8.0)
 
-Nenhuma espera fica muda: linha viva aos 5 s, espera conhecida ≥ 4 s imediata, permanente aos 30 s e ≤ 1/min, resumo final, agregado no paralelo e `sem dados há Xs` na barra. Sem thread nova (a-Shell), tela estreita abreviada, JSON só com evento em stderr, `--quiet` até 60 s, Atalho só com o batimento de 32 caracteres. Nunca token/URL com código.
+Nenhuma espera fica muda: linha viva aos 5 s, espera conhecida ≥ 4 s imediata, permanente aos 30 s e ≤ 1/min, resumo final, agregado no paralelo e `sem dados há Xs` na barra. Sem thread nova (a-Shell), tela estreita abreviada, JSON só com evento em stderr, `--quiet` até 60 s, Atalho só com o batimento de 32 caracteres e anel cumulativo na rodada (fila/retry/delegado somam offset, nunca zeram entre links); no terminal, download/fila/retry sem heartbeat do modo intercalado na árvore paralela, só espera real de dentro avisa. Nunca token/URL com código.
 
 ## Resumo do Atalho sempre nomeado (a partir da 2.8.0)
 

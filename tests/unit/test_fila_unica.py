@@ -396,7 +396,7 @@ def test_sessao_externa_prefixo_json_sem_done():
     assert not any("--done" in c for c in comandos)
 
 
-def test_resumo_unico_programa_por_item_e_anel_por_link():
+def test_resumo_unico_programa_por_item_e_anel_cumulativo():
     events.reiniciar()
     a = atalho.Atalho(executar=lambda c: 0, com_json=True)
     events.assinar(a.ao_evento)
@@ -409,9 +409,12 @@ def test_resumo_unico_programa_por_item_e_anel_por_link():
     a.finalizar_item(
         fila.ItemResultado(link=Q_ALBUM, programa="qobuz", tipo="album", ok=True)
     )
-    a.definir_item(item_t, 2, 2, 0)
-    # Anel do 2º link recomeça (não carrega o 1º).
-    assert a._anel_locked()[0] == 0
+    base, _escala = a.definir_item(item_t, 2, 2, 0)
+    # Anel cumulativo: o 2º link continua do fim do 1º (1 faixa x escala
+    # da suíte), nunca zera -- o a-Shell rejeita `done` menor que o
+    # maior da sessão.
+    assert base == (a.escala, a.escala)
+    assert a._anel_locked() == base
     a.finalizar_item(
         fila.ItemResultado(
             link=T_PLAYLIST,
@@ -979,7 +982,10 @@ def test_video_retry_dedup_falhos_repetidos(tmp_path):
     f.registrar_falho(
         "https://listen.tidal.com/video/123", "rede", nome="Artista — Clipe"
     )
-    assert len(f.falhos()) == 2
+    # Dedup do registrar_falho: mesmo pedido em outra forma do link não
+    # duplica o falho, só soma a tentativa.
+    assert len(f.falhos()) == 1
+    assert f.falhos()[0].tentativas == 2
     chamadas = []
 
     async def baixar_item(item, posicao, total):
@@ -1086,3 +1092,73 @@ def test_detalhe_do_json_video_misto_conta_separado():
     assert detalhe["total"] == 3
     assert detalhe["videos"] == 1
     assert detalhe["novas_videos"] == 1
+
+
+# --- token do dono da marca ativo / reserva antes do órfão ------------------
+def test_token_dono_marca_ativo_nao_rouba_nem_apaga_alheia(tmp_path, monkeypatch):
+    monkeypatch.delenv(fila.ENV_TOKEN_ATIVO, raising=False)
+    monkeypatch.delenv(fila.ENV_SESSAO, raising=False)
+    dono = fila.Fila(str(tmp_path))
+    assert dono.reservar_ativo() is True
+    assert dono.token_ativo
+    outro = fila.Fila(str(tmp_path))
+    outro._token_ativo = ""
+    assert outro.reservar_ativo() is False  # marca recente do dono
+    outro.marcar_ativo()  # sem token: não rouba a marca alheia
+    assert dono._token_da_marca() == dono.token_ativo
+    outro.limpar_ativo()  # nem apaga
+    assert dono.esta_ativo()
+    # Delegado com o token do dono renova a mesma marca, mas não apaga.
+    delegado = fila.Fila(str(tmp_path))
+    delegado._token_ativo = dono.token_ativo
+    delegado.marcar_ativo()
+    assert dono._token_da_marca() == dono.token_ativo
+    monkeypatch.setenv(fila.ENV_SESSAO, "1")
+    delegado.limpar_ativo()
+    assert dono.esta_ativo()
+    monkeypatch.delenv(fila.ENV_SESSAO)
+    dono.limpar_ativo()
+    assert not dono.esta_ativo()
+
+
+def test_reservar_antes_de_recuperar_orfao(tmp_path, monkeypatch):
+    monkeypatch.delenv(fila.ENV_TOKEN_ATIVO, raising=False)
+    f = fila.Fila(str(tmp_path))
+    f.adicionar(Q_ALBUM)
+    assert f.reivindicar() is not None  # .andamento de um comando morto
+    # Outro consumidor vivo: consumir recusa SEM recuperar o órfão dele.
+    outro = fila.Fila(str(tmp_path))
+    outro._token_ativo = ""
+    assert outro.reservar_ativo() is True
+
+    async def baixar(links):  # pragma: no cover - não pode baixar
+        raise AssertionError
+
+    with pytest.raises(fila.FilaOcupada):
+        _roda(fila.consumir(baixar, fila=fila.Fila(str(tmp_path))))
+    assert len(f.em_andamento()) == 1  # órfão intacto
+    outro.limpar_ativo()
+    baixados = []
+
+    async def baixar2(links):
+        baixados.extend(links)
+
+    resultado = _roda(fila.consumir(baixar2, fila=fila.Fila(str(tmp_path))))
+    assert baixados == [Q_ALBUM]  # reservou, recuperou e baixou
+    assert resultado.links == 1
+    assert not f.esta_ativo()
+
+
+def test_registrar_falho_dedup_pendente_e_flags(tmp_path):
+    f = fila.Fila(str(tmp_path))
+    f.adicionar(Q_ALBUM)
+    f.registrar_falho(Q_ALBUM, "rede")  # já pendente: nada a registrar
+    assert f.falhos() == [] and len(f.pendentes()) == 1
+    f.registrar_falho(Q_FAIXA, "rede")
+    f.registrar_falho(Q_FAIXA, "rede de novo")  # dedup: soma tentativa
+    assert len(f.falhos()) == 1
+    assert f.falhos()[0].tentativas == 2
+    assert f.falhos()[0].motivo == "rede de novo"
+    # Flags diferentes são outro pedido: registra separado.
+    f.registrar_falho(Q_FAIXA, "rede", flags=["-d", "/a"])
+    assert len(f.falhos()) == 2

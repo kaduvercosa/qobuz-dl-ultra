@@ -327,3 +327,148 @@ def test_simulacao_com_escala_fina_fecha_o_anel_e_nunca_volta() -> None:
     feitos = [n for n, _ in pares]
     assert feitos == sorted(feitos)
     assert progresso_bytes.em_andamento() == 0
+
+
+# --- anel cumulativo da rodada (guard do a-Shell) ---------------------------
+class _GuardAShell:
+    """Simula o a-Shell: guarda o maior `done` e rejeita um menor."""
+
+    def __init__(self) -> None:
+        self.comandos: list[str] = []
+        self.maior_done = -1
+        self.rejeicoes: list[str] = []
+
+    def __call__(self, comando: str) -> int:
+        self.comandos.append(comando)
+        if comando.startswith("progress ") and "/" in comando and "--" not in comando:
+            feito, _total = (int(x) for x in comando.split()[1].split("/"))
+            if feito < self.maior_done:
+                self.rejeicoes.append(comando)
+            self.maior_done = max(self.maior_done, feito)
+        return 0
+
+    def pares(self) -> list[tuple[int, int]]:
+        return [
+            tuple(int(x) for x in c.split()[1].split("/"))  # type: ignore[misc]
+            for c in self.comandos
+            if c.startswith("progress ") and "/" in c and "--" not in c
+        ]
+
+
+def _album(a, indice: int, faixas: int, total_links: int, *, retry: bool = False):
+    from qobuz_dl import fila
+
+    item = fila.Item(
+        "",
+        "",
+        f"https://play.qobuz.com/album/x{indice}",
+        "andamento",
+        programa="qobuz",
+    )
+    a.definir_item(item, indice, total_links, total_links - indice, retry=retry)
+    events.lancamento_iniciado(f"/m/{indice}", "Album", "Disco", "Artista", "1", faixas)
+    for i in range(1, faixas + 1):
+        events.faixa(
+            f"/m/{indice}", i, f"t{indice}-{i}", "Faixa", "Artista", "concluido"
+        )
+        a._enviar()
+    a._enviar(forcar=True)
+    a.finalizar_item(
+        fila.ItemResultado(link=item.link, programa="qobuz", tipo="album", ok=True)
+    )
+
+
+def test_guard_20_depois_17_zero_rejeicoes() -> None:
+    # Regressão do timeout: 20000/20000 e depois álbum de 17 zerava p/
+    # 17000, o a-Shell rejeitava tudo e o iOS cancelava por sem progresso.
+    guard = _GuardAShell()
+    a = _novo(executar=guard, batida=0, escala=1000)
+    _album(a, 1, 20, 2)
+    _album(a, 2, 17, 2)
+    assert guard.rejeicoes == []
+    pares = guard.pares()
+    assert (20000, 20000) in pares
+    assert pares[-1] == (37000, 37000)
+    assert [n for n, _ in pares] == sorted(n for n, _ in pares)
+    assert [m for _, m in pares] == sorted(m for _, m in pares)  # denominador estável
+    _fim(a)
+
+
+def test_guard_retry_multiplo_zero_rejeicoes() -> None:
+    guard = _GuardAShell()
+    a = _novo(executar=guard, batida=0, escala=1000, modo_retry=True)
+    for indice, faixas in ((1, 20), (2, 17), (3, 3)):
+        _album(a, indice, faixas, 3, retry=True)
+    assert guard.rejeicoes == []
+    assert guard.pares()[-1] == (40000, 40000)
+    _fim(a)
+
+
+def test_guard_delegado_base_ambiente_e_total_json_zero_rejeicoes() -> None:
+    from qobuz_dl import fila
+
+    guard = _GuardAShell()
+    a = _novo(executar=guard, batida=0, escala=1000)
+    _album(a, 1, 20, 3)
+    # Link 2 delegado: base vai p/ o ambiente da sessão externa dele.
+    item_t = fila.Item(
+        "", "", "https://tidal.com/browse/album/9", "andamento", programa="tidal"
+    )
+    base, escala = a.definir_item(item_t, 2, 3, 1)
+    assert (base, escala) == ((20000, 20000), 1000)
+    ambiente = fila.ambiente_delegacao(
+        item_t, 2, 3, "/tmp/fila", anel_base=base, anel_escala=escala, token_ativo="tok"
+    )
+    assert ambiente[fila.ENV_ANEL] == "20000/20000"
+    assert ambiente[fila.ENV_ANEL_ESCALA] == "1000"
+    assert ambiente[fila.ENV_TOKEN_ATIVO] == "tok"
+    # O delegado (sessão externa) continua o anel de 20000, não do zero.
+    with mock.patch.dict(os.environ, ambiente):
+        delegado = atalho.Atalho(executar=guard, batida=0)
+        assert delegado.sessao_fila == (2, 3)
+        assert delegado.escala == 1000
+        events.assinar(delegado.ao_evento)
+        events.lancamento_iniciado("/m/T", "Album", "Disco", "Artista", "9", 17)
+        for i in range(1, 18):
+            events.faixa("/m/T", i, f"tt{i}", "Faixa", "Artista", "concluido")
+            delegado._enviar()
+        delegado._enviar(forcar=True)
+        _texto, dados = delegado.resumo(ok=True)
+        events.desassinar(delegado.ao_evento)
+    assert dados["total"] == 17
+    assert dados["anel"][0] >= 37000
+    # Consumidor avança o offset pelo total final do JSON interno.
+    a.finalizar_item(
+        fila.ItemResultado(
+            link=item_t.link, programa="tidal", tipo="album", ok=True, dados=dados
+        )
+    )
+    _album(a, 3, 3, 3)
+    assert guard.rejeicoes == []
+    assert guard.pares()[-1][0] >= 40000
+    _fim(a)
+
+
+def test_enviar_piso_auto_cura_reset_esquecido() -> None:
+    guard = _GuardAShell()
+    a = _novo(executar=guard, batida=0, escala=1000)
+    _album(a, 1, 20, 2)
+    # Reset esquecido: anel local e offset zerados à mão (caminho novo).
+    a._anel_offset = (0, 0)
+    a._anel_n = a._anel_m = 0
+    a._anel_enviado = (0, 0)
+    a._anel_link_fechado = True
+    _album(a, 2, 17, 2)
+    assert guard.rejeicoes == []
+    assert guard.pares()[-1][0] > 20000
+    _fim(a)
+
+
+def test_partida_delegado_continua_da_base() -> None:
+    ambiente = {
+        "ULTRA_DL_FILA_SESSAO": "1",
+        "ULTRA_DL_FILA_POSICAO": "2/3",
+        "ULTRA_DL_FILA_ANEL": "20000/20000",
+    }
+    with mock.patch.dict(os.environ, ambiente):
+        assert _partida.fracao() == (20001, 20006)
