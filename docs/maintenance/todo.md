@@ -22,6 +22,8 @@
 
 ## Concluído recentemente
 
+- [x] Lançamento da 2.8.1 em 2026-12-25: PR #128 (pin `ultra-core>=0.10.4,<0.11`) mergeado com CI/devin/codecov verdes, release `v2.8.1` criada com corpo vazio sobre `fff55cb`, Publish e Changelog automático verdes, corpo editado só com o artifact integral (8.151 bytes), PyPI 2.8.1 confirmado e clean install do PyPI (ultra-core 0.10.4). Wiki republicada depois do PyPI confirmado, com sidebar sem links vermelhos de âncora. Validação em aparelho real segue pendente com o dono.
+
 - [x] Pin do núcleo na 2.8.1 em 2026-12-25: `ultra-core>=0.10.4,<0.11` em pyproject/requirements/teste de dependências, docstrings das pontes e docs (CHANGELOG `[2.8.1] - 2026-12-25`, cabeçalho do SKILL, README/README.en escalonado+letra, wiki-fonte), com ultra-core 0.10.4 confirmado no PyPI antes (núcleo primeiro); lançamento da 2.8.1 na sequência, release de corpo vazio e notas integrais do changelog automático.
 
 - [x] Rótulo da letra no Atalho em 2026-12-25 (2.8.1 preparada, sem tag): resultado da letra num evento só (`provedor`/`sincronizada`/`traducao`) e etapa `LRCRED - sincronizada` (tradução: `Musixmatch sync/tradução`; sem letra sem provedor inventado), nome cortado e etapa inteira em ≤ 32 no sequencial/paralelo/fila/retry; pin subiu depois p/ `ultra-core>=0.10.4,<0.11` com o núcleo 0.10.4 publicado. Validação em aparelho real segue pendente com o dono.
