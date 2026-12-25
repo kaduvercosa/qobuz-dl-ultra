@@ -46,23 +46,28 @@ def test_album_sequencial_etapas_na_ordem_com_nome():
     agora = [100.0]
     a = _novo(agora, concorrencia=1)
     events.lancamento_iniciado("/m/A", "Album", "Disco", "Artista", "1", 10)
-    for fase, detalhe in (
-        ("baixando", ""),
-        ("capa", ""),
-        ("letra", ""),
-        ("letra", "Musixmatch"),
-        ("letra", "sync"),
-        ("tags", ""),
-    ):
-        events.fase("/m/A", 1, "t1", "Primeira", fase=fase, detalhe=detalhe)
+    for fase in ("baixando", "capa", "letra"):
+        events.fase("/m/A", 1, "t1", "Primeira", fase=fase)
+    # Resultado da letra num evento só: provedor + sincronizada na
+    # mesma tela (nunca fonte e depois sincronia separadas).
+    events.fase(
+        "/m/A",
+        1,
+        "t1",
+        "Primeira",
+        fase="letra",
+        detalhe="LrcRed",
+        provedor="LrcRed",
+        sincronizada=True,
+    )
+    events.fase("/m/A", 1, "t1", "Primeira", fase="tags")
     events.faixa("/m/A", 1, "t1", "Primeira", "Artista", "concluido")
     events.fase("/m/A", 2, "t2", "Segunda", fase="baixando")
     assert _drenar(a, agora) == [
         "[01/10] Primeira - Download",
         "[01/10] Primeira - Capa",
         "[01/10] Primeira - Letra",
-        "[01/10] Primeira - Musixmatch",
-        "[01/10] Primeira - Letra sync",
+        "Primeira - LRCRED - sincronizada",
         "[01/10] Primeira - Tags",
         "[01/10] Primeira - Pronta ✓",
         "[02/10] Segunda - Download",
@@ -192,9 +197,18 @@ def test_100_mais_faixas_nome_corta_etapa_inteira():
     tela = a.titulo()
     assert tela.startswith("[100/100] ") and tela.endswith(" - Download")
     assert len(tela) <= 32
-    events.fase("/m/A", 100, "t100", "Nome Longo", fase="letra", detalhe="sync")
+    events.fase(
+        "/m/A",
+        100,
+        "t100",
+        "Nome Longo",
+        fase="letra",
+        provedor="Musixmatch",
+        sincronizada=True,
+    )
     agora[0] += atalho.TELA_ETAPA_S
-    assert a.titulo().endswith(" - Letra sync")
+    tela = a.titulo()
+    assert tela.endswith(" - Musixmatch - sincronizada") and len(tela) <= 32
 
 
 def test_coalesce_intermediaria_atrasada_mas_nunca_pronta_falha():
@@ -232,12 +246,138 @@ def test_nome_longo_corta_no_meio_etapa_inteira():
         "t1",
         "Um Nome Extremamente Longo de Música",
         fase="letra",
-        detalhe="Musixmatch",
+        provedor="Musixmatch",
+        sincronizada=True,
     )
     tela = a.titulo()
     assert len(tela) <= 32
-    assert tela.startswith("[01/10] Um") and tela.endswith(" - Musixmatch")
+    assert tela.endswith(" - Musixmatch - sincronizada")
     assert "…" in tela
+
+
+@pytest.mark.parametrize(
+    ("provedor", "esperado"),
+    [
+        ("Qobuz", "Qobuz - sincronizada"),
+        ("LrcRed", "LRCRED - sincronizada"),
+        ("BetterLyrics", "BetterLyrics - sincronizada"),
+        ("BetterLyrics (QQ)", "BetterLyrics - sincronizada"),
+        ("BiniLyrics", "BiniLyrics - sincronizada"),
+        ("Musixmatch", "Musixmatch - sincronizada"),
+        ("Unison", "Unison - sincronizada"),
+        ("LyricsPlus", "LyricsPlus - sincronizada"),
+        ("SimpMusic", "SimpMusic - sincronizada"),
+        ("LRCLIB", "LRCLIB - sincronizada"),
+        ("KuGou", "KuGou - sincronizada"),
+        ("Megalobiz", "Megalobiz - sincronizada"),
+    ],
+)
+def test_letra_sincronizada_provedor_real_numa_tela(provedor, esperado):
+    assert atalho.etapa_resultado_letra(provedor, True) == esperado
+    agora = [100.0]
+    a = _novo(agora, concorrencia=1)
+    events.lancamento_iniciado("/m/A", "Album", "Disco", "Artista", "1", 10)
+    events.fase(
+        "/m/A",
+        1,
+        "t1",
+        "Um Nome Extremamente Longo de Música",
+        fase="letra",
+        provedor=provedor,
+        sincronizada=True,
+    )
+    tela = a.titulo()
+    assert len(tela) <= 32 and tela.endswith(f" - {esperado}")
+    assert "…" in tela  # nome corta, etapa inteira
+
+
+def test_letra_nao_sincronizada_sem_letra_e_traducao():
+    assert (
+        atalho.etapa_resultado_letra("Musixmatch", False)
+        == "Musixmatch - não sincronizada"
+    )
+    assert atalho.etapa_resultado_letra("", True) == "Letra sincronizada"
+    assert atalho.etapa_resultado_letra("", False) == "Letra não sincronizada"
+    # Tradução sem apagar provedor nem sincronia, cabendo com o nome.
+    assert (
+        atalho.etapa_resultado_letra("Musixmatch", True, "humana")
+        == "Musixmatch sync/tradução"
+    )
+    assert (
+        atalho.etapa_resultado_letra("LrcRed", True, "automatica")
+        == "LRCRED sync/tradução"
+    )
+    agora = [100.0]
+    a = _novo(agora, concorrencia=1)
+    events.lancamento_iniciado("/m/A", "Album", "Disco", "Artista", "1", 10)
+    events.fase(
+        "/m/A",
+        1,
+        "t1",
+        "Um Nome Extremamente Longo de Música",
+        fase="letra",
+        provedor="BetterLyrics",
+        sincronizada=True,
+        traducao="humana",
+    )
+    tela = a.titulo()
+    assert len(tela) <= 32 and tela.endswith(" - BetterLyrics sync/tradução")
+    events.fase(
+        "/m/A",
+        2,
+        "t2",
+        "Dois",
+        fase="letra",
+        provedor="Musixmatch",
+        sincronizada=False,
+    )
+    agora[0] += atalho.TELA_ETAPA_S
+    # Etapa longa demais p/ nome junto: etapa inteira sozinha.
+    assert a.titulo() == "Musixmatch - não sincronizada"
+    events.fase("/m/A", 3, "t3", "Três", fase="letra", detalhe="sem_letra")
+    agora[0] += atalho.TELA_ETAPA_S
+    assert a.titulo() == "[03/10] Três - Sem letra"
+
+
+def test_letra_resultado_paralelo_e_fila_prefixo_nao_corta_etapa():
+    agora = [100.0]
+    a = _novo(agora, concorrencia=5, sessao_fila=(2, 5))
+    events.lancamento_iniciado("/m/A", "Album", "Disco", "Artista", "1", 10)
+    events.fase("/m/A", 1, "t1", "Um", fase="baixando")
+    events.fase(
+        "/m/A",
+        2,
+        "t2",
+        "Segunda Música",
+        fase="letra",
+        provedor="LrcRed",
+        sincronizada=True,
+    )
+    events.faixa("/m/A", 1, "t1", "Um", "Artista", "concluido")
+    telas = _drenar(a, agora)
+    assert telas[0].startswith("Fila 2/5 · [01/10] Um - Download")
+    # Etapa longa: prefixo sai só nesta tela, nome + etapa inteiros.
+    assert "Segu…ica - LRCRED - sincronizada" in telas
+    assert telas[-1].startswith("Fila 2/5 · [01/10] Um - Pronta")
+    assert all(len(t) <= 32 for t in telas)
+
+
+def test_letra_resultado_retry_prefixo():
+    agora = [100.0]
+    a = _novo(agora, concorrencia=1, modo_retry=True, sessao_fila=(1, 3))
+    events.lancamento_iniciado("/m/A", "Album", "Disco", "Artista", "1", 13)
+    events.fase(
+        "/m/A",
+        7,
+        "t7",
+        "Sete",
+        fase="letra",
+        provedor="Qobuz",
+        sincronizada=True,
+        traducao="humana",
+    )
+    tela = a.titulo()
+    assert tela == "Sete - Qobuz sync/tradução" and len(tela) <= 32
 
 
 def test_fila_varios_links_limpa_telas_do_anterior():

@@ -50,7 +50,7 @@ significado com um `v` novo.
 | `sessao_iniciada` | começo | `comando`, `versao` |
 | `lancamento_iniciado` | primeira vez que uma pasta entra no relatório (uma por pasta e por execução); a playlist é anunciada antes da 1ª faixa, já com `faixas` igual ao total | `pasta`, `tipo`, `titulo`, `artista`, `id`, `faixas` |
 | `faixa` | cada mudança de estado de uma faixa | `pasta`, `numero`, `id`, `titulo`, `artista`, `situacao`, `motivo`, `motivo_curto`, `nova` |
-| `fase` | faixa entrou numa fase em voo (banner escalonado do Atalho: nome + etapa) | `pasta`, `numero`, `id`, `titulo`, `fase` (`baixando`, `letra`, `capa`, `tags`, `esperando`, …), `detalhe` (na letra: fonte, `sync` ou `sem_letra`), `tentativa`, `tentativas`, `espera_s`, `tipo` |
+| `fase` | faixa entrou numa fase em voo (banner escalonado do Atalho: nome + etapa) | `pasta`, `numero`, `id`, `titulo`, `fase` (`baixando`, `letra`, `capa`, `tags`, `esperando`, …), `detalhe` (no resultado da letra: fonte ou `sem_letra`), `provedor`/`sincronizada`/`traducao` (`humana`/`automatica`/`sim`, só no resultado da letra, num evento só), `tentativa`, `tentativas`, `espera_s`, `tipo` |
 | `lancamento_concluido` | fim de um álbum, faixa avulsa ou playlist | `pasta`, `tipo`, `tipo_lancamento`, `titulo`, `artista`, `id`, `url`, `completo`, `resumo`, `falhas_detalhe` (número/título/motivo curto das que faltaram), `faixas_novas`, `qualidade` |
 | `sessao_concluida` | fim | `ok`, `interrompida`, `duracao_s`, `lancamentos`, `lancamentos_incompletos`, `faixas_novas`, `faixas_falhas`, `faixas_puladas` |
 

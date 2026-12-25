@@ -55,6 +55,54 @@ def test_build_letras_report_failure():
     assert result["traducao_disponivel"] is False
 
 
+def test_resultado_letra_evento_um_evento_so():
+    # Provedor + sincronia (+ tradução) juntos: o banner mostra uma
+    # tela só, nunca fonte e depois sincronia separadas.
+    assert downloader._resultado_letra_evento(
+        {"success": True, "source": "LrcRed", "synchronized": True}
+    ) == {
+        "detalhe": "LrcRed",
+        "provedor": "LrcRed",
+        "sincronizada": True,
+        "traducao": "",
+    }
+    assert (
+        downloader._resultado_letra_evento(
+            {
+                "success": True,
+                "source": "Musixmatch",
+                "synchronized": True,
+                "bilingual": True,
+                "translation_kind": "humana",
+            }
+        )["traducao"]
+        == "humana"
+    )
+    assert (
+        downloader._resultado_letra_evento(
+            {
+                "success": True,
+                "source": "LrcRed",
+                "synchronized": True,
+                "bilingual": True,
+                "translation_kind": "automatica",
+            }
+        )["traducao"]
+        == "automatica"
+    )
+    assert (
+        downloader._resultado_letra_evento(
+            {"success": True, "source": "LRCLIB", "synchronized": False}
+        )["sincronizada"]
+        is False
+    )
+    # Sem letra entregue: sem provedor inventado.
+    assert downloader._resultado_letra_evento({"success": False}) == {
+        "detalhe": "sem_letra"
+    }
+    assert downloader._resultado_letra_evento(None) == {"detalhe": "sem_letra"}
+
+
 def test_emit_progress_json_desligado(capsys):
     downloader.emit_progress_json(SimpleNamespace(progress_json=False), "start", id="x")
     assert capsys.readouterr().out == ""

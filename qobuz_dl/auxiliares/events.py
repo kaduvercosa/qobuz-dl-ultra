@@ -20,7 +20,9 @@
 #                       motivo_curto, nova, tipo (faixa/vídeo, quando houver)
 #   fase                pasta, numero, id, titulo, fase, detalhe, tipo
 #                       (mapa curto do Atalho: baixando/letra/capa/tags/...;
-#                       na letra, detalhe = fonte, "sync" ou "sem_letra")
+#                       resultado da letra num evento só: detalhe = fonte
+#                       ou "sem_letra", mais provedor/sincronizada/traducao
+#                       quando o resultado chega)
 #   lancamento_concluido pasta, tipo, titulo, artista, id, completo, resumo, ...
 #   sessao_concluida    ok, duracao_s, lancamentos, faixas_novas, faixas_falhas...
 # ==============================================================================
@@ -373,16 +375,32 @@ def fase(
     tentativas: int = 0,
     espera_s: float = 0.0,
     tipo: str = "",
+    provedor: str = "",
+    sincronizada: bool | None = None,
+    traducao: str = "",
 ) -> None:
     """Faixa/lançamento entrou numa fase em voo (baixando, letra, tags...).
 
     É o que alimenta a contagem por fase do banner paralelo e a etapa de
     mapa curto do sequencial -- sem depender da linha crua do terminal.
     Fase desconhecida vira ``pos`` (genérica), nunca texto livre.
+
+    Resultado da letra vai num evento só (nunca fonte numa tela e
+    sincronia noutra): ``provedor`` é o nome real da fonte vencedora,
+    ``sincronizada`` diz se a letra entregue tem timestamps e
+    ``traducao`` é ``humana``/``automatica``/``sim`` quando a letra
+    entregue é bilíngue. Sem resultado, os três ficam de fora do evento.
     """
     codigo = str(fase or "").strip().lower()
     if codigo not in FASES:
         codigo = "pos"
+    campos: dict[str, Any] = {}
+    if provedor:
+        campos["provedor"] = " ".join(str(provedor).split())[:40]
+    if sincronizada is not None:
+        campos["sincronizada"] = bool(sincronizada)
+    if traducao:
+        campos["traducao"] = str(traducao).strip().lower()[:20]
     emitir(
         "fase",
         pasta=pasta,
@@ -395,6 +413,7 @@ def fase(
         tentativas=max(0, int(tentativas or 0)),
         espera_s=max(0.0, float(espera_s or 0.0)),
         tipo=str(tipo or ""),
+        **campos,
     )
 
 

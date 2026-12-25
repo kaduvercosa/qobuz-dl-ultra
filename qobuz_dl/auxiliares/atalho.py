@@ -15,11 +15,14 @@
 #   "N of M" embaixo). Progresso ESCALONADO (aprovado 2026-12-25, sobre
 #   o desenho de 2026-12-23): fila única de telas de etapa na ordem real
 #   dos eventos -- `[01/10] Nome da música - Download`, depois Capa,
-#   Letra, fonte, Letra sync, Tags, Pronta -- igual no sequencial e no
-#   paralelo (eventos intercalados, sem agregado por fase nem rotação
-#   por relógio entre telas diferentes). Toda tela <= 32: o nome corta
-#   no meio e a etapa vai INTEIRA; prefixo só quando informa
-#   (`Fila 1/1` fora). % de download só acompanha a tela de Download no
+#   Letra, provedor + sincronia numa tela só (`LRCRED - sincronizada`,
+#   com tradução `Musixmatch sync/tradução`), Tags, Pronta -- igual no
+#   sequencial e no paralelo (eventos intercalados, sem agregado por
+#   fase nem rotação por relógio entre telas diferentes). Toda tela
+#   <= 32: o nome corta no meio e a etapa vai INTEIRA (etapa longa de
+#   letra perde o `[NN/TT]`/prefixo de fila antes de perder o nome);
+#   prefixo só quando informa (`Fila 1/1` fora). % de download só
+#   acompanha a tela de Download no
 #   sequencial; no paralelo quem mostra avanço é o anel. Se a fila de
 #   telas atrasar, intermediárias da mesma faixa coalescem na mais
 #   recente ainda não mostrada -- Pronta/Falha (e Já existia) nunca são
@@ -686,6 +689,51 @@ _ETAPA_TELA = {
     "lendo": "Lendo o link",
 }
 
+# Grafia do provedor de letra no banner: o nome real da fonte vencedora
+# (o motor devolve `LrcRed`, `BetterLyrics (QQ)`...); `LRCRED` é a
+# grafia pedida pelo dono e o `(QQ)` sai p/ a etapa caber em 32.
+_PROVEDOR_LETRA = {
+    "qobuz": "Qobuz",
+    "lrcred": "LRCRED",
+    "betterlyrics": "BetterLyrics",
+    "binilyrics": "BiniLyrics",
+    "musixmatch": "Musixmatch",
+    "unison": "Unison",
+    "lyricsplus": "LyricsPlus",
+    "simpmusic": "SimpMusic",
+    "lrclib": "LRCLIB",
+    "kugou": "KuGou",
+    "megalobiz": "Megalobiz",
+}
+
+
+def etapa_resultado_letra(
+    provedor: Any = "",
+    sincronizada: Any = None,
+    traducao: Any = "",
+) -> str:
+    """Etapa do resultado da letra: provedor + sincronia numa tela só.
+
+    ``LRCRED - sincronizada`` (nunca fonte numa tela e sincronia
+    noutra, nunca só o provedor). Com tradução entregue, a forma
+    compacta ``Musixmatch sync/tradução`` é a que cabe em 32 junto do
+    nome cortado sem apagar provedor nem sincronia (humana x
+    automática continua no COMMENT/resumo). Não sincronizada diz
+    ``não sincronizada``; sem provedor conhecido, ``Letra
+    sincronizada``/``Letra não sincronizada`` sem inventar fonte.
+    """
+    nome = " ".join(str(provedor or "").split()).split(" (")[0].strip()
+    nome = _PROVEDOR_LETRA.get(nome.lower(), nome)
+    if sincronizada is None:
+        return nome
+    if traducao and sincronizada:
+        return f"{nome} sync/tradução" if nome else "Letra sync/tradução"
+    if sincronizada:
+        return f"{nome} - sincronizada" if nome else "Letra sincronizada"
+    if traducao:
+        return f"{nome} - tradução" if nome else "Letra com tradução"
+    return f"{nome} - não sincronizada" if nome else "Letra não sincronizada"
+
 
 class Atalho:
     """Assina os eventos e mantém o banner do iOS e o resumo final."""
@@ -986,9 +1034,17 @@ class Atalho:
         # Orçamento: cabeçalho + nome + " - " + etapa inteira.
         fixo = len(etapa) + (len(cabeca) + 1 if cabeca else 0) + 3
         disponivel = limite - fixo
-        if nome and disponivel >= 4:
+        if nome and (disponivel >= 4 or 1 <= len(nome) <= disponivel):
             partes = [p for p in (cabeca, _meio(nome, disponivel)) if p]
             return " ".join(partes) + f" - {etapa}"
+        # Etapa longa (resultado da letra: `BetterLyrics -
+        # sincronizada`): `[NN/TT]` + nome + etapa não cabe em 32.
+        # O nome cortado identifica a faixa (no paralelo inclusive);
+        # o número volta nas telas seguintes. Só sem nome é que o
+        # cabeçalho sozinho acompanha a etapa.
+        disponivel_nome = limite - len(etapa) - 3
+        if nome and disponivel_nome >= 2:
+            return f"{_meio(nome, disponivel_nome)} - {etapa}"
         if cabeca and len(cabeca) + 3 + len(etapa) <= limite:
             return f"{cabeca} - {etapa}"
         if len(etapa) <= limite:
@@ -1085,18 +1141,26 @@ class Atalho:
         self._etapa = f"{rotulo} · faixa {numero.zfill(2)}" if numero else rotulo
         if fase != "esperando":
             # Tela escalonada: nome da música + etapa inteira, na ordem
-            # real. Letra traz o detalhe quando o resultado chega:
-            # fonte (Musixmatch...), "sync" ou "sem_letra" -- sem
-            # inventar fonte/sincronia antes de saber.
+            # real. O resultado da letra chega num evento só com
+            # provedor/sincronizada/traducao: a etapa é `LRCRED -
+            # sincronizada`, nunca fonte e sincronia em telas
+            # separadas, e nada é inventado antes de saber.
             detalhe = " ".join(str(ev.get("detalhe") or "").split())
             etapa_tela = _ETAPA_TELA.get(fase, "")
-            if fase == "letra" and detalhe:
-                if detalhe == "sync":
-                    etapa_tela = "Letra sync"
-                elif detalhe == "sem_letra":
+            if fase == "letra":
+                if detalhe == "sem_letra":
                     etapa_tela = "Sem letra"
-                elif detalhe.lower() not in ("buscando letra", "letra"):
-                    etapa_tela = detalhe.split(" (")[0].strip()
+                elif ev.get("sincronizada") is not None or ev.get("provedor"):
+                    etapa_tela = etapa_resultado_letra(
+                        ev.get("provedor") or detalhe,
+                        ev.get("sincronizada"),
+                        ev.get("traducao"),
+                    )
+                elif detalhe == "sync":
+                    # Evento antigo (delegado de versão anterior).
+                    etapa_tela = etapa_resultado_letra("", True)
+                elif detalhe and detalhe.lower() not in ("buscando letra", "letra"):
+                    etapa_tela = etapa_resultado_letra(detalhe)
             lanc_fase = self._lancs.get(chave_pasta) if chave_pasta else None
             total_tela = max(
                 lanc_fase.faixas if lanc_fase is not None else 0,
@@ -1765,12 +1829,41 @@ class Atalho:
             return f"Retry {indice}/{total} · " if total > 1 else "Retry · "
         return f"Fila {indice}/{total} · " if total > 1 else ""
 
+    def _titulo_com_prefixo_locked(self) -> str:
+        """Título com prefixo de fila/retry, <= 32, etapa inteira.
+
+        Etapa longa (resultado da letra) não cabe com prefixo + nome
+        em 32: nessa tela o prefixo sai (ele volta nas telas
+        seguintes) em vez de a etapa ser cortada ou o nome sumir.
+        Aviso/espera/travamento preemptando mantêm o prefixo.
+        """
+        prefixo = self._prefixo_fila()
+        limite = TITULO_MAX - len(prefixo)
+        texto = self._titulo_locked(limite)
+        if not prefixo:
+            return texto
+        agora = self._relogio()
+        preemptando = (
+            self.travamento
+            or (self._aviso and agora < self._aviso_ate)
+            or (self._espera_texto and agora < self._espera_fim)
+        )
+        tela = self._tela_atual
+        if (
+            not preemptando
+            and tela is not None
+            and self._lancs.get(self._atual) is not None
+            and len(tela.etapa) + 7 > limite
+        ):
+            escalonada = self._tela_escalonada_locked(TITULO_MAX, agora)
+            if escalonada:
+                return escalonada
+        return _meio(prefixo + texto, TITULO_MAX)
+
     def titulo(self) -> str:
         """Título atual do banner: uma linha, <= 32 caracteres sempre."""
         with self._trava:
-            prefixo = self._prefixo_fila()
-            texto = self._titulo_locked(TITULO_MAX - len(prefixo))
-            return _meio(prefixo + texto, TITULO_MAX) if prefixo else texto
+            return self._titulo_com_prefixo_locked()
 
     def _lancs_do_link(self) -> list[_Lancamento]:
         lancs = list(self._lancs.values())
@@ -1993,8 +2086,7 @@ class Atalho:
         with self._trava:
             if self._banner_pausado and not forcar:
                 return  # o delegado é o dono do banner agora
-            prefixo = self._prefixo_fila()
-            titulo = prefixo + self._titulo_locked(TITULO_MAX - len(prefixo))
+            titulo = self._titulo_com_prefixo_locked()
             fracao = self._anel_locked()
             # Defesa piso/auto-cura: se algum caminho esqueceu o offset
             # (reset do anel local, partida do delegado), o `done` nunca

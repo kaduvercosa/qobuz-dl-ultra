@@ -1087,6 +1087,30 @@ def _build_letras_report(
     }
 
 
+def _resultado_letra_evento(resultado: Any) -> dict[str, Any]:
+    """Campos do evento ``fase=letra`` com o resultado, num evento só.
+
+    O banner do Atalho mostra provedor + sincronia (+ tradução) na
+    mesma tela (``LRCRED - sincronizada``), nunca fonte numa tela e
+    sincronia noutra. Sem letra entregue, ``detalhe="sem_letra"`` e
+    nenhum provedor inventado. Tradução só quando a letra entregue é
+    bilíngue; o tipo (humana/automática) vai junto p/ quem consome o
+    evento, sem o banner precisar caber os dois nomes.
+    """
+    if not isinstance(resultado, dict) or not resultado.get("success"):
+        return {"detalhe": "sem_letra"}
+    provedor = str(resultado.get("source") or "").strip()
+    traducao = ""
+    if resultado.get("bilingual"):
+        traducao = str(resultado.get("translation_kind") or "").strip() or "sim"
+    return {
+        "detalhe": provedor,
+        "provedor": provedor,
+        "sincronizada": bool(resultado.get("synchronized")),
+        "traducao": traducao,
+    }
+
+
 legacy_flag = False
 
 
@@ -4435,37 +4459,18 @@ class Download:
                 lyrics_executor(getattr(self.settings, "max_workers", 1)),
                 _inject_lyrics_and_print,
             )
-            # Fonte/sincronia só quando o resultado chega (nunca antes):
-            # telas escalonadas Letra -> fonte -> Letra sync, ou Sem letra.
-            if isinstance(resultado_letras, dict) and resultado_letras.get("success"):
-                fonte_letra = str(resultado_letras.get("source") or "").strip()
-                if fonte_letra:
-                    events.fase(
-                        root_dir,
-                        track_no,
-                        track_metadata.get("id") or "",
-                        track_title,
-                        fase="letra",
-                        detalhe=fonte_letra,
-                    )
-                if resultado_letras.get("synchronized"):
-                    events.fase(
-                        root_dir,
-                        track_no,
-                        track_metadata.get("id") or "",
-                        track_title,
-                        fase="letra",
-                        detalhe="sync",
-                    )
-            else:
-                events.fase(
-                    root_dir,
-                    track_no,
-                    track_metadata.get("id") or "",
-                    track_title,
-                    fase="letra",
-                    detalhe="sem_letra",
-                )
+            # Provedor/sincronia/tradução só quando o resultado chega
+            # (nunca antes) e num evento só: a tela escalonada é
+            # `LRCRED - sincronizada`, não fonte e depois sincronia
+            # em telas separadas. Sem letra: `Sem letra`, sem provedor.
+            events.fase(
+                root_dir,
+                track_no,
+                track_metadata.get("id") or "",
+                track_title,
+                fase="letra",
+                **_resultado_letra_evento(resultado_letras),
+            )
             if letras_out is not None:
                 letras_out.update(
                     _build_letras_report(
