@@ -1400,8 +1400,12 @@ async def process_retroactive_lyrics_async(
                 RANK_QOBUZ_SYNCED,
                 RANK_QOBUZ_BILINGUAL,
             }
+            # Idioma-base: pt-BR já contém pt (não pede tradução p/
+            # o próprio idioma nem autoriza troca só pelo sufixo).
             idioma_alvo_presente = bool(
-                target_lang and target_lang.lower() in idioma_existente
+                target_lang
+                and target_lang.lower().split("-")[0]
+                in {parte.split("-")[0] for parte in idioma_existente}
             )
 
             pausas_atuais = pause_marks(lyrics_state.get("content"))
