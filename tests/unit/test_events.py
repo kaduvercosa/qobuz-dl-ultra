@@ -126,6 +126,27 @@ def test_faixa_nova_e_existente():
     assert resumo["faixas_novas"] == 1 and resumo["faixas_falhas"] == 1
 
 
+def test_fase_letra_resultado_num_evento_so():
+    vistos = []
+    events.assinar(vistos.append)
+    events.fase("/m/A", 1, "t1", "Um", fase="letra")
+    events.fase(
+        "/m/A",
+        1,
+        "t1",
+        "Um",
+        fase="letra",
+        detalhe="LrcRed",
+        provedor="LrcRed",
+        sincronizada=True,
+        traducao="automatica",
+    )
+    assert "provedor" not in vistos[0] and "sincronizada" not in vistos[0]
+    assert vistos[1]["provedor"] == "LrcRed"
+    assert vistos[1]["sincronizada"] is True
+    assert vistos[1]["traducao"] == "automatica"
+
+
 def test_estado_final_da_faixa_vale(tmp_path):
     events.faixa("/m/A", "01", 1, "a", "Art", "falha", "rede")
     events.faixa("/m/A", "01", 1, "a", "Art", "ok")  # tentou de novo e deu certo

@@ -22,6 +22,8 @@
 
 ## Concluído recentemente
 
+- [x] Rótulo da letra no Atalho em 2026-12-25 (2.8.1 preparada, sem tag): resultado da letra num evento só (`provedor`/`sincronizada`/`traducao`) e etapa `LRCRED - sincronizada` (tradução: `Musixmatch sync/tradução`; sem letra sem provedor inventado), nome cortado e etapa inteira em ≤ 32 no sequencial/paralelo/fila/retry; pin segue `ultra-core>=0.10.2,<0.11` nesta fatia (pin novo só depois do núcleo publicar). Validação em aparelho real segue pendente com o dono.
+
 - [x] Fechamento da 2.8.1 preparado em 2026-12-24: anel cumulativo do Atalho (timeout do iOS), heartbeat só no Atalho, mix do Tidal/sinais do PR #125, bump `2.8.0` → `2.8.1`, CHANGELOG `[2.8.1] - 2026-12-24`, pin `ultra-core>=0.10.2,<0.11` (ultra-core 0.10.2 publicado primeiro) e README/docs/wiki-fonte/SKILL sincronizados; PyPI segue 2.8.0 até a tag/release `v2.8.1` (corpo vazio, notas do changelog automático) publicar. Validação em aparelho real (álbum pelo Atalho sem timeout) segue pendente com o dono.
 
 - [x] Fechamento da 2.8.0 preparado em 2026-12-24: bump `2.7.12` → `2.8.0`, CHANGELOG `[2.8.0] - 2026-12-24` com o acumulado desde a 2.7.12, pin `ultra-core>=0.10.0,<0.11` (ultra-core 0.10.0 publicado primeiro) e README/docs/wiki-fonte/SKILL sincronizados; PyPI segue 2.7.12 até a tag/release `v2.8.0` (corpo vazio, notas do changelog automático) publicar.
