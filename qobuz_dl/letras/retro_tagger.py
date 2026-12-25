@@ -371,9 +371,10 @@ def inspect_existing_lyrics(file_path: str) -> dict:
     language = embedded_lang or file_lang
     # Origem da letra ATUAL: campo proprio da tag, depois a linha "Letra:" do
     # COMMENT; para letra que so existe no .lrc, o cabecalho [by:] dele.
+    conteudo_embutido = bool(embedded) or (ttml_only and embedded_ttml.strip())
     if not has_lyrics:
         lyrics_source = None
-    elif embedded or embedded_ttml.strip():
+    elif conteudo_embutido:
         lyrics_source = embedded_source or comment_source
     else:
         lyrics_source = file_source
@@ -415,7 +416,7 @@ def inspect_existing_lyrics(file_path: str) -> dict:
             "automatica"
             if traducao_automatica
             else "humana"
-            if is_bilingual and (embedded or embedded_ttml.strip())
+            if is_bilingual and conteudo_embutido
             else ""
         ),
         # True quando a letra ATUAL (embutida ou do .lrc/.txt) tem marcas de
@@ -1073,11 +1074,17 @@ async def process_retroactive_lyrics_async(
 
     target_lang = getattr(settings, "lyrics_translation_lang", "pt")
     lyrics_format = getattr(settings, "lyrics_format", "lrc")
-    if refazer_pausas and lyrics_format == "ttml":
-        # Pausa é da letra LRC: refazer grava a principal LRC (e o
-        # TTML escolhido), senão a LRC antiga ficaria intacta.
-        lyrics_format = "ambos"
     lyrics_location = getattr(settings, "lyrics_location", "embutida")
+    if (
+        refazer_pausas
+        and lyrics_format == "ttml"
+        and lyrics_location in ("embutida", "ambos")
+    ):
+        # Pausa é da letra LRC embutida: refazer grava a principal
+        # LRC (e o TTML escolhido), senão ela ficaria intacta. Com
+        # local só arquivo, o destino LRC não foi escolhido e o
+        # .lrc ao lado não é tocado.
+        lyrics_format = "ambos"
     destino_nenhum = bool(getattr(settings, "lyrics_destino_nenhum", False))
     # Derivados da matriz (snapshot/reversão): embutida e arquivo.
     embed_lyrics = bool(getattr(settings, "embed_lyrics", True))
@@ -1475,6 +1482,11 @@ async def process_retroactive_lyrics_async(
                 and lyrics_state.get("is_synced")
                 and lyrics_format == "ttml"
                 and not destino_nenhum
+                and not (
+                    getattr(settings, "lyrics_auto_translation", False)
+                    and target_lang
+                    and not idioma_alvo_presente
+                )
                 and (
                     lyrics_location == "ambos"
                     and lyrics_state.get("ttml_embedded")
