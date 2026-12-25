@@ -362,6 +362,23 @@ def test_letra_resultado_paralelo_e_fila_prefixo_nao_corta_etapa():
     assert all(len(t) <= 32 for t in telas)
 
 
+def test_letra_evento_legado_e_helper_completo():
+    # Delegado de versão anterior: fonte e sync em eventos separados
+    # continuam legíveis, sem inventar o que não veio.
+    assert atalho.etapa_resultado_letra("Musixmatch") == "Musixmatch"
+    assert atalho.etapa_resultado_letra("", True, "humana") == "Letra sync/tradução"
+    assert atalho.etapa_resultado_letra("Qobuz", False, "humana") == "Qobuz - tradução"
+    assert atalho.etapa_resultado_letra("", False, "humana") == "Letra com tradução"
+    agora = [100.0]
+    a = _novo(agora, concorrencia=1)
+    events.lancamento_iniciado("/m/A", "Album", "Disco", "Artista", "1", 10)
+    events.fase("/m/A", 1, "t1", "Um", fase="letra", detalhe="Musixmatch")
+    assert a.titulo() == "[01/10] Um - Musixmatch"
+    events.fase("/m/A", 1, "t1", "Um", fase="letra", detalhe="sync")
+    agora[0] += atalho.TELA_ETAPA_S
+    assert a.titulo() == "[01/10] Um - Letra sincronizada"
+
+
 def test_letra_resultado_retry_prefixo():
     agora = [100.0]
     a = _novo(agora, concorrencia=1, modo_retry=True, sessao_fila=(1, 3))
