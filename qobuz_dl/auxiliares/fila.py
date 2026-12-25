@@ -2172,22 +2172,35 @@ class Fila:
             else:
                 # Sem chave (ex.: mix do Tidal ou lista): primeiro a
                 # fonte exata — caminho local pode ter `#`/`?` no nome
-                # e o rótulo curto apagaria o item errado. Só URL
-                # http(s) compara sem query/fragmento (remover o mix
-                # sem a query que veio junto).
+                # e o rótulo curto apagaria o item errado. Depois, o
+                # caminho local resolvido da pasta atual (a lista que
+                # falhou guarda o absoluto; `remover lista.txt` na
+                # mesma pasta encontra) e a forma de URL que a
+                # listagem mostra (sem esquema/query), só contra
+                # candidatos http(s).
                 escolhido = next(
                     (item for item in candidatos if item.link == texto), None
                 )
-                if escolhido is None and texto.lower().startswith(
+                if escolhido is None and not texto.lower().startswith(
                     ("http://", "https://")
                 ):
+                    resolvido = os.path.abspath(texto)
+                    escolhido = next(
+                        (
+                            item
+                            for item in candidatos
+                            if os.path.isabs(item.link) and item.link == resolvido
+                        ),
+                        None,
+                    )
+                if escolhido is None:
+                    curto = link_curto(texto, 10_000)
                     escolhido = next(
                         (
                             item
                             for item in candidatos
                             if item.link.lower().startswith(("http://", "https://"))
-                            and link_curto(item.link, 10_000)
-                            == link_curto(texto, 10_000)
+                            and link_curto(item.link, 10_000) == curto
                         ),
                         None,
                     )

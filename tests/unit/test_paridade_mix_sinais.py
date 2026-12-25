@@ -352,3 +352,26 @@ def test_registrar_falho_lista_relativa_grava_caminho_absoluto(tmp_path, monkeyp
     # Retry de outra pasta com lista homônima não pode trocar o pedido.
     assert falho.link == str(lista)
     assert falho.dono == "qobuz"
+
+
+def test_remover_lista_pelo_relativo_original(tmp_path, monkeypatch):
+    origem = tmp_path / "musica"
+    origem.mkdir()
+    lista = origem / "lista.txt"
+    lista.write_text("https://play.qobuz.com/album/1\n", encoding="utf-8")
+    monkeypatch.chdir(origem)
+    f = fila.Fila(str(tmp_path / "fila"))
+    f.registrar_falho("lista.txt", "rede caiu")
+    removido = f.remover("lista.txt")
+    assert removido is not None
+    assert removido.link == str(lista)
+    assert f.falhos() == []
+
+
+def test_remover_mix_pelo_endereco_da_listagem(tmp_path):
+    f = fila.Fila(str(tmp_path))
+    f.registrar_falho(MIX_QUERY, "link não reconhecido")
+    removido = f.remover("tidal.com/browse/mix/abc123")
+    assert removido is not None
+    assert removido.link == MIX_QUERY
+    assert f.falhos() == []
