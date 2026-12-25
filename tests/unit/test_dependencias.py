@@ -135,9 +135,9 @@ class TestNucleoInstalavelEmAmbienteRestrito:
         assert "httpx[http2,socks]" in nucleo, (
             "proxy socks5 precisa do socksio ja no nucleo (httpx[http2,socks])"
         )
-        # Pin do nucleo: faixa estreita do minor publicado (0.10.0,
-        # nucleo primeiro); a 2.8.0 anuncia fila unica/demora dele.
-        assert "ultra-core>=0.10.0,<0.11" in nucleo
+        # Pin do nucleo: faixa estreita do minor publicado; piso
+        # 0.10.2 (nucleo primeiro) na 2.8.1, rodada do anel do Atalho.
+        assert "ultra-core>=0.10.2,<0.11" in nucleo
 
 
 class TestExtras:

@@ -12,13 +12,19 @@
 #   título e numa fração e chama `progress`.
 #
 #   O banner tem UMA linha de título de 32 caracteres (o iOS já escreve
-#   "N of M" embaixo). Desenho aprovado (2026-12-23): toda tela <= 32,
-#   rotação de 2,5 s com o progresso como tela-casa (metade do tempo),
-#   prefixo só quando informa (`Fila 1/1`/`Álbum 1/1` fora), nome cortado
-#   no meio (artista e título dividem o orçamento), etapa de mapa curto
-#   conhecido (nunca a linha crua do terminal), sequencial mostra a faixa
-#   atual com % e paralelo mostra agregado/em voo por fase/última pronta.
-#   Falha (8 s), espera/retry e travamento preemptam a rotação na hora.
+#   "N of M" embaixo). Progresso ESCALONADO (aprovado 2026-12-25, sobre
+#   o desenho de 2026-12-23): fila única de telas de etapa na ordem real
+#   dos eventos -- `[01/10] Nome da música - Download`, depois Capa,
+#   Letra, fonte, Letra sync, Tags, Pronta -- igual no sequencial e no
+#   paralelo (eventos intercalados, sem agregado por fase nem rotação
+#   por relógio entre telas diferentes). Toda tela <= 32: o nome corta
+#   no meio e a etapa vai INTEIRA; prefixo só quando informa
+#   (`Fila 1/1` fora). % de download só acompanha a tela de Download no
+#   sequencial; no paralelo quem mostra avanço é o anel. Se a fila de
+#   telas atrasar, intermediárias da mesma faixa coalescem na mais
+#   recente ainda não mostrada -- Pronta/Falha (e Já existia) nunca são
+#   descartadas. Sem evento de etapa, vale a tela de progresso/nome do
+#   início. Falha (8 s), espera/retry e travamento preemptam na hora.
 #
 #   Ligado por `--atalho` (ou QOBUZ_DL_ATALHO=1). Desligado por padrão.
 #
@@ -33,6 +39,14 @@
 #       (mesmo com o progresso real parado ou atrás do anel); se a reserva
 #       acabar, o total cresce (o `progress` permite) para o anel nunca parar;
 #     * o anel nunca volta atrás e só fecha quando todas as faixas ficam prontas.
+#   O anel é CUMULATIVO na rodada inteira (fila/retry/delegado): o a-Shell
+#   guarda o maior `done` da sessão e rejeita um menor, então link novo
+#   soma um offset ao anterior em vez de zerar (álbum de 20 faixas fecha
+#   em 20000/20000 e o seguinte, de 17, anda de 20000 a 37000/37000 --
+#   zerado, ele nunca passaria dos 20000 e o iOS cancelava por timeout).
+#   Delegado recebe a base pelo ambiente da sessão externa
+#   (`ULTRA_DL_FILA_ANEL=n/m` + escala) e o consumidor avança o offset
+#   pelo total final do JSON interno dele. Denominador nunca diminui.
 #   QOBUZ_DL_ATALHO_ESCALA=1 volta a contar só faixas; QOBUZ_DL_ATALHO_BATIDA_S=0
 #   desliga o avanço de 8 s.
 #
@@ -82,8 +96,10 @@ from qobuz_dl.auxiliares import _partida, events, vigia
 from qobuz_dl.auxiliares.fila import (
     ENV_MODO,
     MODO_RETRY,
+    base_anel_ambiente,
     encerrar_andamento,
     encurtar_nome,
+    escala_anel_ambiente,
     link_curto,
     posicao_sessao,
     publicar_andamento,
@@ -116,7 +132,9 @@ COMANDOS_DE_DOWNLOAD = frozenset(
 _VERDADEIRO = frozenset({"1", "true", "yes", "on", "sim", "s"})
 
 INTERVALO_S = 0.5  # no máximo 2 atualizações do banner por segundo
-ROTACAO_S = 2.5  # tempo de cada "tela" do título (progresso é a tela-casa)
+ROTACAO_S = 2.5  # rotação das telas sem etapa (início/retry) e compat
+TELA_ETAPA_S = 1.0  # tempo mínimo de cada tela de etapa da fila escalonada
+ATRASO_COALESCER_S = 8.0  # tela intermediária mais velha que isto coalesce
 AVISO_S = 8.0  # quanto tempo uma falha fica parada no banner
 TITULO_MAX = 32  # o banner do iOS corta em ~30 caracteres
 ETAPA_MAX = 32
@@ -640,6 +658,35 @@ class _Lancamento:
         return " — ".join(partes) if partes else os.path.basename(self.pasta)
 
 
+@dataclass
+class _TelaEtapa:
+    """Uma tela da fila escalonada: nome da música + etapa inteira."""
+
+    chave: str  # faixa (pasta+id/número) p/ coalescer e deduplicar
+    numero: str
+    total: int
+    nome: str
+    etapa: str
+    fase: str = ""
+    terminal: bool = False  # Pronta/Falha/Já existia: nunca descartar
+    criada_em: float = 0.0
+
+
+# Fase interna -> etapa curta e INTEIRA da tela escalonada.
+_ETAPA_TELA = {
+    "baixando": "Download",
+    "capa": "Capa",
+    "letra": "Letra",
+    "tags": "Tags",
+    "convertendo": "Convertendo",
+    "replaygain": "ReplayGain",
+    "verificando": "Verificando",
+    "pos": "Finalizando",
+    "consultando": "Consultando",
+    "lendo": "Lendo o link",
+}
+
+
 class Atalho:
     """Assina os eventos e mantém o banner do iOS e o resumo final."""
 
@@ -697,11 +744,19 @@ class Atalho:
             else max(1, min(int(escala), ESCALA_MAX))
         )
         self.batida = batida_do_ambiente() if batida is None else max(0.0, batida)
-        self._anel_n = 0  # maiores valores REAIS vistos: nunca voltam atrás
+        self._anel_n = 0  # maiores valores REAIS do link: nunca voltam atrás
         self._anel_m = 0
         self._anel_parado_desde = self._inicio
         self._batidas = 0  # unidades que a batida já somou à parada atual
-        self._anel_enviado: tuple[int, int] = (0, 0)
+        self._anel_enviado: tuple[int, int] = (0, 0)  # local (sem offset)
+        # Anel cumulativo da rodada: offset dos links já fechados (ou da
+        # base que o consumidor passou ao delegado pelo ambiente). O
+        # `done` enviado é offset + local e nunca diminui na sessão.
+        self._anel_offset = (0, 0)
+        self._anel_correcao = 0  # auto-cura do `_enviar` (reset esquecido)
+        self._piso_anel = 0  # maior `done` já enviado ao `progress`
+        self._anel_link_indice = 0  # link que o anel local está contando
+        self._anel_link_fechado = True  # offset já avançou p/ o link atual
         self._progress_ok = False  # algum `progress` já funcionou
         self.travamento = ""  # preenchido pelo vigia se o download parou
         self.vigia: vigia.Vigia | None = None
@@ -724,8 +779,17 @@ class Atalho:
         if self.sessao_fila is not None:
             self.fila_ativa = True
             self._fila_indice, self._fila_total = self.sessao_fila
+            # Delegado: continua o anel cumulativo do consumidor (base e
+            # escala do ambiente da sessão externa), nunca do zero.
+            self._anel_offset = base_anel_ambiente()
+            # A partida do delegado já mandou base+etapa (até base+6):
+            # o piso nasce aí p/ o primeiro envio não voltar atrás.
+            self._piso_anel = self._anel_offset[0] + len(_partida.ETAPAS)
+            escala_consumidor = escala_anel_ambiente()
+            if escala is None and escala_consumidor > 0:
+                self.escala = max(1, min(escala_consumidor, ESCALA_MAX))
         self._itens_fila: list[dict[str, Any]] = []
-        self._anel_base = (0, 0)  # (feitas,total) antes do link atual: anel por link
+        self._anel_base = (0, 0)  # (feitas,total) antes do link atual
         self._banner_pausado = False  # delegado dono do banner durante a delegação
         self.resultado_arquivo = resultado_arquivo or os.environ.get(
             "ULTRA_DL_FILA_RESULTADO", ""
@@ -744,6 +808,12 @@ class Atalho:
         self._espera_com_prazo = False
         self._lancs_inicio_link = 0  # agregado do banner é por link da fila
         self._em_voo_sem_pasta: dict[str, str] = {}  # fase antes de haver pasta
+        # Fila escalonada de telas de etapa (ordem real dos eventos).
+        self._telas: list[_TelaEtapa] = []
+        self._tela_atual: _TelaEtapa | None = None
+        self._tela_desde = 0.0
+        self._capas_tela: set[str] = set()  # capa uma vez por pasta/link
+        self._numero_tela: dict[str, tuple[str, int, str, str]] = {}
         self.emite_sessao = False  # True quando nenhum hook abriu a sessão de eventos
 
     # -- eventos -----------------------------------------------------------
@@ -778,6 +848,152 @@ class Atalho:
             self._lancs[chave] = lanc
         self._atual = chave
         return lanc
+
+    # -- fila escalonada de telas de etapa --------------------------------
+    def _limpar_telas_locked(self) -> None:
+        # Troca de link: intermediária do anterior está velha e sai,
+        # mas Pronta/Falha pendente NUNCA some sem aparecer -- fica na
+        # fila e mostra no começo do próximo link, na ordem real.
+        self._telas = [tela for tela in self._telas if tela.terminal]
+        if self._tela_atual is not None and not self._tela_atual.terminal:
+            self._tela_atual = None
+            self._tela_desde = 0.0
+        self._capas_tela = set()
+        self._numero_tela = {}
+
+    def _enfileirar_tela_locked(
+        self,
+        chave: str,
+        numero: str,
+        total: int,
+        nome: str,
+        etapa: str,
+        fase: str = "",
+        terminal: bool = False,
+        chave_capa: str = "",
+    ) -> None:
+        """Entra na fila na ordem real; duplicata igual não repete a tela."""
+        nome = " ".join(str(nome or "").split())
+        etapa = " ".join(str(etapa or "").split())
+        if not etapa:
+            return
+        if fase == "capa":
+            marca = chave_capa or chave
+            if marca in self._capas_tela:
+                return  # capa reaproveitada: uma tela por álbum, sem repetir
+            self._capas_tela.add(marca)
+        tela = _TelaEtapa(
+            chave=chave,
+            numero=str(numero or "").strip(),
+            total=max(0, int(total or 0)),
+            nome=nome,
+            etapa=etapa,
+            fase=fase,
+            terminal=terminal,
+            criada_em=self._relogio(),
+        )
+        id_tela = tela.chave.rsplit("|", 1)[-1]
+        for outra in [self._tela_atual, *self._telas]:
+            if outra is None or outra.etapa != tela.etapa:
+                continue
+            # Mesma faixa/etapa: chave igual ou mesmo id com/sem pasta
+            # (faixa avulsa anuncia Download antes e depois da pasta).
+            if (
+                outra.chave == tela.chave
+                and (not tela.nome or not outra.nome or outra.nome == tela.nome)
+            ) or (
+                tela.numero
+                and outra.numero
+                and id_tela
+                and outra.chave.rsplit("|", 1)[-1] == id_tela
+            ):
+                # A versão com pasta sabe total/nome: enriquece a que
+                # já estava na fila em vez de duplicar a tela.
+                outra.numero = tela.numero or outra.numero
+                outra.total = max(outra.total, tela.total)
+                outra.nome = tela.nome or outra.nome
+                return
+        self._telas.append(tela)
+        self._coalescer_telas_locked()
+
+    def _coalescer_telas_locked(self) -> None:
+        """Atrasou: intermediária velha da mesma faixa sai, fica a recente.
+
+        Pronta/Falha/Já existia nunca são descartadas, e a ordem das
+        que ficam é a ordem real dos eventos.
+        """
+        agora = self._relogio()
+        ultimas: dict[str, int] = {}
+        for indice, tela in enumerate(self._telas):
+            if not tela.terminal:
+                ultimas[tela.chave] = indice
+        self._telas = [
+            tela
+            for indice, tela in enumerate(self._telas)
+            if tela.terminal
+            or ultimas.get(tela.chave) == indice
+            or agora - tela.criada_em <= ATRASO_COALESCER_S
+        ]
+
+    def _tela_escalonada_locked(self, limite: int, agora: float) -> str:
+        """Tela de etapa atual (avança a fila pelo tempo mínimo), ou ''."""
+        self._coalescer_telas_locked()
+        if self._tela_atual is None and self._telas:
+            self._tela_atual = self._telas.pop(0)
+            self._tela_desde = agora
+        if self._telas and agora - self._tela_desde >= TELA_ETAPA_S:
+            # Uma tela por tique: Pronta/Falha nunca pulam a exibição,
+            # mesmo se o relógio saltar (tique real é de 0,5 s).
+            self._tela_atual = self._telas.pop(0)
+            self._tela_desde = agora
+        tela = self._tela_atual
+        if tela is None:
+            return ""
+        percentual = ""
+        # % é da transferência ativa: só entra se a tela de Download
+        # for da faixa que está baixando AGORA (tela atrasada na fila
+        # não pega o % da faixa seguinte).
+        id_tela = tela.chave.rsplit("|", 1)[-1]
+        if (
+            tela.fase == "baixando"
+            and not self._paralelo()
+            and self._faixa_atual.get("fase") == "baixando"
+            and id_tela
+            and id_tela == str(self._faixa_atual.get("id") or "")
+        ):
+            fracoes = progresso_bytes.fracoes()
+            if len(fracoes) == 1:
+                percentual = f" {int(fracoes[0] * 100)}%"
+        return self._formatar_tela(tela, limite, percentual)
+
+    @staticmethod
+    def _formatar_tela(tela: _TelaEtapa, limite: int, percentual: str = "") -> str:
+        """`[01/10] Nome - Etapa` em <= limite: nome corta, etapa inteira."""
+        numero = tela.numero.strip().strip("[]")
+        if "/" in numero or "." in numero:
+            cabeca = f"[{numero}]"
+        elif numero.isdigit() and tela.total:
+            largura = max(2, len(str(tela.total)))
+            cabeca = f"[{int(numero):0{largura}d}/{tela.total}]"
+        elif numero:
+            cabeca = f"[{numero}]"
+        else:
+            cabeca = ""
+        etapa = tela.etapa + percentual
+        nome = tela.nome
+        if not nome and numero:
+            nome = f"Faixa {numero.split('/')[0]}"
+        # Orçamento: cabeçalho + nome + " - " + etapa inteira.
+        fixo = len(etapa) + (len(cabeca) + 1 if cabeca else 0) + 3
+        disponivel = limite - fixo
+        if nome and disponivel >= 4:
+            partes = [p for p in (cabeca, _meio(nome, disponivel)) if p]
+            return " ".join(partes) + f" - {etapa}"
+        if cabeca and len(cabeca) + 3 + len(etapa) <= limite:
+            return f"{cabeca} - {etapa}"
+        if len(etapa) <= limite:
+            return etapa
+        return _meio(etapa, limite)
 
     def _lancamento_iniciado(self, ev: Mapping[str, Any]) -> None:
         lanc = self._obter(str(ev.get("pasta") or ""))
@@ -835,7 +1051,12 @@ class Atalho:
                 # A capa do álbum já foi buscada quando a faixa anda p/ a
                 # fase seguinte: não fica em voo p/ sempre (paralelo falso).
                 lanc.em_voo.pop("capa", None)
-            lanc.em_voo[chave] = fase
+                lanc.em_voo[chave] = fase
+            # Capa não é faixa em voo: o id dela é o álbum e contá-la
+            # criava paralelo falso (sumia o % do Download sequencial).
+            # A mesma faixa pode ter anunciado a fase antes de a pasta
+            # existir (avulsa): migra, não conta duas em voo.
+            self._em_voo_sem_pasta.pop(chave, None)
             chave_pasta = lanc.chave
         elif fase == "esperando" and not (ev.get("id") or numero):
             # Espera de retry sem identidade da faixa: só a contagem
@@ -849,14 +1070,69 @@ class Atalho:
             self._em_voo_sem_pasta[chave] = fase
             chave_pasta = ""
         self._fase_atual = fase
-        self._faixa_atual = {
-            "numero": numero,
-            "titulo": str(ev.get("titulo") or ""),
-            "fase": fase,
-            "pasta": chave_pasta,
-        }
+        if fase == "capa":
+            # Não rouba a faixa atual: o % do Download continua dela.
+            pass
+        else:
+            self._faixa_atual = {
+                "numero": numero,
+                "titulo": str(ev.get("titulo") or ""),
+                "fase": fase,
+                "pasta": chave_pasta,
+                "id": chave,
+            }
         rotulo = _ROTULO_FASE.get(fase, "Finalizando faixa")
         self._etapa = f"{rotulo} · faixa {numero.zfill(2)}" if numero else rotulo
+        if fase != "esperando":
+            # Tela escalonada: nome da música + etapa inteira, na ordem
+            # real. Letra traz o detalhe quando o resultado chega:
+            # fonte (Musixmatch...), "sync" ou "sem_letra" -- sem
+            # inventar fonte/sincronia antes de saber.
+            detalhe = " ".join(str(ev.get("detalhe") or "").split())
+            etapa_tela = _ETAPA_TELA.get(fase, "")
+            if fase == "letra" and detalhe:
+                if detalhe == "sync":
+                    etapa_tela = "Letra sync"
+                elif detalhe == "sem_letra":
+                    etapa_tela = "Sem letra"
+                elif detalhe.lower() not in ("buscando letra", "letra"):
+                    etapa_tela = detalhe.split(" (")[0].strip()
+            lanc_fase = self._lancs.get(chave_pasta) if chave_pasta else None
+            total_tela = max(
+                lanc_fase.faixas if lanc_fase is not None else 0,
+                self.faixas_esperadas if not self.fila_ativa else 0,
+            )
+            nome_tela = str(ev.get("titulo") or "").strip()
+            if not nome_tela and lanc_fase is not None:
+                nome_tela = lanc_fase.titulo or lanc_fase.nome
+            tipo_tela = str(ev.get("tipo") or "").strip().lower()
+            if not tipo_tela and lanc_fase is not None:
+                tipo_tela = lanc_fase.tipo.strip().lower()
+            chave_tela = f"{chave_pasta}|{chave}"
+            if numero or nome_tela:
+                self._numero_tela[chave_tela] = (
+                    numero,
+                    total_tela,
+                    nome_tela,
+                    tipo_tela,
+                )
+            # Etapa genérica sem faixa (lendo/consultando) fica na tela
+            # de início; capa do álbum entra mesmo sem número.
+            if etapa_tela and (numero or fase == "capa"):
+                self._enfileirar_tela_locked(
+                    chave_tela,
+                    numero,
+                    total_tela,
+                    nome_tela,
+                    etapa_tela,
+                    fase=fase,
+                    # Capa uma vez por álbum: pasta+nome, porque na
+                    # playlist álbuns diferentes dividem a pasta e a
+                    # capa de cada um é busca real, não reaproveitada.
+                    chave_capa=(
+                        f"capa|{chave_pasta}|{nome_tela}" if fase == "capa" else ""
+                    ),
+                )
         if fase == "esperando":
             tentativa = int(ev.get("tentativa") or 0)
             tentativas = int(ev.get("tentativas") or 0)
@@ -949,6 +1225,41 @@ class Atalho:
                 pronta = f"{numero.zfill(2)} {titulo}".strip()
                 lanc.ultima_pronta = pronta
                 self._ultima_pronta = pronta
+        # Tela terminal da fila escalonada (nunca coalescida/descartada):
+        # número/total/nome lembrados da fase (playlist: posição nela).
+        chave_tela = f"{lanc.chave}|{faixa_id or numero}"
+        lembrado = self._numero_tela.get(chave_tela)
+        if lembrado is None and numero:
+            lembrado = self._numero_tela.get(f"{lanc.chave}|{numero}")
+        numero_tela, total_tela, nome_tela, tipo_tela = (
+            lembrado
+            if lembrado is not None
+            else (
+                numero,
+                max(lanc.faixas, self.faixas_esperadas if not self.fila_ativa else 0),
+                titulo,
+                "",
+            )
+        )
+        tipo_ev = str(ev.get("tipo") or "").strip().lower()
+        video = _eh_video(tipo_ev or tipo_tela) or lanc.rotulo == "Vídeo"
+        if situacao == "falha":
+            etapa_terminal = "Falha"
+        elif situacao == "pulada":
+            etapa_terminal = "Pulada"
+        elif not bool(ev.get("nova", True)):
+            etapa_terminal = "Já existia ✓"
+        else:
+            etapa_terminal = "Pronto ✓" if video else "Pronta ✓"
+        self._enfileirar_tela_locked(
+            chave_tela,
+            numero_tela or numero,
+            total_tela or lanc.faixas,
+            titulo or nome_tela,
+            etapa_terminal,
+            fase="terminal",
+            terminal=True,
+        )
 
     def _lancamento_concluido(self, ev: Mapping[str, Any]) -> None:
         lanc = self._obter(str(ev.get("pasta") or ""))
@@ -1030,10 +1341,20 @@ class Atalho:
             self._paralelo_visto = False
             self._ultima_pronta = ""
             self._espera_texto = ""
-            self._reiniciar_anel_locked()
+            self._limpar_telas_locked()
+            self._comecar_link_anel_locked(indice)
 
-    def _reiniciar_anel_locked(self) -> None:
-        """Anel por link: o próximo link começa do zero (resumo acumula)."""
+    def _comecar_link_anel_locked(self, indice: int) -> None:
+        """Começa o anel local do link sem zerar o cumulativo da rodada.
+
+        `definir_link` + `definir_item` do mesmo link chamam duas vezes:
+        a segunda é no-op. Link anterior sem `finalizar_item` fecha aqui
+        com o que o anel local viu (offset avança, nunca volta).
+        """
+        if indice == self._anel_link_indice and not self._anel_link_fechado:
+            return
+        if not self._anel_link_fechado:
+            self._fechar_link_anel_locked()
         feitas = sum(self._feitas_lanc(lanc) for lanc in self._lancs.values())
         total = sum(
             max(lanc.faixas, len(lanc.terminais)) for lanc in self._lancs.values()
@@ -1043,9 +1364,53 @@ class Atalho:
         self._anel_base = (self._feitas_max, self._total_max)
         self._anel_n = self._anel_m = 0
         self._anel_enviado = (0, 0)
-        self._ultima_fracao = None
         self._batidas = 0
         self._anel_parado_desde = self._relogio()
+        self._anel_link_indice = indice
+        self._anel_link_fechado = False
+
+    def _fechar_link_anel_locked(self, dados: Any = None) -> None:
+        """Fecha o link: offset avança o total dele (anel cumulativo).
+
+        Nativo: denominador local final (batida inclusa). Delegado: total
+        final do JSON interno (ou o `anel` final que ele reportou, se a
+        auto-cura dele andou além). Link sem total conhecido avança uma
+        faixa, p/ o `done` nunca ficar parado atrás do piso.
+        """
+        if self._anel_link_fechado:
+            return
+        self._anel_link_fechado = True
+        unidades = 0
+        if isinstance(dados, dict) and dados:
+            total_json = max(
+                _inteiro(dados.get("faixas") or dados.get("total")),
+                _prontas_dos_dados(dados) + _inteiro(dados.get("falhas")),
+            )
+            unidades = total_json * self.escala
+            anel_final = dados.get("anel")
+            if isinstance(anel_final, (list, tuple)) and len(anel_final) == 2:
+                unidades = max(unidades, _inteiro(anel_final[0]) - self._anel_offset[0])
+        if not unidades:
+            _feitas, total_link = self._totais()
+            unidades = max(self._anel_m, self._anel_n, total_link * self.escala)
+        unidades = max(unidades, self.escala) + self._anel_correcao
+        self._anel_correcao = 0
+        # O item fechado já entrou no offset: a base local passa a ser
+        # tudo o que os lançamentos somam, p/ `_totais` não devolver o
+        # mesmo item outra vez no envio final (`finalizar`).
+        self._anel_base = (self._feitas_max, self._total_max)
+        offset = self._anel_offset[0] + unidades
+        self._anel_offset = (offset, offset)
+        self._piso_anel = max(self._piso_anel, offset)
+        self._anel_n = self._anel_m = 0
+        self._anel_enviado = (0, 0)
+        self._batidas = 0
+        self._anel_parado_desde = self._relogio()
+
+    def base_anel_atual(self) -> tuple[tuple[int, int], int]:
+        """(base cumulativa, escala) p/ passar ao delegado deste link."""
+        with self._trava:
+            return self._anel_offset, self.escala
 
     def definir_item(
         self,
@@ -1057,11 +1422,12 @@ class Atalho:
         retry: bool = False,
         nome: str = "",
         falta: int = 0,
-    ) -> None:
+    ) -> tuple[tuple[int, int], int]:
         """Começa um item da fila única (programa dono pode ser o Tidal).
 
         Item delegado pausa o banner daqui: quem avisa o iOS é o programa
-        dono, em sessão externa com prefixo `Fila i/N ·`.
+        dono, em sessão externa com prefixo `Fila i/N ·`. Devolve a base
+        cumulativa do anel + escala p/ o consumidor passar ao delegado.
         """
         with self._trava:
             self.fila_ativa = True
@@ -1077,7 +1443,8 @@ class Atalho:
             self._paralelo_visto = False
             self._ultima_pronta = ""
             self._espera_texto = ""
-            self._reiniciar_anel_locked()
+            self._limpar_telas_locked()
+            self._comecar_link_anel_locked(indice)
             programa = str(getattr(item, "dono", "") or getattr(item, "programa", ""))
             self._itens_fila.append(
                 {
@@ -1095,12 +1462,21 @@ class Atalho:
                 }
             )
             perfil_item = str(getattr(item, "perfil", "") or "")
-            self._banner_pausado = programa not in ("", "qobuz") or (
-                perfil_item != os.environ.get("QOBUZ_DL_PROFILE", "").strip()
+            # Delegado também quando o consumidor delega o próprio Qobuz
+            # pelas flags salvas no item (mesmo perfil): quem avisa o iOS
+            # é o filho, e o offset avança pelo total/anel do JSON dele
+            # -- sem a marca, o pai descartava esse total, reservava só
+            # uma faixa e o próximo link ficava abaixo do piso do filho.
+            self._banner_pausado = (
+                programa not in ("", "qobuz")
+                or perfil_item != os.environ.get("QOBUZ_DL_PROFILE", "").strip()
+                or (programa == "qobuz" and bool(getattr(item, "flags", None)))
             )
-            # Delegado (outro programa OU outro perfil Qobuz): o resumo vem
-            # do JSON dele, não dos lançamentos locais (que ficam vazios).
+            # Delegado (outro programa, outro perfil Qobuz ou flags
+            # salvas): o resumo vem do JSON dele, não dos lançamentos
+            # locais (que ficam vazios).
             self._itens_fila[-1]["delegado"] = self._banner_pausado
+            return self._anel_offset, self.escala
 
     def finalizar_item(self, registro: Any) -> None:
         """Fecha o item atual com o resultado (nativo ou JSON do delegado)."""
@@ -1162,6 +1538,11 @@ class Atalho:
                 atual["programa"] = str(registro.programa)
             if getattr(registro, "tipo", ""):
                 atual["tipo"] = str(registro.tipo)
+            # Offset cumulativo avança o total deste link (delegado: o
+            # total final do JSON interno dele).
+            self._fechar_link_anel_locked(
+                dados if atual.get("delegado") and isinstance(dados, dict) else None
+            )
 
     def registrar_link_falho(self, link: str) -> None:
         with self._trava:
@@ -1312,11 +1693,20 @@ class Atalho:
         parado ou atrás do anel; se a reserva acabar, o total cresce. O anel só
         fecha com todas as faixas prontas e o que já foi enviado nunca volta.
         Com `escala` 1 é o modo antigo: uma unidade por faixa pronta.
+        O retorno é o anel CUMULATIVO da rodada (offset dos links já
+        fechados + anel local): `done` e denominador nunca diminuem,
+        mesmo trocando de link/retry/delegado.
         """
+        if self.fila_ativa and self._anel_link_fechado and self._itens_fila:
+            # Item da fila já fechado: só o offset acumulado. Recalcular
+            # o item somava suas faixas de novo (37000 -> 54000 no envio
+            # final) e a batida inflaria o total sem link aberto. Direto
+            # e sessão delegada sem item local não entram aqui.
+            return self._anel_global((0, 0))
         feitas, total = self._totais()
         esc = self.escala
         if esc <= 1:
-            return feitas, total
+            return self._anel_global((feitas, total))
         agora = self._relogio()
         parado = self._anel_parado_desde
         if total <= 0:
@@ -1332,7 +1722,7 @@ class Atalho:
                 m = max(m, self._anel_enviado[1], n)
                 self._anel_n, self._anel_m = n, m
                 self._anel_enviado = (n, m)
-            return self._anel_enviado
+            return self._anel_global(self._anel_enviado)
         parcial = int(progresso_bytes.parcial() * esc * FRACAO_BYTES_ANEL)
         real_m = total * esc
         real_n = min(feitas * esc + parcial, real_m)
@@ -1352,7 +1742,13 @@ class Atalho:
         self._anel_n, self._anel_m = n, m
         self._anel_parado_desde = parado
         self._anel_enviado = (n, m)
-        return n, m
+        return self._anel_global((n, m))
+
+    def _anel_global(self, local: tuple[int, int]) -> tuple[int, int]:
+        """Anel local + offset cumulativo (+ correção da auto-cura)."""
+        n = self._anel_offset[0] + local[0] + self._anel_correcao
+        m = self._anel_offset[1] + local[1] + self._anel_correcao
+        return n, max(m, n)
 
     def _prefixo_fila(self) -> str:
         """`Fila i/N · ` só quando informa (N > 1); `Fila 1/1` não gasta tela.
@@ -1519,14 +1915,19 @@ class Atalho:
         limite = max(8, limite)
         agora = self._relogio()
         if self.travamento:
+            self._tela_desde = agora  # preempção não consome a tela da fila
             return _meio("⚠ Travou · sem sinal de vida", limite)
         if self._aviso and agora < self._aviso_ate:
+            self._tela_desde = agora
             return _meio(self._aviso, limite)  # falha: fica parada 8 s
         if self._espera_texto and agora < self._espera_fim:
+            self._tela_desde = agora
             restante = int(self._espera_fim - agora + 0.999)
             texto = self._espera_texto
             if texto.startswith("Nova tentativa") or texto == "Aguardando":
                 texto = f"{texto} em {restante} s"
+                if len(texto) > limite:
+                    texto = f"Espera {restante}s"
             elif self._espera_com_prazo and restante > 0:
                 # "⚠ Qobuz lento · tenta 2/5 · 20 s": tentativa E prazo.
                 texto = f"{texto} · {restante} s"
@@ -1553,6 +1954,11 @@ class Atalho:
                 if len(lendo) <= limite:
                     return lendo
             return _meio(self.fase.capitalize(), limite)
+        # Fila escalonada: cada tela é um passo real (nome + etapa), no
+        # sequencial e no paralelo, sem rotação/agregado no meio.
+        escalonada = self._tela_escalonada_locked(limite, agora)
+        if escalonada:
+            return escalonada
         progresso = self._tela_progresso(limite)
         nome = self._tela_nome(limite, agora)
         etapa = _meio(self._etapa, limite) if self._etapa else ""
@@ -1590,6 +1996,15 @@ class Atalho:
             prefixo = self._prefixo_fila()
             titulo = prefixo + self._titulo_locked(TITULO_MAX - len(prefixo))
             fracao = self._anel_locked()
+            # Defesa piso/auto-cura: se algum caminho esqueceu o offset
+            # (reset do anel local, partida do delegado), o `done` nunca
+            # sai menor que o maior já enviado -- desloca o anel inteiro
+            # p/ cima do piso e guarda a correção p/ os próximos envios
+            # e p/ o fechamento do link.
+            if fracao[1] > 0 and fracao[0] < self._piso_anel:
+                delta = self._piso_anel - fracao[0] + 1
+                self._anel_correcao += delta
+                fracao = (fracao[0] + delta, fracao[1] + delta)
             atual = self._lancs.get(self._atual)
             nome = atual.nome if atual is not None else ""
         # No iPad o banner só mostra o anel: o texto vai também para o `listar`.
@@ -1599,8 +2014,10 @@ class Atalho:
             if agora - self._ativo_renovado_em >= 5.0:
                 self._ativo_renovado_em = agora
                 try:
-                    from qobuz_dl.fila import Fila as _Fila
+                    from qobuz_dl.auxiliares.fila import Fila as _Fila
 
+                    # Token do consumidor no ambiente: renova a marca
+                    # dele, nunca cria/rouba outra.
                     _Fila().marcar_ativo()
                 except Exception:  # marca é cortesia; download segue
                     pass
@@ -1640,6 +2057,8 @@ class Atalho:
             return  # não marca como enviado: o próximo tique repete
         self._ultimo_titulo = titulo
         self._ultima_fracao = fracao
+        if fracao[1] > 0:
+            self._piso_anel = max(self._piso_anel, fracao[0])
 
     async def _laco(self) -> None:
         while True:
@@ -1673,10 +2092,41 @@ class Atalho:
         if _ATIVO is self:
             _ATIVO = None
 
+    def _drenar_terminais_final(self) -> None:
+        """Mostra as Pronta/Falha ainda na fila antes de encerrar.
+
+        Orçamento total curto (~4 s): cada terminal pendente sai uma
+        vez, com pausa proporcional -- nunca somem sem aparecer, e um
+        álbum rápido (já existia) não trava o resultado por minutos.
+        """
+        with self._trava:
+            # Aviso/espera já preemptaram durante a rodada; no dreno
+            # final não escondem os resultados pendentes.
+            self._aviso = ""
+            self._espera_texto = ""
+            pendentes = [tela for tela in self._telas if tela.terminal]
+        if not pendentes:
+            return
+        pausa = min(0.5, 4.0 / len(pendentes))
+        for indice, tela in enumerate(pendentes):
+            with self._trava:
+                if tela in self._telas:
+                    self._telas.remove(tela)
+                self._tela_atual = tela
+                self._tela_desde = self._relogio()
+            try:
+                self._enviar(forcar=True)
+            except Exception as exc:
+                logger.debug("atalho: dreno final falhou (%s)", exc, exc_info=True)
+                return
+            if indice + 1 < len(pendentes):
+                time.sleep(pausa)
+
     def finalizar(self, ok: bool, interrompida: bool = False) -> None:
         """Último envio ao banner, resumo em texto e `progress --done`."""
         self.parar()
         try:
+            self._drenar_terminais_final()
             self._enviar()
         except Exception as exc:
             logger.debug("atalho: último envio falhou (%s)", exc, exc_info=True)
@@ -2199,7 +2649,11 @@ class Atalho:
             }
         if self.sessao_fila is not None:
             # Sessão externa: resumo do link suprimido, só o JSON p/ o
-            # consumidor agregar no resumo único dele.
+            # consumidor agregar no resumo único dele. `total` e o anel
+            # final vão junto p/ o offset cumulativo dele avançar certo.
+            dados["total"] = faixas
+            with self._trava:
+                dados["anel"] = list(self._anel_locked())
             return json.dumps(dados, ensure_ascii=False, separators=(",", ":")), dados
         duracao = self._relogio() - self._inicio
         tempo = _duracao_texto(duracao)

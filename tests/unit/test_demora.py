@@ -818,3 +818,61 @@ def test_isolamento_entre_testes_reinicia_vigia_e_globais(monkeypatch):
     monkeypatch.delenv("QOBUZ_DL_ATALHO")
     reiniciar_demora_para_testes()
     assert postfix_sem_dados(100.0, agora=112.0) == "sem dados há 12s"
+
+
+# --- heartbeat é do Atalho, não do terminal ---------------------------------
+def test_terminal_fila_baixar_sem_heartbeat_do_modo():
+    """`qdl fila baixar` sem --atalho: nada de `[*] processando a fila`
+    intercalado na árvore paralela; download/fila/retry/adicionar não
+    ganham vigia do modo inteiro (heartbeat é banner/progress do Atalho).
+    """
+    from qobuz_dl.cli import _vigia_do_modo
+
+    for argv in (
+        ["fila", "baixar"],
+        ["fila", "retry"],
+        ["retry"],
+        ["dl", "@fila"],
+        ["dl", "https://play.qobuz.com/album/x"],
+        ["adicionar", "https://play.qobuz.com/album/x"],
+        ["lucky", "artista"],
+    ):
+        assert _vigia_do_modo(argv) is None, argv
+    # Modos sem árvore própria mantêm o vigia do modo (demora real).
+    assert _vigia_do_modo(["organize"]) is not None
+    assert _vigia_do_modo(["login"])[2] is True  # aguardando usuário
+
+
+def test_arvore_paralela_sem_intercalacao_e_demora_real_avisa():
+    """Árvore paralela no terminal + espera real conhecida: só o aviso
+    da espera real entra, nenhuma linha de heartbeat/processando."""
+    relogio, saida = Relogio(), []
+    vigia = _vigia(relogio, saida, largura=100)
+    arvore = [
+        "  ├─ [01/13] Faixa um",
+        "  ├─ [02/13] Faixa dois",
+        "  └─ [03/13] Faixa três",
+    ]
+    for linha in arvore:
+        saida.append(linha + "\n")
+    # Espera real de dentro do download (429 com Retry-After): avisa.
+    espera = vigia.iniciar(
+        "baixando faixa",
+        servico="Qobuz",
+        motivo="limite",
+        tentativa=2,
+        total_tentativas=5,
+        espera_conhecida=20,
+    )
+    vigia.tick()
+    relogio.avancar(6)
+    vigia.tick()
+    espera.concluir()
+    texto = "".join(saida)
+    assert "processando a fila" not in texto
+    assert "aguardando você" not in texto
+    # Linha viva só da espera real (sobrescreve a si mesma com \r).
+    assert texto.count("[*]") >= 1
+    assert texto.count("limite de requisições (429)") == texto.count("[*]")
+    for linha in arvore:
+        assert linha in texto

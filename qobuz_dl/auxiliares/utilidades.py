@@ -2,7 +2,7 @@
 
 As três utilidades (``aiolimiter``, ``filelock`` e ``wcwidth``) são
 Python puro e estão a caminho do núcleo compartilhado (``ultra-core``),
-e o pin da 2.8.0 é ``ultra-core>=0.10.0,<0.11``. Por detecção de
+e o pin atual é ``ultra-core>=0.10.2,<0.11`` (faixa 0.10 desde a 2.8.0). Por detecção de
 recurso (núcleo anterior fora da faixa degrada sem erro), esta ponte
 usa, nesta ordem:
 

@@ -38,12 +38,13 @@ INTERVALO_S = 2.0  # de quanto em quanto tempo o título é renovado
 FASE_INICIAL = "carregando"
 # Etapas da partida, na ordem. No iPad o banner do Atalho só mostra o botão de
 # parar e o ANEL de progresso (o título não aparece); por isso cada etapa também
-# avança o anel (1/6, 2/6...), que nunca fecha: o download assume depois.
+# avança o anel (1/7, 2/7...), que nunca fecha: o download assume depois.
 ETAPAS = (
     FASE_INICIAL,
     "lendo a configuração",
     "preparando",
     "entrando na conta",
+    "indexando a biblioteca",
     "lendo o link",
 )
 
@@ -55,6 +56,7 @@ _estado: dict[str, Any] = {
     "tarefa": None,
     "funcionou": False,  # algum `progress` já deu certo (então uma falha é passageira)
     "ultima_fracao": None,
+    "passo": 1,  # último passo conhecido (fase nova não encolhe o anel)
 }
 
 
@@ -83,11 +85,39 @@ def titulo(agora: float | None = None) -> str:
     return f"{_prefixo_fila()}Qobuz · {_estado['fase']} · {segundos(agora)} s"
 
 
+def _base_anel() -> tuple[int, int]:
+    """Base cumulativa da rodada na sessão externa delegada (0 sem ela).
+
+    O consumidor passa `ULTRA_DL_FILA_ANEL=n/m`: a partida do delegado
+    continua acima do maior `done` já enviado na rodada -- zerada, o
+    a-Shell rejeitaria o `progress` e o anel nunca avançaria.
+    """
+    if os.environ.get("ULTRA_DL_FILA_SESSAO", "").strip() not in (
+        "1",
+        "true",
+        "sim",
+    ):
+        return (0, 0)
+    partes = os.environ.get("ULTRA_DL_FILA_ANEL", "").strip().split("/")
+    if len(partes) != 2 or not all(parte.isdigit() for parte in partes):
+        return (0, 0)
+    feito, total = int(partes[0]), int(partes[1])
+    return feito, max(total, feito)
+
+
 def fracao() -> tuple[int, int]:
-    """(etapa atual, total) do anel; fase desconhecida fica na etapa 1."""
+    """(etapa atual, total) do anel; fase desconhecida mantém o passo.
+
+    Recalcular fase fora do mapa como etapa 1 inflava o denominador só
+    naquele envio (piso) e ele encolhia na fase seguinte. Na sessão
+    externa delegada, soma a base cumulativa da rodada.
+    """
     fase_atual = str(_estado["fase"])
-    passo = ETAPAS.index(fase_atual) + 1 if fase_atual in ETAPAS else 1
-    return passo, len(ETAPAS) + 1
+    if fase_atual in ETAPAS:
+        _estado["passo"] = ETAPAS.index(fase_atual) + 1
+    passo = int(_estado.get("passo") or 1)
+    base_n, base_m = _base_anel()
+    return base_n + passo, base_m + len(ETAPAS) + 1
 
 
 def ligado() -> bool:
@@ -108,6 +138,7 @@ def ligar(
     _estado["ligado"] = True
     _estado["ultimo"] = None
     _estado["ultima_fracao"] = None
+    _estado["passo"] = 1
     _enviar()
     return True
 
@@ -118,8 +149,13 @@ def _enviar() -> None:
         return
     texto = titulo()
     anel = fracao()
+    # Piso: nunca mandar `done` menor que o maior já enviado nesta
+    # partida (o a-Shell rejeita e o anel congela).
+    piso = int(_estado.get("piso_anel") or 0)
+    if anel[0] < piso:
+        anel = (piso + 1, anel[1] + piso + 1 - anel[0])
     try:  # o `listar` do Atalho mostra o que o banner diria (o iPad só mostra o anel)
-        from qobuz_dl.fila import publicar_andamento
+        from qobuz_dl.auxiliares.fila import publicar_andamento
 
         publicar_andamento(texto)
     except Exception:  # informação de cortesia: o banner segue sem ela
@@ -147,6 +183,7 @@ def _enviar() -> None:
         return
     _estado["ultimo"] = texto
     _estado["ultima_fracao"] = anel
+    _estado["piso_anel"] = max(int(_estado.get("piso_anel") or 0), anel[0])
 
 
 def fase(nome: str) -> None:
@@ -189,4 +226,6 @@ def reiniciar() -> None:
         ultimo=None,
         funcionou=False,
         ultima_fracao=None,
+        piso_anel=0,
+        passo=1,
     )

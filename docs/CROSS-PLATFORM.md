@@ -1,7 +1,7 @@
 # Cross-platform: Windows, macOS, Linux, iOS/a-Shell e Termux
 
 Adoção da fatia cross-platform do núcleo (`ultra_core.plataforma`,
-PR #34 do ultra-core). Na 2.8.0 o pin é `ultra-core>=0.10.0,<0.11`
+PR #34 do ultra-core). Na 2.8.1 o pin é `ultra-core>=0.10.2,<0.11` (na 2.8.0 era `>=0.10.0`)
 (núcleo 0.10.0 publicado primeiro): `qobuz_dl/auxiliares/plataforma.py` é uma **ponte
 de compatibilidade** que delega ao núcleo quando ele tem as
 primitivas e usa reserva local equivalente com um núcleo anterior à
@@ -112,7 +112,7 @@ alerta por issue para afirmar. O estado de cada modelo está em
 
 ## Aviso de demora (a partir da 2.8.0)
 
-Sem thread nova em nenhuma plataforma (a-Shell incluso): tarefa do laço principal no caminho assíncrono e dormidas em fatias de até 1 s no síncrono. Tela estreita (< 60 colunas, iPhone) abrevia numa linha física; não-TTY/pipe só permanentes sem ANSI; `NO_COLOR`/`--no-color` sem cor; sem Unicode, ASCII. A partir da 2.8.0.
+Sem thread nova em nenhuma plataforma (a-Shell incluso): tarefa do laço principal no caminho assíncrono e dormidas em fatias de até 1 s no síncrono. Tela estreita (< 60 colunas, iPhone) abrevia numa linha física; não-TTY/pipe só permanentes sem ANSI; `NO_COLOR`/`--no-color` sem cor; sem Unicode, ASCII. A partir da 2.8.0. No terminal, download/fila/`retry` não imprimem heartbeat do modo intercalado na árvore paralela (heartbeat é só do banner/`progress` do Atalho); espera real de dentro continua avisando. O banner do Atalho é escalonado (nome da música + etapa inteira em ≤ 32, ordem real, coalescência de intermediárias atrasadas sem descartar Pronta/Falha) e o anel é cumulativo na rodada inteira (fila/`retry`/delegado somam offset, nunca zeram entre links), p/ o a-Shell não rejeitar `done` menor e o iOS não cancelar por timeout (2.8.1 preparada na master; PyPI ainda serve a 2.8.0 até a tag/release publicar).
 
 ## ffmpeg: descoberta segura (a partir da 2.8.0)
 

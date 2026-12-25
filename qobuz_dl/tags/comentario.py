@@ -6,7 +6,7 @@ cabeçalho de categoria só no painel (na tag vão as linhas de sempre,
 na ordem canônica, sem ``01 ORIGEM``), slot vazio colapsa (sem
 placeholder) e nota do usuário mora sempre na categoria 08, no fim.
 
-Desde a 2.8.0 o pin é ``ultra-core>=0.10.0,<0.11`` e o núcleo
+O pin atual é ``ultra-core>=0.10.2,<0.11`` (faixa 0.10 desde a 2.8.0) e o núcleo
 publicado tem esse registro. Este módulo segue como **ponte com
 reserva local mínima** por detecção de recurso: com o núcleo da
 faixa ele delega tudo a ``ultra_core.comentario``; com núcleo
