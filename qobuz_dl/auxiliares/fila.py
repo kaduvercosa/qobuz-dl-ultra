@@ -2072,7 +2072,13 @@ class Fila:
         nome: str = "",
         flags: Iterable[str] = (),
     ) -> None:
-        """Link dado na linha de comando que falhou: `repetir` também o traz."""
+        """Link dado na linha de comando que falhou: `repetir` também o traz.
+
+        Arquivo de lista grava o caminho absoluto: o retry pode rodar
+        de outra pasta com um homônimo e não pode trocar o pedido.
+        """
+        if os.path.isfile(str(link).strip()):
+            link = os.path.abspath(str(link).strip())
         try:
             self._garantir()
             base = self._base_nova()
@@ -2157,17 +2163,34 @@ class Fila:
                 escolhido = pendentes[posicao - 1]
         else:
             chave = chave_geral(texto)
-            for item in pendentes + self.falhos():
-                if chave is not None:
-                    achou = chave_geral(item.link) == chave
-                else:
-                    # Falho sem dono (ex.: mix do Tidal dado como fonte
-                    # inicial): sem chave, o próprio link (sem query)
-                    # identifica o item p/ ele poder sair da fila.
-                    achou = link_curto(item.link, 10_000) == link_curto(texto, 10_000)
-                if achou:
-                    escolhido = item
-                    break
+            candidatos = pendentes + self.falhos()
+            if chave is not None:
+                escolhido = next(
+                    (item for item in candidatos if chave_geral(item.link) == chave),
+                    None,
+                )
+            else:
+                # Sem chave (ex.: mix do Tidal ou lista): primeiro a
+                # fonte exata — caminho local pode ter `#`/`?` no nome
+                # e o rótulo curto apagaria o item errado. Só URL
+                # http(s) compara sem query/fragmento (remover o mix
+                # sem a query que veio junto).
+                escolhido = next(
+                    (item for item in candidatos if item.link == texto), None
+                )
+                if escolhido is None and texto.lower().startswith(
+                    ("http://", "https://")
+                ):
+                    escolhido = next(
+                        (
+                            item
+                            for item in candidatos
+                            if item.link.lower().startswith(("http://", "https://"))
+                            and link_curto(item.link, 10_000)
+                            == link_curto(texto, 10_000)
+                        ),
+                        None,
+                    )
         if escolhido is None:
             return None
         try:

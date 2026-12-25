@@ -328,3 +328,27 @@ def test_lista_inicial_continua_nativa_qobuz(tmp_path):
     f.registrar_falho(str(lista), "rede caiu")
     (falho,) = f.falhos()
     assert falho.dono == "qobuz"
+
+
+def test_remover_lista_com_hash_remove_a_exata(tmp_path):
+    f = fila.Fila(str(tmp_path))
+    f.registrar_falho("lista#rock.txt", "rede caiu")
+    f.registrar_falho("lista#jazz.txt", "rede caiu")
+    removido = f.remover("lista#jazz.txt")
+    assert removido is not None
+    assert removido.link == "lista#jazz.txt"
+    assert [item.link for item in f.falhos()] == ["lista#rock.txt"]
+
+
+def test_registrar_falho_lista_relativa_grava_caminho_absoluto(tmp_path, monkeypatch):
+    origem = tmp_path / "rock"
+    origem.mkdir()
+    lista = origem / "lista.txt"
+    lista.write_text("https://play.qobuz.com/album/1\n", encoding="utf-8")
+    monkeypatch.chdir(origem)
+    f = fila.Fila(str(tmp_path / "fila"))
+    f.registrar_falho("lista.txt", "rede caiu")
+    (falho,) = f.falhos()
+    # Retry de outra pasta com lista homônima não pode trocar o pedido.
+    assert falho.link == str(lista)
+    assert falho.dono == "qobuz"
