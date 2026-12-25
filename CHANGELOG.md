@@ -13,7 +13,7 @@ padrão do projeto (`qobuz_dl/__init__.py`).
 Ao mudar algo, acrescente uma linha em **Não lançado** na mesma hora; ao
 publicar, renomeie a seção para a nova versão e a data.
 
-## [Não lançado]
+## Não lançado
 
 ### Modificado
 - Sincronização pós-release da 2.8.1 (publicada no PyPI em 2026-12-25): README/README.en, SKILL, docs e fonte da wiki dizendo a versão atual publicada, distinguindo PyPI de `master` ainda não lançado; sidebar da wiki sem subitens de âncora vermelhos. Sem mudança de comportamento nem de versão do pacote.
