@@ -43,12 +43,14 @@ dependencies = [
     # minor: minor novo pode mudar a API interna que os shims em
     # qobuz_dl/ reexportam. Na 2.8.0 o piso subiu para o ultra-core
     # 0.10.0 (fila única/retry/Atalho e `ultra_core.demora`); na
-    # 2.8.1 sobe para o 0.10.4 publicado primeiro (núcleo primeiro),
-    # a versão do núcleo desta rodada (anel cumulativo do Atalho,
-    # progresso escalonado, mix/sinais); as pontes/reservas locais seguem como detecção de
+    # 2.8.1 subiu para o 0.10.4; a 2.8.2 sobe para o 0.10.5
+    # (núcleo primeiro: só mergear/lançar depois de o ultra-core
+    # 0.10.5 estar no PyPI), a versão do núcleo desta rodada
+    # (Atalho paralelo em ordem total e extra `speed` no iOS);
+    # as pontes/reservas locais seguem como detecção de
     # recurso e degradação sem erro com núcleo anterior fora da
     # faixa, sem mudar chamador.
-    "ultra-core>=0.10.4,<0.11",
+    "ultra-core>=0.10.5,<0.11",
     "pathvalidate",
     # http2 (h2) + socks (socksio, Python puro): proxy socks5:// funciona
     # sem instalar nada a mais, inclusive no a-Shell.

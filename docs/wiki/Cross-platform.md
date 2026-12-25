@@ -1,7 +1,7 @@
 # Cross-platform: Windows, macOS, Linux, iOS/a-Shell e Termux
 
 Adoção da fatia cross-platform do núcleo (`ultra_core.plataforma`,
-PR #34 do ultra-core). Na 2.8.1 o pin é `ultra-core>=0.10.4,<0.11` (na 2.8.0 era `>=0.10.0`)
+PR #34 do ultra-core). Na 2.8.2 preparada (sem lançamento; wiki só republica após o PyPI) o pin é `ultra-core>=0.10.5,<0.11` (na 2.8.1 era `>=0.10.4`; na 2.8.0, `>=0.10.0`)
 (núcleo 0.10.0 publicado primeiro): `qobuz_dl/auxiliares/plataforma.py` é uma **ponte
 de compatibilidade** que delega ao núcleo quando ele tem as
 primitivas e usa reserva local equivalente com um núcleo anterior à
@@ -143,7 +143,7 @@ Nenhuma espera fica muda: linha viva aos 5 s, espera conhecida ≥ 4 s imediata,
 
 ## Resumo do Atalho sempre nomeado (a partir da 2.8.0)
 
-O texto final do `--atalho` nomeia cada item `Artista — Título` (playlist: o nome dela) — faixa avulsa direto (`dl --atalho "LINK"`), álbum, playlist e vídeo delegado, fila `adicionar`/`baixar`, `retry` e delegado pelo `udl`, em sucesso, parcial, falha ou já existia. Faixa avulsa nunca sai só como contagem agregada (`✓ 1 faixa`); nome longo divide o orçamento entre artista e título. Vídeo delegado conta como vídeo (`1 vídeo`, `1 novo`), nunca como faixa — inclusive vídeo dentro de álbum/playlist misto, que conta separado das faixas; o mesmo vídeo repetido em formas diferentes do link (inicial, pendente ou falho do retry) baixa uma vez só e aparece uma vez no resumo, e o destino pedido no item (`-d PASTA`) vai para o programa dono, que monta a pasta artista/álbum dentro dele. Só o resumo total em texto puro volta ao Atalho (sem barra/log/JSON/ANSI vazando); o banner ao vivo é escalonado (2.8.1 preparada): nome da música + etapa inteira em ≤ 32 (`[01/10] Nome - Download` → Capa → Letra → provedor + sincronizada numa tela só (`LRCRED - sincronizada`; com tradução, `Musixmatch sync/tradução`) → Tags → Pronta ✓), ordem real sequencial/paralelo, intermediárias atrasadas coalescem e Pronta/Falha nunca são descartadas.
+O texto final do `--atalho` nomeia cada item `Artista — Título` (playlist: o nome dela) — faixa avulsa direto (`dl --atalho "LINK"`), álbum, playlist e vídeo delegado, fila `adicionar`/`baixar`, `retry` e delegado pelo `udl`, em sucesso, parcial, falha ou já existia. Faixa avulsa nunca sai só como contagem agregada (`✓ 1 faixa`); nome longo divide o orçamento entre artista e título. Vídeo delegado conta como vídeo (`1 vídeo`, `1 novo`), nunca como faixa — inclusive vídeo dentro de álbum/playlist misto, que conta separado das faixas; o mesmo vídeo repetido em formas diferentes do link (inicial, pendente ou falho do retry) baixa uma vez só e aparece uma vez no resumo, e o destino pedido no item (`-d PASTA`) vai para o programa dono, que monta a pasta artista/álbum dentro dele. Só o resumo total em texto puro volta ao Atalho (sem barra/log/JSON/ANSI vazando); o banner ao vivo é escalonado ordenado (escalonado desde a 2.8.1 do PyPI; ordem total na 2.8.2 preparada, sem lançamento): buffer por item — faixa ou vídeo, mesma numeração geral `[NN/TT]` — um item completo por vez na ordem total do álbum/playlist/fila, 1 s por tela de nome + etapa inteira em ≤ 32 (`[01/10] Nome - Download` → Capa → Letra → provedor + sincronizada numa tela só (`LRCRED - sincronizada`; com tradução, `Musixmatch sync/tradução`) → Tags → Pronta/Falha), sem intercalar no paralelo nem travar o download, nenhuma etapa descartada por atraso e anel/heartbeat independente do buffer.
 
 ## ffmpeg: descoberta segura (a partir da 2.8.0)
 

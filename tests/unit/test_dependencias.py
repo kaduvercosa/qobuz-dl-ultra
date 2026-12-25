@@ -136,8 +136,9 @@ class TestNucleoInstalavelEmAmbienteRestrito:
             "proxy socks5 precisa do socksio ja no nucleo (httpx[http2,socks])"
         )
         # Pin do nucleo: faixa estreita do minor publicado; piso
-        # 0.10.4 (nucleo primeiro) na 2.8.1, rodada do anel/escalonado.
-        assert "ultra-core>=0.10.4,<0.11" in nucleo
+        # 0.10.5 (nucleo primeiro) na 2.8.2, rodada da ordem total
+        # do Atalho paralelo e do extra speed no iOS.
+        assert "ultra-core>=0.10.5,<0.11" in nucleo
 
 
 class TestExtras:
