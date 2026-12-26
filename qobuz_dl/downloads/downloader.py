@@ -3051,7 +3051,9 @@ class Download:
                         # outra; sem ele, o cache por álbum deduplica o mesmo
                         # álbum e álbuns distintos buscam em paralelo.
                         _trava_capa = (
-                            _get_dir_lock(dirn) if save_cover_now else nullcontext()
+                            _get_dir_lock(str(dirn))
+                            if save_cover_now
+                            else nullcontext()
                         )
                         # A capa deste álbum já estava no cache do lote? Então
                         # a busca Apple desta faixa não rodou (ver link abaixo).
@@ -4097,9 +4099,8 @@ class Download:
                     return None
 
             prefetch_letra_task = asyncio.create_task(_prefetch_letra())
-            _prefetches = getattr(self, "_prefetch_letra_tasks", None)
-            if _prefetches is None:
-                _prefetches = self._prefetch_letra_tasks = set()
+            _prefetches: set = getattr(self, "_prefetch_letra_tasks", None) or set()
+            self._prefetch_letra_tasks = _prefetches
             _prefetches.add(prefetch_letra_task)
             prefetch_letra_task.add_done_callback(_prefetches.discard)
 

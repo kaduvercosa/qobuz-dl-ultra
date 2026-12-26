@@ -592,7 +592,7 @@ class LyricsEngine(_nucleo.LyricsEngine):
             try:
                 _params = _inspect.signature(super().fetch_and_inject).parameters
             except (TypeError, ValueError):  # pragma: no cover
-                _params = {}
+                _params = {}  # type: ignore[assignment]
             for nome, valor in _novos.items():
                 if nome in _params:
                     kwargs[nome] = valor
