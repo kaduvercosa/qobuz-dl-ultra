@@ -110,7 +110,7 @@ from ultra_core.letras.binilyrics import (
     pick_translation_lang as pick_translation_lang,
 )
 from ultra_core.letras.binilyrics import (
-    select_candidate as select_candidate,
+    select_candidate as _select_candidate_nucleo,
 )
 from ultra_core.letras.binilyrics import (
     to_line_lrc as to_line_lrc,
@@ -136,6 +136,40 @@ from ultra_core.letras.binilyrics import (
 globals().update(
     {nome: valor for nome, valor in vars(_nucleo).items() if not nome.startswith("__")}
 )
+
+
+def select_candidate(results: Any, *args: Any, **kwargs: Any) -> Any:
+    """Como o núcleo, mas duração divergente nunca vence.
+
+    O núcleo publicado devolve ISRC/UPC exato sem conferir a
+    duração: gravação de outra duração (live/remix com o mesmo
+    código) vencia como certa. Aqui, candidata com duração fora
+    da tolerância do núcleo sai antes da escolha; sem duração no
+    resultado ou na faixa, vale a escolha do núcleo (a validação
+    de tempos da candidata cobre o estouro). Quando o núcleo
+    corrigir na origem, o filtro vira no-op.
+    """
+    duracao = kwargs.get("duration")
+    if duracao and results:
+        tolerancia = float(getattr(_nucleo, "DURATION_TOLERANCE_S", 4) or 4)
+        filtrados = []
+        for resultado in results:
+            cand_dur = (
+                resultado.get("duration") if isinstance(resultado, dict) else None
+            )
+            if (
+                isinstance(cand_dur, (int, float))
+                and abs(cand_dur - duracao) > tolerancia
+            ):
+                continue
+            filtrados.append(resultado)
+        results = filtrados
+    return _select_candidate_nucleo(results, *args, **kwargs)
+
+
+# O motor do núcleo chama ``binilyrics.select_candidate`` no módulo
+# dele: a guarda precisa valer lá, não só neste shim.
+_nucleo.select_candidate = select_candidate
 
 
 class _ModuloShim(_types.ModuleType):

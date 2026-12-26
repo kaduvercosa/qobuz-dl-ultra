@@ -1062,9 +1062,15 @@ def _build_letras_report(
         situacao = "nao_encontrada"
 
     idioma_original = ""
-    lang = resultado.get("language")
-    if lang and lang != "unknown":
-        idioma_original = lang.split("+")[0]
+    lang = str(resultado.get("language") or "").strip().lower()
+    partes_idioma = [parte for parte in lang.split("+") if parte and parte != "unknown"]
+    if partes_idioma and lang.split("+")[0] != "unknown":
+        idioma_original = partes_idioma[0]
+    # Mesma língua dos dois lados não é bilíngue no report.
+    bilingue_report = (
+        bool(resultado.get("bilingual"))
+        and len({parte.split("-")[0] for parte in partes_idioma}) > 1
+    )
 
     destino_partes = []
     if resultado.get("embedded_lrc") or (
@@ -1081,7 +1087,7 @@ def _build_letras_report(
     return {
         "situacao": situacao,
         "sincronizada": bool(resultado.get("synchronized")),
-        "bilingue": bool(resultado.get("bilingual")),
+        "bilingue": bilingue_report,
         "tipo_traducao": resultado.get("translation_kind") or "",
         "idioma_original": idioma_original,
         "traducao_disponivel": (

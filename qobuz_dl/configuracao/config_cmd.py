@@ -170,6 +170,12 @@ _PREFERENCIAS: tuple[dict[str, Any], ...] = (
     },
     {
         "grupo": "Tags, letras e capas",
+        "rotulo": "Só letras sincronizadas",
+        "chave": "only_synced_lyrics",
+        "opcoes": (("true", "Sim"), ("false", "Não")),
+    },
+    {
+        "grupo": "Tags, letras e capas",
         "rotulo": "Formato da letra",
         "chave": "lyrics_format",
         "opcoes": (

@@ -261,16 +261,21 @@ def check_config(config_file: str) -> list[Check]:
     # Formato/local da letra efetivos (com migração do legado
     # lyrics_ttml/lyrics/save_lrc): inválido é FAIL com os aceitos.
     try:
+        from qobuz_dl.config_padroes import valor_bool
         from qobuz_dl.settings import resolver_formato_local_letra
 
         formato, local, legado_ttml, nenhum = resolver_formato_local_letra(
             {}, cfg, section
         )
+        # Só sincronizadas: padrão true sem a chave; false
+        # explícito aparece como false (valor inválido é FAIL).
+        so_sincronizadas = valor_bool(cfg, section, "only_synced_lyrics", True)
         detalhe = (
             "nenhum destino (embutida e arquivo desligados)"
             if nenhum
             else f"lyrics_format={formato}, lyrics_location={local}"
         )
+        detalhe += f", only_synced_lyrics={'true' if so_sincronizadas else 'false'}"
         if legado_ttml:
             detalhe += " (lyrics_ttml=true legado migrado)"
         out.append(Check(PASS, "Letras (formato/local)", detalhe))

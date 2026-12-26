@@ -603,6 +603,41 @@ def _add_provedor_arg(parser: Any) -> None:
     )
 
 
+def _add_only_synced_lyrics_args(parser: Any) -> None:
+    """--only-synced-lyrics/--no-only-synced-lyrics: padrão ligado.
+
+    Só letra sincronizada entra (plana/TTML sem tempos é
+    descartada e letra existente não é apagada/rebaixada). A flag
+    positiva liga na sessão mesmo com ``false`` no config.ini; a
+    negativa desliga na sessão. Mesmo desligado, a cascata atual
+    continua gravando só sincronizada -- desligar não promete
+    letra plana.
+    """
+    parser.add_argument(
+        "--only-synced-lyrics",
+        dest="only_synced_lyrics",
+        action="store_true",
+        default=argparse.SUPPRESS,
+        help=(
+            "só grava letra sincronizada: letra plana ou TTML sem "
+            "tempos é descartada e letra já existente é preservada "
+            "(padrão ligado: only_synced_lyrics = true no config.ini; "
+            "a flag liga só nesta sessão)"
+        ),
+    )
+    parser.add_argument(
+        "--no-only-synced-lyrics",
+        dest="no_only_synced_lyrics",
+        action="store_true",
+        default=argparse.SUPPRESS,
+        help=(
+            "desliga only_synced_lyrics só nesta sessão (o padrão é "
+            "ligado); mesmo desligado, a cascata atual continua "
+            "gravando só letra sincronizada, sem letra plana"
+        ),
+    )
+
+
 def _add_traducao_automatica_arg(parser: Any) -> None:
     """--lyrics-auto-translation: opt-in liga-só (igual ao tidal)."""
     parser.add_argument(
@@ -666,6 +701,7 @@ def lyrics_args(subparsers: Any, default_folder: Any = None) -> Any:
         help=f'O diretório local contendo os arquivos a serem escaneados (padrão: "{default_folder}")',
     )
     _add_provedor_arg(lyrics)
+    _add_only_synced_lyrics_args(lyrics)
     _add_traducao_automatica_arg(lyrics)
     _add_formato_local_letra_args(lyrics)
     lyrics.add_argument(
@@ -1443,6 +1479,7 @@ def add_common_arg(
         help="não embute letras nas tags do arquivo de áudio (salva apenas em arquivo .lrc/.ttml; legado de --lyrics-location arquivo)",
     )
     _add_provedor_arg(custom_parser)
+    _add_only_synced_lyrics_args(custom_parser)
     custom_parser.add_argument(
         "--lyrics-word-sync",
         dest="lyrics_word_sync",
@@ -2709,6 +2746,7 @@ def watch_args(subparsers: Any) -> Any:
         default=None,
         help="pasta a observar (padrão: a do config.ini)",
     )
+    _add_only_synced_lyrics_args(wt)
     _add_traducao_automatica_arg(wt)
     return wt
 

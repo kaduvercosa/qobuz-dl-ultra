@@ -78,6 +78,8 @@ Busca interativa: procura faixas/álbuns e escolhe o que baixar na hora.
 | `--no-lyrics` |  | desativa a busca e injeção automática de letras para esta sessão. |  |
 | `--no-embed-lyrics` |  | não embute letras nas tags do arquivo de áudio (salva apenas em arquivo .lrc/.ttml; legado de --lyrics-location arquivo) |  |
 | `--provedor`, `--lyrics-provider` | `NOME` | busca letras só nesta fonte: qobuz, lrcred, betterlyrics, binilyrics, lyricsplus, simpmusic, musixmatch, lrclib, unison, kugou ou megalobiz (vários: separe por vírgula ou repita a opção; a ordem da cascata não muda). Sem a opção, usa todas. SimpMusic requer um YouTube video ID disponível nos metadados. Também lê lyrics_providers do config.ini |  |
+| `--only-synced-lyrics` |  | só grava letra sincronizada: letra plana ou TTML sem tempos é descartada e letra já existente é preservada (padrão ligado: only_synced_lyrics = true no config.ini; a flag liga só nesta sessão) |  |
+| `--no-only-synced-lyrics` |  | desliga only_synced_lyrics só nesta sessão (o padrão é ligado); mesmo desligado, a cascata atual continua gravando só letra sincronizada, sem letra plana |  |
 | `--lyrics-word-sync` |  | grava letras sincronizadas por palavra (LRC estendido) quando a fonte oferece (TTML de BiniLyrics, LrcRed/BetterLyrics ou LyricsPlus); a maioria dos players só lê por linha |  |
 | `--lyrics-auto-translation` |  | tradução automática opt-in pelo Google Tradutor web não oficial: as linhas da letra são enviadas ao Google e ela só entra quando nenhuma fonte traz tradução humana (ou lyrics_auto_translation = true no config.ini; padrão desligado) |  |
 | `--lyrics-format` | `FORMATO` | formato da letra: lrc (principal intercalada original/tradução no mesmo timestamp), ttml ou ambos (também lyrics_format no config.ini; padrão: lrc). TTML embutido vai no campo LYRICS_TTML e em arquivo é sidecar .ttml |  |
@@ -187,6 +189,8 @@ Baixa por URL de álbum, faixa, artista, gravadora ou playlist do Qobuz, ou um a
 | `--no-lyrics` |  | desativa a busca e injeção automática de letras para esta sessão. |  |
 | `--no-embed-lyrics` |  | não embute letras nas tags do arquivo de áudio (salva apenas em arquivo .lrc/.ttml; legado de --lyrics-location arquivo) |  |
 | `--provedor`, `--lyrics-provider` | `NOME` | busca letras só nesta fonte: qobuz, lrcred, betterlyrics, binilyrics, lyricsplus, simpmusic, musixmatch, lrclib, unison, kugou ou megalobiz (vários: separe por vírgula ou repita a opção; a ordem da cascata não muda). Sem a opção, usa todas. SimpMusic requer um YouTube video ID disponível nos metadados. Também lê lyrics_providers do config.ini |  |
+| `--only-synced-lyrics` |  | só grava letra sincronizada: letra plana ou TTML sem tempos é descartada e letra já existente é preservada (padrão ligado: only_synced_lyrics = true no config.ini; a flag liga só nesta sessão) |  |
+| `--no-only-synced-lyrics` |  | desliga only_synced_lyrics só nesta sessão (o padrão é ligado); mesmo desligado, a cascata atual continua gravando só letra sincronizada, sem letra plana |  |
 | `--lyrics-word-sync` |  | grava letras sincronizadas por palavra (LRC estendido) quando a fonte oferece (TTML de BiniLyrics, LrcRed/BetterLyrics ou LyricsPlus); a maioria dos players só lê por linha |  |
 | `--lyrics-auto-translation` |  | tradução automática opt-in pelo Google Tradutor web não oficial: as linhas da letra são enviadas ao Google e ela só entra quando nenhuma fonte traz tradução humana (ou lyrics_auto_translation = true no config.ini; padrão desligado) |  |
 | `--lyrics-format` | `FORMATO` | formato da letra: lrc (principal intercalada original/tradução no mesmo timestamp), ttml ou ambos (também lyrics_format no config.ini; padrão: lrc). TTML embutido vai no campo LYRICS_TTML e em arquivo é sidecar .ttml |  |
@@ -369,6 +373,8 @@ Baixa os N primeiros resultados de uma busca no Qobuz, sem passar URL.
 | `--no-lyrics` |  | desativa a busca e injeção automática de letras para esta sessão. |  |
 | `--no-embed-lyrics` |  | não embute letras nas tags do arquivo de áudio (salva apenas em arquivo .lrc/.ttml; legado de --lyrics-location arquivo) |  |
 | `--provedor`, `--lyrics-provider` | `NOME` | busca letras só nesta fonte: qobuz, lrcred, betterlyrics, binilyrics, lyricsplus, simpmusic, musixmatch, lrclib, unison, kugou ou megalobiz (vários: separe por vírgula ou repita a opção; a ordem da cascata não muda). Sem a opção, usa todas. SimpMusic requer um YouTube video ID disponível nos metadados. Também lê lyrics_providers do config.ini |  |
+| `--only-synced-lyrics` |  | só grava letra sincronizada: letra plana ou TTML sem tempos é descartada e letra já existente é preservada (padrão ligado: only_synced_lyrics = true no config.ini; a flag liga só nesta sessão) |  |
+| `--no-only-synced-lyrics` |  | desliga only_synced_lyrics só nesta sessão (o padrão é ligado); mesmo desligado, a cascata atual continua gravando só letra sincronizada, sem letra plana |  |
 | `--lyrics-word-sync` |  | grava letras sincronizadas por palavra (LRC estendido) quando a fonte oferece (TTML de BiniLyrics, LrcRed/BetterLyrics ou LyricsPlus); a maioria dos players só lê por linha |  |
 | `--lyrics-auto-translation` |  | tradução automática opt-in pelo Google Tradutor web não oficial: as linhas da letra são enviadas ao Google e ela só entra quando nenhuma fonte traz tradução humana (ou lyrics_auto_translation = true no config.ini; padrão desligado) |  |
 | `--lyrics-format` | `FORMATO` | formato da letra: lrc (principal intercalada original/tradução no mesmo timestamp), ttml ou ambos (também lyrics_format no config.ini; padrão: lrc). TTML embutido vai no campo LYRICS_TTML e em arquivo é sidecar .ttml |  |
@@ -447,6 +453,8 @@ Varre uma pasta já baixada e injeta letras/traduções que estejam faltando.
 | :--- | :--- | :--- | :--- |
 | `PASTA` | `PASTA` | O diretório local contendo os arquivos a serem escaneados (padrão: "~/Qobuz Downloads") |  |
 | `--provedor`, `--lyrics-provider` | `NOME` | busca letras só nesta fonte: qobuz, lrcred, betterlyrics, binilyrics, lyricsplus, simpmusic, musixmatch, lrclib, unison, kugou ou megalobiz (vários: separe por vírgula ou repita a opção; a ordem da cascata não muda). Sem a opção, usa todas. SimpMusic requer um YouTube video ID disponível nos metadados. Também lê lyrics_providers do config.ini |  |
+| `--only-synced-lyrics` |  | só grava letra sincronizada: letra plana ou TTML sem tempos é descartada e letra já existente é preservada (padrão ligado: only_synced_lyrics = true no config.ini; a flag liga só nesta sessão) |  |
+| `--no-only-synced-lyrics` |  | desliga only_synced_lyrics só nesta sessão (o padrão é ligado); mesmo desligado, a cascata atual continua gravando só letra sincronizada, sem letra plana |  |
 | `--lyrics-auto-translation` |  | tradução automática opt-in pelo Google Tradutor web não oficial: as linhas da letra são enviadas ao Google e ela só entra quando nenhuma fonte traz tradução humana (ou lyrics_auto_translation = true no config.ini; padrão desligado) |  |
 | `--lyrics-format` | `FORMATO` | formato da letra: lrc (principal intercalada original/tradução no mesmo timestamp), ttml ou ambos (também lyrics_format no config.ini; padrão: lrc). TTML embutido vai no campo LYRICS_TTML e em arquivo é sidecar .ttml |  |
 | `--lyrics-location` | `LOCAL` | local da letra: embutida (nas tags), arquivo (sidecar .lrc/.ttml ao lado do áudio) ou ambos (também lyrics_location no config.ini; padrão: embutida). Destino fora da escolha nunca apaga letra já existente |  |
@@ -544,6 +552,8 @@ Sincroniza uma pasta local com uma playlist do Qobuz (baixa o que falta, remove 
 | `--no-lyrics` |  | desativa a busca e injeção automática de letras para esta sessão. |  |
 | `--no-embed-lyrics` |  | não embute letras nas tags do arquivo de áudio (salva apenas em arquivo .lrc/.ttml; legado de --lyrics-location arquivo) |  |
 | `--provedor`, `--lyrics-provider` | `NOME` | busca letras só nesta fonte: qobuz, lrcred, betterlyrics, binilyrics, lyricsplus, simpmusic, musixmatch, lrclib, unison, kugou ou megalobiz (vários: separe por vírgula ou repita a opção; a ordem da cascata não muda). Sem a opção, usa todas. SimpMusic requer um YouTube video ID disponível nos metadados. Também lê lyrics_providers do config.ini |  |
+| `--only-synced-lyrics` |  | só grava letra sincronizada: letra plana ou TTML sem tempos é descartada e letra já existente é preservada (padrão ligado: only_synced_lyrics = true no config.ini; a flag liga só nesta sessão) |  |
+| `--no-only-synced-lyrics` |  | desliga only_synced_lyrics só nesta sessão (o padrão é ligado); mesmo desligado, a cascata atual continua gravando só letra sincronizada, sem letra plana |  |
 | `--lyrics-word-sync` |  | grava letras sincronizadas por palavra (LRC estendido) quando a fonte oferece (TTML de BiniLyrics, LrcRed/BetterLyrics ou LyricsPlus); a maioria dos players só lê por linha |  |
 | `--lyrics-auto-translation` |  | tradução automática opt-in pelo Google Tradutor web não oficial: as linhas da letra são enviadas ao Google e ela só entra quando nenhuma fonte traz tradução humana (ou lyrics_auto_translation = true no config.ini; padrão desligado) |  |
 | `--lyrics-format` | `FORMATO` | formato da letra: lrc (principal intercalada original/tradução no mesmo timestamp), ttml ou ambos (também lyrics_format no config.ini; padrão: lrc). TTML embutido vai no campo LYRICS_TTML e em arquivo é sidecar .ttml |  |
@@ -762,6 +772,8 @@ Sincroniza os favoritos da conta com o catálogo local (novos/removidos) e baixa
 | `--no-lyrics` |  | desativa a busca e injeção automática de letras para esta sessão. |  |
 | `--no-embed-lyrics` |  | não embute letras nas tags do arquivo de áudio (salva apenas em arquivo .lrc/.ttml; legado de --lyrics-location arquivo) |  |
 | `--provedor`, `--lyrics-provider` | `NOME` | busca letras só nesta fonte: qobuz, lrcred, betterlyrics, binilyrics, lyricsplus, simpmusic, musixmatch, lrclib, unison, kugou ou megalobiz (vários: separe por vírgula ou repita a opção; a ordem da cascata não muda). Sem a opção, usa todas. SimpMusic requer um YouTube video ID disponível nos metadados. Também lê lyrics_providers do config.ini |  |
+| `--only-synced-lyrics` |  | só grava letra sincronizada: letra plana ou TTML sem tempos é descartada e letra já existente é preservada (padrão ligado: only_synced_lyrics = true no config.ini; a flag liga só nesta sessão) |  |
+| `--no-only-synced-lyrics` |  | desliga only_synced_lyrics só nesta sessão (o padrão é ligado); mesmo desligado, a cascata atual continua gravando só letra sincronizada, sem letra plana |  |
 | `--lyrics-word-sync` |  | grava letras sincronizadas por palavra (LRC estendido) quando a fonte oferece (TTML de BiniLyrics, LrcRed/BetterLyrics ou LyricsPlus); a maioria dos players só lê por linha |  |
 | `--lyrics-auto-translation` |  | tradução automática opt-in pelo Google Tradutor web não oficial: as linhas da letra são enviadas ao Google e ela só entra quando nenhuma fonte traz tradução humana (ou lyrics_auto_translation = true no config.ini; padrão desligado) |  |
 | `--lyrics-format` | `FORMATO` | formato da letra: lrc (principal intercalada original/tradução no mesmo timestamp), ttml ou ambos (também lyrics_format no config.ini; padrão: lrc). TTML embutido vai no campo LYRICS_TTML e em arquivo é sidecar .ttml |  |
@@ -1132,6 +1144,8 @@ Observa a pasta e injeta letras em arquivos novos (o mesmo que --watch).
 | Opção | Valor | O que faz | Padrão |
 | :--- | :--- | :--- | :--- |
 | `PASTA` | `PASTA` | pasta a observar (padrão: a do config.ini) |  |
+| `--only-synced-lyrics` |  | só grava letra sincronizada: letra plana ou TTML sem tempos é descartada e letra já existente é preservada (padrão ligado: only_synced_lyrics = true no config.ini; a flag liga só nesta sessão) |  |
+| `--no-only-synced-lyrics` |  | desliga only_synced_lyrics só nesta sessão (o padrão é ligado); mesmo desligado, a cascata atual continua gravando só letra sincronizada, sem letra plana |  |
 | `--lyrics-auto-translation` |  | tradução automática opt-in pelo Google Tradutor web não oficial: as linhas da letra são enviadas ao Google e ela só entra quando nenhuma fonte traz tradução humana (ou lyrics_auto_translation = true no config.ini; padrão desligado) |  |
 | `-v`, `--verbose` |  | mostra mensagens de diagnóstico (nível DEBUG) |  |
 | `--quiet` |  | mostra apenas avisos e erros, sem barra de progresso (bom para cron/scripts) |  |

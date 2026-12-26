@@ -97,8 +97,14 @@ def test_format_timestamp_e_canonico():
 # ------------------------------------------------------------- seleção
 @pytest.mark.unit
 def test_isrc_exato_vence_mesmo_com_titulo_diferente():
+    # ISRC exato vence título/artista diferentes, mas não duração
+    # divergente: a de estúdio (321s) casa com a faixa, a ao vivo não.
     r = bl.select_candidate(
-        [LIVE, STUDIO], isrc="brx6f1900014", title="Outro nome", artist="x", duration=1
+        [LIVE, STUDIO],
+        isrc="brx6f1900014",
+        title="Outro nome",
+        artist="x",
+        duration=321,
     )
     assert r is STUDIO
 

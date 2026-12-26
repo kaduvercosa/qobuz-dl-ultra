@@ -26,6 +26,9 @@ from qobuz_dl.lyrics_engine import (
     RANK_QOBUZ_BILINGUAL,
     RANK_QOBUZ_SYNCED,
     LyricsEngine,
+    _base_idioma,
+    _detectar_idioma,
+    _linhas_sem_tempo,
     has_lrc_timestamps,
     lyrics_source_rank,
     pause_marks,
@@ -428,6 +431,20 @@ def inspect_existing_lyrics(file_path: str) -> dict:
         elif language and "+" in language:
             is_bilingual = True
 
+    # Idioma pelo texto real, não pelo rótulo gravado: letra em
+    # português rotulada EN (LYRICS_LANG/[la:]/TTML do provedor)
+    # conta como PT no resumo e nas decisões do retroativo.
+    # Bilíngue intercalado não é detectado pelo conjunto (EN+PT de
+    # verdade ficaria ambíguo); composto mesma-língua colapsa.
+    if has_lyrics and language and "+" in str(language):
+        bases = {_base_idioma(parte) for parte in str(language).split("+")}
+        bases.discard("")
+        if len(bases) == 1:
+            language = bases.pop()
+    if has_lyrics and not is_bilingual:
+        detectado = _detectar_idioma(_linhas_sem_tempo(lyrics_content))
+        if detectado:
+            language = detectado
     # A marca do COMMENT distingue automática de humana: sem ela, o
     # retroativo trataria a automática como humana e nunca trocaria.
     traducao_automatica = bool(
@@ -735,14 +752,32 @@ def _legenda_lyrics() -> list:
     )
 
 
+def _idioma_exibicao(valor: Any) -> str:
+    """Idioma p/ exibição: sem ``unknown``, mesma-língua colapsada.
+
+    ``en+pt`` -> ``EN+PT``; ``pt+pt`` -> ``PT``; ``unknown``/vazio
+    -> ``""`` (quem chama diz "idioma não identificado" ou omite).
+    """
+    partes = [
+        parte.strip().lower()
+        for parte in str(valor or "").split("+")
+        if parte.strip() and parte.strip().lower() != "unknown"
+    ]
+    if not partes:
+        return ""
+    if len({_base_idioma(parte) for parte in partes}) == 1:
+        return partes[0].upper()
+    return "+".join(parte.upper() for parte in partes)
+
+
 def _descrever_letra(estado: dict) -> str:
     """Resume a letra que o arquivo tem: 'sincronizada · EN+PT · bilíngue'."""
     if not estado.get("has_lyrics"):
         return "sem letra"
     partes = ["sincronizada" if estado.get("is_synced") else "texto simples"]
-    idioma = str(estado.get("language") or "").strip()
-    if idioma and idioma != "unknown":
-        partes.append(idioma.upper())
+    idioma = _idioma_exibicao(estado.get("language"))
+    if idioma:
+        partes.append(idioma)
     else:
         partes.append("idioma não identificado")
     if estado.get("is_bilingual"):
@@ -769,9 +804,9 @@ def _descrever_resultado(resultado: Any) -> str:
     partes = []
     if resultado.get("synchronized"):
         partes.append("sincronizada")
-    idioma = str(resultado.get("language") or "").strip()
-    if idioma and idioma != "unknown":
-        partes.append(idioma.upper())
+    idioma = _idioma_exibicao(resultado.get("language"))
+    if idioma:
+        partes.append(idioma)
     if resultado.get("bilingual"):
         partes.append(
             "bilíngue (tradução automática)"
@@ -789,6 +824,76 @@ def _descrever_resultado(resultado: Any) -> str:
     if resultado.get("saved_external"):
         partes.append("arquivo .lrc")
     return " · ".join(partes)
+
+
+def _corrigir_ttml_derivado(file_path: str, resultado: Any) -> None:
+    """TTML recém-derivado de letra PT não nasce ``en``/``pt`` pelado.
+
+    O ``aplicar_derivados_letra`` do núcleo lê o ``LYRICS_LANG``
+    gravado (``en`` errado ou ``pt`` sem região) e renderiza esse
+    ``xml:lang``. Só o TTML acrescentado agora é corrigido p/
+    ``pt-BR`` (raiz, quando a letra existente é PT pelo texto;
+    tradução ``pt`` -> ``pt-BR`` sempre); TTML que já existia
+    nunca é tocado (preservação do retroativo).
+    """
+    embutido_novo = bool(getattr(resultado, "ttml_embutido_acrescentado", False))
+    arquivo_novo = bool(getattr(resultado, "ttml_acrescentado", False))
+    if not embutido_novo and not arquivo_novo:
+        return
+    estado = inspect_existing_lyrics(file_path)
+    idioma = str(estado.get("language") or "").strip().lower()
+    raiz_pt = _base_idioma(idioma) == "pt" and "+" not in idioma
+
+    def corrigir(texto: str) -> str:
+        texto = texto.replace('xml:lang="pt"', 'xml:lang="pt-BR"')
+        if raiz_pt:
+            cabeca, sep, resto = texto.partition("<head>")
+            cabeca = re.sub(r'xml:lang="[^"]*"', 'xml:lang="pt-BR"', cabeca, count=1)
+            if 'xml:lang="pt-BR"' not in cabeca:
+                cabeca = cabeca.replace("<tt ", '<tt xml:lang="pt-BR" ', 1)
+            texto = cabeca + sep + resto
+        return texto
+
+    if arquivo_novo:
+        caminho_ttml = os.path.splitext(file_path)[0] + ".ttml"
+        try:
+            with open(caminho_ttml, encoding="utf-8") as f:
+                original = f.read()
+            corrigido = corrigir(original)
+            if corrigido != original:
+                with open(caminho_ttml, "w", encoding="utf-8") as f:
+                    f.write(corrigido)
+        except OSError as exc:
+            logger.debug("TTML derivado não corrigido em %s: %s", caminho_ttml, exc)
+    if embutido_novo:
+        ext = os.path.splitext(file_path)[1].lower()
+        try:
+            if ext == ".flac":
+                audio = FLAC(file_path)
+                valores = audio.get("LYRICS_TTML") or []
+                if valores:
+                    corrigido = corrigir(str(valores[0]))
+                    if corrigido != str(valores[0]):
+                        audio["LYRICS_TTML"] = [corrigido]
+                        audio.save()
+            elif ext == ".mp3":
+                audio_id3 = id3.ID3(file_path)
+                mudou = False
+                for txxx in audio_id3.getall("TXXX"):
+                    if (
+                        str(getattr(txxx, "desc", "") or "").upper() == "LYRICS_TTML"
+                        and txxx.text
+                    ):
+                        corrigido = corrigir(str(txxx.text[0]))
+                        if corrigido != str(txxx.text[0]):
+                            txxx.text = [corrigido]
+                            mudou = True
+                if mudou:
+                    audio_id3.save()
+        except Exception as exc:  # correção nunca derruba o retroativo
+            logger.debug(
+                "TTML embutido derivado não corrigido em %s: %s", file_path, exc
+            )
 
 
 def _aplicar_derivados_da_letra(
@@ -853,10 +958,12 @@ def _aplicar_derivados_da_letra(
                     if os.path.isfile(origem):
                         shutil.copy2(origem, os.path.splitext(copia)[0] + extensao)
                 resultado = aplicar_derivados_letra(copia, formato=formato, local=local)
+                _corrigir_ttml_derivado(copia, resultado)
             return bool(resultado.alterou), _texto(resultado)
         with _trava_do_lrc(file_path):
             snap = journal.snapshot(file_path) if journal is not None else None
             resultado = aplicar_derivados_letra(file_path, formato=formato, local=local)
+            _corrigir_ttml_derivado(file_path, resultado)
             if journal is not None and snap is not None and resultado.alterou:
                 journal.record(file_path, snap)
         return bool(resultado.alterou), _texto(resultado)
