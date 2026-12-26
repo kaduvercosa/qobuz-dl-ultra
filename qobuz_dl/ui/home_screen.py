@@ -490,6 +490,8 @@ GRUPOS_DOWNLOAD = [
             "--no-embed-lyrics",
             "--no-lrc-files",
             "--provedor",
+            "--only-synced-lyrics",
+            "--no-only-synced-lyrics",
             "--lyrics-word-sync",
             "--lyrics-auto-translation",
         ],

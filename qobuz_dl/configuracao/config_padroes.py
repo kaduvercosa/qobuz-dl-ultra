@@ -101,7 +101,13 @@ _PADROES_QOBUZ: dict[str, str] = {
     "no_cover": "false",
     "embedded_art_size": "org",
     "saved_art_size": "org",
-    "only_synced_lyrics": "false",
+    # Só letras sincronizadas é o padrão (decisão de 2026-12-26):
+    # plana/TTML sem tempos é descartada e letra existente não é
+    # apagada/rebaixada. `false` explícito no config.ini é escolha
+    # do usuário e nunca é sobrescrito pelo completar/assistente;
+    # mesmo assim a cascata atual do núcleo continua gravando só
+    # sincronizada (não há caminho plano prometido aqui).
+    "only_synced_lyrics": "true",
     # Formato x local da letra, independentes (padrão aprovado
     # lrc + embutida; TTML opcional). lyrics_ttml=true legado migra
     # p/ ambos/ambos na leitura e não entra no completar.
@@ -195,6 +201,17 @@ _EXTRAS_QOBUZ: tuple[ChaveConfig, ...] = tuple(
         completavel=False,
     ),
     replace(_COMUNS["allow_quality_fallback"], completavel=False),
+    # only_synced_lyrics: com o ultra-core publicado ela é extra
+    # local (gerada de _PADROES_QOBUZ acima, padrão true); se um
+    # núcleo novo a trouxer como chave comum, o override abaixo
+    # substitui a comum sem duplicar a chave, fixando o padrão
+    # local true e completável (config completar acrescenta true
+    # só quando falta; false explícito nunca é sobrescrito).
+    *(
+        (replace(_COMUNS["only_synced_lyrics"], padrao="true", completavel=True),)
+        if "only_synced_lyrics" in _COMUNS
+        else ()
+    ),
     replace(_COMUNS["lyrics"], completavel=False),
     replace(_COMUNS["save_lrc"], completavel=False),
     replace(_COMUNS["lyrics_translation_lang"], completavel=False),

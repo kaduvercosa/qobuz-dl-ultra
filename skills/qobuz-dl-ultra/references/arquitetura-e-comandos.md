@@ -58,9 +58,10 @@ documentação na mesma fatia.
 - Qualidade pedida, máxima do catálogo e real entregue são três valores;
   só o real aparece como do conteúdo, e pasta/nome são corrigidos após a
   sondagem sem sobrescrever destino existente.
-- `only_synced_lyrics` hoje não muda nada na prática (o motor já só
-  aceita sincronizadas, paridade com o tidal): não prometer efeito novo
-  sem implementar e testar nos dois.
+- `only_synced_lyrics = true` é o padrão (master não lançada):
+  plana/TTML sem tempos descartada e existente preservada; `false`
+  explícito é respeitado na configuração, mas a cascata atual continua
+  só sincronizada mesmo desligado — não prometer letra plana.
 - Segredo de e-mail do canário/CI e provedor do changelog sem
   `MODEL_API_KEY` são do dono: workflow sem secret pula/avisa, nunca pede
   a chave no chat.
