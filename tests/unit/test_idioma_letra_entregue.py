@@ -354,3 +354,123 @@ def test_ttml_derivado_de_pt_rotulado_en_sai_pt_br(tmp_path):
     assert alterou
     assert 'xml:lang="pt-BR"' in FLAC(str(caminho))["LYRICS_TTML"][0]
     assert 'xml:lang="pt-BR"' in (tmp_path / "faixa.ttml").read_text(encoding="utf-8")
+
+
+@pytest.mark.unit
+def test_retroativo_idioma_esperado_e_o_detectado_sem_troca_em_loop():
+    # Resposta Qobuz PT rotulada EN: idioma esperado é PT (detectado),
+    # igual ao da letra existente -> sem troca, sem regravar em loop.
+    bloco = {"lang": "en", "lines": LINHAS_PT}
+    assert retro_tagger._idioma_bloco_qobuz(bloco) == "pt"
+    estado = {
+        "has_lyrics": True,
+        "is_synced": True,
+        "language": "pt",
+        "source": "Qobuz",
+        "is_bilingual": False,
+    }
+    precisa, _motivo = retro_tagger._decidir_troca(
+        estado, retro_tagger.RANK_QOBUZ_SYNCED, "pt"
+    )
+    assert precisa is False
+    # Região não é divergência: pt-br existente x pt esperado fica.
+    estado_br = dict(estado, language="pt-br")
+    precisa, _motivo = retro_tagger._decidir_troca(
+        estado_br, retro_tagger.RANK_QOBUZ_SYNCED, "pt"
+    )
+    assert precisa is False
+
+
+@pytest.mark.unit
+def test_ttml_derivado_aspas_simples_e_pt_pt_preservado(tmp_path):
+    import xml.etree.ElementTree as ET
+
+    caminho = _flac_minimo(tmp_path / "faixa.flac")
+    audio = FLAC(str(caminho))
+    audio["LYRICS"] = TEXTO_PT
+    audio["LYRICS_LANG"] = "pt"
+    audio["LYRICS_TTML"] = [
+        "<?xml version='1.0' encoding='UTF-8'?>"
+        "<tt xmlns='http://www.w3.org/ns/ttml' xml:lang='pt'>"
+        "<head><metadata/></head><body><div>"
+        "<p begin='00:00:01.000' end='00:00:03.000'>"
+        "Eu não sei o que fazer sem você aqui</p>"
+        "</div></body></tt>"
+    ]
+    audio.save()
+    alterou, _texto = retro_tagger._aplicar_derivados_da_letra(
+        str(caminho),
+        QobuzDLSettings(lyrics_format="ttml", lyrics_location="arquivo"),
+    )
+    assert alterou
+    sidecar = (tmp_path / "faixa.ttml").read_text(encoding="utf-8")
+    raiz = ET.fromstring(sidecar)  # atributo duplicado quebraria aqui
+    assert raiz.get("{http://www.w3.org/XML/1998/namespace}lang") == "pt-BR"
+
+    caminho2 = _flac_minimo(tmp_path / "ptpt.flac")
+    audio2 = FLAC(str(caminho2))
+    audio2["LYRICS"] = TEXTO_PT
+    audio2["LYRICS_LANG"] = "pt-PT"
+    audio2.save()
+    retro_tagger._aplicar_derivados_da_letra(
+        str(caminho2),
+        QobuzDLSettings(lyrics_format="ambos", lyrics_location="ambos"),
+    )
+    assert 'xml:lang="pt-PT"' in FLAC(str(caminho2))["LYRICS_TTML"][0]
+    assert 'xml:lang="pt-PT"' in (tmp_path / "ptpt.ttml").read_text(encoding="utf-8")
+
+
+@pytest.mark.unit
+def test_lrclib_monolingue_pt_ttml_pt_br(tmp_path):
+    caminho = _flac_minimo(tmp_path / "faixa.flac")
+    eng = _engine(QobuzDLSettings(lyrics_format="ambos", lyrics_location="ambos"))
+    eng.PROVIDERS = ("_provider_lrclib",)
+    eng._provider_lrclib = lambda query: LyricsCandidate(
+        TEXTO_PT, "LRCLIB", True, language="unknown"
+    )
+    resultado = eng.fetch_and_inject(
+        str(caminho), "Artista", "Faixa", "Álbum", quiet=True
+    )
+    assert resultado["success"] and resultado["language"] == "pt"
+    assert 'xml:lang="pt-BR"' in FLAC(str(caminho))["LYRICS_TTML"][0]
+    assert 'xml:lang="pt-BR"' in (tmp_path / "faixa.ttml").read_text(encoding="utf-8")
+
+
+@pytest.mark.unit
+def test_colapso_mesma_lingua_nao_liga_word_sync():
+    from ultra_core.letras.ttml import LetraEstruturada, LinhaLetra, PalavraLetra
+
+    linhas = tuple(
+        LinhaLetra(
+            texto=linha["line"],
+            inicio_ms=linha["start"],
+            fim_ms=linha["end"],
+            traducao=linha["line"],
+            palavras=(
+                PalavraLetra(
+                    texto=linha["line"].split()[0],
+                    inicio_ms=linha["start"],
+                    fim_ms=linha["start"] + 500,
+                ),
+            ),
+        )
+        for linha in LINHAS_PT
+    )
+    estruturada = LetraEstruturada(
+        linhas=linhas,
+        idioma_original="en",
+        idioma_traducao="pt",
+        tipo_traducao="humana",
+        traducao_completa=True,
+    )
+    candidata = LyricsCandidate(
+        TEXTO_PT,
+        "BiniLyrics",
+        True,
+        language="en+pt",
+        bilingual=True,
+        estruturada=estruturada,
+    )
+    corrigida = corrigir_idioma_candidata(candidata)
+    assert corrigida.language == "pt"
+    assert "<00:" not in corrigida.text  # sem tempos por palavra novos

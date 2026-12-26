@@ -262,7 +262,7 @@ def _linhas_sem_tempo(texto: Any) -> list[str]:
     ]
 
 
-def _texto_original(estruturada: Any) -> str:
+def _texto_original(estruturada: Any, com_palavras: bool = False) -> str:
     """LRC só do original (colapso mesma-língua), com spans de palavra."""
     linhas = []
     for linha in getattr(estruturada, "linhas", ()) or ():
@@ -271,7 +271,9 @@ def _texto_original(estruturada: Any) -> str:
         ms = max(0, int(linha.inicio_ms))
         marca = f"[{ms // 60000:02d}:{(ms % 60000) / 1000:06.3f}]"
         palavras = getattr(linha, "palavras", ()) or ()
-        if palavras:
+        # Tempos por palavra só voltam se a principal já os tinha:
+        # colapsar tradução não liga word-sync desligado.
+        if palavras and com_palavras:
             corpo = "".join(
                 f"<{max(0, int(p.inicio_ms or ms)) // 60000:02d}:"
                 f"{(max(0, int(p.inicio_ms or ms)) % 60000) / 1000:06.3f}>"
@@ -359,7 +361,10 @@ def corrigir_idioma_candidata(candidate: Any) -> Any:
                 idioma_traducao="",
                 tipo_traducao="",
             )
-            reconstruido = _texto_original(estruturada)
+            reconstruido = _texto_original(
+                estruturada,
+                com_palavras=bool(_re.search(r"<\d{1,3}:\d{2}", candidate.text)),
+            )
             if reconstruido:
                 novo_texto = reconstruido
         else:
@@ -524,7 +529,7 @@ class LyricsEngine(_nucleo.LyricsEngine):
                 derivada = self._estruturada_da_candidata(candidate)
             except Exception:
                 derivada = None
-            if derivada is not None and getattr(derivada, "tem_traducao", False):
+            if derivada is not None:
                 from dataclasses import replace as _replace_candidata
 
                 try:

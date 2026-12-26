@@ -443,7 +443,7 @@ def inspect_existing_lyrics(file_path: str) -> dict:
             language = bases.pop()
     if has_lyrics and not is_bilingual:
         detectado = _detectar_idioma(_linhas_sem_tempo(lyrics_content))
-        if detectado:
+        if detectado and _base_idioma(language) != detectado:
             language = detectado
     # A marca do COMMENT distingue automática de humana: sem ela, o
     # retroativo trataria a automática como humana e nunca trocaria.
@@ -842,14 +842,19 @@ def _corrigir_ttml_derivado(file_path: str, resultado: Any) -> None:
         return
     estado = inspect_existing_lyrics(file_path)
     idioma = str(estado.get("language") or "").strip().lower()
-    raiz_pt = _base_idioma(idioma) == "pt" and "+" not in idioma
+    raiz_pt = idioma in ("pt", "pt-br")
 
     def corrigir(texto: str) -> str:
-        texto = texto.replace('xml:lang="pt"', 'xml:lang="pt-BR"')
+        texto = re.sub(r"xml:lang=([\"'])pt\1", r"xml:lang=\1pt-BR\1", texto)
         if raiz_pt:
             cabeca, sep, resto = texto.partition("<head>")
-            cabeca = re.sub(r'xml:lang="[^"]*"', 'xml:lang="pt-BR"', cabeca, count=1)
-            if 'xml:lang="pt-BR"' not in cabeca:
+            cabeca = re.sub(
+                r"xml:lang=([\"'])[^\"']*\1",
+                r"xml:lang=\1pt-BR\1",
+                cabeca,
+                count=1,
+            )
+            if not re.search(r"xml:lang=([\"'])pt-BR\1", cabeca):
                 cabeca = cabeca.replace("<tt ", '<tt xml:lang="pt-BR" ', 1)
             texto = cabeca + sep + resto
         return texto
@@ -972,6 +977,27 @@ def _aplicar_derivados_da_letra(
         return False, ""
 
 
+def _idioma_bloco_qobuz(bloco: Any) -> str:
+    """Idioma real de um bloco (original/tradução) da resposta Qobuz.
+
+    Mesmo critério da candidata entregue: detecção confiante do
+    texto vence o ``lang`` do provedor; região do metadado é
+    preservada quando a base confere; sem nenhum, ``""``.
+    """
+    if not isinstance(bloco, dict):
+        return ""
+    textos = [
+        str(linha.get("line") or "")
+        for linha in bloco.get("lines") or []
+        if isinstance(linha, dict)
+    ]
+    meta = str(bloco.get("lang") or "").strip().lower()
+    detectado = _detectar_idioma(textos)
+    if detectado and detectado == _base_idioma(meta):
+        return meta
+    return detectado or (meta if _base_idioma(meta) else "")
+
+
 def _motivo_troca(estado: dict, esperado: str) -> str:
     """Por que a letra atual foi trocada pela do Qobuz (quando NÃO é upgrade)."""
     idioma = str(estado.get("language") or "").strip()
@@ -1030,7 +1056,13 @@ def _decidir_troca(estado: dict, melhor_rank: int, idioma_esperado: str) -> Any:
         if rank < melhor_rank:
             return False, ""
     idioma = estado.get("language")
-    if not idioma or idioma == "unknown" or idioma != idioma_esperado:
+    bases = tuple(
+        _base_idioma(parte) for parte in str(idioma or "").split("+") if parte
+    )
+    esperadas = tuple(
+        _base_idioma(parte) for parte in str(idioma_esperado or "").split("+") if parte
+    )
+    if not bases or not all(bases) or bases != esperadas:
         return True, "idioma"
     return False, ""
 
@@ -1071,7 +1103,7 @@ def _status_da_troca(
     if (
         bilingue
         and not estado.get("is_bilingual")
-        and estado.get("language") == orig_lang
+        and _base_idioma(estado.get("language")) == _base_idioma(orig_lang)
     ):
         # Mesma letra no idioma original; só faltava a tradução.
         return (
@@ -1407,7 +1439,7 @@ async def process_retroactive_lyrics_async(
                 else {}
             )
             orig_lines = orig_block.get("lines") or []
-            orig_lang = str(orig_block.get("lang") or "").lower()
+            orig_lang = _idioma_bloco_qobuz(orig_block)
             qobuz_sync = any(ln.get("start") is not None for ln in orig_lines)
 
             if not track_id_is_trusted:
@@ -1429,7 +1461,9 @@ async def process_retroactive_lyrics_async(
                         for ln in (qobuz_trans_block.get("lines") or [])
                     )
                     pede_traducao = bool(
-                        target_lang and orig_lang != target_lang.lower() and trans_sync
+                        target_lang
+                        and _base_idioma(orig_lang) != _base_idioma(target_lang)
+                        and trans_sync
                     )
                     if pede_traducao != bool(lyrics_state.get("is_bilingual")):
                         desc = (
@@ -1740,12 +1774,16 @@ async def process_retroactive_lyrics_async(
                         if isinstance(qobuz_orig_json, dict)
                         else {}
                     )
-                    orig_lang = str(orig_block.get("lang") or "").lower()
+                    orig_lang = _idioma_bloco_qobuz(orig_block)
                     orig_sync = any(
                         line.get("start") is not None
                         for line in (orig_block.get("lines") or [])
                     )
-                    if target_lang and orig_sync and orig_lang != target_lang.lower():
+                    if (
+                        target_lang
+                        and orig_sync
+                        and _base_idioma(orig_lang) != _base_idioma(target_lang)
+                    ):
                         trans_full = await fetch_qobuz_lyrics_raw(
                             client, track_id, language=target_lang
                         )
@@ -1975,7 +2013,7 @@ async def process_retroactive_lyrics_async(
             qobuz_usavel = False
             if qobuz_orig_json and isinstance(qobuz_orig_json, dict):
                 orig_block = qobuz_orig_json.get("original", {}) or {}
-                orig_lang = str(orig_block.get("lang", "")).lower()
+                orig_lang = _idioma_bloco_qobuz(orig_block)
                 qobuz_usavel = any(
                     line.get("start") is not None
                     for line in (orig_block.get("lines") or [])
@@ -1984,13 +2022,21 @@ async def process_retroactive_lyrics_async(
                 line.get("start") is not None
                 for line in (qobuz_trans_block.get("lines") or [])
             )
+            if trans_sync:
+                idioma_traducao = _idioma_bloco_qobuz(qobuz_trans_block)
+                if idioma_traducao and _base_idioma(idioma_traducao) == _base_idioma(
+                    orig_lang
+                ):
+                    # "Tradução" na mesma língua do original não é
+                    # bilíngue nem motivo de troca.
+                    trans_sync = False
             alvo_up = (target_lang or "").upper()
 
             if (
                 qobuz_usavel
                 and lyrics_state.get("translation_kind") == "automatica"
                 and not trans_sync
-                and orig_lang != (target_lang or "").lower()
+                and _base_idioma(orig_lang) != _base_idioma(target_lang)
             ):
                 # Nunca rebaixa bilíngue automática para só original:
                 # sem tradução humana do Qobuz, tenta humana nos fallbacks
@@ -2000,7 +2046,7 @@ async def process_retroactive_lyrics_async(
             if qobuz_usavel:
                 # Melhor letra que o Qobuz pode dar: bilingue (prioridade 1) se
                 # houver traducao sincronizada; senao a original (prioridade 2).
-                if target_lang and orig_lang == target_lang.lower():
+                if target_lang and _base_idioma(orig_lang) == _base_idioma(target_lang):
                     modo, esperado, trans = "alvo", target_lang.lower(), None
                     melhor = RANK_QOBUZ_SYNCED
                     chave_nova = chave_troca = "updated_new_pt"
