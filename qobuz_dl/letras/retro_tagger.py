@@ -977,6 +977,22 @@ def _aplicar_derivados_da_letra(
         return False, ""
 
 
+def _chave_idioma(valor: Any) -> str:
+    """Identidade p/ comparar idiomas: base + escrita, sem região.
+
+    ``pt`` == ``pt-BR`` (região não é divergência), mas
+    ``zh-Hans`` != ``zh-Hant`` (escrita explícita manda).
+    """
+    partes = str(valor or "").strip().lower().replace("_", "-").split("-")
+    base = _base_idioma(valor)
+    if not base:
+        return ""
+    escrita = next(
+        (parte for parte in partes[1:] if len(parte) == 4 and parte.isalpha()), ""
+    )
+    return f"{base}-{escrita}" if escrita else base
+
+
 def _idioma_bloco_qobuz(bloco: Any) -> str:
     """Idioma real de um bloco (original/tradução) da resposta Qobuz.
 
@@ -1057,10 +1073,10 @@ def _decidir_troca(estado: dict, melhor_rank: int, idioma_esperado: str) -> Any:
             return False, ""
     idioma = estado.get("language")
     bases = tuple(
-        _base_idioma(parte) for parte in str(idioma or "").split("+") if parte
+        _chave_idioma(parte) for parte in str(idioma or "").split("+") if parte
     )
     esperadas = tuple(
-        _base_idioma(parte) for parte in str(idioma_esperado or "").split("+") if parte
+        _chave_idioma(parte) for parte in str(idioma_esperado or "").split("+") if parte
     )
     if not bases or not all(bases) or bases != esperadas:
         return True, "idioma"
@@ -1103,7 +1119,7 @@ def _status_da_troca(
     if (
         bilingue
         and not estado.get("is_bilingual")
-        and _base_idioma(estado.get("language")) == _base_idioma(orig_lang)
+        and _chave_idioma(estado.get("language")) == _chave_idioma(orig_lang)
     ):
         # Mesma letra no idioma original; só faltava a tradução.
         return (
@@ -1462,7 +1478,7 @@ async def process_retroactive_lyrics_async(
                     )
                     pede_traducao = bool(
                         target_lang
-                        and _base_idioma(orig_lang) != _base_idioma(target_lang)
+                        and _chave_idioma(orig_lang) != _chave_idioma(target_lang)
                         and trans_sync
                     )
                     if pede_traducao != bool(lyrics_state.get("is_bilingual")):
@@ -1782,7 +1798,7 @@ async def process_retroactive_lyrics_async(
                     if (
                         target_lang
                         and orig_sync
-                        and _base_idioma(orig_lang) != _base_idioma(target_lang)
+                        and _chave_idioma(orig_lang) != _chave_idioma(target_lang)
                     ):
                         trans_full = await fetch_qobuz_lyrics_raw(
                             client, track_id, language=target_lang
@@ -2024,7 +2040,7 @@ async def process_retroactive_lyrics_async(
             )
             if trans_sync:
                 idioma_traducao = _idioma_bloco_qobuz(qobuz_trans_block)
-                if idioma_traducao and _base_idioma(idioma_traducao) == _base_idioma(
+                if idioma_traducao and _chave_idioma(idioma_traducao) == _chave_idioma(
                     orig_lang
                 ):
                     # "Tradução" na mesma língua do original não é
@@ -2036,7 +2052,7 @@ async def process_retroactive_lyrics_async(
                 qobuz_usavel
                 and lyrics_state.get("translation_kind") == "automatica"
                 and not trans_sync
-                and _base_idioma(orig_lang) != _base_idioma(target_lang)
+                and _chave_idioma(orig_lang) != _chave_idioma(target_lang)
             ):
                 # Nunca rebaixa bilíngue automática para só original:
                 # sem tradução humana do Qobuz, tenta humana nos fallbacks
@@ -2046,7 +2062,9 @@ async def process_retroactive_lyrics_async(
             if qobuz_usavel:
                 # Melhor letra que o Qobuz pode dar: bilingue (prioridade 1) se
                 # houver traducao sincronizada; senao a original (prioridade 2).
-                if target_lang and _base_idioma(orig_lang) == _base_idioma(target_lang):
+                if target_lang and _chave_idioma(orig_lang) == _chave_idioma(
+                    target_lang
+                ):
                     modo, esperado, trans = "alvo", target_lang.lower(), None
                     melhor = RANK_QOBUZ_SYNCED
                     chave_nova = chave_troca = "updated_new_pt"

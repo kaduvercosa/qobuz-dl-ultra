@@ -474,3 +474,22 @@ def test_colapso_mesma_lingua_nao_liga_word_sync():
     corrigida = corrigir_idioma_candidata(candidata)
     assert corrigida.language == "pt"
     assert "<00:" not in corrigida.text  # sem tempos por palavra novos
+
+
+@pytest.mark.unit
+def test_escrita_explicita_nao_e_equivalencia_regional():
+    estado = {
+        "has_lyrics": True,
+        "is_synced": True,
+        "language": "en+zh-hans",
+        "source": "Qobuz",
+        "is_bilingual": True,
+    }
+    precisa, motivo = retro_tagger._decidir_troca(
+        estado, retro_tagger.RANK_QOBUZ_BILINGUAL, "en+zh-hant"
+    )
+    assert precisa is True and motivo == "idioma"
+    assert retro_tagger._chave_idioma("zh-Hans") != retro_tagger._chave_idioma(
+        "zh-Hant"
+    )
+    assert retro_tagger._chave_idioma("pt") == retro_tagger._chave_idioma("pt-BR")
