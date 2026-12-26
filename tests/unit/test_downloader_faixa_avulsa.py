@@ -138,6 +138,9 @@ def _preparar(monkeypatch, tmp_path, *, is_playlist):
 
     async def fake_download_and_tag(*args, **kwargs):
         eventos.append("download")
+        # Como o impl real: a capa paralela só é aguardada no pós.
+        if kwargs.get("cover_task") is not None:
+            await kwargs["cover_task"]
         return False
 
     async def fake_cover(*args, **kwargs):
@@ -162,7 +165,10 @@ async def test_faixa_avulsa_separa_a_preparacao_da_faixa(monkeypatch, tmp_path):
 
     await obj.download_track()
 
-    assert eventos == ["capa", "separador", "download"]
+    # Capa em paralelo com o áudio: ela é lançada antes, mas não
+    # serializa mais a faixa -- separador e download não esperam por
+    # ela (a faixa só espera a capa ao gravar as tags).
+    assert eventos[:2] == ["separador", "download"]
 
 
 async def test_playlist_e_lote_nao_ganham_linha_em_branco_por_faixa(
@@ -175,7 +181,7 @@ async def test_playlist_e_lote_nao_ganham_linha_em_branco_por_faixa(
     await obj.download_track()
 
     assert "separador" not in eventos
-    assert eventos == ["capa", "download"]
+    assert "download" in eventos  # capa paralela não bloqueia o download
 
 
 async def test_playlist_pede_notas_de_capa_e_as_deixa_para_a_linha_de_progresso(
@@ -191,6 +197,8 @@ async def test_playlist_pede_notas_de_capa_e_as_deixa_para_a_linha_de_progresso(
         return None
 
     async def fake_download_and_tag(*args, **kwargs):
+        if kwargs.get("cover_task") is not None:
+            await kwargs["cover_task"]
         # durante o download a nota está disponível para a linha "Em Progresso"
         # Sem posição de playlist, o rótulo é o índice do álbum da
         # faixa ([01/01]: track_count=1), o mesmo da árvore/barra.

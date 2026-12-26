@@ -754,10 +754,19 @@ class QobuzDLSettings:
                 "various_artists_aliases",
                 fallback=DEFAULT_VARIOUS_ARTISTS_ALIASES,
             ),
-            "embed_art": getattr(arguments, "embed_art", None)
-            or config.getboolean(section, "embed_art", fallback=True),
-            "og_cover": getattr(arguments, "og_cover", None)
-            or config.getboolean(section, "og_cover", fallback=True),
+            # Dois estados na sessão: --embed-art/--og-cover ligam,
+            # --no-embed-art/--no-og-cover desligam mesmo com true
+            # no config.ini (paridade deezer); sem flag vale o config.
+            "embed_art": _merge_bool_opt_in(
+                arguments,
+                "embed_art",
+                config.getboolean(section, "embed_art", fallback=True),
+            ),
+            "og_cover": _merge_bool_opt_in(
+                arguments,
+                "og_cover",
+                config.getboolean(section, "og_cover", fallback=True),
+            ),
             # no_cover = não salvar cover.jpg (= save_cover_file invertido);
             # embed_art continua chave separada, como sempre foi aqui.
             "no_cover": getattr(arguments, "no_cover", False)

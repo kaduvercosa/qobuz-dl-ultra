@@ -653,6 +653,17 @@ def _add_traducao_automatica_arg(parser: Any) -> None:
             "desligado)"
         ),
     )
+    parser.add_argument(
+        "--no-lyrics-auto-translation",
+        dest="no_lyrics_auto_translation",
+        action="store_true",
+        default=argparse.SUPPRESS,
+        help=(
+            "desliga a tradução automática só nesta sessão, mesmo com "
+            "lyrics_auto_translation = true no config.ini (nenhuma "
+            "linha é enviada ao Google)"
+        ),
+    )
 
 
 def _add_formato_local_letra_args(parser: Any) -> None:
@@ -1671,6 +1682,20 @@ def add_common_arg(
         "--og-cover",
         action="store_true",
         help="capa Apple HQ primeiro (padrão; og_cover=false no config.ini usa só a capa do Qobuz)",
+    )
+    artwork_group.add_argument(
+        "--no-og-cover",
+        dest="no_og_cover",
+        action="store_true",
+        default=argparse.SUPPRESS,
+        help="só capa do Qobuz nesta sessão, mesmo com og_cover=true no config.ini",
+    )
+    artwork_group.add_argument(
+        "--no-embed-art",
+        dest="no_embed_art",
+        action="store_true",
+        default=argparse.SUPPRESS,
+        help="não embute a capa nesta sessão, mesmo com embed_art=true no config.ini (cover.jpg continua)",
     )
     artwork_group.add_argument(
         "--no-cover", action="store_true", help="não baixa a arte da capa"

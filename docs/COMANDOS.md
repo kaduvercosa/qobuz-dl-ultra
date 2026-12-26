@@ -82,6 +82,7 @@ Busca interativa: procura faixas/álbuns e escolhe o que baixar na hora.
 | `--no-only-synced-lyrics` |  | desliga only_synced_lyrics só nesta sessão (o padrão é ligado); mesmo desligado, a cascata atual continua gravando só letra sincronizada, sem letra plana |  |
 | `--lyrics-word-sync` |  | grava letras sincronizadas por palavra (LRC estendido) quando a fonte oferece (TTML de BiniLyrics, LrcRed/BetterLyrics ou LyricsPlus); a maioria dos players só lê por linha |  |
 | `--lyrics-auto-translation` |  | tradução automática opt-in pelo Google Tradutor web não oficial: as linhas da letra são enviadas ao Google e ela só entra quando nenhuma fonte traz tradução humana (ou lyrics_auto_translation = true no config.ini; padrão desligado) |  |
+| `--no-lyrics-auto-translation` |  | desliga a tradução automática só nesta sessão, mesmo com lyrics_auto_translation = true no config.ini (nenhuma linha é enviada ao Google) |  |
 | `--lyrics-format` | `FORMATO` | formato da letra: lrc (principal intercalada original/tradução no mesmo timestamp), ttml ou ambos (também lyrics_format no config.ini; padrão: lrc). TTML embutido vai no campo LYRICS_TTML e em arquivo é sidecar .ttml |  |
 | `--lyrics-location` | `LOCAL` | local da letra: embutida (nas tags), arquivo (sidecar .lrc/.ttml ao lado do áudio) ou ambos (também lyrics_location no config.ini; padrão: embutida). Destino fora da escolha nunca apaga letra já existente |  |
 | `--multi-tags` |  | grava artistas, compositores e gêneros como tags múltiplas de verdade no próprio campo (vários valores separados, sem campos plurais extras); desligado, grava texto único "A, B" |  |
@@ -118,6 +119,8 @@ Busca interativa: procura faixas/álbuns e escolhe o que baixar na hora.
 | `--no-isrc-tag` |  | não adiciona a tag do ISRC |  |
 | `-e`, `--embed-art` |  | embute a capa no arquivo de áudio |  |
 | `--og-cover` |  | capa Apple HQ primeiro (padrão; og_cover=false no config.ini usa só a capa do Qobuz) |  |
+| `--no-og-cover` |  | só capa do Qobuz nesta sessão, mesmo com og_cover=true no config.ini |  |
+| `--no-embed-art` |  | não embute a capa nesta sessão, mesmo com embed_art=true no config.ini (cover.jpg continua) |  |
 | `--no-cover` |  | não baixa a arte da capa |  |
 | `--embedded-art-size` | `50|100|150|300|600|max|org` | tamanho da arte embutida (padrão: org, ou a opção embedded_art_size do config.ini) |  |
 | `--saved-art-size` | `50|100|150|300|600|max|org` | tamanho da capa salva no diretório (padrão: org, ou o valor do config.ini) |  |
@@ -193,6 +196,7 @@ Baixa por URL de álbum, faixa, artista, gravadora ou playlist do Qobuz, ou um a
 | `--no-only-synced-lyrics` |  | desliga only_synced_lyrics só nesta sessão (o padrão é ligado); mesmo desligado, a cascata atual continua gravando só letra sincronizada, sem letra plana |  |
 | `--lyrics-word-sync` |  | grava letras sincronizadas por palavra (LRC estendido) quando a fonte oferece (TTML de BiniLyrics, LrcRed/BetterLyrics ou LyricsPlus); a maioria dos players só lê por linha |  |
 | `--lyrics-auto-translation` |  | tradução automática opt-in pelo Google Tradutor web não oficial: as linhas da letra são enviadas ao Google e ela só entra quando nenhuma fonte traz tradução humana (ou lyrics_auto_translation = true no config.ini; padrão desligado) |  |
+| `--no-lyrics-auto-translation` |  | desliga a tradução automática só nesta sessão, mesmo com lyrics_auto_translation = true no config.ini (nenhuma linha é enviada ao Google) |  |
 | `--lyrics-format` | `FORMATO` | formato da letra: lrc (principal intercalada original/tradução no mesmo timestamp), ttml ou ambos (também lyrics_format no config.ini; padrão: lrc). TTML embutido vai no campo LYRICS_TTML e em arquivo é sidecar .ttml |  |
 | `--lyrics-location` | `LOCAL` | local da letra: embutida (nas tags), arquivo (sidecar .lrc/.ttml ao lado do áudio) ou ambos (também lyrics_location no config.ini; padrão: embutida). Destino fora da escolha nunca apaga letra já existente |  |
 | `--multi-tags` |  | grava artistas, compositores e gêneros como tags múltiplas de verdade no próprio campo (vários valores separados, sem campos plurais extras); desligado, grava texto único "A, B" |  |
@@ -229,6 +233,8 @@ Baixa por URL de álbum, faixa, artista, gravadora ou playlist do Qobuz, ou um a
 | `--no-isrc-tag` |  | não adiciona a tag do ISRC |  |
 | `-e`, `--embed-art` |  | embute a capa no arquivo de áudio |  |
 | `--og-cover` |  | capa Apple HQ primeiro (padrão; og_cover=false no config.ini usa só a capa do Qobuz) |  |
+| `--no-og-cover` |  | só capa do Qobuz nesta sessão, mesmo com og_cover=true no config.ini |  |
+| `--no-embed-art` |  | não embute a capa nesta sessão, mesmo com embed_art=true no config.ini (cover.jpg continua) |  |
 | `--no-cover` |  | não baixa a arte da capa |  |
 | `--embedded-art-size` | `50|100|150|300|600|max|org` | tamanho da arte embutida (padrão: org, ou a opção embedded_art_size do config.ini) |  |
 | `--saved-art-size` | `50|100|150|300|600|max|org` | tamanho da capa salva no diretório (padrão: org, ou o valor do config.ini) |  |
@@ -377,6 +383,7 @@ Baixa os N primeiros resultados de uma busca no Qobuz, sem passar URL.
 | `--no-only-synced-lyrics` |  | desliga only_synced_lyrics só nesta sessão (o padrão é ligado); mesmo desligado, a cascata atual continua gravando só letra sincronizada, sem letra plana |  |
 | `--lyrics-word-sync` |  | grava letras sincronizadas por palavra (LRC estendido) quando a fonte oferece (TTML de BiniLyrics, LrcRed/BetterLyrics ou LyricsPlus); a maioria dos players só lê por linha |  |
 | `--lyrics-auto-translation` |  | tradução automática opt-in pelo Google Tradutor web não oficial: as linhas da letra são enviadas ao Google e ela só entra quando nenhuma fonte traz tradução humana (ou lyrics_auto_translation = true no config.ini; padrão desligado) |  |
+| `--no-lyrics-auto-translation` |  | desliga a tradução automática só nesta sessão, mesmo com lyrics_auto_translation = true no config.ini (nenhuma linha é enviada ao Google) |  |
 | `--lyrics-format` | `FORMATO` | formato da letra: lrc (principal intercalada original/tradução no mesmo timestamp), ttml ou ambos (também lyrics_format no config.ini; padrão: lrc). TTML embutido vai no campo LYRICS_TTML e em arquivo é sidecar .ttml |  |
 | `--lyrics-location` | `LOCAL` | local da letra: embutida (nas tags), arquivo (sidecar .lrc/.ttml ao lado do áudio) ou ambos (também lyrics_location no config.ini; padrão: embutida). Destino fora da escolha nunca apaga letra já existente |  |
 | `--multi-tags` |  | grava artistas, compositores e gêneros como tags múltiplas de verdade no próprio campo (vários valores separados, sem campos plurais extras); desligado, grava texto único "A, B" |  |
@@ -413,6 +420,8 @@ Baixa os N primeiros resultados de uma busca no Qobuz, sem passar URL.
 | `--no-isrc-tag` |  | não adiciona a tag do ISRC |  |
 | `-e`, `--embed-art` |  | embute a capa no arquivo de áudio |  |
 | `--og-cover` |  | capa Apple HQ primeiro (padrão; og_cover=false no config.ini usa só a capa do Qobuz) |  |
+| `--no-og-cover` |  | só capa do Qobuz nesta sessão, mesmo com og_cover=true no config.ini |  |
+| `--no-embed-art` |  | não embute a capa nesta sessão, mesmo com embed_art=true no config.ini (cover.jpg continua) |  |
 | `--no-cover` |  | não baixa a arte da capa |  |
 | `--embedded-art-size` | `50|100|150|300|600|max|org` | tamanho da arte embutida (padrão: org, ou a opção embedded_art_size do config.ini) |  |
 | `--saved-art-size` | `50|100|150|300|600|max|org` | tamanho da capa salva no diretório (padrão: org, ou o valor do config.ini) |  |
@@ -456,6 +465,7 @@ Varre uma pasta já baixada e injeta letras/traduções que estejam faltando.
 | `--only-synced-lyrics` |  | só grava letra sincronizada: letra plana ou TTML sem tempos é descartada e letra já existente é preservada (padrão ligado: only_synced_lyrics = true no config.ini; a flag liga só nesta sessão) |  |
 | `--no-only-synced-lyrics` |  | desliga only_synced_lyrics só nesta sessão (o padrão é ligado); mesmo desligado, a cascata atual continua gravando só letra sincronizada, sem letra plana |  |
 | `--lyrics-auto-translation` |  | tradução automática opt-in pelo Google Tradutor web não oficial: as linhas da letra são enviadas ao Google e ela só entra quando nenhuma fonte traz tradução humana (ou lyrics_auto_translation = true no config.ini; padrão desligado) |  |
+| `--no-lyrics-auto-translation` |  | desliga a tradução automática só nesta sessão, mesmo com lyrics_auto_translation = true no config.ini (nenhuma linha é enviada ao Google) |  |
 | `--lyrics-format` | `FORMATO` | formato da letra: lrc (principal intercalada original/tradução no mesmo timestamp), ttml ou ambos (também lyrics_format no config.ini; padrão: lrc). TTML embutido vai no campo LYRICS_TTML e em arquivo é sidecar .ttml |  |
 | `--lyrics-location` | `LOCAL` | local da letra: embutida (nas tags), arquivo (sidecar .lrc/.ttml ao lado do áudio) ou ambos (também lyrics_location no config.ini; padrão: embutida). Destino fora da escolha nunca apaga letra já existente |  |
 | `--force` |  | substitui letras já existentes (igual ao tidal-dl-ultra) |  |
@@ -556,6 +566,7 @@ Sincroniza uma pasta local com uma playlist do Qobuz (baixa o que falta, remove 
 | `--no-only-synced-lyrics` |  | desliga only_synced_lyrics só nesta sessão (o padrão é ligado); mesmo desligado, a cascata atual continua gravando só letra sincronizada, sem letra plana |  |
 | `--lyrics-word-sync` |  | grava letras sincronizadas por palavra (LRC estendido) quando a fonte oferece (TTML de BiniLyrics, LrcRed/BetterLyrics ou LyricsPlus); a maioria dos players só lê por linha |  |
 | `--lyrics-auto-translation` |  | tradução automática opt-in pelo Google Tradutor web não oficial: as linhas da letra são enviadas ao Google e ela só entra quando nenhuma fonte traz tradução humana (ou lyrics_auto_translation = true no config.ini; padrão desligado) |  |
+| `--no-lyrics-auto-translation` |  | desliga a tradução automática só nesta sessão, mesmo com lyrics_auto_translation = true no config.ini (nenhuma linha é enviada ao Google) |  |
 | `--lyrics-format` | `FORMATO` | formato da letra: lrc (principal intercalada original/tradução no mesmo timestamp), ttml ou ambos (também lyrics_format no config.ini; padrão: lrc). TTML embutido vai no campo LYRICS_TTML e em arquivo é sidecar .ttml |  |
 | `--lyrics-location` | `LOCAL` | local da letra: embutida (nas tags), arquivo (sidecar .lrc/.ttml ao lado do áudio) ou ambos (também lyrics_location no config.ini; padrão: embutida). Destino fora da escolha nunca apaga letra já existente |  |
 | `--multi-tags` |  | grava artistas, compositores e gêneros como tags múltiplas de verdade no próprio campo (vários valores separados, sem campos plurais extras); desligado, grava texto único "A, B" |  |
@@ -592,6 +603,8 @@ Sincroniza uma pasta local com uma playlist do Qobuz (baixa o que falta, remove 
 | `--no-isrc-tag` |  | não adiciona a tag do ISRC |  |
 | `-e`, `--embed-art` |  | embute a capa no arquivo de áudio |  |
 | `--og-cover` |  | capa Apple HQ primeiro (padrão; og_cover=false no config.ini usa só a capa do Qobuz) |  |
+| `--no-og-cover` |  | só capa do Qobuz nesta sessão, mesmo com og_cover=true no config.ini |  |
+| `--no-embed-art` |  | não embute a capa nesta sessão, mesmo com embed_art=true no config.ini (cover.jpg continua) |  |
 | `--no-cover` |  | não baixa a arte da capa |  |
 | `--embedded-art-size` | `50|100|150|300|600|max|org` | tamanho da arte embutida (padrão: org, ou a opção embedded_art_size do config.ini) |  |
 | `--saved-art-size` | `50|100|150|300|600|max|org` | tamanho da capa salva no diretório (padrão: org, ou o valor do config.ini) |  |
@@ -776,6 +789,7 @@ Sincroniza os favoritos da conta com o catálogo local (novos/removidos) e baixa
 | `--no-only-synced-lyrics` |  | desliga only_synced_lyrics só nesta sessão (o padrão é ligado); mesmo desligado, a cascata atual continua gravando só letra sincronizada, sem letra plana |  |
 | `--lyrics-word-sync` |  | grava letras sincronizadas por palavra (LRC estendido) quando a fonte oferece (TTML de BiniLyrics, LrcRed/BetterLyrics ou LyricsPlus); a maioria dos players só lê por linha |  |
 | `--lyrics-auto-translation` |  | tradução automática opt-in pelo Google Tradutor web não oficial: as linhas da letra são enviadas ao Google e ela só entra quando nenhuma fonte traz tradução humana (ou lyrics_auto_translation = true no config.ini; padrão desligado) |  |
+| `--no-lyrics-auto-translation` |  | desliga a tradução automática só nesta sessão, mesmo com lyrics_auto_translation = true no config.ini (nenhuma linha é enviada ao Google) |  |
 | `--lyrics-format` | `FORMATO` | formato da letra: lrc (principal intercalada original/tradução no mesmo timestamp), ttml ou ambos (também lyrics_format no config.ini; padrão: lrc). TTML embutido vai no campo LYRICS_TTML e em arquivo é sidecar .ttml |  |
 | `--lyrics-location` | `LOCAL` | local da letra: embutida (nas tags), arquivo (sidecar .lrc/.ttml ao lado do áudio) ou ambos (também lyrics_location no config.ini; padrão: embutida). Destino fora da escolha nunca apaga letra já existente |  |
 | `--multi-tags` |  | grava artistas, compositores e gêneros como tags múltiplas de verdade no próprio campo (vários valores separados, sem campos plurais extras); desligado, grava texto único "A, B" |  |
@@ -812,6 +826,8 @@ Sincroniza os favoritos da conta com o catálogo local (novos/removidos) e baixa
 | `--no-isrc-tag` |  | não adiciona a tag do ISRC |  |
 | `-e`, `--embed-art` |  | embute a capa no arquivo de áudio |  |
 | `--og-cover` |  | capa Apple HQ primeiro (padrão; og_cover=false no config.ini usa só a capa do Qobuz) |  |
+| `--no-og-cover` |  | só capa do Qobuz nesta sessão, mesmo com og_cover=true no config.ini |  |
+| `--no-embed-art` |  | não embute a capa nesta sessão, mesmo com embed_art=true no config.ini (cover.jpg continua) |  |
 | `--no-cover` |  | não baixa a arte da capa |  |
 | `--embedded-art-size` | `50|100|150|300|600|max|org` | tamanho da arte embutida (padrão: org, ou a opção embedded_art_size do config.ini) |  |
 | `--saved-art-size` | `50|100|150|300|600|max|org` | tamanho da capa salva no diretório (padrão: org, ou o valor do config.ini) |  |
@@ -1147,6 +1163,7 @@ Observa a pasta e injeta letras em arquivos novos (o mesmo que --watch).
 | `--only-synced-lyrics` |  | só grava letra sincronizada: letra plana ou TTML sem tempos é descartada e letra já existente é preservada (padrão ligado: only_synced_lyrics = true no config.ini; a flag liga só nesta sessão) |  |
 | `--no-only-synced-lyrics` |  | desliga only_synced_lyrics só nesta sessão (o padrão é ligado); mesmo desligado, a cascata atual continua gravando só letra sincronizada, sem letra plana |  |
 | `--lyrics-auto-translation` |  | tradução automática opt-in pelo Google Tradutor web não oficial: as linhas da letra são enviadas ao Google e ela só entra quando nenhuma fonte traz tradução humana (ou lyrics_auto_translation = true no config.ini; padrão desligado) |  |
+| `--no-lyrics-auto-translation` |  | desliga a tradução automática só nesta sessão, mesmo com lyrics_auto_translation = true no config.ini (nenhuma linha é enviada ao Google) |  |
 | `-v`, `--verbose` |  | mostra mensagens de diagnóstico (nível DEBUG) |  |
 | `--quiet` |  | mostra apenas avisos e erros, sem barra de progresso (bom para cron/scripts) |  |
 | `--no-color` |  | desliga as cores ANSI (respeita também a variável NO_COLOR) |  |

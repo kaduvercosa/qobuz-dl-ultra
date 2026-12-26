@@ -1353,6 +1353,11 @@ class Download:
 
     async def close_session(self) -> None:
         """Close the HTTP session and release resources."""
+        # Pré-buscas de letra ainda em voo (faixa falhou/pulada): cancela
+        # a espera; a thread do executor termina sozinha, em silêncio
+        # (quiet), sem segurar o fechamento nem vazar linha.
+        for _tarefa in list(getattr(self, "_prefetch_letra_tasks", ()) or ()):
+            _tarefa.cancel()
         if hasattr(self, "lyrics_engine"):
             try:
                 self.lyrics_engine.close()
@@ -1389,6 +1394,7 @@ class Download:
         semaphore: Any,
         report_track: Any,
         cover_source: Any = None,
+        cover_task: Any = None,
         pipeline: Any = None,
         sentinel_tracks: Optional[dict] = None,
     ) -> Any:
@@ -1493,6 +1499,7 @@ class Download:
                         position_pool=position_pool,
                         letras_out=letras_info,
                         cover_source=cover_source,
+                        cover_task=cover_task,
                         outcome_out=resultado_info,
                     )
                     outcome = resultado_info.get("outcome")
@@ -1938,46 +1945,56 @@ class Download:
             # None = origem desconhecida/sem capa: nenhuma linha "Capa: ..." e'
             # gravada (antes ficava sem valor e levantava NameError).
             cover_source = None
+            cover_task = None
             if self.settings.no_cover and not self.settings.embed_art:
                 pass
             else:
-                # Guarda os links do Apple Music achados junto com a capa.
-                _apple_cap = apple_links.iniciar_captura()
-                cover_source = await _get_cover_and_embed(
-                    album_meta["image"]["large"],
-                    dirn,
-                    save_cover=not self.settings.no_cover,
-                    embed_art=self.settings.embed_art,
-                    saved_name="cover.jpg",
-                    embed_name=EMB_COVER_NAME,
-                    saved_art_size=self.settings.saved_art_size,
-                    embedded_art_size=self.settings.embedded_art_size,
-                    session=self.http_session,
-                    is_parallel=is_parallel,
-                    position_pool=position_pool,
-                    artist=_artist_label(
-                        album_meta,
-                        fallback=album_meta.get("artist", {}).get("name", ""),
-                    ),
-                    # Título + versão: "Rare" + "Deluxe" -> "Rare (Deluxe)".
-                    # Só o título buscava a capa da edição padrão.
-                    album=album_titulo_completo(album_meta),
-                    upc=album_meta.get("upc", ""),
-                    release_kind=_apple_release_kind(album_meta),
-                    # Lista de faixas: é o que separa Deluxe de padrão.
-                    album_tracks=[
-                        qobuz_track_title(t)
-                        for t in (album_meta.get("tracks") or {}).get("items") or []
-                    ]
-                    or None,
-                    identidade=qobuz_provas_de_identidade(album_meta),
-                    og_cover=self.cover_og_quality,
-                    cache=getattr(self, "cover_cache", None),
-                    chave_cache=str(
-                        album_meta.get("id") or album_meta.get("upc") or ""
-                    ),
-                )
-                apple_links.finalizar_captura(_apple_cap, album_meta.get("id"))
+                # Capa em paralelo com as faixas (antes ela serializava
+                # o álbum inteiro): cada faixa só espera a capa ao
+                # gravar as tags. Guarda os links do Apple Music
+                # achados junto com a capa.
+                async def _buscar_capa_album() -> Any:
+                    _apple_cap = apple_links.iniciar_captura()
+                    try:
+                        return await _get_cover_and_embed(
+                            album_meta["image"]["large"],
+                            dirn,
+                            save_cover=not self.settings.no_cover,
+                            embed_art=self.settings.embed_art,
+                            saved_name="cover.jpg",
+                            embed_name=EMB_COVER_NAME,
+                            saved_art_size=self.settings.saved_art_size,
+                            embedded_art_size=self.settings.embedded_art_size,
+                            session=self.http_session,
+                            is_parallel=is_parallel,
+                            position_pool=position_pool,
+                            artist=_artist_label(
+                                album_meta,
+                                fallback=album_meta.get("artist", {}).get("name", ""),
+                            ),
+                            # Título + versão: "Rare" + "Deluxe" -> "Rare (Deluxe)".
+                            # Só o título buscava a capa da edição padrão.
+                            album=album_titulo_completo(album_meta),
+                            upc=album_meta.get("upc", ""),
+                            release_kind=_apple_release_kind(album_meta),
+                            # Lista de faixas: é o que separa Deluxe de padrão.
+                            album_tracks=[
+                                qobuz_track_title(t)
+                                for t in (album_meta.get("tracks") or {}).get("items")
+                                or []
+                            ]
+                            or None,
+                            identidade=qobuz_provas_de_identidade(album_meta),
+                            og_cover=self.cover_og_quality,
+                            cache=getattr(self, "cover_cache", None),
+                            chave_cache=str(
+                                album_meta.get("id") or album_meta.get("upc") or ""
+                            ),
+                        )
+                    finally:
+                        apple_links.finalizar_captura(_apple_cap, album_meta.get("id"))
+
+                cover_task = asyncio.create_task(_buscar_capa_album())
 
             if "goodies" in album_meta:
                 await _download_goodies(
@@ -1989,6 +2006,9 @@ class Download:
                 )
 
             if getattr(self, "booklet_only", False):
+                if cover_task is not None:
+                    with contextlib.suppress(Exception):
+                        cover_source = await cover_task
                 ui.skip("Flag --booklet-only ativa. Pulando faixas de audio.")
                 if getattr(self.settings, "write_sentinel", True):
                     # Pasta sem áudio precisa de identidade persistente,
@@ -2058,6 +2078,7 @@ class Download:
                     semaphore=semaphore,
                     report_track=_report_track,
                     cover_source=cover_source,
+                    cover_task=cover_task,
                     sentinel_tracks=sentinel_tracks,
                     **pipeline_kw,
                 )
@@ -2192,6 +2213,11 @@ class Download:
                 res is False or isinstance(res, BaseException) for res in results
             )
 
+            if cover_task is not None and not cover_task.done():
+                # Todas as faixas já existiam/puladas: a capa paralela
+                # ainda pode estar gravando; espera antes da limpeza.
+                with contextlib.suppress(Exception):
+                    cover_source = await cover_task
             if not abort_event.is_set():
                 await rodar("escrita", _clean_embed_art, dirn, self.settings)
                 if getattr(self, "fetch_lyrics", False) and not self.no_credits:
@@ -3013,124 +3039,147 @@ class Download:
 
                 save_cover_now = not skip_saved_cover and not self.settings.no_cover
                 cover_source = None
+                cover_task = None
                 if save_cover_now or self.settings.embed_art:
-                    # O lock da pasta só protege a gravação do cover.jpg
-                    # compartilhado. Em playlist (só embed, arquivo único por
-                    # faixa) ele serializava a busca de capa de TODAS as
-                    # faixas — inclusive álbuns diferentes — atrás uma da
-                    # outra; sem ele, o cache por álbum deduplica o mesmo
-                    # álbum e álbuns distintos buscam em paralelo.
-                    _trava_capa = (
-                        _get_dir_lock(dirn) if save_cover_now else nullcontext()
-                    )
-                    # A capa deste álbum já estava no cache do lote? Então
-                    # a busca Apple desta faixa não rodou (ver link abaixo).
-                    _chave_capa = str(
-                        (track_meta.get("album") or {}).get("id")
-                        or (track_meta.get("album") or {}).get("upc")
-                        or ""
-                    )
-                    _entrada_capa = (getattr(self, "cover_cache", None) or {}).get(
-                        _chave_capa
-                    ) or {}
-                    _capa_veio_do_cache = "apple" in (_entrada_capa.get("itens") or {})
-                    async with _trava_capa:
-                        # Guarda os links do Apple Music achados junto com a capa.
-                        _apple_cap = apple_links.iniciar_captura()
-                        cover_source = await _get_cover_and_embed(
-                            track_meta["album"]["image"]["large"],
-                            dirn,
-                            save_cover=save_cover_now,
-                            embed_art=self.settings.embed_art,
-                            saved_name="cover.jpg",
-                            embed_name=(
-                                embed_cover_path and os.path.basename(embed_cover_path)
-                            )
-                            or "",
-                            saved_art_size=self.settings.saved_art_size,
-                            embedded_art_size=self.settings.embedded_art_size,
-                            session=self.http_session,
-                            is_parallel=is_parallel,
-                            position_pool=position_pool,
-                            artist=_artist_label(
-                                track_meta,
-                                fallback=track_meta.get("album", {})
-                                .get("artist", {})
-                                .get("name", ""),
-                            ),
-                            album=album_titulo_completo(track_meta.get("album", {})),
-                            upc=track_meta.get("album", {}).get("upc", ""),
-                            isrc=track_meta.get("isrc", ""),
-                            release_kind=_apple_release_kind(
-                                track_meta.get("album", {})
-                            ),
-                            track_title=track_meta.get("title", ""),
-                            notas=notas_capa,
-                            identidade=qobuz_provas_de_identidade(
-                                track_meta.get("album", {}), track_meta
-                            ),
-                            og_cover=self.cover_og_quality,
-                            cache=getattr(self, "cover_cache", None),
-                            chave_cache=str(
-                                (track_meta.get("album") or {}).get("id")
-                                or (track_meta.get("album") or {}).get("upc")
-                                or ""
-                            ),
+
+                    async def _buscar_capa_faixa() -> Any:
+                        cover_source_local = None
+                        # O lock da pasta só protege a gravação do cover.jpg
+                        # compartilhado. Em playlist (só embed, arquivo único por
+                        # faixa) ele serializava a busca de capa de TODAS as
+                        # faixas — inclusive álbuns diferentes — atrás uma da
+                        # outra; sem ele, o cache por álbum deduplica o mesmo
+                        # álbum e álbuns distintos buscam em paralelo.
+                        _trava_capa = (
+                            _get_dir_lock(dirn) if save_cover_now else nullcontext()
                         )
-                        apple_links.finalizar_captura(
-                            _apple_cap,
-                            (track_meta.get("album") or {}).get("id"),
-                            track_meta.get("id"),
+                        # A capa deste álbum já estava no cache do lote? Então
+                        # a busca Apple desta faixa não rodou (ver link abaixo).
+                        _chave_capa = str(
+                            (track_meta.get("album") or {}).get("id")
+                            or (track_meta.get("album") or {}).get("upc")
+                            or ""
                         )
-                        if (
-                            _capa_veio_do_cache
-                            and cover_source == COVER_SOURCE_APPLE_LABEL
-                        ):
-                            # Cache de capa por álbum: os bytes vieram da
-                            # busca de outra faixa e o link DIRETO desta
-                            # pode não estar no registro (lista do álbum
-                            # sem ela). Sem link resolvível, consulta só
-                            # o link desta faixa — nunca reaproveita o
-                            # link direto da outra.
-                            _album_id_links = (track_meta.get("album") or {}).get("id")
-                            _link_faixa, _link_album = apple_links.obter(
-                                _album_id_links, track_meta
+                        _entrada_capa = (getattr(self, "cover_cache", None) or {}).get(
+                            _chave_capa
+                        ) or {}
+                        _capa_veio_do_cache = "apple" in (
+                            _entrada_capa.get("itens") or {}
+                        )
+                        async with _trava_capa:
+                            # Guarda os links do Apple Music achados junto com a capa.
+                            _apple_cap = apple_links.iniciar_captura()
+                            cover_source_local = await _get_cover_and_embed(
+                                track_meta["album"]["image"]["large"],
+                                dirn,
+                                save_cover=save_cover_now,
+                                embed_art=self.settings.embed_art,
+                                saved_name="cover.jpg",
+                                embed_name=(
+                                    embed_cover_path
+                                    and os.path.basename(embed_cover_path)
+                                )
+                                or "",
+                                saved_art_size=self.settings.saved_art_size,
+                                embedded_art_size=self.settings.embedded_art_size,
+                                session=self.http_session,
+                                is_parallel=is_parallel,
+                                position_pool=position_pool,
+                                artist=_artist_label(
+                                    track_meta,
+                                    fallback=track_meta.get("album", {})
+                                    .get("artist", {})
+                                    .get("name", ""),
+                                ),
+                                album=album_titulo_completo(
+                                    track_meta.get("album", {})
+                                ),
+                                upc=track_meta.get("album", {}).get("upc", ""),
+                                isrc=track_meta.get("isrc", ""),
+                                release_kind=_apple_release_kind(
+                                    track_meta.get("album", {})
+                                ),
+                                track_title=track_meta.get("title", ""),
+                                notas=notas_capa,
+                                identidade=qobuz_provas_de_identidade(
+                                    track_meta.get("album", {}), track_meta
+                                ),
+                                og_cover=self.cover_og_quality,
+                                cache=getattr(self, "cover_cache", None),
+                                chave_cache=str(
+                                    (track_meta.get("album") or {}).get("id")
+                                    or (track_meta.get("album") or {}).get("upc")
+                                    or ""
+                                ),
                             )
-                            if not _link_faixa:
-                                _cap_link = apple_links.iniciar_captura()
-                                try:
-                                    await _try_apple_cover_bytes(
-                                        self.http_session,
-                                        artist=_artist_label(
-                                            track_meta,
-                                            fallback=track_meta.get("album", {})
-                                            .get("artist", {})
-                                            .get("name", ""),
-                                        ),
-                                        album=album_titulo_completo(
-                                            track_meta.get("album", {})
-                                        ),
-                                        upc=track_meta.get("album", {}).get("upc", ""),
-                                        isrc=track_meta.get("isrc", ""),
-                                        release_kind=_apple_release_kind(
-                                            track_meta.get("album", {})
-                                        ),
-                                        track_title=track_meta.get("title", ""),
-                                        identidade=qobuz_provas_de_identidade(
-                                            track_meta.get("album", {}), track_meta
-                                        ),
-                                    )
-                                except Exception:
-                                    logger.debug(
-                                        "Busca do link Apple da faixa falhou",
-                                        exc_info=True,
-                                    )
-                                finally:
-                                    apple_links.finalizar_captura(
-                                        _cap_link,
-                                        _album_id_links,
-                                        track_meta.get("id"),
-                                    )
+                            apple_links.finalizar_captura(
+                                _apple_cap,
+                                (track_meta.get("album") or {}).get("id"),
+                                track_meta.get("id"),
+                            )
+                            if (
+                                _capa_veio_do_cache
+                                and cover_source_local == COVER_SOURCE_APPLE_LABEL
+                            ):
+                                # Cache de capa por álbum: os bytes vieram da
+                                # busca de outra faixa e o link DIRETO desta
+                                # pode não estar no registro (lista do álbum
+                                # sem ela). Sem link resolvível, consulta só
+                                # o link desta faixa — nunca reaproveita o
+                                # link direto da outra.
+                                _album_id_links = (track_meta.get("album") or {}).get(
+                                    "id"
+                                )
+                                _link_faixa, _link_album = apple_links.obter(
+                                    _album_id_links, track_meta
+                                )
+                                if not _link_faixa:
+                                    _cap_link = apple_links.iniciar_captura()
+                                    try:
+                                        await _try_apple_cover_bytes(
+                                            self.http_session,
+                                            artist=_artist_label(
+                                                track_meta,
+                                                fallback=track_meta.get("album", {})
+                                                .get("artist", {})
+                                                .get("name", ""),
+                                            ),
+                                            album=album_titulo_completo(
+                                                track_meta.get("album", {})
+                                            ),
+                                            upc=track_meta.get("album", {}).get(
+                                                "upc", ""
+                                            ),
+                                            isrc=track_meta.get("isrc", ""),
+                                            release_kind=_apple_release_kind(
+                                                track_meta.get("album", {})
+                                            ),
+                                            track_title=track_meta.get("title", ""),
+                                            identidade=qobuz_provas_de_identidade(
+                                                track_meta.get("album", {}), track_meta
+                                            ),
+                                        )
+                                    except Exception:
+                                        logger.debug(
+                                            "Busca do link Apple da faixa falhou",
+                                            exc_info=True,
+                                        )
+                                    finally:
+                                        apple_links.finalizar_captura(
+                                            _cap_link,
+                                            _album_id_links,
+                                            track_meta.get("id"),
+                                        )
+                        if notas_capa:
+                            _PROGRESS_NOTES[rotulo_faixa] = ui.join_meta(
+                                *dict.fromkeys(notas_capa)
+                            )
+                        return cover_source_local
+
+                    # Capa em paralelo com o áudio: a faixa só espera a
+                    # capa ao gravar as tags (antes ela serializava o
+                    # início de cada faixa avulsa/playlist).
+                    cover_task = asyncio.create_task(_buscar_capa_faixa())
                 if notas_capa:
                     _PROGRESS_NOTES[rotulo_faixa] = ui.join_meta(
                         *dict.fromkeys(notas_capa)
@@ -3160,6 +3209,7 @@ class Download:
                         embed_cover_path=embed_cover_path,
                         letras_out=letras_info,
                         cover_source=cover_source,
+                        cover_task=cover_task,
                         display_index=playlist_index,
                         display_total=playlist_total,
                         suppress_track_summary=suppress_track_summary,
@@ -3167,6 +3217,12 @@ class Download:
                     )
                 finally:
                     _PROGRESS_NOTES.pop(rotulo_faixa, None)
+                    if cover_task is not None and not cover_task.done():
+                        # Faixa já existia/pulada: não espera a capa,
+                        # cancela p/ não deixar embed órfão depois.
+                        cover_task.cancel()
+                        with contextlib.suppress(BaseException):
+                            await cover_task
 
                 if embed_cover_path and os.path.isfile(embed_cover_path):
                     try:
@@ -3598,6 +3654,7 @@ class Download:
         embed_cover_path: Any = None,
         letras_out: Optional[dict] = None,
         cover_source: Any = None,
+        cover_task: Any = None,
         display_index: Optional[int] = None,
         display_total: Optional[int] = None,
         _claimed: Optional[list] = None,
@@ -3982,6 +4039,70 @@ class Download:
 
             letras_task = asyncio.create_task(_letras_qobuz())
 
+        # Pré-busca da letra EXTERNA junto do áudio (paridade tidal):
+        # a cascata de provedores + tradução roda enquanto o áudio
+        # baixa; no pós só a entrega espera. Antes, só o JSON do
+        # Qobuz era paralelo e a cascata somava inteira depois do
+        # download, no sequencial e no paralelo. Falha da pré-busca
+        # nunca derruba a faixa: captura None cai no caminho normal.
+        prefetch_letra_task = None
+        if (
+            letras_task is not None
+            and not getattr(self.settings, "lyrics_destino_nenhum", False)
+            and hasattr(self.lyrics_engine, "buscar_letra_prefetch")
+        ):
+            _album_artist_pf = _safe_get(track_metadata, "album", "artist", "name")
+            _performer_pf = _safe_get(track_metadata, "performer", "name") or _safe_get(
+                track_metadata, "artist", "name", default="Unknown"
+            )
+            _search_artist_pf = (
+                _performer_pf
+                if _album_artist_pf in [None, "Various Artists"]
+                else _album_artist_pf
+            )
+            _search_album_pf = _safe_get(track_metadata, "album", "title", default="")
+
+            async def _prefetch_letra() -> Any:
+                try:
+                    resp, resp_trad, _idioma = await letras_task
+                    return await ui.run_in_executor(
+                        loop,
+                        lyrics_executor(getattr(self.settings, "max_workers", 1)),
+                        lambda: self.lyrics_engine.buscar_letra_prefetch(
+                            file_path=final_file,
+                            artist=_search_artist_pf,
+                            track=track_title,
+                            album=_search_album_pf,
+                            lyrics_format=getattr(
+                                self.settings, "lyrics_format", "lrc"
+                            ),
+                            lyrics_location=getattr(
+                                self.settings, "lyrics_location", "embutida"
+                            ),
+                            qobuz_lyrics_response=resp,
+                            qobuz_translation_response=resp_trad,
+                            track_number=track_no,
+                            isrc=track_metadata.get("isrc"),
+                            upc=_safe_get(track_metadata, "album", "upc"),
+                            duration=track_metadata.get("duration"),
+                            video_id=(
+                                track_metadata.get("youtube_video_id")
+                                or track_metadata.get("video_id")
+                            ),
+                            network_budget=LYRICS_NETWORK_BUDGET,
+                        ),
+                    )
+                except Exception:
+                    logger.debug("Pré-busca de letra falhou", exc_info=True)
+                    return None
+
+            prefetch_letra_task = asyncio.create_task(_prefetch_letra())
+            _prefetches = getattr(self, "_prefetch_letra_tasks", None)
+            if _prefetches is None:
+                _prefetches = self._prefetch_letra_tasks = set()
+            _prefetches.add(prefetch_letra_task)
+            prefetch_letra_task.add_done_callback(_prefetches.discard)
+
         # Faixa já baixada em OUTRA pasta (típico: veio por uma playlist)? Só copia o
         # arquivo em vez de baixar de novo DEPOIS de conferir com o Qobuz (ID,
         # duração, formato, bit depth e taxa) e de verificar a integridade (ffmpeg).
@@ -4338,6 +4459,18 @@ class Download:
         # Qualidade real e snapshot do MESMO parse das tags: o probe
         # final abaixo só roda se ela vier desconhecida.
         _resultado_tags: dict = {}
+        if cover_task is not None:
+            # Capa buscada em paralelo com o áudio: só aqui, antes das
+            # tags, ela precisa estar pronta. Falha da capa não derruba
+            # a faixa baixada: segue sem capa nova, com aviso conciso.
+            try:
+                cover_source = await cover_task
+            except Exception as _erro_capa:
+                logger.debug("Busca de capa em paralelo falhou", exc_info=True)
+                ui.warn(
+                    f"Capa não obtida ({_motivo_curto_da_falha(_erro_capa)}); seguindo sem capa nova"
+                )
+                cover_source = None
         events.fase(
             root_dir,
             track_no,
@@ -4394,6 +4527,20 @@ class Download:
                 translation_lang,
             ) = await letras_task
 
+            # Captura da pré-busca lançada junto do áudio. Se ela ainda
+            # estiver rodando (letra mais lenta que o download), a
+            # espera no pós é vigiada: linha transitória única com
+            # motivo, some ao terminar -- nunca demora muda.
+            captura_prefetch = None
+            if prefetch_letra_task is not None:
+                if prefetch_letra_task.done():
+                    captura_prefetch = prefetch_letra_task.result()
+                else:
+                    async with vigiar_async(
+                        "buscando letra", item=track_title, motivo="aguardando"
+                    ):
+                        captura_prefetch = await prefetch_letra_task
+
             translation_note = None
             if (
                 translation_lang
@@ -4448,29 +4595,42 @@ class Download:
                         "translation_field": None,
                         "error": None,
                     }
-                with vigiar("buscando letra", item=track_title, motivo="aguardando"):
-                    resultado_letras = self.lyrics_engine.fetch_and_inject(
+                if captura_prefetch is not None:
+                    # Entrega da pré-busca: grava e imprime as linhas de
+                    # sempre, sem repetir a rede da cascata.
+                    resultado_letras = self.lyrics_engine.entregar_letra_prefetch(
+                        captura_prefetch,
                         file_path=final_file,
-                        artist=search_artist,
-                        track=track_title,
-                        album=search_album,
-                        lyrics_format=getattr(self.settings, "lyrics_format", "lrc"),
-                        lyrics_location=getattr(
-                            self.settings, "lyrics_location", "embutida"
-                        ),
-                        qobuz_lyrics_response=qobuz_lyrics_response,
-                        qobuz_translation_response=qobuz_translation_response,
-                        track_number=track_no,
-                        isrc=track_metadata.get("isrc"),
-                        upc=_safe_get(track_metadata, "album", "upc"),
-                        duration=track_metadata.get("duration"),
-                        video_id=(
-                            track_metadata.get("youtube_video_id")
-                            or track_metadata.get("video_id")
-                        ),
                         buffer_output=bool(is_parallel),
-                        network_budget=LYRICS_NETWORK_BUDGET,
                     )
+                else:
+                    with vigiar(
+                        "buscando letra", item=track_title, motivo="aguardando"
+                    ):
+                        resultado_letras = self.lyrics_engine.fetch_and_inject(
+                            file_path=final_file,
+                            artist=search_artist,
+                            track=track_title,
+                            album=search_album,
+                            lyrics_format=getattr(
+                                self.settings, "lyrics_format", "lrc"
+                            ),
+                            lyrics_location=getattr(
+                                self.settings, "lyrics_location", "embutida"
+                            ),
+                            qobuz_lyrics_response=qobuz_lyrics_response,
+                            qobuz_translation_response=qobuz_translation_response,
+                            track_number=track_no,
+                            isrc=track_metadata.get("isrc"),
+                            upc=_safe_get(track_metadata, "album", "upc"),
+                            duration=track_metadata.get("duration"),
+                            video_id=(
+                                track_metadata.get("youtube_video_id")
+                                or track_metadata.get("video_id")
+                            ),
+                            buffer_output=bool(is_parallel),
+                            network_budget=LYRICS_NETWORK_BUDGET,
+                        )
                 if translation_note and not _barra_desligada(True):
                     # Dentro do print_lock (não reentrante): formata com o
                     # ui e escreve por tqdm.write, como o motor de letras.
