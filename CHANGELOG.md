@@ -16,6 +16,7 @@ publicar, renomeie a seção para a nova versão e a data.
 ## Não lançado
 
 ### Modificado
+- Pasta `skills/` do projeto (sem mudança de comportamento nem de versão): skill curta do qobuz-dl-ultra com arquitetura/comandos e ponte para a skill compartilhada dos programas ultra no ultra-core, para acelerar atualizações sem duplicar as regras comuns. README e SKILL apontam para ela; nada lançado nesta fatia.
 - Sincronização pós-release da 2.8.3 (publicada no PyPI em 2026-12-25): README/README.en, SKILL, docs, fonte da wiki e todo dizendo a versão atual publicada. Sem mudança de comportamento nem de versão do pacote.
 
 ## [2.8.3] - 2026-12-25
