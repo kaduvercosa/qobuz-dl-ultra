@@ -1,0 +1,89 @@
+---
+name: qobuz-dl-ultra
+description: Guia de atualização do qobuz-dl-ultra (CLI/TUI em Python para baixar música do Qobuz em FLAC/MP3 com tags, capas Apple, letras, biblioteca local e sincronização). Leia antes de alterar qobuz_dl/, comandos ou flags, login/auth, qualidade, tags, capas, letras, modo interativo, fila, Atalho, testes, CI, Docker ou README deste repositório.
+---
+
+# qobuz-dl-ultra - guia de atualização
+
+Camada curta; a memória longa é o [SKILL.md da raiz](../../SKILL.md)
+(leia as seções de decisões e armadilhas antes de "consertar" algo que
+pode ser proposital) e as regras comuns estão em
+[ultra-compartilhado](https://github.com/kaduvercosa/ultra-core/blob/master/skills/ultra-compartilhado/SKILL.md).
+Mapa de módulos e comandos em
+[arquitetura e comandos](references/arquitetura-e-comandos.md).
+Referência de comandos do usuário: [docs/COMANDOS.md](../../docs/COMANDOS.md).
+
+## O que é
+
+Pacote `qobuz-dl-ultra` (import `qobuz_dl`), comandos `qobuz-dl` e `qdl`
+(também `python -m qobuz_dl`). Somente terminal: CLI (argparse) + TUI em
+tela cheia (prompt_toolkit), sem GUI web. Python >= 3.10 (CI 3.10-3.15),
+GPL-3.0-or-later, fork do `qobuz-dl`. Plataformas: Windows, macOS, Linux,
+Android/Termux, Docker/NAS e iOS/iPadOS via a-Shell, onde o dono testa.
+É o programa de referência da paridade: onde ele já está correto, tidal e
+deezer são trazidos até ele, e mudança de desenho aqui obriga auditar os
+irmãos e o núcleo.
+
+Confira sempre ao vivo: versão do código (`qobuz_dl/__init__.py`), versão
+no PyPI e o que a `master` tem além da tag (na última sincronização,
+2.8.3 publicada em 2026-12-25 sobre `ultra-core>=0.10.6,<0.11`).
+
+## Específico do Qobuz (não generalizar para os irmãos)
+
+- **Login/auth**: OAuth e token manual conforme
+  [docs/AUTH_OAUTH.md](../../docs/AUTH_OAUTH.md) e
+  [docs/API_QOBUZ.md](../../docs/API_QOBUZ.md); token nunca no chat, nunca
+  ecoado, guardado em keyring ou `credentials.json` 0600 conforme o
+  ambiente (headless/a-Shell). Servidor local de login no navegador é a
+  referência que o tidal igualou.
+- **Qualidade**: escala própria do Qobuz (FLAC até 24/192 conforme a
+  faixa/conta, MP3 como formato), mas o mostrado é sempre o real entregue
+  e sondado, por faixa e agregado no misto; teto configurado nunca vira
+  promessa na pasta, no painel ou nas tags.
+- **Conteúdo**: booklet e créditos, `--native-lang`, metadados de música
+  clássica e sincronização de favoritos/playlists são da plataforma;
+  biblioteca local (`library.db`, sentinela `.streamrip.json`) é
+  compartilhada com o tidal, então mudança de esquema/nome afeta os dois.
+- **Letras**: a cascata do núcleo inclui fonte só do Qobuz; formato/local
+  e tradução seguem o desenho comum (`lyrics_format` x `lyrics_location`,
+  padrão LRC embutida, tradução automática opt-in).
+- **Capas**: adaptadores Apple/iTunes próprios em `qobuz_dl/apple/` sobre
+  a base do núcleo; reaproveitamento por álbum/playlist/faixa com aviso
+  único, capa personalizada nunca sobrescrita.
+- **Extras opcionais** (`rapidfuzz`, `Pillow`, `numpy`, `cryptography`,
+  `keyring`) degradam com aviso claro para o núcleo instalar no a-Shell só
+  com Python puro; `cryptography`/`Pillow` sem piso de propósito e marker
+  `sys_platform != 'ios'` onde a roda nova só vem como fonte no iOS.
+  Subir piso/major exige provar instalação no a-Shell antes da tag.
+- **Docker/NAS** é superfície real deste programa (`Dockerfile`,
+  `docker-compose.yml`, `docker/`): mudança de caminho, permissão ou
+  credencial se confere também no desenho headless do README.
+
+## Validar
+
+```sh
+pip install -r requirements-dev.txt
+pytest -m "not slow"
+ruff check .
+ruff format --check .
+```
+
+Guia completo em [docs/DESENVOLVIMENTO.md](../../docs/DESENVOLVIMENTO.md).
+Cobertura com piso no `pyproject.toml` e meta no `codecov.yml` (84% na
+última sincronização): melhorar com teste de verdade, nunca baixar.
+ffmpeg só em 1 job Linux do CI e áudio real só em FLAC/MP3, os formatos
+que este programa baixa. Sincronia de versão e docs sem pontuação
+inteligente têm teste próprio: rode-os ao mexer em versão, README ou
+SKILL.
+
+## Ao entregar
+
+Atualize esta skill se arquitetura/comando/comportamento mudar, o
+[SKILL.md da raiz](../../SKILL.md) (seções afetadas + uma linha no
+registro de alterações), [README](../../README.md) e
+[README.en.md](../../README.en.md) quando visível ao usuário, docs e
+fonte da wiki em `docs/wiki/` sem publicar wiki antes do lançamento, e o
+[CHANGELOG](../../CHANGELOG.md) na seção "Não lançado". Merge e
+publicação seguem os gates da skill compartilhada: merge só com tudo
+verde e devin resolvido; tag/release/PyPI/wiki só com decisão do dono,
+núcleo primeiro, corpo vazio e changelog automático integral.

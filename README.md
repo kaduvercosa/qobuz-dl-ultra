@@ -673,7 +673,7 @@ Mantém simples, mas adiciona `[E]` somente se explícito e versões sem deixar 
 
 ## 🧪 Desenvolvimento e Testes
 
-Para alterar o projeto: `pip install -r requirements-dev.txt` e `pytest -m "not slow"`. Guia completo (testes, cobertura, qualidade, a-Shell): [`docs/DESENVOLVIMENTO.md`](docs/DESENVOLVIMENTO.md).
+Para alterar o projeto: `pip install -r requirements-dev.txt` e `pytest -m "not slow"`. Guia completo (testes, cobertura, qualidade, a-Shell): [`docs/DESENVOLVIMENTO.md`](docs/DESENVOLVIMENTO.md). Para acelerar atualizações, as skills do projeto ficam em [`skills/`](skills/README.md): o específico deste programa aqui e as regras compartilhadas dos programas ultra no ultra-core.
 
 As notas de cada release são geradas pelo workflow reutilizável `changelog.yml` deste repositório (tidal-dl-ultra e ultra-core consomem pinando o SHA completo; o gerador `tools/gerar_changelog.py` é baixado no `job.workflow_sha` do workflow referenciado). A cadeia de IAs do gerador começa pelo provedor muse (Meta Model API, `MODEL_API_KEY`, modelo `muse-spark-1.3`, troca com `CHANGELOG_MODELO_MUSE`); sem esse secret, a cadeia segue como antes (Gemini, Groq, OpenRouter, Mistral, Cerebras, GitHub Models).
 
