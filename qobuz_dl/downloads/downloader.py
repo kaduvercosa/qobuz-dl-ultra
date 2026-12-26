@@ -3220,11 +3220,18 @@ class Download:
                 finally:
                     _PROGRESS_NOTES.pop(rotulo_faixa, None)
                     if cover_task is not None and not cover_task.done():
-                        # Faixa já existia/pulada: não espera a capa,
-                        # cancela p/ não deixar embed órfão depois.
-                        cover_task.cancel()
-                        with contextlib.suppress(BaseException):
-                            await cover_task
+                        if locals().get("success") and save_cover_now:
+                            # Faixa já existia: o cover.jpg externo
+                            # continua sendo restaurado (como antes da
+                            # capa paralela), sem baixar o áudio de novo.
+                            with contextlib.suppress(Exception):
+                                cover_source = await cover_task
+                        else:
+                            # Falha/pulo: não espera a capa, cancela p/
+                            # não deixar embed órfão depois.
+                            cover_task.cancel()
+                            with contextlib.suppress(BaseException):
+                                await cover_task
 
                 if embed_cover_path and os.path.isfile(embed_cover_path):
                     try:

@@ -431,6 +431,13 @@ class LyricsEngine(_nucleo.LyricsEngine):
         # A sessão foi criada aqui (não veio de fora): `close()` deve
         # fechá-la, como acontecia antes da extração.
         self._owns_session = owns_session
+        # Captura da pré-busca por thread: criada já no construtor,
+        # antes de o motor ser compartilhado entre threads do álbum
+        # paralelo -- inicialização preguiçosa disputada fazia uma
+        # pré-busca gravar a letra direto no disco (devin PR #138).
+        import threading as _threading
+
+        self._prefetch_local = _threading.local()
 
     def extract_qobuz_lyrics(
         self, lyrics_response: Any, translation_response: Any = None
@@ -616,10 +623,10 @@ class LyricsEngine(_nucleo.LyricsEngine):
     # chama cai no `fetch_and_inject` normal, sem erro.
     # ------------------------------------------------------------------
     def _captura_prefetch(self) -> Any:
-        import threading as _threading
-
         local = self.__dict__.get("_prefetch_local")
-        if local is None:
+        if local is None:  # motor criado sem __init__ (teste/duck-type)
+            import threading as _threading
+
             local = _threading.local()
             self.__dict__["_prefetch_local"] = local
         return local

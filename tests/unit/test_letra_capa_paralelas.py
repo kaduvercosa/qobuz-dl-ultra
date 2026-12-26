@@ -157,3 +157,64 @@ def test_flags_negativas_desligam_na_sessao_mesmo_com_config_true():
     s = _settings(argparse.Namespace(), embed_art="false", og_cover="true")
     assert s.embed_art is False
     assert s.cover_og_quality is True
+
+
+def test_prefetch_concorrente_mesmo_motor_nao_grava_antes_da_entrega(monkeypatch):
+    # Regressão devin PR #138: duas primeiras pré-buscas em paralelo
+    # no mesmo motor não podem gravar a letra antes da entrega.
+    saidas = []
+    monkeypatch.setattr(le.tqdm, "write", lambda m: saidas.append(m))
+    eng = _engine()
+    barreira = threading.Barrier(2)
+
+    def fonte(query):
+        barreira.wait(timeout=5)
+        return LyricsCandidate(SYNC, "LRCLIB", True)
+
+    eng.PROVIDERS = ("fonte",)
+    eng.fonte = fonte
+    capturas = {}
+    fios = [
+        threading.Thread(
+            target=lambda n=n: capturas.update(
+                {
+                    n: eng.buscar_letra_prefetch(
+                        file_path=f"/m/{n}.flac",
+                        artist="Art",
+                        track=f"Tit{n}",
+                        album="Alb",
+                    )
+                }
+            )
+        )
+        for n in (1, 2)
+    ]
+    for fio in fios:
+        fio.start()
+    for fio in fios:
+        fio.join(timeout=10)
+    assert all(not fio.is_alive() for fio in fios)
+    assert capturas[1]["tipo"] == capturas[2]["tipo"] == "entrega"
+    eng._inject_metadata.assert_not_called()
+    assert saidas == []
+
+
+def test_entrega_buffer_e_erro_sem_letra(monkeypatch):
+    saidas = []
+    monkeypatch.setattr(le.tqdm, "write", lambda m: saidas.append(m))
+    eng = _engine()
+
+    def fonte(query):
+        raise RuntimeError("rede caiu")
+
+    eng.PROVIDERS = ("fonte",)
+    eng.fonte = fonte
+    captura = eng.buscar_letra_prefetch(
+        file_path="/m/a.flac", artist="Art", track="Tit", album="Alb"
+    )
+    resultado = eng.entregar_letra_prefetch(
+        captura, file_path="/m/a.flac", buffer_output=True
+    )
+    assert resultado["success"] is False
+    assert resultado["error"] == "rede caiu"
+    assert any("rede caiu" in linha for linha in saidas)
