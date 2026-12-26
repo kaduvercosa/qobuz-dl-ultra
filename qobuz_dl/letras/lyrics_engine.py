@@ -431,6 +431,13 @@ class LyricsEngine(_nucleo.LyricsEngine):
         # A sessão foi criada aqui (não veio de fora): `close()` deve
         # fechá-la, como acontecia antes da extração.
         self._owns_session = owns_session
+        # Captura da pré-busca por thread: criada já no construtor,
+        # antes de o motor ser compartilhado entre threads do álbum
+        # paralelo -- inicialização preguiçosa disputada fazia uma
+        # pré-busca gravar a letra direto no disco (devin PR #138).
+        import threading as _threading
+
+        self._prefetch_local = _threading.local()
 
     def extract_qobuz_lyrics(
         self, lyrics_response: Any, translation_response: Any = None
@@ -576,7 +583,164 @@ class LyricsEngine(_nucleo.LyricsEngine):
             _ui_padrao.estado, "atalho", False
         ):
             kwargs["quiet"] = True
+        # API nova do núcleo (prazo total/reserva e evento de provedor,
+        # ultra-core pós-0.10.6, ainda não publicado): repassa só se a
+        # assinatura instalada aceita; com o núcleo do PyPI (0.10.6)
+        # os argumentos novos são descartados e vale o
+        # `network_budget` por fonte de sempre, sem erro.
+        _novos = {
+            nome: kwargs.pop(nome)
+            for nome in ("total_budget", "on_provider")
+            if nome in kwargs
+        }
+        if _novos:
+            import inspect as _inspect
+
+            try:
+                _params = _inspect.signature(super().fetch_and_inject).parameters
+            except (TypeError, ValueError):  # pragma: no cover
+                _params = {}  # type: ignore[assignment]
+            for nome, valor in _novos.items():
+                if nome in _params:
+                    kwargs[nome] = valor
         return super().fetch_and_inject(*args, **kwargs)
+
+    # ------------------------------------------------------------------
+    # Pré-busca da letra junto do download do áudio (paridade tidal):
+    # a cascata de provedores (rede, tradução automática incluída) roda
+    # enquanto o áudio baixa; só a ENTREGA (gravar no arquivo já com
+    # tags + linhas da árvore) espera o pós-processamento. Sem isso, a
+    # letra externa só começava depois do áudio e somava inteira ao
+    # tempo da faixa, no sequencial e no paralelo.
+    #
+    # Mecanismo: captura por thread dos dois pontos de saída da
+    # cascata do núcleo (`_entregar_letra`/`_avisar_sem_letra`). Na
+    # pré-busca nada é gravado nem impresso; a candidata vencedora (já
+    # com tradução) e o resultado ficam guardados e
+    # `entregar_letra_prefetch` reproduz a entrega no pós, com as
+    # mesmas linhas de sempre. Núcleo sem esses pontos (versão
+    # futura/antiga incompatível): a pré-busca devolve None e quem
+    # chama cai no `fetch_and_inject` normal, sem erro.
+    # ------------------------------------------------------------------
+    def _captura_prefetch(self) -> Any:
+        local = self.__dict__.get("_prefetch_local")
+        if local is None:  # motor criado sem __init__ (teste/duck-type)
+            import threading as _threading
+
+            local = _threading.local()
+            self.__dict__["_prefetch_local"] = local
+        return local
+
+    def _entregar_letra(self, candidate: Any, result: Any, _tw: Any, _ident: Any, track: Any, limitadas: Any, destino: Any) -> Any:  # fmt: skip
+        captura = getattr(self._captura_prefetch(), "atual", None)
+        if captura is not None:
+            captura.update(
+                tipo="entrega",
+                candidate=candidate,
+                result=result,
+                ident=_ident,
+                track=track,
+                limitadas=list(limitadas or []),
+                destino=destino,
+            )
+            return result
+        return super()._entregar_letra(
+            candidate, result, _tw, _ident, track, limitadas, destino
+        )
+
+    def _avisar_sem_letra(self, result: Any, _tw: Any, _ident: Any, last_error: Any, limitadas: Any) -> Any:  # fmt: skip
+        captura = getattr(self._captura_prefetch(), "atual", None)
+        if captura is not None:
+            captura.update(
+                tipo="sem_letra",
+                result=result,
+                ident=_ident,
+                last_error=last_error,
+                limitadas=list(limitadas or []),
+            )
+            # O resultado final carrega o erro, igual ao caminho normal
+            # (o aviso em si só sai na entrega, no pós).
+            if last_error is not None:
+                result["error"] = str(last_error)
+            return None
+        return super()._avisar_sem_letra(result, _tw, _ident, last_error, limitadas)
+
+    def buscar_letra_prefetch(self, **kwargs: Any) -> Any:
+        """Busca a letra sem gravar/imprimir; devolve a captura ou None.
+
+        Mesmos argumentos de `fetch_and_inject` (o `file_path` é só o
+        destino futuro). None = pré-busca indisponível nesta versão do
+        núcleo; quem chama usa o caminho normal no pós.
+        """
+        if not (
+            hasattr(_nucleo.LyricsEngine, "_entregar_letra")
+            and hasattr(_nucleo.LyricsEngine, "_avisar_sem_letra")
+        ):  # pragma: no cover - núcleo incompatível
+            return None
+        captura: dict[str, Any] = {}
+        local = self._captura_prefetch()
+        anterior = getattr(local, "atual", None)
+        local.atual = captura
+        try:
+            kwargs["quiet"] = True
+            kwargs["buffer_output"] = True
+            self.fetch_and_inject(**kwargs)
+        finally:
+            local.atual = anterior
+        return captura or None
+
+    def entregar_letra_prefetch(
+        self, captura: Any, *, file_path: Any, buffer_output: bool = False
+    ) -> Any:
+        """Entrega a captura da pré-busca no arquivo final (pós).
+
+        Reproduz as linhas do caminho normal (limite de requisições,
+        `Letras: ... via <fonte>`, sem-letra/erro) na ordem da árvore,
+        respeitando quiet/Atalho. Devolve o mesmo dict de resultado de
+        `fetch_and_inject`.
+        """
+        linhas: list[Any] = []
+        quiet = bool(
+            getattr(_ui_padrao.estado, "quiet", False)
+            or getattr(_ui_padrao.estado, "atalho", False)
+        )
+
+        def _tw(kind: Any, msg: Any) -> None:
+            if quiet and kind != "error":
+                return
+            formatadas = self.terminal.tagged_lines(kind, msg)
+            if buffer_output:
+                linhas.extend(formatadas)
+            else:
+                for linha in formatadas:
+                    tqdm.write(linha)
+
+        try:
+            if captura.get("tipo") == "entrega":
+                _fp, embed, save_lrc, _dry, save_ttml, destinos = captura["destino"]
+                return super()._entregar_letra(
+                    captura["candidate"],
+                    captura["result"],
+                    _tw,
+                    captura["ident"],
+                    captura["track"],
+                    captura["limitadas"],
+                    (file_path, embed, save_lrc, False, save_ttml, destinos),
+                )
+            result = captura["result"]
+            super()._avisar_sem_letra(
+                result,
+                _tw,
+                captura["ident"],
+                captura.get("last_error"),
+                captura["limitadas"],
+            )
+            return result
+        finally:
+            if linhas:
+                with self.terminal.print_lock:
+                    for linha in linhas:
+                        tqdm.write(linha)
 
 
 class _ModuloShim(_types.ModuleType):

@@ -4239,9 +4239,12 @@ async def _async_main_sem_vigia() -> None:
         watch_settings.fetch_translation = config.getboolean(
             section, "fetch_translation", fallback=True
         )
-        watch_settings.lyrics_auto_translation = bool(
-            getattr(arguments, "lyrics_auto_translation", False)
-        ) or config.getboolean(section, "lyrics_auto_translation", fallback=False)
+        watch_settings.lyrics_auto_translation = not getattr(
+            arguments, "no_lyrics_auto_translation", False
+        ) and (
+            bool(getattr(arguments, "lyrics_auto_translation", False))
+            or config.getboolean(section, "lyrics_auto_translation", fallback=False)
+        )
         watch_settings.only_synced_lyrics = resolver_only_synced_lyrics(
             arguments, config, section
         )
@@ -4313,9 +4316,12 @@ async def _async_main_sem_vigia() -> None:
         local_settings.fetch_translation = config.getboolean(
             section, "fetch_translation", fallback=True
         )
-        local_settings.lyrics_auto_translation = bool(
-            getattr(arguments, "lyrics_auto_translation", False)
-        ) or config.getboolean(section, "lyrics_auto_translation", fallback=False)
+        local_settings.lyrics_auto_translation = not getattr(
+            arguments, "no_lyrics_auto_translation", False
+        ) and (
+            bool(getattr(arguments, "lyrics_auto_translation", False))
+            or config.getboolean(section, "lyrics_auto_translation", fallback=False)
+        )
         # --force relê o config atual desta execução (padrão true;
         # false explícito preservado na configuração).
         local_settings.only_synced_lyrics = resolver_only_synced_lyrics(
@@ -4625,11 +4631,17 @@ async def _async_main_sem_vigia() -> None:
     qobuz = QobuzDL(
         directory_to_use,
         getattr(arguments, "quality", None) or default_quality,
-        getattr(arguments, "embed_art", None) or embed_art,
+        False
+        if getattr(arguments, "no_embed_art", False)
+        else (getattr(arguments, "embed_art", None) or embed_art),
         ignore_singles_eps=getattr(arguments, "albums_only", False) or albums_only,
         no_m3u_for_playlists=getattr(arguments, "no_m3u", False) or no_m3u,
         quality_fallback=not (getattr(arguments, "no_fallback", False) or no_fallback),
-        cover_og_quality=getattr(arguments, "og_cover", None) or og_cover,
+        cover_og_quality=(
+            False
+            if getattr(arguments, "no_og_cover", False)
+            else (getattr(arguments, "og_cover", None) or og_cover)
+        ),
         no_cover=getattr(arguments, "no_cover", False) or no_cover,
         downloads_db=None
         if no_database or getattr(arguments, "no_db", False)

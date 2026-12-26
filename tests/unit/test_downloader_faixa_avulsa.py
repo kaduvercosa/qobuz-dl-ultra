@@ -138,6 +138,9 @@ def _preparar(monkeypatch, tmp_path, *, is_playlist):
 
     async def fake_download_and_tag(*args, **kwargs):
         eventos.append("download")
+        # Como o impl real: a capa paralela só é aguardada no pós.
+        if kwargs.get("cover_task") is not None:
+            await kwargs["cover_task"]
         return False
 
     async def fake_cover(*args, **kwargs):
@@ -162,7 +165,10 @@ async def test_faixa_avulsa_separa_a_preparacao_da_faixa(monkeypatch, tmp_path):
 
     await obj.download_track()
 
-    assert eventos == ["capa", "separador", "download"]
+    # Capa em paralelo com o áudio: ela é lançada antes, mas não
+    # serializa mais a faixa -- separador e download não esperam por
+    # ela (a faixa só espera a capa ao gravar as tags).
+    assert eventos[:2] == ["separador", "download"]
 
 
 async def test_playlist_e_lote_nao_ganham_linha_em_branco_por_faixa(
@@ -175,7 +181,7 @@ async def test_playlist_e_lote_nao_ganham_linha_em_branco_por_faixa(
     await obj.download_track()
 
     assert "separador" not in eventos
-    assert eventos == ["capa", "download"]
+    assert "download" in eventos  # capa paralela não bloqueia o download
 
 
 async def test_playlist_pede_notas_de_capa_e_as_deixa_para_a_linha_de_progresso(
@@ -191,6 +197,8 @@ async def test_playlist_pede_notas_de_capa_e_as_deixa_para_a_linha_de_progresso(
         return None
 
     async def fake_download_and_tag(*args, **kwargs):
+        if kwargs.get("cover_task") is not None:
+            await kwargs["cover_task"]
         # durante o download a nota está disponível para a linha "Em Progresso"
         # Sem posição de playlist, o rótulo é o índice do álbum da
         # faixa ([01/01]: track_count=1), o mesmo da árvore/barra.
@@ -270,3 +278,30 @@ async def test_capa_do_cache_consulta_link_apple_da_faixa(monkeypatch, tmp_path)
     assert guardados and guardados[-1][2].get("track_url") == (
         "https://music.apple.com/faixa-1"
     )
+
+
+async def test_faixa_existente_restaura_capa_externa(monkeypatch, tmp_path):
+    # Regressão devin PR #138: faixa já existente (sem baixar de novo)
+    # continua restaurando o cover.jpg externo, mesmo com a capa em
+    # paralelo ainda em andamento quando o áudio é aceito.
+    import asyncio
+
+    obj, _ = _preparar(monkeypatch, tmp_path, is_playlist=False)
+    obj.settings.embed_art = True
+    obj.settings.no_cover = False
+    capa_pronta = []
+
+    async def fake_cover(*args, **kwargs):
+        await asyncio.sleep(0.05)
+        capa_pronta.append(True)
+        return "Qobuz"
+
+    async def fake_download_and_tag(*args, **kwargs):
+        return True  # já existia: não espera a capa nas tags
+
+    monkeypatch.setattr(downloader, "_get_cover_and_embed", fake_cover)
+    monkeypatch.setattr(obj, "_download_and_tag", fake_download_and_tag)
+
+    await obj.download_track()
+
+    assert capa_pronta == [True]
