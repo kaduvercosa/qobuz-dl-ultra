@@ -218,3 +218,37 @@ def test_entrega_buffer_e_erro_sem_letra(monkeypatch):
     assert resultado["success"] is False
     assert resultado["error"] == "rede caiu"
     assert any("rede caiu" in linha for linha in saidas)
+
+
+def test_ordem_da_cascata_de_letras_e_a_compartilhada():
+    # Ordem/prioridade oficial (qobuz = tidal, trocando só a fonte
+    # nativa da plataforma; deezer deve seguir a mesma): nativa,
+    # LrcRed, BetterLyrics, BiniLyrics, Musixmatch, Unison,
+    # LyricsPlus, SimpMusic, LRCLIB, KuGou, Megalobiz.
+    assert LyricsEngine.PROVIDERS == (
+        "_provider_qobuz",
+        "_provider_lrcred",
+        "_provider_betterlyrics",
+        "_provider_binilyrics",
+        "_provider_musixmatch",
+        "_provider_unison",
+        "_provider_lyricsplus",
+        "_provider_simpmusic",
+        "_provider_lrclib",
+        "_provider_kugou",
+        "_provider_megalobiz",
+    )
+    # Quem pode segurar reserva esperando tradução humana e quem é
+    # consultado com reserva na mão (tradução humana vence; Google
+    # opt-in só na entrega, depois da cascata humana).
+    assert LyricsEngine.TRANSLATION_SEEKERS == (
+        "_provider_qobuz",
+        "_provider_lrcred",
+        "_provider_betterlyrics",
+        "_provider_binilyrics",
+        "_provider_musixmatch",
+        "_provider_unison",
+    )
+    assert LyricsEngine.TRANSLATING_PROVIDERS == LyricsEngine.TRANSLATION_SEEKERS
+    # Orçamento de espera por fonte (cooldown/retries), não teto total.
+    assert le.LYRICS_NETWORK_BUDGET == 15.0
