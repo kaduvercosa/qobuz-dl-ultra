@@ -131,6 +131,7 @@ def check_binaries(config_file: Optional[str] = None) -> list[Check]:
     a ausência dele nunca vira aviso nem próximo passo.
     """
     from qobuz_dl.auxiliares.ffmpeg import (
+        definir_local_explicito,
         encontrar_ffprobe,
         resolver_binario,
         resolver_ffmpeg,
@@ -138,8 +139,13 @@ def check_binaries(config_file: Optional[str] = None) -> list[Check]:
     )
 
     out: list[Check] = []
+    # O INI entra como origem "config" (flag > env > config), igual ao
+    # download: passar o valor como explícito promoveria o INI acima da
+    # variável de ambiente e o doctor mostraria outro ffmpeg que o remux.
     explicito = _ffmpeg_location_do_config(config_file)
-    info = resolver_ffmpeg(explicito)
+    if explicito:
+        definir_local_explicito(explicito, origem="config")
+    info = resolver_ffmpeg()
     if info.caminho:
         sonda = sondar(info.caminho)
         relevantes = (
@@ -177,7 +183,7 @@ def check_binaries(config_file: Optional[str] = None) -> list[Check]:
         if info.avisos:
             detalhe = f"{detalhe}; {info.avisos[0]}"
         out.append(Check(WARN, "ffmpeg", detalhe))
-    ffprobe = encontrar_ffprobe(explicito)
+    ffprobe = encontrar_ffprobe()
     out.append(
         Check(
             PASS,

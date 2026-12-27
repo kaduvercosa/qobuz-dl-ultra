@@ -125,3 +125,13 @@ def test_finish_track_view_sequencial_continua_sem_detalhes(monkeypatch):
     assert len(emitidas) == 1
     assert emitidas[0][0] == "done" and "Concluído: Faixa" in emitidas[0][1]
     assert ui._TAIL_MARK not in emitidas[0][1]
+
+
+@pytest.mark.parametrize("colunas", [79, 60, 48, 40, 37])
+def test_arvore_cabe_na_tela_sem_ramo_capa(bloco, colunas):
+    """Referência de tela estreita: nenhuma linha passa da largura e a
+    árvore não tem ramo Capa (origem da capa vai no COMMENT)."""
+    linhas = bloco(colunas)
+    assert linhas
+    assert all(ui._cell_width(linha) <= colunas for linha in linhas)
+    assert all("Capa" not in linha for linha in linhas)

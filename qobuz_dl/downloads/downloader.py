@@ -5856,10 +5856,13 @@ async def _fetch_qobuz_cover_bytes(qobuz_item: Any, art_size: Any, session: Any)
 # sendo a mesma capa) e faixa avulsa busca só a dela. O cache guarda os
 # BYTES (Apple e Qobuz por URL) com deduplicação em voo: faixas paralelas do
 # mesmo álbum esperam a mesma busca em vez de disparar N buscas iguais.
-# Falha não fica cacheada (a próxima faixa tenta de novo; só o voo é
-# compartilhado) e o total em memória tem teto, com despejo do álbum mais
-# antigo já concluído.
-CAPA_CACHE_MAX_ALBUNS = 8
+# Falha sem nenhuma capa entregue não fica cacheada (a próxima faixa tenta
+# de novo; só o voo é compartilhado). Com a Qobuz entregando, a negativa da
+# Apple vale p/ os mesmos critérios (ISRC/título) e o fallback do álbum
+# fecha após 2 critérios distintos sem resultado. O total em memória tem teto
+# em bytes, com despejo do álbum mais antigo já concluído; o teto de álbuns
+# é alto para playlist intercalada (A B A B...) continuar agrupando.
+CAPA_CACHE_MAX_ALBUNS = 64
 CAPA_CACHE_MAX_BYTES = 32 * 1024 * 1024
 
 
@@ -6092,7 +6095,23 @@ async def _get_cover_and_embed(
     # consultada e a capa é a do Qobuz, igual ao tidal.
     apple_bytes = None
     apple_reutilizada = False
-    if og_cover:
+    # Negativa da Apple neste lote: a busca da faixa usa ISRC/título dela,
+    # então um "não achou" não prova que o álbum não está na Apple — outra
+    # faixa pode confirmar. Reusa a negativa só nos mesmos critérios e só
+    # decide o fallback do álbum após 2 critérios distintos sem resultado
+    # (com a Qobuz já entregando): nem N buscas, nem bloquear o 2º ISRC.
+    _criterio_apple = (str(isrc or ""), str(track_title or ""))
+    _entrada_decisao = (
+        (cache or {}).get(chave_cache) if cache is not None and chave_cache else None
+    ) or {}
+    _negativas_apple = _entrada_decisao.get("apple_sem_criterios") or set()
+    _fallback_decidido = (
+        _criterio_apple in _negativas_apple or len(_negativas_apple) >= 2
+    ) and any(
+        str(chave).startswith("qobuz:")
+        for chave in (_entrada_decisao.get("itens") or {})
+    )
+    if og_cover and not _fallback_decidido:
         apple_bytes, apple_reutilizada = await _capa_cache_buscar_info(
             cache,
             chave_cache,
@@ -6135,8 +6154,24 @@ async def _get_cover_and_embed(
         # So' afirma "Qobuz" se alguma imagem da Qobuz foi de fato gravada.
         if not gravou_qobuz:
             return _COVER_SOURCES.get(chave_origem)
+        if og_cover and not apple_bytes and cache is not None and chave_cache:
+            # Registra a negativa destes critérios (ISRC/título da faixa);
+            # a decisão do álbum só fecha com 2 critérios distintos.
+            entrada = cache.setdefault(
+                chave_cache, {"bytes": 0, "em_voo": 0, "itens": {}}
+            )
+            entrada.setdefault("apple_sem_criterios", set()).add(_criterio_apple)
         _COVER_SOURCES[chave_origem] = COVER_SOURCE_QOBUZ_LABEL
         return COVER_SOURCE_QOBUZ_LABEL
+
+    def _avisar_sem_capa(mensagem: str) -> None:
+        # Aviso único por álbum: sem capa não repete nota/linha em cada faixa.
+        if not _reivindicar_aviso("sem-capa"):
+            return
+        if notas is not None:
+            notas.append("sem capa")
+        else:
+            ui.skip(mensagem)
 
     if precisa_salva:
         dados, reutilizada = await _capa_cache_buscar_info(
@@ -6149,10 +6184,7 @@ async def _get_cover_and_embed(
             await _gravar(saved_file, dados, "Capa salva", "Qobuz", reutilizada)
             gravou_qobuz = True
         else:
-            if notas is not None:
-                notas.append("sem capa")
-            else:
-                ui.skip("Pulando capa: nenhuma fonte disponível")
+            _avisar_sem_capa("Pulando capa: nenhuma fonte disponível")
 
     if not precisa_embed:
         return _origem_qobuz()
@@ -6182,10 +6214,7 @@ async def _get_cover_and_embed(
         await _gravar(embed_file, dados, "Capa de embed", "Qobuz", reutilizada)
         gravou_qobuz = True
     else:
-        if notas is not None:
-            notas.append("sem capa")
-        else:
-            ui.skip("Pulando arte incorporada: nenhuma fonte disponível")
+        _avisar_sem_capa("Pulando arte incorporada: nenhuma fonte disponível")
     return _origem_qobuz()
 
 

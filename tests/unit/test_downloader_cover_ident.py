@@ -186,3 +186,141 @@ async def test_album_cacheado_avisa_capa_reutilizada(tmp_path, saida, fontes):
         chave_cache="album-1",
     )
     assert saida == ["[+] Capa reutilizada do álbum   cover.jpg · Apple (HQ)"]
+
+
+async def _faixas_playlist(tmp_path, chaves, cache=None):
+    """Faixas sequenciais de playlist (só embed), notas por faixa."""
+    cache = {} if cache is None else cache
+    notas_por_faixa = []
+    for i, chave in enumerate(chaves):
+        notas = []
+        pasta = tmp_path / f"faixa{i}"
+        pasta.mkdir()
+        await downloader._get_cover_and_embed(
+            {},
+            str(pasta),
+            save_cover=False,
+            embed_art=True,
+            saved_name="cover.jpg",
+            embed_name=f".embed_{i}.jpg",
+            saved_art_size="large",
+            embedded_art_size="large",
+            notas=notas,
+            cache=cache,
+            chave_cache=chave,
+        )
+        notas_por_faixa.append(notas)
+    return notas_por_faixa
+
+
+def _contando(monkeypatch, fontes):
+    chamadas = {"apple": 0, "qobuz": 0}
+    apple_original = downloader._try_apple_cover_bytes
+    qobuz_original = downloader._fetch_qobuz_cover_bytes
+
+    async def apple(*args, **kwargs):
+        chamadas["apple"] += 1
+        return await apple_original(*args, **kwargs)
+
+    async def qobuz(*args, **kwargs):
+        chamadas["qobuz"] += 1
+        return await qobuz_original(*args, **kwargs)
+
+    monkeypatch.setattr(downloader, "_try_apple_cover_bytes", apple)
+    monkeypatch.setattr(downloader, "_fetch_qobuz_cover_bytes", qobuz)
+    return chamadas
+
+
+async def test_playlist_intercalada_busca_uma_vez_por_album(
+    tmp_path, saida, fontes, monkeypatch
+):
+    """A B A B C A sequencial: 3 buscas Apple, reuso avisado 1x por álbum."""
+    chamadas = _contando(monkeypatch, fontes)
+    notas = await _faixas_playlist(tmp_path, ["A", "B", "A", "B", "C", "A"])
+    assert chamadas == {"apple": 3, "qobuz": 0}
+    assert notas == [
+        ["capa Apple (HQ)"],
+        ["capa Apple (HQ)"],
+        ["capa reutilizada do álbum · Apple (HQ)"],
+        ["capa reutilizada do álbum · Apple (HQ)"],
+        ["capa Apple (HQ)"],
+        [],
+    ]
+
+
+async def test_playlist_muitos_albuns_intercalados_continua_agrupando(
+    tmp_path, saida, fontes, monkeypatch
+):
+    """12 álbuns intercalados x2: 12 buscas, não 24 (teto de álbuns alto)."""
+    chamadas = _contando(monkeypatch, fontes)
+    await _faixas_playlist(tmp_path, [str(i % 12) for i in range(24)])
+    assert chamadas == {"apple": 12, "qobuz": 0}
+
+
+async def test_fallback_decidido_nao_rebusca_apple_por_faixa(
+    tmp_path, saida, fontes, monkeypatch
+):
+    """Apple sem o álbum + Qobuz entregando: decisão fica p/ o lote."""
+    fontes["apple"] = False
+    chamadas = _contando(monkeypatch, fontes)
+    notas = await _faixas_playlist(tmp_path, ["A", "A", "A"])
+    assert chamadas == {"apple": 1, "qobuz": 1}
+    assert notas == [["capa Qobuz"], ["capa reutilizada do álbum · Qobuz"], []]
+
+
+async def test_sem_capa_avisa_uma_vez_por_album(tmp_path, saida, fontes, monkeypatch):
+    """Nenhuma fonte: nota única; busca repete (falha pode ser transitória)."""
+    fontes["apple"] = False
+    fontes["qobuz"] = False
+    chamadas = _contando(monkeypatch, fontes)
+    notas = await _faixas_playlist(tmp_path, ["A", "A", "A"])
+    assert notas == [["sem capa"], [], []]
+    assert chamadas == {"apple": 3, "qobuz": 3}
+
+
+async def test_faixa_avulsa_busca_so_a_dela(tmp_path, saida, fontes, monkeypatch):
+    chamadas = _contando(monkeypatch, fontes)
+    notas = await _faixas_playlist(tmp_path, ["A"])
+    assert chamadas == {"apple": 1, "qobuz": 0}
+    assert notas == [["capa Apple (HQ)"]]
+
+
+async def test_segundo_isrc_pode_confirmar_apple_apos_negativa(
+    tmp_path, saida, fontes, monkeypatch
+):
+    """Negativa do 1º ISRC não bloqueia o 2º: ele pode achar a Apple."""
+    buscas = []
+
+    async def apple_por_isrc(session, **kwargs):
+        buscas.append(kwargs.get("isrc"))
+        return b"APPLE" if kwargs.get("isrc") == "ISRC2" else None
+
+    monkeypatch.setattr(downloader, "_try_apple_cover_bytes", apple_por_isrc)
+    cache = {}
+    resultados = []
+    for i, isrc in enumerate(["ISRC1", "ISRC2", "ISRC3"]):
+        notas = []
+        pasta = tmp_path / f"faixa{i}"
+        pasta.mkdir()
+        resultados.append(
+            await downloader._get_cover_and_embed(
+                {},
+                str(pasta),
+                save_cover=False,
+                embed_art=True,
+                saved_name="cover.jpg",
+                embed_name=f".embed_{i}.jpg",
+                saved_art_size="large",
+                embedded_art_size="large",
+                notas=notas,
+                cache=cache,
+                chave_cache="A",
+                isrc=isrc,
+                track_title=f"Faixa {i}",
+            )
+        )
+    assert buscas == ["ISRC1", "ISRC2"]
+    assert resultados[0] == downloader.COVER_SOURCE_QOBUZ_LABEL
+    assert resultados[1] == downloader.COVER_SOURCE_APPLE_LABEL
+    # 3ª faixa reusa a capa Apple já cacheada, sem nova busca.
+    assert resultados[2] == downloader.COVER_SOURCE_APPLE_LABEL

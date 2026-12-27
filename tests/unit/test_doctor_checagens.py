@@ -446,3 +446,43 @@ def test_to_json():
     assert doctor.to_json([Check(WARN, "x", "y")]) == [
         {"level": "WARN", "name": "x", "detail": "y"}
     ]
+
+
+def test_check_binaries_ini_nao_promove_acima_do_ambiente(tmp_path, monkeypatch):
+    """ffmpeg_location do INI é origem "config" (flag > env > config):
+    o doctor não passa o valor como explícito ao resolver."""
+    from qobuz_dl.auxiliares import ffmpeg as _ffmpeg
+
+    config = tmp_path / "config.ini"
+    config.write_text("[qobuz]\nffmpeg_location = /ini/ffmpeg\n", encoding="utf-8")
+    monkeypatch.setenv("QOBUZ_FFMPEG_LOCATION", "/env/ffmpeg")
+    registrados = []
+    resolvidos = []
+    monkeypatch.setattr(
+        _ffmpeg,
+        "definir_local_explicito",
+        lambda valor, *, origem="flag": registrados.append((valor, origem)),
+    )
+
+    def resolver(explicito=None):
+        resolvidos.append(explicito)
+        return _ffmpeg.InfoFFmpeg(caminho="/env/ffmpeg", origem="env")
+
+    monkeypatch.setattr(_ffmpeg, "resolver_ffmpeg", resolver)
+    monkeypatch.setattr(
+        _ffmpeg,
+        "sondar",
+        lambda caminho: _ffmpeg.SondaFFmpeg(
+            caminho=caminho,
+            versao="7.1",
+            features=frozenset(
+                {"muxer:flac", "demuxer:mov", "filter:ebur128", "encoder:mjpeg"}
+            ),
+        ),
+    )
+    monkeypatch.setattr(_ffmpeg, "encontrar_ffprobe", lambda explicito=None: None)
+    monkeypatch.setattr(_ffmpeg, "resolver_binario", lambda nome: None)
+    r = doctor.check_binaries(str(config))
+    assert registrados == [("/ini/ffmpeg", "config")]
+    assert resolvidos == [None]
+    assert r[0].detail.startswith("/env/ffmpeg")
