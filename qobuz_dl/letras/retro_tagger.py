@@ -1975,7 +1975,9 @@ async def process_retroactive_lyrics_async(
                     # bloqueava a própria fonte no filtro de prioridade).
                     suporta_tipo = any(
                         "current_translation_kind"
-                        in _inspect.signature(classe.fetch_and_inject).parameters
+                        in _inspect.signature(
+                            classe.__dict__["fetch_and_inject"]
+                        ).parameters
                         for classe in type(engine).__mro__
                         if "fetch_and_inject" in classe.__dict__
                     )
