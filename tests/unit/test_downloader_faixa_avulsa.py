@@ -165,10 +165,9 @@ async def test_faixa_avulsa_separa_a_preparacao_da_faixa(monkeypatch, tmp_path):
 
     await obj.download_track()
 
-    # Capa em paralelo com o áudio: ela é lançada antes, mas não
-    # serializa mais a faixa -- separador e download não esperam por
-    # ela (a faixa só espera a capa ao gravar as tags).
-    assert eventos[:2] == ["separador", "download"]
+    # Capa primeiro: separador, capa resolvida e só então o áudio
+    # (informação da capa antes do primeiro byte).
+    assert eventos[:3] == ["separador", "capa", "download"]
 
 
 async def test_playlist_e_lote_nao_ganham_linha_em_branco_por_faixa(

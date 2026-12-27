@@ -1142,6 +1142,44 @@ DEFAULT_FORMATS = {
 }
 
 EMB_COVER_NAME = "embed_cover.jpg"
+# Capa primeiro: o áudio só larga depois de a capa resolver (e a
+# informação dela sair), mas capa demorada não trava o lote --
+# vencido este prazo nomeado, o áudio começa e a busca segue.
+PRAZO_CAPA_ANTES_AUDIO_S = 30.0
+
+
+async def aguardar_capa_antes_audio(cover_task: Any) -> Any:
+    """Espera a capa antes do áudio, com prazo; devolve a origem.
+
+    Informação da capa primeiro (a tarefa imprime ``Capa salva``/
+    fallback uma vez); falha não derruba e demora além de
+    ``PRAZO_CAPA_ANTES_AUDIO_S`` avisa uma vez e libera o áudio --
+    a tarefa segue e cada faixa a aguarda nas tags, como antes.
+    ``None`` = ainda não resolveu/sem capa (origem vem depois).
+    """
+    if cover_task is None:
+        return None
+    if cover_task.done():
+        try:
+            return cover_task.result()
+        except Exception:
+            return None
+    try:
+        return await asyncio.wait_for(
+            asyncio.shield(cover_task), timeout=PRAZO_CAPA_ANTES_AUDIO_S
+        )
+    except asyncio.TimeoutError:
+        ui.skip(
+            f"Capa: demorou mais de {PRAZO_CAPA_ANTES_AUDIO_S:g}s; "
+            "áudio começou sem esperar"
+        )
+        return None
+    except asyncio.CancelledError:
+        raise
+    except Exception:
+        logger.debug("Capa antes do áudio falhou", exc_info=True)
+        return None
+
 
 # Limite de tamanho pra capa (bytes). Capa da Apple em 10000x10000 pode vir pesada demais em raras excecoes (albuns com arte muito detalhada); acima disso a gente reduz a resolucao em cascata em vez de usar essa versao. 16MB cobre folgado o tamanho tipico de uma APIC embutida sem deixar o arquivo de audio inchado por causa da capa.
 MAX_COVER_BYTES = 16 * 1024 * 1024
@@ -1949,10 +1987,11 @@ class Download:
             if self.settings.no_cover and not self.settings.embed_art:
                 pass
             else:
-                # Capa em paralelo com as faixas (antes ela serializava
-                # o álbum inteiro): cada faixa só espera a capa ao
-                # gravar as tags. Guarda os links do Apple Music
-                # achados junto com a capa.
+                # Capa primeiro: tarefa lançada já e aguardada antes
+                # da largada das faixas (prazo nomeado, ver
+                # ``aguardar_capa_antes_audio``); letra segue em
+                # paralelo. Guarda os links do Apple Music achados
+                # junto com a capa.
                 async def _buscar_capa_album() -> Any:
                     _apple_cap = apple_links.iniciar_captura()
                     try:
@@ -2161,6 +2200,18 @@ class Download:
                     return "existing"
                 return await process_track(idx, track)
 
+            # Capa primeiro, informação primeiro: só espera se há
+            # faixa p/ baixar (existente completo/retry filtrado não
+            # paga a espera); vencido o prazo, o áudio larga mesmo.
+            _so_estas_album = getattr(self, "only_track_ids", None)
+            if any(
+                str(t.get("id", "")) not in completed_ids
+                and (_so_estas_album is None or str(t.get("id", "")) in _so_estas_album)
+                for t in album_tracks
+            ):
+                _origem_capa = await aguardar_capa_antes_audio(cover_task)
+                if _origem_capa is not None:
+                    cover_source = _origem_capa
             try:
                 pending_results = await run_bounded(
                     album_track_items,
@@ -3178,9 +3229,9 @@ class Download:
                             )
                         return cover_source_local
 
-                    # Capa em paralelo com o áudio: a faixa só espera a
-                    # capa ao gravar as tags (antes ela serializava o
-                    # início de cada faixa avulsa/playlist).
+                    # Capa primeiro: aguardada logo abaixo, antes do
+                    # áudio, com prazo nomeado (playlist: uma espera
+                    # por álbum, cache deduplica as próximas).
                     cover_task = asyncio.create_task(_buscar_capa_faixa())
                 if notas_capa:
                     _PROGRESS_NOTES[rotulo_faixa] = ui.join_meta(
@@ -3196,6 +3247,9 @@ class Download:
                     ui.separator()
 
                 letras_info: dict[str, object] = {}
+                _origem_capa = await aguardar_capa_antes_audio(cover_task)
+                if _origem_capa is not None:
+                    cover_source = _origem_capa
                 try:
                     success = await self._download_and_tag(
                         dirn,
