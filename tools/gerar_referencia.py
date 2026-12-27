@@ -117,6 +117,12 @@ def gerar() -> str:
         if nome in SAIDA_POR_COMANDO:
             saida.append(f"**Saída diferente de 0:** {SAIDA_POR_COMANDO[nome]}\n")
         saida += _tabela(_flags(sub))
+        # Painéis extras da ajuda (chaves de formato, fontes de letra):
+        # a referência traz o mesmo conteúdo, uma vez por comando.
+        for titulo, itens in getattr(sub, "paineis_extras", ()):
+            saida.append(f"\n**{titulo}:**\n")
+            for rotulo, texto in itens:
+                saida.append(f"- `{rotulo}`: {' '.join(str(texto).split())}")
         saida.append("")
 
     saida.append("## Flags globais\n")

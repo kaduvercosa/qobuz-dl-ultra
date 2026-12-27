@@ -102,6 +102,8 @@ def ambiente(tmp_path, monkeypatch):
         arquivo="Artista - Faixa.flac",
         tags=None,
         falhas_qobuz=None,
+        force=False,
+        dry_run=False,
     ):
         caminho = tmp_path / arquivo
         caminho.write_bytes(b"x")
@@ -145,6 +147,8 @@ def ambiente(tmp_path, monkeypatch):
             str(tmp_path),
             _Cliente() if client == "padrao" else client,
             settings=settings,
+            force=force,
+            dry_run=dry_run,
         )
 
     rodar.saida = saida
@@ -896,10 +900,83 @@ async def test_antes_mostra_a_origem_ou_avisa_que_nao_foi_registrada(ambiente):
 
 
 async def test_cabecalho_mostra_a_ordem_de_prioridade(ambiente):
+    # Cascata real do núcleo, na ordem, e o estado do só-sincronizada.
     await ambiente(resposta_orig=None, estados=[_estado(has=True, sync=True)])
+    texto = ambiente.texto()
     assert (
-        "Qobuz bilíngue > Qobuz > BiniLyrics > Musixmatch > LRCLIB" in ambiente.texto()
+        "Qobuz > LrcRed > BetterLyrics > BiniLyrics > Musixmatch > Unison "
+        "> LyricsPlus > SimpMusic > LRCLIB > KuGou > Megalobiz" in texto
     )
+    assert "Sincronia : só letra sincronizada" in texto
+
+
+# --------------------------------------------------------------------------
+# Texto simples -> sincronizada: troca, mantém se não achar, não rebaixa
+# --------------------------------------------------------------------------
+async def test_texto_simples_sem_sincronizada_em_fonte_nenhuma_e_mantido(ambiente):
+    await ambiente(
+        resposta_orig=_orig("en", sync=False),
+        estados=[_estado(has=True, lang="en", sync=False)],
+        sucesso=False,
+    )
+    texto = ambiente.texto()
+    assert "Sem alterações" in texto
+    assert "nenhuma fonte tem versão sincronizada; mantida como está" in texto
+
+
+async def test_force_texto_simples_aceita_qualquer_sincronizada(ambiente):
+    await ambiente(
+        resposta_orig=None,
+        estados=[_estado(has=True, lang="en", sync=False)],
+        force=True,
+    )
+    (chamada,) = _engine().chamadas
+    assert chamada["better_than"] is None
+    assert "texto simples → sincronizada" in ambiente.texto()
+
+
+async def test_force_letra_boa_sem_qobuz_nao_aceita_fonte_pior(ambiente):
+    # BiniLyrics (prioridade 3) com --force e sem Qobuz: o teto é 4
+    # (igual/melhor entra, Musixmatch/LRCLIB não rebaixam a boa).
+    _Engine.extra = {"source": "BiniLyrics"}
+    try:
+        await ambiente(
+            resposta_orig=None,
+            estados=[_estado(has=True, lang="en", sync=True, source="BiniLyrics")],
+            force=True,
+            dry_run=True,
+        )
+    finally:
+        _Engine.extra = {}
+    (chamada,) = _engine().chamadas
+    assert chamada["better_than"] == 4
+    assert "prioridade igual ou melhor" in ambiente.texto()
+
+
+async def test_force_sem_fonte_igual_ou_melhor_mantem_a_boa(ambiente):
+    await ambiente(
+        resposta_orig=None,
+        estados=[_estado(has=True, lang="en", sync=True, source="BiniLyrics")],
+        force=True,
+        sucesso=False,
+    )
+    texto = ambiente.texto()
+    assert "Sem alterações" in texto
+    assert "a atual foi mantida" in texto
+
+
+async def test_force_nao_rebaixa_bilingue_do_qobuz_por_original(ambiente):
+    # Existente bilíngue do Qobuz (prioridade 1); agora o Qobuz só tem a
+    # original sem tradução: --force não troca por uma pior.
+    await ambiente(
+        resposta_orig=_orig("en"),
+        estados=[
+            _estado(has=True, lang="en+pt", bilingue=True, sync=True, source="Qobuz")
+        ],
+        force=True,
+    )
+    assert _engine().chamadas == []
+    assert "Sem alterações" in ambiente.texto()
 
 
 # --------------------------------------------------------------------------
@@ -935,3 +1012,119 @@ async def test_sem_falhas_o_resumo_mostra_zero_adiadas(ambiente):
     assert len(_engine().chamadas) == 1
     assert re.search(r"Adiadas \(Qobuz\)\s*: 0\b", texto)
     assert "adiada(s)" not in texto
+
+
+# --------------------------------------------------------------------------
+# ISRC/UPC: letra certa da gravação exata
+# --------------------------------------------------------------------------
+def test_hints_le_isrc_upc_e_duracao_das_tags(monkeypatch):
+    leitura = SimpleNamespace(
+        tags={"ISRC": ["BRX6F1900014"], "BARCODE": ["0060244500000"]},
+        duracao_s=213.6,
+    )
+    monkeypatch.setattr(rt, "leitura_cacheada_ou_none", lambda *a: leitura)
+    assert rt._lyrics_lookup_hints("Faixa.flac") == {
+        "isrc": "BRX6F1900014",
+        "upc": "0060244500000",
+        "duration": 214,
+    }
+
+
+async def test_fallback_recebe_isrc_upc_e_duracao(ambiente, monkeypatch):
+    monkeypatch.setattr(
+        rt,
+        "_lyrics_lookup_hints",
+        lambda p: {"isrc": "BRX6F1900014", "upc": "0060244500000", "duration": 214},
+    )
+    await ambiente(
+        resposta_orig=_orig("en", sync=False),
+        estados=[_estado(has=True, lang="en", sync=False)],
+        force=True,
+    )
+    (chamada,) = _engine().chamadas
+    assert chamada["isrc"] == "BRX6F1900014"
+    assert chamada["upc"] == "0060244500000"
+    assert chamada["duration"] == 214
+
+
+async def test_force_origem_desconhecida_respeita_provedor_escolhido(ambiente):
+    # Sincronizada sem origem registrada + --force: sem rank não há teto
+    # inventado; a fonte escolhida pelo usuário pode substituir.
+    await ambiente(
+        resposta_orig=_orig("en", sync=False),
+        estados=[_estado(has=True, lang="en", sync=True, source=None)],
+        force=True,
+    )
+    (chamada,) = _engine().chamadas
+    assert chamada["better_than"] is None
+
+
+async def test_force_musixmatch_bilingue_passa_tipo_traducao(ambiente, monkeypatch):
+    class _EngineComTipo(_Engine):
+        def fetch_and_inject(self, current_translation_kind="", **kwargs):
+            return super().fetch_and_inject(
+                current_translation_kind=current_translation_kind, **kwargs
+            )
+
+    class _Wrapper(_EngineComTipo):
+        def fetch_and_inject(self, *args, **kwargs):
+            return super().fetch_and_inject(*args, **kwargs)
+
+    monkeypatch.setattr(rt, "LyricsEngine", _Wrapper)
+    _Engine.extra = {
+        "source": "Musixmatch",
+        "bilingual": True,
+        "translation_kind": "humana",
+    }
+    # current_translation_kind precisa chegar ao motor mesmo atrás do
+    # wrapper *args/**kwargs, senão a própria fonte bilíngue é filtrada.
+    await ambiente(
+        resposta_orig=_orig("en", sync=False),
+        estados=[
+            {
+                **_estado(has=True, lang="en", sync=True, source="Musixmatch"),
+                "is_bilingual": True,
+                "translation_kind": "humana",
+            }
+        ],
+        force=True,
+        dry_run=True,
+    )
+    _Engine.extra = {}
+    (chamada,) = _engine().chamadas
+    assert chamada["better_than"] == 4
+    assert chamada.get("current_translation_kind") == "humana"
+
+
+async def test_force_nao_aceita_fonte_pior_com_traducao_automatica(ambiente):
+    # Musixmatch monolíngue (rank 4) + --force: LRCLIB (5) com tradução
+    # automática não pode sobrescrever, mesmo com o teto rank+1.
+    _Engine.extra = {
+        "source": "LRCLIB",
+        "bilingual": True,
+        "translation_kind": "automatica",
+    }
+    try:
+        await ambiente(
+            resposta_orig=_orig("en", sync=False),
+            estados=[_estado(has=True, lang="en", sync=True, source="Musixmatch")],
+            force=True,
+            dry_run=True,
+        )
+    finally:
+        _Engine.extra = {}
+    assert "Sem alterações" in ambiente.texto()
+
+
+async def test_force_aceita_mesma_fonte(ambiente):
+    _Engine.extra = {"source": "Musixmatch", "bilingual": False}
+    try:
+        await ambiente(
+            resposta_orig=_orig("en", sync=False),
+            estados=[_estado(has=True, lang="en", sync=True, source="Musixmatch")],
+            force=True,
+            dry_run=True,
+        )
+    finally:
+        _Engine.extra = {}
+    assert "substituída com --force" in ambiente.texto()

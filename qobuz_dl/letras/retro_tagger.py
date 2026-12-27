@@ -33,7 +33,7 @@ from qobuz_dl.lyrics_engine import (
     lyrics_source_rank,
     pause_marks,
 )
-from qobuz_dl.provedores_letra import PROVEDORES_ROTULOS
+from qobuz_dl.provedores_letra import PROVEDORES_DE_LETRA, PROVEDORES_ROTULOS
 from qobuz_dl.resilient_http import request_async
 from qobuz_dl.settings import MAX_DOWNLOAD_WORKERS, QobuzDLSettings
 from qobuz_dl.tags import link_tags
@@ -1313,11 +1313,28 @@ async def process_retroactive_lyrics_async(
             )
         )
     else:
+        # Cascata real do núcleo, na ordem: o painel não promete uma
+        # prioridade curta que o motor não segue.
         pares.append(
             ui.Par(
                 "Prioridade",
-                "Qobuz bilíngue > Qobuz > BiniLyrics > Musixmatch > "
-                "LRCLIB (só letra sincronizada)",
+                " > ".join(PROVEDORES_ROTULOS.get(n, n) for n in PROVEDORES_DE_LETRA),
+            )
+        )
+    pares.append(
+        ui.Par(
+            "Sincronia",
+            "só letra sincronizada"
+            if getattr(settings, "only_synced_lyrics", True)
+            else "só sincronizada na cascata atual (--no-only-synced-lyrics)",
+        )
+    )
+    if getattr(settings, "lyrics_auto_translation", False):
+        pares.append(
+            ui.Par(
+                "Tradução automática",
+                "Google, só sem tradução humana (linhas enviadas ao Google)",
+                tom_rotulo="amarelo",
             )
         )
     pares.append(
@@ -1840,6 +1857,7 @@ async def process_retroactive_lyrics_async(
                 melhor_que: Any = None,
                 humana_garantida: bool = False,
                 exigir_traducao: bool = False,
+                rank_maximo: Any = None,
             ) -> Any:
                 """Grava a letra (em thread) e guarda o retorno para o bloco.
 
@@ -1865,6 +1883,25 @@ async def process_retroactive_lyrics_async(
                 def _aceita(res: Any, suporta_tipo: bool) -> bool:
                     if not res.get("success"):
                         return False
+                    if rank_maximo is not None:
+                        # O teto rank+1 aceita empate, mas o desempate por
+                        # tradução do núcleo deixaria passar fonte um nível
+                        # pior com tradução automática: confere o rank real
+                        # entregue e recusa (restaurando) se rebaixar.
+                        try:
+                            rank_entregue = lyrics_source_rank(
+                                res.get("source"),
+                                bilingual=bool(res.get("bilingual")),
+                                translation_kind=res.get("translation_kind") or "",
+                            )
+                        except TypeError:
+                            rank_entregue = lyrics_source_rank(
+                                res.get("source"),
+                                bilingual=bool(res.get("bilingual"))
+                                and res.get("translation_kind") != "automatica",
+                            )
+                        if rank_entregue is None or rank_entregue > rank_maximo:
+                            return False
                     tipo = str(res.get("translation_kind") or "")
                     if exigir_humana and not (
                         tipo == "humana"
@@ -1898,7 +1935,9 @@ async def process_retroactive_lyrics_async(
                     # Snapshot próprio p/ restaurar se a candidata for
                     # recusada (mesmo sem diário/--no-undo).
                     snap_local = None
-                    if (exigir_humana or exigir_traducao) and not dry_run:
+                    if (
+                        exigir_humana or exigir_traducao or rank_maximo is not None
+                    ) and not dry_run:
                         snap_local = _lj.Snapshot(
                             _tj.read_head(file_path),
                             _lj._read_lrc(_lj._lrc_path(file_path)),
@@ -1930,9 +1969,17 @@ async def process_retroactive_lyrics_async(
                                 file_path,
                             )
                             return {"success": False}
-                    suporta_tipo = (
+                    # O wrapper local expõe *args/**kwargs e esconde o
+                    # parâmetro do núcleo: procura na assinatura de toda
+                    # a hierarquia (sem isso o Musixmatch bilíngue atual
+                    # bloqueava a própria fonte no filtro de prioridade).
+                    suporta_tipo = any(
                         "current_translation_kind"
-                        in _inspect.signature(engine.fetch_and_inject).parameters
+                        in _inspect.signature(
+                            classe.__dict__["fetch_and_inject"]
+                        ).parameters
+                        for classe in type(engine).__mro__
+                        if "fetch_and_inject" in classe.__dict__
                     )
                     if suporta_tipo:
                         extra["current_translation_kind"] = lyrics_state.get(
@@ -1959,9 +2006,9 @@ async def process_retroactive_lyrics_async(
                         network_budget=LYRICS_NETWORK_BUDGET,
                         **extra,
                     )
-                    if (exigir_humana or exigir_traducao) and not _aceita(
-                        res, suporta_tipo
-                    ):
+                    if (
+                        exigir_humana or exigir_traducao or rank_maximo is not None
+                    ) and not _aceita(res, suporta_tipo):
                         if snap_local is not None:
                             # Restaura SÓ o que esta chamada alterou
                             # (mesmo se o motor devolveu success=False
@@ -1971,12 +2018,17 @@ async def process_retroactive_lyrics_async(
                             # com o outro formato da mesma faixa, que a
                             # trava do .lrc mantém estável aqui dentro.
                             if snap_local.head is not None:
-                                atual = _tj.read_head(file_path)
+                                # Link simbólico: o motor gravou no alvo;
+                                # restaurar no caminho do link trocaria o
+                                # link por cópia e deixaria a letra recusada
+                                # no alvo. Restaura sempre no arquivo real.
+                                caminho_real = os.path.realpath(file_path)
+                                atual = _tj.read_head(caminho_real)
                                 if atual is not None and not atual.mesmo_estado(
                                     snap_local.head
                                 ):
                                     _tj._write_with_new_head(
-                                        file_path,
+                                        caminho_real,
                                         snap_local.head.data,
                                         len(atual.data),
                                         snap_local.head.rodape,
@@ -1991,7 +2043,8 @@ async def process_retroactive_lyrics_async(
                                     existia, conteudo = estado_sidecar
                                     if existia and conteudo is not None:
                                         _lj._write_bytes_atomic(
-                                            caminho_sidecar, conteudo
+                                            os.path.realpath(caminho_sidecar),
+                                            conteudo,
                                         )
                                     elif not existia and os.path.exists(
                                         caminho_sidecar
@@ -2106,9 +2159,15 @@ async def process_retroactive_lyrics_async(
                     msg_igual = "Arquivo já possui letra bilíngue completa"
 
                 precisa_trocar, motivo = _decidir_troca(lyrics_state, melhor, esperado)
-                if force and has_lyrics:
-                    # --force: substitui mesmo a letra já correta (a trava
-                    # do ID não confiável continua valendo abaixo).
+                if (
+                    force
+                    and has_lyrics
+                    and (rank_existente is None or melhor <= rank_existente)
+                ):
+                    # --force: substitui mesmo a letra já correta, mas
+                    # nunca rebaixa uma boa (ex.: bilíngue do Qobuz por
+                    # original sem tradução). A trava do ID não confiável
+                    # continua valendo abaixo.
                     precisa_trocar = True
 
                 if not has_lyrics:
@@ -2194,8 +2253,8 @@ async def process_retroactive_lyrics_async(
                     desc = msg_igual
 
             else:
-                # Sem letra sincronizada no Qobuz: valem as outras fontes, na
-                # ordem BiniLyrics > Musixmatch > LRCLIB.
+                # Sem letra sincronizada no Qobuz: valem as outras fontes,
+                # na ordem da cascata do núcleo (PROVEDORES_DE_LETRA).
                 rank_atual = _rank_letra_atual(lyrics_state)
                 if not has_lyrics:
                     res = await _injetar(None, None)
@@ -2205,7 +2264,9 @@ async def process_retroactive_lyrics_async(
                     if res.get("success") and (dry_run or check_again["has_lyrics"]):
                         stats["updated_fallback"] += 1
                         status = "ATUALIZADO (FALLBACK)"
-                        desc = "Letra inserida via BiniLyrics/Musixmatch/LRCLIB (não disponível no Qobuz)"
+                        desc = (
+                            "Letra inserida por outra fonte (não disponível no Qobuz)"
+                        )
                     else:
                         stats["not_found"] += 1
                         status = "NÃO ENCONTRADO"
@@ -2231,31 +2292,53 @@ async def process_retroactive_lyrics_async(
                         or (rank_atual is not None and rank_atual > RANK_BINILYRICS)
                         or lyrics_state.get("translation_kind") == "automatica"
                     )
+                    # --force relê com a configuração atual, mas nunca
+                    # rebaixa uma letra boa: sem o Qobuz, só fonte de
+                    # prioridade igual ou melhor substitui a sincronizada
+                    # (rank + 1 = empate aceito, pior recusado). Texto
+                    # simples continua aceitando qualquer sincronizada.
+                    if plano or (force and rank_atual is None):
+                        # Texto simples: qualquer sincronizada vence. Origem
+                        # não registrada + --force: o usuário mandou reler
+                        # (inclusive --provedor escolhido); sem rank não há
+                        # como provar rebaixamento, então não inventa teto.
+                        teto = None
+                    elif force:
+                        teto = rank_atual + 1
+                    elif rank_atual is not None:
+                        teto = rank_atual
+                    else:
+                        teto = 5
                     res = await _injetar(
                         None,
                         None,
-                        None
-                        if (plano or force)
-                        else rank_atual
-                        if rank_atual is not None
-                        else 5,
+                        teto,
                         exigir_traducao=so_opt_in,
+                        rank_maximo=(
+                            rank_atual
+                            if force and rank_atual not in (None, RANK_PLAIN)
+                            else None
+                        ),
                     )
                     if res.get("success"):
                         stats["updated_fallback"] += 1
                         if plano:
                             status = "UPGRADE -> SYNC"
                             desc = "Letra em texto simples substituída por versão sincronizada de outra fonte (o Qobuz não tem)"
+                        elif force:
+                            status = "ATUALIZADO"
+                            desc = "Letra substituída com --force por fonte de prioridade igual ou melhor"
                         else:
                             status = "PRIORIDADE"
                             desc = f"Letra atual era do {lyrics_state.get('source')} (prioridade {rank_atual}); encontrada fonte de maior prioridade"
                     else:
                         stats["unchanged_no_trans_yet"] += 1
-                        desc = (
-                            "A letra atual é texto simples e nenhuma fonte tem versão sincronizada"
-                            if plano
-                            else f"Nenhuma fonte de maior prioridade que {lyrics_state.get('source')} tem letra sincronizada"
-                        )
+                        if plano:
+                            desc = "A letra atual é texto simples e nenhuma fonte tem versão sincronizada; mantida como está"
+                        elif force:
+                            desc = "Nenhuma fonte de prioridade igual ou melhor tem letra sincronizada; a atual foi mantida"
+                        else:
+                            desc = f"Nenhuma fonte de maior prioridade que {lyrics_state.get('source')} tem letra sincronizada"
                 else:
                     stats["unchanged_no_trans_yet"] += 1
                     desc = "Já possui letra; o Qobuz não tem letra sincronizada para esta faixa"

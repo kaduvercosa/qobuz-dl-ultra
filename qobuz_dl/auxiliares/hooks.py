@@ -251,10 +251,7 @@ def adicionar_args(parser: Any) -> None:
         dest="events_file",
         metavar="ARQUIVO",
         default=None,
-        help=(
-            "grava um evento JSON por linha (progresso de faixas e álbuns) em "
-            "ARQUIVO; use - para o stderr"
-        ),
+        help="evento JSON por linha em ARQUIVO (use - para o stderr)",
     )
     grupo.add_argument(
         "--on-complete",
@@ -296,10 +293,7 @@ def adicionar_args(parser: Any) -> None:
         dest="rescan",
         metavar="SERVIDORES",
         default=None,
-        help=(
-            "pede ao servidor de música que reescaneie a biblioteca se baixou "
-            "arquivo novo: navidrome, subsonic, plex, jellyfin (separe com vírgula)"
-        ),
+        help="reescaneia a biblioteca: navidrome, subsonic, plex ou jellyfin (vírgula)",
     )
 
 
