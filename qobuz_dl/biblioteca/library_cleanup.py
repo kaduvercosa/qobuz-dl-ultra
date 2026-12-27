@@ -128,8 +128,15 @@ def _executar_limpeza(
     return temporarios, vazias
 
 
-async def cmd_cleanup(args: Any, *, directory: str) -> int:
-    """Executa ``cleanup``; devolve 0 (ok) ou 1 (pasta inexistente)."""
+async def cmd_cleanup(
+    args: Any, *, directory: str, config_file: Optional[str] = None
+) -> int:
+    """Executa ``cleanup``; devolve 0 (ok) ou 1 (pasta inexistente).
+
+    A lixeira do a-Shell/iOS entra no mesmo painel, sem mudar a
+    semântica: simulação só reporta o que liberaria, ``--apagar``
+    força a limpeza dela e ``--force`` sozinho nunca apaga.
+    """
     raiz = os.path.abspath(os.path.expanduser(directory))
     if not os.path.isdir(raiz):
         ui.error(f"Pasta não encontrada: {raiz}")
@@ -143,13 +150,34 @@ async def cmd_cleanup(args: Any, *, directory: str) -> int:
         _executar_limpeza, raiz, apagar=apagar, horas=horas
     )
 
+    from qobuz_dl.auxiliares.lixeira import formatar_bytes, limpar_automatico
+
+    # Síncrono de propósito: shutil.rmtree em thread trava no
+    # a-Shell/iOS (ver SKILL.md); a demora sai pelo vigia do módulo.
+    lixeira = limpar_automatico(
+        config_file,
+        forcar=apagar,
+        dry_run=not apagar,
+        relatorio=True,
+        silencioso=True,
+    )
+
     titulo = "LIMPEZA" if apagar else "LIMPEZA (simulação)"
     painel = ui.Painel(titulo)
     painel.kv("Pasta", raiz)
     verbo = "Removidos" if apagar else "A remover"
     painel.kv(f"{verbo}: temporários", str(len(temporarios)))
     painel.kv(f"{verbo}: pastas vazias", str(len(vazias)))
-    if not temporarios and not vazias:
+    if lixeira.aplicavel:
+        detalhe_lixeira = (
+            f"{formatar_bytes(lixeira.total_bytes)} em {lixeira.itens} item(ns)"
+        )
+        if lixeira.liberados_bytes > 0:
+            detalhe_lixeira += f"; liberou {formatar_bytes(lixeira.liberados_bytes)}"
+        elif lixeira.liberaria_bytes > 0:
+            detalhe_lixeira += f"; liberaria {formatar_bytes(lixeira.liberaria_bytes)}"
+        painel.kv("Lixeira", detalhe_lixeira)
+    if not temporarios and not vazias and not lixeira.liberados_bytes:
         painel.ok("Nada para limpar.")
     painel.emit()
 

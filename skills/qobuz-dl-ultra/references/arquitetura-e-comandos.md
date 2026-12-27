@@ -38,7 +38,7 @@ qdl inspect <alvo>     # relatório de arquivo/pasta (navegador sem caminho)
 qdl library / scan / stats / duplicates / cleanup
 qdl sync-favorites / sync-playlist / import-playlist / export-playlist
 qdl fila / adicionar "LINK" / retry   # fila única entre portas
-qdl doctor             # diagnóstico (config, bancos, pasta, ferramentas)
+qdl doctor             # diagnóstico (config, bancos, pasta, ferramentas, lixeira .Trash do a-Shell)
 qdl config             # show/set/reset/path; reset é o assistente
 qdl auth / logout      # estado e limpeza da sessão, sem expor segredo
 qdl watch / update / completion / hooks

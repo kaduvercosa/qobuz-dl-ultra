@@ -1878,6 +1878,41 @@ def _apos_download(arguments: Any, pasta: str) -> None:
         )
 
 
+def _limpar_lixeira_gatilho(arguments: Any) -> None:
+    """Limpeza automática da lixeira no início de dl/fila/retry/delegado.
+
+    ``--dry-run``/``--simular`` nunca apaga; ``--quiet``/``--json``/
+    ``--atalho``/``progress_json`` não recebem linha humana solta.
+    Nunca derruba o comando (o módulo coleta os erros).
+    """
+    try:
+        from qobuz_dl.auxiliares.lixeira import limpar_automatico
+
+        dry = bool(
+            getattr(arguments, "dry_run", False) or getattr(arguments, "simular", False)
+        )
+        progress_json = bool(getattr(arguments, "progress_json", False))
+        if not progress_json:
+            try:
+                cfg = configparser.ConfigParser(interpolation=None)
+                cfg.read(CONFIG_FILE, encoding="utf-8")
+                secao = "qobuz" if cfg.has_section("qobuz") else "DEFAULT"
+                progress_json = cfg.getboolean(secao, "progress_json", fallback=False)
+            except Exception:
+                progress_json = False
+        silencioso = bool(
+            dry
+            or progress_json
+            or getattr(arguments, "quiet", False)
+            or getattr(arguments, "json", False)
+            or getattr(arguments, "atalho", False)
+            or _atalho_pedido(sys.argv[1:])
+        )
+        limpar_automatico(CONFIG_FILE, dry_run=dry, silencioso=silencioso)
+    except Exception:
+        pass
+
+
 async def _handle_commands(qobuz: QobuzDL, arguments: Any) -> None:
     """Roteia argumentos para o comando apropriado.
 
@@ -1960,6 +1995,12 @@ async def _rotear_comandos(qobuz: QobuzDL, arguments: Any) -> None:
             return
 
     try:
+        if (
+            arguments.command in ("dl", "retry")
+            or _eh_fila_baixar(arguments)
+            or _eh_fila_retry(arguments)
+        ):
+            _limpar_lixeira_gatilho(arguments)
         if arguments.command == "dl":
             await _baixar_fontes(qobuz, arguments.SOURCE, arguments)
             _apos_download(arguments, qobuz.directory)
@@ -2162,7 +2203,7 @@ _COMMAND_DESCRIPTIONS_PT = {
     "scan": "Casa sua pasta de música com o catálogo (tag de ID, UPC, nome, fuzzy) e grava sentinelas.",
     "library": "Status e manutenção do catálogo local; `review` audita tags, capas, letras, temporários e pastas vazias sem API nem alterações. `--duplicates` e `--catalog` ativam análises locais opcionais.",
     "organize": "Reaplica folder_format/track_format aos arquivos existentes, sem rede; relacionados da faixa/álbum acompanham (desconhecido/lixo de sistema fica, com aviso), pasta esvaziada é removida; use --dry-run para revisar e --undo para restaurar a organização anterior.",
-    "doctor": "Diagnostica ambiente, config, bancos e sentinelas (--fix corrige o seguro).",
+    "doctor": "Diagnostica ambiente, config, bancos, sentinelas e lixeira (--fix corrige o seguro).",
     "import-playlist": "Importa playlists públicas do ListenBrainz, Deezer e TIDAL ou arquivos TXT/CSV/JSON; usa ISRC exato se houver.",
     "export-playlist": "Exporta metadados de uma playlist Qobuz para manifesto JSON portátil, compatível com TIDAL Ultra.",
     "tidal-login": "Autoriza leitura de playlists TIDAL por OAuth PKCE, sem acesso de escrita.",
@@ -2174,7 +2215,7 @@ _COMMAND_DESCRIPTIONS_PT = {
     "logout": "Apaga o login salvo neste aparelho (keyring, credentials.json e segredo antigo do config.ini), sem apagar e-mail nem preferências.",
     "config": "Mostra e altera o config.ini sem abrir um editor: show, path, get CHAVE, set CHAVE VALOR (preserva comentários), reset (recria com todas as opções), completar (acrescenta as opções que faltam) e perfis. Credenciais ficam ocultas.",
     "duplicates": "Acha faixas repetidas e diz qual cópia fica; --mover leva as sobras para _duplicatas (sem apagar) e --desfazer devolve; --historico lista as faixas baixadas mais de uma vez; --por-isrc também junta a mesma gravação em lançamentos diferentes; --versoes só informa a mesma música em versões diferentes.",
-    "cleanup": "Limpa temporários de download abandonados e pastas vazias. Simula por padrão; --apagar remove de verdade.",
+    "cleanup": "Limpa temporários de download abandonados, pastas vazias e a lixeira do a-Shell. Simula por padrão; --apagar remove de verdade.",
     "fila": "Fila única compartilhada (Qobuz + Tidal) do Atalho do iOS: adicionar, listar, nome, repetir, retry, limpar, baixar e remover (direto no terminal, o mesmo que dl @fila).",
     "adicionar": "atalho p/ fila adicionar: coloca links do Qobuz/Tidal na fila única e confirma com o nome (Artista — Título), sem login; --simular não grava.",
     "update": "Confere o PyPI e atualiza o programa pelo jeito certo (pip, pipx, Docker, a-Shell). --check só confere.",
@@ -3607,6 +3648,7 @@ async def _async_main_sem_vigia() -> None:
             from qobuz_dl import atalho as _atalho_cedo
 
             _partida.parar()
+            _limpar_lixeira_gatilho(offline_args)
             _modo_cedo = _atalho_cedo.preparar(offline_args)
             _qobuz_cedo = _NS(directory="", _login_falhou="", _fila_sem_mexer=True)
             try:
@@ -3749,6 +3791,7 @@ async def _async_main_sem_vigia() -> None:
             sys.exit(
                 await cmd_cleanup(
                     offline_args,
+                    config_file=CONFIG_FILE,
                     directory=_pasta_da_biblioteca(
                         offline_args.DIR,
                         cfg_dir,
@@ -3761,19 +3804,35 @@ async def _async_main_sem_vigia() -> None:
             fixes = None
             if getattr(offline_args, "fix", False):
                 fixes = doctor.apply_fixes(config_file=CONFIG_FILE, directory=cfg_dir)
+            # Lixeira: automática com throttle; --fix força;
+            # --dry-run nunca apaga e reporta o que liberaria.
+            from qobuz_dl.auxiliares.lixeira import limpar_automatico
+
+            lixeira = limpar_automatico(
+                CONFIG_FILE,
+                forcar=bool(getattr(offline_args, "fix", False)),
+                dry_run=bool(getattr(offline_args, "dry_run", False)),
+                relatorio=True,
+                silencioso=True,
+            )
             results = doctor.run_checks(
                 config_file=CONFIG_FILE,
                 downloads_db=QOBUZ_DB,
                 library_db=library_db_path(),
                 directory=cfg_dir,
+                lixeira=lixeira,
             )
             if getattr(offline_args, "json", False):
                 verificacoes = doctor.to_json(results)
-                saida_json: Any = verificacoes
+                saida_json: Any = {
+                    "verificacoes": verificacoes,
+                    "trash": lixeira.para_dict(),
+                }
                 if fixes is not None:
                     saida_json = {
                         "correcoes": [dataclasses.asdict(f) for f in fixes],
                         "verificacoes": verificacoes,
+                        "trash": lixeira.para_dict(),
                     }
                 ui.emit_json(saida_json)
                 sys.exit(1 if any(r.level == doctor.FAIL for r in results) else 0)

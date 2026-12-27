@@ -145,6 +145,12 @@ _PREFERENCIAS: tuple[dict[str, Any], ...] = (
         ),
     },
     {
+        "grupo": "Biblioteca e nomes",
+        "rotulo": "Limpar a lixeira do a-Shell automaticamente",
+        "chave": "trash_auto_clean",
+        "opcoes": (("true", "Sim"), ("false", "Não")),
+    },
+    {
         "grupo": "Playlists",
         "rotulo": "Manter a estrutura do álbum nas faixas de playlist",
         "chave": "playlist_as_albums",

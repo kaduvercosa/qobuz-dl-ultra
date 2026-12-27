@@ -69,6 +69,14 @@ _PADROES_QOBUZ: dict[str, str] = {
     "playlist_dedupe": "true",
     "playlist_as_albums": "false",
     "check_storage": "true",
+    # Lixeira do a-Shell/iOS (.Trash): limpeza automática segura
+    # (só em iOS/a-Shell; fora disso no-op). Retenção 0-365 dias;
+    # teto em MB, 0 = sem teto. ULTRA_TRASH_AUTO_CLEAN=0/1
+    # sobrescreve a automática. Escolha existente nunca é
+    # sobrescrita pelo completar (só completa o que falta).
+    "trash_auto_clean": "true",
+    "trash_retention_days": "7",
+    "trash_max_size_mb": "1024",
     "write_sentinel": "true",
     "verify_after_download": "false",
     # Pasta ou arquivo do ffmpeg (estilo yt-dlp); vazio = descoberta
@@ -181,7 +189,11 @@ def _tipo_de(valor: str) -> str:
 # (aceitos no get/set e na migração, nunca completados sozinhos).
 _EXTRAS_QOBUZ: tuple[ChaveConfig, ...] = tuple(
     ChaveConfig(
-        nome, _tipo_de(valor), valor, minimo=0 if _tipo_de(valor) == "int" else None
+        nome,
+        _tipo_de(valor),
+        valor,
+        minimo=0 if _tipo_de(valor) == "int" else None,
+        maximo=365 if nome == "trash_retention_days" else None,
     )
     for nome, valor in _PADROES_QOBUZ.items()
     if nome not in _COMUNS
@@ -210,6 +222,30 @@ _EXTRAS_QOBUZ: tuple[ChaveConfig, ...] = tuple(
     *(
         (replace(_COMUNS["only_synced_lyrics"], padrao="true", completavel=True),)
         if "only_synced_lyrics" in _COMUNS
+        else ()
+    ),
+    # Lixeira: com o ultra-core publicado são extras locais (acima);
+    # se um núcleo novo as trouxer como comuns, o override fixa
+    # padrão/completável/limites locais sem duplicar a chave.
+    *(
+        (
+            replace(_COMUNS["trash_auto_clean"], padrao="true", completavel=True),
+            replace(
+                _COMUNS["trash_retention_days"],
+                padrao="7",
+                completavel=True,
+                minimo=0,
+                maximo=365,
+            ),
+            replace(
+                _COMUNS["trash_max_size_mb"],
+                padrao="1024",
+                completavel=True,
+                minimo=0,
+            ),
+        )
+        if {"trash_auto_clean", "trash_retention_days", "trash_max_size_mb"}
+        <= set(_COMUNS)
         else ()
     ),
     replace(_COMUNS["lyrics"], completavel=False),

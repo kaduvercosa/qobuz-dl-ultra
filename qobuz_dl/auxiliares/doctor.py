@@ -785,8 +785,63 @@ def check_plataforma() -> list[Check]:
     return out
 
 
+def check_lixeira(
+    resultado: Any = None, *, config_file: Optional[str] = None
+) -> list[Check]:
+    """Item Lixeira: tamanho/itens/automática/retenção/teto/liberou.
+
+    Sem ``resultado`` (chamada direta), só relata (simulação): quem
+    dispara a limpeza é o comando ``doctor`` (automática com
+    throttle; ``--fix`` força; ``--dry-run`` só reporta o que
+    liberaria). Fora do iOS/a-Shell é informativo, sem WARN.
+    """
+    if resultado is None:
+        from qobuz_dl.auxiliares.lixeira import limpar_automatico
+
+        resultado = limpar_automatico(
+            config_file, dry_run=True, relatorio=True, silencioso=True
+        )
+    from qobuz_dl.auxiliares.lixeira import formatar_bytes
+
+    if not resultado.aplicavel:
+        return [
+            Check(
+                PASS,
+                "Lixeira",
+                "não se aplica fora do iOS/a-Shell (.Trash do a-Shell)",
+            )
+        ]
+    teto = (
+        formatar_bytes(resultado.teto_mb * 1024 * 1024)
+        if resultado.teto_mb > 0
+        else "sem teto"
+    )
+    detalhe = (
+        f"{formatar_bytes(resultado.total_bytes)} em {resultado.itens} item(ns); "
+        f"automática {'ligada' if resultado.automatica else 'desligada'}; "
+        f"retenção {resultado.retencao_dias} dia(s); teto {teto}"
+    )
+    if resultado.liberados_bytes > 0:
+        detalhe += f"; liberou {formatar_bytes(resultado.liberados_bytes)}"
+    elif resultado.liberaria_bytes > 0:
+        detalhe += f"; liberaria {formatar_bytes(resultado.liberaria_bytes)}"
+    if resultado.erros:
+        detalhe += f"; {len(resultado.erros)} erro(s) por item"
+    acima_do_teto = (
+        resultado.teto_mb > 0
+        and resultado.total_bytes > resultado.teto_mb * 1024 * 1024
+    )
+    nivel = WARN if (acima_do_teto or resultado.erros) else PASS
+    return [Check(nivel, "Lixeira", detalhe)]
+
+
 def run_checks(
-    *, config_file: str, downloads_db: str, library_db: str, directory: Optional[str]
+    *,
+    config_file: str,
+    downloads_db: str,
+    library_db: str,
+    directory: Optional[str],
+    lixeira: Any = None,
 ) -> list[Check]:
     import platform
 
@@ -814,6 +869,7 @@ def run_checks(
     results += check_downloads_db(downloads_db)
     results += check_library_db(library_db)
     results += _chamar_com_inventario(check_sentinels, directory, inventario)
+    results += check_lixeira(lixeira, config_file=config_file)
     return results
 
 
@@ -882,6 +938,11 @@ _ACOES = (
         "de integridade e em capas grandes sem Pillow)",
     ),
     ("fpcalc", "instale o Chromaprint (fpcalc) só se for usar --find-duplicates"),
+    (
+        "Lixeira",
+        "rode `qobuz-dl doctor --fix` ou `qobuz-dl cleanup --apagar` "
+        "para limpar a .Trash agora (retenção/teto: trash_* no config.ini)",
+    ),
 )
 
 
