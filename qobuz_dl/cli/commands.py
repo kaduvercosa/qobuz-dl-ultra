@@ -2345,12 +2345,15 @@ def doctor_args(subparsers: Any) -> Any:
     doc = subparsers.add_parser(
         "doctor",
         aliases=["check"],
-        usage="qobuz-dl doctor [--fix] [--json]",
+        usage="qobuz-dl doctor [--fix] [--dry-run] [--json]",
         description=(
             "Diagnostica ambiente, config, keyring, bancos e sentinelas, sem "
             "rede e sem nunca mostrar segredos. Somente leitura, a não ser com "
-            "--fix, que corrige só o seguro: chmod 600 no config.ini e criar a "
-            "pasta de downloads que falta."
+            "--fix, que corrige só o seguro: chmod 600 no config.ini, criar a "
+            "pasta de downloads que falta e forçar a limpeza da lixeira "
+            "(.Trash do a-Shell/iOS). Sem --fix, a limpeza automática da "
+            "lixeira roda com throttle (1x/24 h); --dry-run nunca apaga e "
+            "só reporta o que liberaria."
         ),
         help="verifica a saúde da instalação e da biblioteca",
     )
@@ -2358,7 +2361,14 @@ def doctor_args(subparsers: Any) -> Any:
         "--fix",
         action="store_true",
         default=False,
-        help="corrige o que é seguro (permissão do config, pasta de downloads)",
+        help="corrige o que é seguro (permissão do config, pasta de downloads, lixeira)",
+    )
+    doc.add_argument(
+        "--dry-run",
+        dest="dry_run",
+        action="store_true",
+        default=False,
+        help="nunca apaga: só reporta o que a limpeza da lixeira liberaria",
     )
     doc.add_argument("--json", action="store_true", default=False, help="saída em JSON")
     return doc
@@ -2505,12 +2515,14 @@ def cleanup_args(subparsers: Any) -> Any:
     clean = subparsers.add_parser(
         "cleanup",
         aliases=["clean"],
-        usage="qobuz-dl cleanup [PASTA] [--apagar] [--idade HORAS]",
+        usage="qobuz-dl cleanup [PASTA] [--apagar] [--idade HORAS] [--force]",
         description=(
             "Remove temporários de download abandonados (.part e similares, "
             "parados há mais de 24 h) e pastas que ficaram vazias. Por padrão "
-            "só mostra o que seria removido; --apagar remove de verdade. Nunca "
-            "toca em áudio, capas, letras ou relatórios."
+            "só mostra o que seria removido; --apagar remove de verdade e "
+            "força a limpeza da lixeira (.Trash do a-Shell/iOS). --force "
+            "sozinho nunca apaga. Nunca toca em áudio, capas, letras ou "
+            "relatórios."
         ),
         help="limpa temporários abandonados e pastas vazias (simula por padrão)",
     )
@@ -2526,6 +2538,12 @@ def cleanup_args(subparsers: Any) -> Any:
         action="store_true",
         default=False,
         help="remove de verdade (sem isto, só simula)",
+    )
+    clean.add_argument(
+        "--force",
+        action="store_true",
+        default=False,
+        help="só vale com --apagar (força a lixeira); sozinho nunca apaga",
     )
     clean.add_argument(
         "--idade",

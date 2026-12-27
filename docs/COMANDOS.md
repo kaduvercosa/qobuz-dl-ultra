@@ -978,9 +978,9 @@ Reaplica folder_format/track_format aos arquivos existentes, sem rede; relaciona
 
 ## doctor
 
-Diagnostica ambiente, config, bancos e sentinelas (--fix corrige o seguro).
+Diagnostica ambiente, config, bancos, sentinelas e lixeira (--fix corrige o seguro).
 
-**Uso:** `qobuz-dl doctor [--fix] [--json]`
+**Uso:** `qobuz-dl doctor [--fix] [--dry-run] [--json]`
 
 **Apelidos:** `check`
 
@@ -988,7 +988,8 @@ Diagnostica ambiente, config, bancos e sentinelas (--fix corrige o seguro).
 
 | Opção | Valor | O que faz | Padrão |
 | :--- | :--- | :--- | :--- |
-| `--fix` |  | corrige o que é seguro (permissão do config, pasta de downloads) |  |
+| `--fix` |  | corrige o que é seguro (permissão do config, pasta de downloads, lixeira) |  |
+| `--dry-run` |  | nunca apaga: só reporta o que a limpeza da lixeira liberaria |  |
 | `--json` |  | saída em JSON |  |
 | `-v`, `--verbose` |  | mostra mensagens de diagnóstico (nível DEBUG) |  |
 | `--quiet` |  | mostra apenas avisos e erros, sem barra de progresso (bom para cron/scripts) |  |
@@ -1056,9 +1057,9 @@ Acha faixas repetidas e diz qual cópia fica; --mover leva as sobras para _dupli
 
 ## cleanup
 
-Limpa temporários de download abandonados e pastas vazias. Simula por padrão; --apagar remove de verdade.
+Limpa temporários de download abandonados, pastas vazias e a lixeira do a-Shell. Simula por padrão; --apagar remove de verdade.
 
-**Uso:** `qobuz-dl cleanup [PASTA] [--apagar] [--idade HORAS]`
+**Uso:** `qobuz-dl cleanup [PASTA] [--apagar] [--idade HORAS] [--force]`
 
 **Apelidos:** `clean`
 
@@ -1068,6 +1069,7 @@ Limpa temporários de download abandonados e pastas vazias. Simula por padrão; 
 | :--- | :--- | :--- | :--- |
 | `PASTA` | `PASTA` | biblioteca a limpar (padrão: directory do config.ini) |  |
 | `--apagar` |  | remove de verdade (sem isto, só simula) |  |
+| `--force` |  | só vale com --apagar (força a lixeira); sozinho nunca apaga |  |
 | `--idade` | `HORAS` | idade mínima dos temporários, em horas (padrão: 24) |  |
 | `-v`, `--verbose` |  | mostra mensagens de diagnóstico (nível DEBUG) |  |
 | `--quiet` |  | mostra apenas avisos e erros, sem barra de progresso (bom para cron/scripts) |  |
