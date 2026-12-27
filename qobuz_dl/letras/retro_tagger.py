@@ -2016,12 +2016,17 @@ async def process_retroactive_lyrics_async(
                             # com o outro formato da mesma faixa, que a
                             # trava do .lrc mantém estável aqui dentro.
                             if snap_local.head is not None:
-                                atual = _tj.read_head(file_path)
+                                # Link simbólico: o motor gravou no alvo;
+                                # restaurar no caminho do link trocaria o
+                                # link por cópia e deixaria a letra recusada
+                                # no alvo. Restaura sempre no arquivo real.
+                                caminho_real = os.path.realpath(file_path)
+                                atual = _tj.read_head(caminho_real)
                                 if atual is not None and not atual.mesmo_estado(
                                     snap_local.head
                                 ):
                                     _tj._write_with_new_head(
-                                        file_path,
+                                        caminho_real,
                                         snap_local.head.data,
                                         len(atual.data),
                                         snap_local.head.rodape,
@@ -2036,7 +2041,8 @@ async def process_retroactive_lyrics_async(
                                     existia, conteudo = estado_sidecar
                                     if existia and conteudo is not None:
                                         _lj._write_bytes_atomic(
-                                            caminho_sidecar, conteudo
+                                            os.path.realpath(caminho_sidecar),
+                                            conteudo,
                                         )
                                     elif not existia and os.path.exists(
                                         caminho_sidecar
