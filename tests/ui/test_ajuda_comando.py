@@ -203,3 +203,21 @@ def test_inventario_grupos_de_download_sem_outras(monkeypatch):
         secao = texto.split("Opções · Outras", 1)[1].split("╭─", 1)[0]
         flags = re.findall(r"│\s+(-{1,2}[\w-]+)", secao)
         assert flags == ["-h"], (comando, flags)
+
+
+def test_nenhuma_ajuda_com_porcento_solteiro():
+    """`%` solto na ajuda quebra a montagem do parser no Python 3.14
+    (argparse valida a formatação em add_argument): escreva "por cento"
+    ou escape como %%. Regressão do apontamento do devin na PR #140."""
+    parser, _act, comandos, _aliases = _parser_e_comandos()
+    for nome, sub in comandos.items():
+        for acao in sub._actions:
+            ajuda = acao.help or ""
+            assert "%" not in ajuda.replace("%%", ""), (
+                nome,
+                acao.option_strings,
+                ajuda,
+            )
+    for acao in parser._actions:
+        ajuda = acao.help or ""
+        assert "%" not in ajuda.replace("%%", ""), (acao.option_strings, ajuda)

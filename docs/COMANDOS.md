@@ -299,7 +299,7 @@ Importa playlist por link público ou arquivo e baixa as faixas.
 | :--- | :--- | :--- | :--- |
 | `URL_OU_ARQUIVO` | `URL_OU_ARQUIVO` | link público (ListenBrainz, Deezer, TIDAL) ou arquivo .txt/.csv/.json |  |
 | `--name`, `-n` | `NOME` | nome da pasta local (padrão: nome do arquivo) |  |
-| `--auto` |  | aceita correspondências duvidosas (similaridade de 60% ou mais) |  |
+| `--auto` |  | aceita correspondências duvidosas (similaridade mínima de 60 por cento) |  |
 | `--dry-run` |  | só mostra quantas faixas achou; não baixa nem cria playlist |  |
 | `-v`, `--verbose` |  | mostra mensagens de diagnóstico (nível DEBUG) |  |
 | `--quiet` |  | só avisos e erros, sem barra de progresso (cron/scripts) |  |

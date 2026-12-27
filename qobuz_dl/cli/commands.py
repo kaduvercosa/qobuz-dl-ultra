@@ -987,7 +987,7 @@ def import_playlist_args(subparsers: Any) -> Any:
         "--auto",
         action="store_true",
         default=False,
-        help="aceita correspondências duvidosas (similaridade de 60% ou mais)",
+        help="aceita correspondências duvidosas (similaridade mínima de 60 por cento)",
     )
     ip.add_argument(
         "--dry-run",
