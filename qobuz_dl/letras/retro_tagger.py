@@ -1947,9 +1947,15 @@ async def process_retroactive_lyrics_async(
                                 file_path,
                             )
                             return {"success": False}
-                    suporta_tipo = (
+                    # O wrapper local expõe *args/**kwargs e esconde o
+                    # parâmetro do núcleo: procura na assinatura de toda
+                    # a hierarquia (sem isso o Musixmatch bilíngue atual
+                    # bloqueava a própria fonte no filtro de prioridade).
+                    suporta_tipo = any(
                         "current_translation_kind"
-                        in _inspect.signature(engine.fetch_and_inject).parameters
+                        in _inspect.signature(classe.fetch_and_inject).parameters
+                        for classe in type(engine).__mro__
+                        if "fetch_and_inject" in classe.__dict__
                     )
                     if suporta_tipo:
                         extra["current_translation_kind"] = lyrics_state.get(
@@ -2261,10 +2267,14 @@ async def process_retroactive_lyrics_async(
                     # prioridade igual ou melhor substitui a sincronizada
                     # (rank + 1 = empate aceito, pior recusado). Texto
                     # simples continua aceitando qualquer sincronizada.
-                    if plano:
+                    if plano or (force and rank_atual is None):
+                        # Texto simples: qualquer sincronizada vence. Origem
+                        # não registrada + --force: o usuário mandou reler
+                        # (inclusive --provedor escolhido); sem rank não há
+                        # como provar rebaixamento, então não inventa teto.
                         teto = None
                     elif force:
-                        teto = (rank_atual or RANK_BINILYRICS) + 1
+                        teto = rank_atual + 1
                     elif rank_atual is not None:
                         teto = rank_atual
                     else:

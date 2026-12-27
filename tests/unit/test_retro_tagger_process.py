@@ -1040,3 +1040,45 @@ async def test_fallback_recebe_isrc_upc_e_duracao(ambiente, monkeypatch):
     assert chamada["isrc"] == "BRX6F1900014"
     assert chamada["upc"] == "0060244500000"
     assert chamada["duration"] == 214
+
+
+async def test_force_origem_desconhecida_respeita_provedor_escolhido(ambiente):
+    # Sincronizada sem origem registrada + --force: sem rank não há teto
+    # inventado; a fonte escolhida pelo usuário pode substituir.
+    await ambiente(
+        resposta_orig=_orig("en", sync=False),
+        estados=[_estado(has=True, lang="en", sync=True, source=None)],
+        force=True,
+    )
+    (chamada,) = _engine().chamadas
+    assert chamada["better_than"] is None
+
+
+async def test_force_musixmatch_bilingue_passa_tipo_traducao(ambiente, monkeypatch):
+    class _EngineComTipo(_Engine):
+        def fetch_and_inject(self, current_translation_kind="", **kwargs):
+            return super().fetch_and_inject(
+                current_translation_kind=current_translation_kind, **kwargs
+            )
+
+    class _Wrapper(_EngineComTipo):
+        def fetch_and_inject(self, *args, **kwargs):
+            return super().fetch_and_inject(*args, **kwargs)
+
+    monkeypatch.setattr(rt, "LyricsEngine", _Wrapper)
+    # current_translation_kind precisa chegar ao motor mesmo atrás do
+    # wrapper *args/**kwargs, senão a própria fonte bilíngue é filtrada.
+    await ambiente(
+        resposta_orig=_orig("en", sync=False),
+        estados=[
+            {
+                **_estado(has=True, lang="en", sync=True, source="Musixmatch"),
+                "is_bilingual": True,
+                "translation_kind": "humana",
+            }
+        ],
+        force=True,
+    )
+    (chamada,) = _engine().chamadas
+    assert chamada["better_than"] == 4
+    assert chamada.get("current_translation_kind") == "humana"
