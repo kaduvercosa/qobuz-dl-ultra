@@ -15,7 +15,7 @@ import pytest
 
 from qobuz_dl.auxiliares import lixeira
 
-AGORA = 1_800_000_000.0
+AGORA = __import__("time").time() + 30 * 86400.0
 DIA = 86400.0
 
 
@@ -37,6 +37,17 @@ def _limpar(casa, **kwargs):
     kwargs.setdefault("agora", AGORA)
     kwargs.setdefault("espaco_livre", 100 * 1024**3)
     return lixeira.limpar_lixeira(casa=str(casa), sistema="ios", **kwargs)
+
+
+def _chegada_antiga(monkeypatch):
+    """Simula item que chegou à lixeira há muito (ctime velho).
+
+    Nos testes com relógio real a entrada nasce agora (ctime novo =
+    graça); a referência volta a ser o mtime p/ isolar o gatilho.
+    """
+    monkeypatch.setattr(
+        lixeira, "_referencia_entrada", lambda info: float(info.st_mtime)
+    )
 
 
 def test_fora_do_ios_e_noop(tmp_path):
@@ -67,14 +78,35 @@ def test_retencao_apaga_velho_e_preserva_novo(tmp_path):
 
 
 def test_graca_nunca_apaga_menos_de_uma_hora(tmp_path):
+    import time
+
     casa = _casa_ios(tmp_path)
     recente = casa / "Documents" / ".Trash" / "recente"
     recente.write_bytes(b"x" * 5000)
-    mtime = AGORA - 1800  # 30 min
-    os.utime(recente, (mtime, mtime))
-    resultado = _limpar(casa, retencao_dias=0, teto_mb=0)
+    agora = time.time()
+    os.utime(recente, (agora - 1800, agora - 1800))  # mtime de 30 min
+    resultado = _limpar(casa, retencao_dias=0, teto_mb=0, agora=agora)
     assert recente.exists()
     assert resultado.liberados_itens == 0
+
+
+def test_arquivo_antigo_recem_movido_tem_graca_pelo_ctime(tmp_path):
+    # Mover p/ a lixeira preserva o mtime velho; a graça conta da
+    # chegada (ctime), não da última edição (apontamento do devin).
+    import time
+
+    casa = _casa_ios(tmp_path)
+    antigo = casa / "Documents" / ".Trash" / "antigo"
+    antigo.write_bytes(b"x" * 100)
+    agora = time.time()
+    os.utime(antigo, (agora - 90 * DIA, agora - 90 * DIA))
+    resultado = _limpar(casa, agora=agora)
+    assert antigo.exists()
+    assert resultado.liberados_itens == 0
+    # Passada a graça da chegada, a retenção apaga normalmente.
+    depois = _limpar(casa, agora=agora + 7200, forcar=True)
+    assert not antigo.exists()
+    assert depois.liberados_itens == 1
 
 
 def test_teto_apaga_mais_antigas_ate_caber(tmp_path):
@@ -115,7 +147,7 @@ def test_throttle_24h_e_bypass_por_forca_e_espaco(tmp_path):
     velho2 = _entrada(casa, "velho2", idade_dias=30)
     # Marcador recém-gravado (mtime real): ancora o agora nele.
     marcador = casa / "Documents" / ".ultra-dl" / ".trash-auto-clean"
-    agora = marcador.stat().st_mtime + 60
+    agora = marcador.stat().st_mtime + 7200
     os.utime(velho2, (agora - 30 * DIA, agora - 30 * DIA))
     barrado = _limpar(casa, agora=agora)
     assert barrado.motivo == "throttle"
@@ -149,7 +181,10 @@ def test_symlink_da_lixeira_recusado(tmp_path):
     fora = tmp_path / "fora"
     fora.mkdir()
     (fora / "arquivo").write_bytes(b"x" * 10)
-    os.symlink(fora, casa / "Documents" / ".Trash")
+    try:
+        os.symlink(fora, casa / "Documents" / ".Trash")
+    except (OSError, NotImplementedError):
+        pytest.skip("sem suporte a symlink")
     resultado = _limpar(casa, relatorio=True)
     assert resultado.caminhos == []
     assert (fora / "arquivo").exists()
@@ -161,9 +196,15 @@ def test_symlink_interno_apaga_so_o_link(tmp_path):
     alvo.mkdir()
     (alvo / "precioso").write_bytes(b"x" * 10)
     link = casa / "Documents" / ".Trash" / "link"
-    os.symlink(alvo, link)
+    try:
+        os.symlink(alvo, link)
+    except (OSError, NotImplementedError):
+        pytest.skip("sem suporte a symlink")
     mtime = AGORA - 30 * DIA
-    os.utime(link, (mtime, mtime), follow_symlinks=False)
+    try:
+        os.utime(link, (mtime, mtime), follow_symlinks=False)
+    except (OSError, NotImplementedError):
+        pass  # referência (ctime) já é velha rel. ao AGORA simulado
     resultado = _limpar(casa)
     assert not os.path.lexists(link)
     assert (alvo / "precioso").exists()
@@ -252,7 +293,8 @@ def test_gatilho_dl_sem_poluir_quiet_json_atalho(tmp_path, monkeypatch, capsys):
     from qobuz_dl.cli import _limpar_lixeira_gatilho
 
     casa = _casa_ios(tmp_path)
-    _entrada(casa, "velho", idade_dias=30)
+    _entrada(casa, "velho", idade_dias=60)
+    _chegada_antiga(monkeypatch)
     monkeypatch.setattr(lixeira, "eh_ios", lambda **kwargs: True)
     monkeypatch.setenv("HOME", str(casa))
     # HOME falso não muda expanduser em todo SO: ancora via casa do módulo.
@@ -290,7 +332,8 @@ def test_gatilho_dry_run_nunca_apaga(tmp_path, monkeypatch):
     from qobuz_dl.cli import _limpar_lixeira_gatilho
 
     casa = _casa_ios(tmp_path)
-    velho = _entrada(casa, "velho", idade_dias=30)
+    velho = _entrada(casa, "velho", idade_dias=60)
+    _chegada_antiga(monkeypatch)
     original = lixeira.limpar_lixeira
 
     def ancorado(**kwargs):
@@ -316,7 +359,8 @@ async def test_cleanup_reporta_e_force_sozinho_nao_apaga(tmp_path, monkeypatch, 
     from qobuz_dl.biblioteca import library_cleanup as lc
 
     casa = _casa_ios(tmp_path)
-    velho = _entrada(casa, "velho", idade_dias=30)
+    velho = _entrada(casa, "velho", idade_dias=60)
+    _chegada_antiga(monkeypatch)
     original = lixeira.limpar_automatico
 
     def ancorado(config_file=None, **kwargs):
@@ -336,9 +380,10 @@ async def test_cleanup_reporta_e_force_sozinho_nao_apaga(tmp_path, monkeypatch, 
     assert not velho.exists()  # --apagar força a lixeira
 
 
-def test_marcador_falha_nao_quebra(tmp_path):
+def test_marcador_falha_nao_quebra(tmp_path, monkeypatch):
     casa = _casa_ios(tmp_path)
-    velho = _entrada(casa, "velho", idade_dias=30)
+    velho = _entrada(casa, "velho", idade_dias=60)
+    _chegada_antiga(monkeypatch)
     # .ultra-dl como arquivo: gravar o marcador falha, limpar não.
     (casa / "Documents" / ".ultra-dl").write_bytes(b"x")
     resultado = lixeira.limpar_automatico(
@@ -346,3 +391,44 @@ def test_marcador_falha_nao_quebra(tmp_path):
     )
     assert resultado.motivo == "ok"
     assert not velho.exists()
+
+
+def test_ini_com_erro_nao_reativa_limpeza_desligada(tmp_path, monkeypatch):
+    casa = _casa_ios(tmp_path)
+    velho = _entrada(casa, "velho", idade_dias=60)
+    _chegada_antiga(monkeypatch)
+    ini = tmp_path / "config.ini"
+    ini.write_text("[qobuz\ntrash_auto_clean = false\n", encoding="utf-8")
+    resultado = lixeira.limpar_automatico(
+        str(ini), casa=str(casa), sistema="ios", silencioso=True, env={}
+    )
+    assert velho.exists()
+    assert resultado.automatica is False
+    assert resultado.motivo == "desligada"
+
+
+def test_fila_retry_invalido_nao_dispara_limpeza(monkeypatch):
+    from qobuz_dl import cli
+
+    chamou = []
+    monkeypatch.setattr(lixeira, "limpar_automatico", lambda *a, **k: chamou.append(1))
+    args = SimpleNamespace(command="fila", action="retry", items=["abc"])
+    cli._limpar_lixeira_gatilho(args)
+    assert chamou == []
+
+
+def test_formatar_bytes_e_linha_resumo():
+    assert lixeira.formatar_bytes(0) == "0 B"
+    assert lixeira.formatar_bytes(1536) == "1,5 KB"
+    assert lixeira.formatar_bytes(13 * 1024**3) == "13,0 GB"
+    resultado = lixeira.ResultadoLixeira(
+        liberados_bytes=2048, liberados_itens=2, total_bytes=1024, itens=1
+    )
+    assert "liberou 2,0 KB (2 item(ns))" in lixeira.linha_resumo(resultado)
+
+
+def test_validar_candidato_recusa_nome_e_ausente(tmp_path):
+    assert lixeira.validar_candidato(str(tmp_path / "outra"), str(tmp_path)) is None
+    assert lixeira.validar_candidato(str(tmp_path / ".Trash"), str(tmp_path)) is None
+    assert lixeira.eh_ios(casa="/x/Containers/Data/Application/U/Documents")
+    assert not lixeira.eh_ios(casa=str(tmp_path), sistema="linux", env={})

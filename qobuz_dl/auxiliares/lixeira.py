@@ -196,11 +196,24 @@ def _tamanho_entrada(caminho: str, erros: list[str]) -> int:
     return total
 
 
+def _referencia_entrada(info: os.stat_result) -> float:
+    """Quando a entrada chegou à lixeira (aproximação conservadora).
+
+    Mover p/ a lixeira preserva o ``mtime`` do conteúdo, mas atualiza
+    o ``ctime`` (mudança de inode no POSIX/iOS): arquivo antigo
+    recém-descartado tem mtime velho e ctime novo. A referência é o
+    mais recente dos dois, então a graça de 1 h conta da chegada,
+    não da última edição do conteúdo.
+    """
+    return max(float(info.st_mtime), float(info.st_ctime))
+
+
 @dataclass
 class _Entrada:
     caminho: str
     mtime: float
     tamanho: int
+    referencia: float = 0.0
 
 
 def _listar(lixeiras: list[str], erros: list[str]) -> list[_Entrada]:
@@ -223,9 +236,10 @@ def _listar(lixeiras: list[str], erros: list[str]) -> list[_Entrada]:
                     caminho=filho.path,
                     mtime=float(info.st_mtime),
                     tamanho=_tamanho_entrada(filho.path, erros),
+                    referencia=_referencia_entrada(info),
                 )
             )
-    entradas.sort(key=lambda e: e.mtime)
+    entradas.sort(key=lambda e: e.referencia)
     return entradas
 
 
@@ -386,7 +400,7 @@ def limpar_lixeira(
     restantes: list[_Entrada] = []
     for entrada in entradas:  # mais antigas primeiro
         velha = entrada.mtime < corte_retencao
-        graca = momento - entrada.mtime < GRACA_SEGUNDOS
+        graca = momento - entrada.referencia < GRACA_SEGUNDOS
         if velha and not graca:
             selecionadas.append(entrada)
         else:
@@ -395,7 +409,7 @@ def limpar_lixeira(
         total_restante = sum(e.tamanho for e in restantes)
         ainda: list[_Entrada] = []
         for entrada in restantes:  # mais antigas primeiro
-            graca = momento - entrada.mtime < GRACA_SEGUNDOS
+            graca = momento - entrada.referencia < GRACA_SEGUNDOS
             if total_restante > teto_bytes and not graca:
                 selecionadas.append(entrada)
                 total_restante -= entrada.tamanho
@@ -457,6 +471,7 @@ def limpar_automatico(
     """
     cfg: Optional[configparser.ConfigParser] = None
     secao = "DEFAULT"
+    erro_config = False
     if config_file and os.path.isfile(config_file):
         cfg = configparser.ConfigParser(interpolation=None)
         try:
@@ -464,7 +479,15 @@ def limpar_automatico(
             secao = "qobuz" if cfg.has_section("qobuz") else "DEFAULT"
         except configparser.Error:
             cfg = None
+            erro_config = True
     automatica, dias, teto = resolver_config_lixeira(cfg, secao, env=env)
+    if erro_config:
+        # INI ilegível pode esconder um trash_auto_clean=false:
+        # sem ler a escolha, a automática não apaga (só força
+        # explícita ou ULTRA_TRASH_AUTO_CLEAN=1 ligam).
+        ambiente = os.environ if env is None else env
+        if str(ambiente.get("ULTRA_TRASH_AUTO_CLEAN", "")).strip() != "1":
+            automatica = False
     try:
         # Demora nunca silenciosa: a varredura/apagamento de uma
         # lixeira grande passa pelo vigia (linha viva aos 5 s).

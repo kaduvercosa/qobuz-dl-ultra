@@ -1885,6 +1885,10 @@ def _limpar_lixeira_gatilho(arguments: Any) -> None:
     ``--atalho``/``progress_json`` não recebem linha humana solta.
     Nunca derruba o comando (o módulo coleta os erros).
     """
+    if _eh_fila_retry(arguments):
+        itens = [str(i) for i in getattr(arguments, "items", []) or []]
+        if len(itens) > 1 or (itens and not itens[0].isdigit()):
+            return  # uso inválido: erro de uso não apaga lixeira
     try:
         from qobuz_dl.auxiliares.lixeira import limpar_automatico
 
@@ -3802,7 +3806,10 @@ async def _async_main_sem_vigia() -> None:
 
         if offline_command in ("doctor", "check"):
             fixes = None
-            if getattr(offline_args, "fix", False):
+            if getattr(offline_args, "fix", False) and not getattr(
+                offline_args, "dry_run", False
+            ):
+                # --dry-run vence o --fix: nada é corrigido/apagado.
                 fixes = doctor.apply_fixes(config_file=CONFIG_FILE, directory=cfg_dir)
             # Lixeira: automática com throttle; --fix força;
             # --dry-run nunca apaga e reporta o que liberaria.
@@ -3810,7 +3817,8 @@ async def _async_main_sem_vigia() -> None:
 
             lixeira = limpar_automatico(
                 CONFIG_FILE,
-                forcar=bool(getattr(offline_args, "fix", False)),
+                forcar=bool(getattr(offline_args, "fix", False))
+                and not bool(getattr(offline_args, "dry_run", False)),
                 dry_run=bool(getattr(offline_args, "dry_run", False)),
                 relatorio=True,
                 silencioso=True,
