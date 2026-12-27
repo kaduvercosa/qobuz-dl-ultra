@@ -938,11 +938,16 @@ async def test_force_texto_simples_aceita_qualquer_sincronizada(ambiente):
 async def test_force_letra_boa_sem_qobuz_nao_aceita_fonte_pior(ambiente):
     # BiniLyrics (prioridade 3) com --force e sem Qobuz: o teto é 4
     # (igual/melhor entra, Musixmatch/LRCLIB não rebaixam a boa).
-    await ambiente(
-        resposta_orig=None,
-        estados=[_estado(has=True, lang="en", sync=True, source="BiniLyrics")],
-        force=True,
-    )
+    _Engine.extra = {"source": "BiniLyrics"}
+    try:
+        await ambiente(
+            resposta_orig=None,
+            estados=[_estado(has=True, lang="en", sync=True, source="BiniLyrics")],
+            force=True,
+            dry_run=True,
+        )
+    finally:
+        _Engine.extra = {}
     (chamada,) = _engine().chamadas
     assert chamada["better_than"] == 4
     assert "prioridade igual ou melhor" in ambiente.texto()
@@ -1066,6 +1071,11 @@ async def test_force_musixmatch_bilingue_passa_tipo_traducao(ambiente, monkeypat
             return super().fetch_and_inject(*args, **kwargs)
 
     monkeypatch.setattr(rt, "LyricsEngine", _Wrapper)
+    _Engine.extra = {
+        "source": "Musixmatch",
+        "bilingual": True,
+        "translation_kind": "humana",
+    }
     # current_translation_kind precisa chegar ao motor mesmo atrás do
     # wrapper *args/**kwargs, senão a própria fonte bilíngue é filtrada.
     await ambiente(
@@ -1078,7 +1088,43 @@ async def test_force_musixmatch_bilingue_passa_tipo_traducao(ambiente, monkeypat
             }
         ],
         force=True,
+        dry_run=True,
     )
+    _Engine.extra = {}
     (chamada,) = _engine().chamadas
     assert chamada["better_than"] == 4
     assert chamada.get("current_translation_kind") == "humana"
+
+
+async def test_force_nao_aceita_fonte_pior_com_traducao_automatica(ambiente):
+    # Musixmatch monolíngue (rank 4) + --force: LRCLIB (5) com tradução
+    # automática não pode sobrescrever, mesmo com o teto rank+1.
+    _Engine.extra = {
+        "source": "LRCLIB",
+        "bilingual": True,
+        "translation_kind": "automatica",
+    }
+    try:
+        await ambiente(
+            resposta_orig=_orig("en", sync=False),
+            estados=[_estado(has=True, lang="en", sync=True, source="Musixmatch")],
+            force=True,
+            dry_run=True,
+        )
+    finally:
+        _Engine.extra = {}
+    assert "Sem alterações" in ambiente.texto()
+
+
+async def test_force_aceita_mesma_fonte(ambiente):
+    _Engine.extra = {"source": "Musixmatch", "bilingual": False}
+    try:
+        await ambiente(
+            resposta_orig=_orig("en", sync=False),
+            estados=[_estado(has=True, lang="en", sync=True, source="Musixmatch")],
+            force=True,
+            dry_run=True,
+        )
+    finally:
+        _Engine.extra = {}
+    assert "substituída com --force" in ambiente.texto()

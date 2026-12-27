@@ -1857,6 +1857,7 @@ async def process_retroactive_lyrics_async(
                 melhor_que: Any = None,
                 humana_garantida: bool = False,
                 exigir_traducao: bool = False,
+                rank_maximo: Any = None,
             ) -> Any:
                 """Grava a letra (em thread) e guarda o retorno para o bloco.
 
@@ -1882,6 +1883,25 @@ async def process_retroactive_lyrics_async(
                 def _aceita(res: Any, suporta_tipo: bool) -> bool:
                     if not res.get("success"):
                         return False
+                    if rank_maximo is not None:
+                        # O teto rank+1 aceita empate, mas o desempate por
+                        # tradução do núcleo deixaria passar fonte um nível
+                        # pior com tradução automática: confere o rank real
+                        # entregue e recusa (restaurando) se rebaixar.
+                        try:
+                            rank_entregue = lyrics_source_rank(
+                                res.get("source"),
+                                bilingual=bool(res.get("bilingual")),
+                                translation_kind=res.get("translation_kind") or "",
+                            )
+                        except TypeError:
+                            rank_entregue = lyrics_source_rank(
+                                res.get("source"),
+                                bilingual=bool(res.get("bilingual"))
+                                and res.get("translation_kind") != "automatica",
+                            )
+                        if rank_entregue is None or rank_entregue > rank_maximo:
+                            return False
                     tipo = str(res.get("translation_kind") or "")
                     if exigir_humana and not (
                         tipo == "humana"
@@ -1915,7 +1935,9 @@ async def process_retroactive_lyrics_async(
                     # Snapshot próprio p/ restaurar se a candidata for
                     # recusada (mesmo sem diário/--no-undo).
                     snap_local = None
-                    if (exigir_humana or exigir_traducao) and not dry_run:
+                    if (
+                        exigir_humana or exigir_traducao or rank_maximo is not None
+                    ) and not dry_run:
                         snap_local = _lj.Snapshot(
                             _tj.read_head(file_path),
                             _lj._read_lrc(_lj._lrc_path(file_path)),
@@ -1982,9 +2004,9 @@ async def process_retroactive_lyrics_async(
                         network_budget=LYRICS_NETWORK_BUDGET,
                         **extra,
                     )
-                    if (exigir_humana or exigir_traducao) and not _aceita(
-                        res, suporta_tipo
-                    ):
+                    if (
+                        exigir_humana or exigir_traducao or rank_maximo is not None
+                    ) and not _aceita(res, suporta_tipo):
                         if snap_local is not None:
                             # Restaura SÓ o que esta chamada alterou
                             # (mesmo se o motor devolveu success=False
@@ -2284,6 +2306,11 @@ async def process_retroactive_lyrics_async(
                         None,
                         teto,
                         exigir_traducao=so_opt_in,
+                        rank_maximo=(
+                            rank_atual
+                            if force and rank_atual not in (None, RANK_PLAIN)
+                            else None
+                        ),
                     )
                     if res.get("success"):
                         stats["updated_fallback"] += 1
