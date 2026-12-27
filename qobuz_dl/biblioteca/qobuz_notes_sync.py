@@ -204,7 +204,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument(
         "input_json",
         nargs="?",
-        help="JSON opcional produzido por `qobuz-dl artists --json`; omitido, consulta o Qobuz automaticamente",
+        help="JSON de `qobuz-dl artists --json` (omitido: consulta o Qobuz)",
     )
     ap.add_argument(
         "--dir",
@@ -214,18 +214,18 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument(
         "--nota",
         metavar="ARQUIVO",
-        help="texto exportado da Nota; só entram em 'a adicionar' os IDs que ainda não estão nela",
+        help="texto exportado da Nota; só entram IDs que ainda não estão nela",
     )
     ap.add_argument(
         "--permitir-nota-vazia",
         action="store_true",
-        help="aceita --nota sem nenhum [QOBUZ_ID:...] (padrão: recusa, pois pode ser uma exportação falha)",
+        help="aceita --nota sem nenhum [QOBUZ_ID:...] (padrão: recusa)",
     )
     ap.add_argument(
         "--imprimir",
         choices=("resumo", "linhas"),
         default="resumo",
-        help="resumo: JSON com contagens (padrão); linhas: só as linhas da checklist a adicionar na Nota",
+        help="resumo: JSON com contagens (padrão); linhas: só a checklist",
     )
     args = ap.parse_args(argv)
     outdir = Path(os.path.expanduser(args.dir))

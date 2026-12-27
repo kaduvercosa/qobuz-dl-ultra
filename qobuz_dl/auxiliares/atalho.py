@@ -88,7 +88,6 @@
 
 from __future__ import annotations
 
-import argparse
 import asyncio
 import json
 import logging
@@ -267,22 +266,14 @@ def adicionar_args(parser: Any) -> None:
         dest="atalho",
         action="store_true",
         default=False,
-        help=(
-            "modo Atalho do iOS (a-Shell 'Execute Long Command'): avisa cada etapa "
-            "no banner do iOS e devolve só o resumo total da fila em texto puro "
-            "no fim, cada item nomeado Artista — Título "
-            "(sem barra/aviso/log intermediário)"
-        ),
+        help="modo Atalho do iOS: etapas no banner e só o resumo total no fim",
     )
     grupo.add_argument(
         "--atalho-json",
         dest="atalho_json",
         action="store_true",
         default=False,
-        help=(
-            "com --atalho: acrescenta ao resumo final uma linha JSON "
-            '({"ok":true,"albuns":3,"novas":35,"falhas":0}) para o Atalho ler'
-        ),
+        help="com --atalho: linha JSON no resumo final, para o Atalho ler",
     )
 
 
@@ -3868,13 +3859,12 @@ async def simular(
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(
+    # Superfície do Atalho: ajuda em texto puro pt-BR, sem caixa/cor.
+    from qobuz_dl.auxiliares.fila import _ParserTextoPuro
+
+    parser = _ParserTextoPuro(
         prog="python3 -m qobuz_dl.atalho",
-        description=(
-            "Simula um download (álbum, playlist e 2 faixas, com 1 falha) para você "
-            "conferir o banner do iOS no Atalho, sem baixar nada. Rode dentro de "
-            "'Execute Long Command'."
-        ),
+        description="Simula um download p/ conferir o banner do Atalho, sem baixar nada.",
     )
     parser.add_argument(
         "--pausa",

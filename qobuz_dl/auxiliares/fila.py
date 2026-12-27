@@ -4382,15 +4382,40 @@ def executar(
     return _uso(f"Ação desconhecida: {acao}. Use: {', '.join(ACOES)}.")
 
 
+class _AjudaTextoPuro(argparse.HelpFormatter):
+    """Ajuda do módulo leve: texto puro em pt-BR, sem caixa nem cor.
+
+    Esta porta é do Atalho (superfície de texto puro) e tem que abrir
+    rápido no a-Shell: nada de importar a UI só para mostrar a ajuda.
+    Os títulos do argparse saem traduzidos e curtos.
+    """
+
+    def format_help(self) -> str:
+        texto = super().format_help()
+        for ingles, portugues in (
+            ("usage:", "uso:"),
+            ("positional arguments:", "argumentos:"),
+            ("options:", "opções:"),
+        ):
+            texto = texto.replace(ingles, portugues)
+        return texto
+
+
+class _ParserTextoPuro(argparse.ArgumentParser):
+    """ArgumentParser com a ajuda em texto puro pt-BR (ver _AjudaTextoPuro)."""
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        kwargs.setdefault("formatter_class", _AjudaTextoPuro)
+        kwargs.setdefault("add_help", False)
+        super().__init__(*args, **kwargs)
+        self.add_argument("-h", "--help", action="help", help="mostra esta ajuda e sai")
+
+
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(
+    parser = _ParserTextoPuro(
         prog="python3 -m qobuz_dl.fila",
-        description=(
-            "Fila única compartilhada (Qobuz + Tidal) do modo Atalho. "
-            "Para baixar a fila: "
-            "qobuz-dl dl --atalho @fila (no Atalho) ou qobuz-dl fila baixar "
-            "(direto no a-Shell)"
-        ),
+        description="Fila única Qobuz + Tidal do Atalho; baixar: qobuz-dl fila baixar.",
+        epilog='exemplo: fila adicionar "LINK"',
     )
     parser.add_argument(
         "--dir", metavar="PASTA", default=None, help="pasta da fila (avançado)"
@@ -4402,23 +4427,47 @@ def main(argv: list[str] | None = None) -> int:
         default=None,
         help="perfil gravado no item adicionado (fila única p/ todos)",
     )
-    sub = parser.add_subparsers(dest="acao", required=True)
+    sub = parser.add_subparsers(
+        dest="acao", required=True, parser_class=_ParserTextoPuro
+    )
     add = sub.add_parser(
         "adicionar",
         aliases=["add"],
-        help="coloca um ou mais links na fila (flags depois do link ficam guardadas no item)",
+        description="Coloca links na fila; flags depois do link ficam guardadas no item.",
+        epilog='exemplo: fila adicionar "LINK"',
+        help="coloca links na fila (flags depois do link ficam no item)",
     )
-    add.add_argument("LINK", nargs="*")
+    add.add_argument("LINK", nargs="*", help="links do Qobuz/Tidal")
     add.add_argument(
         "--simular",
         action="store_true",
         help="mostra o que entraria, sem gravar nem consultar o nome",
     )
-    sub.add_parser("listar", help="mostra o que está na fila e o andamento")
-    nm = sub.add_parser("nome", help="mostra o tipo, o artista e o título de um link")
-    nm.add_argument("LINK", nargs="+")
-    sub.add_parser("repetir", help="devolve à fila os links que falharam")
-    ret = sub.add_parser("retry", help="baixa de novo só o que faltou/falhou na fila")
+    sub.add_parser(
+        "listar",
+        description="Mostra o que espera, baixa e falhou na fila.",
+        epilog="exemplo: fila listar",
+        help="mostra o que está na fila e o andamento",
+    )
+    nm = sub.add_parser(
+        "nome",
+        description="Mostra tipo, artista e título de um link, sem baixar.",
+        epilog='exemplo: fila nome "LINK"',
+        help="mostra o tipo, o artista e o título de um link",
+    )
+    nm.add_argument("LINK", nargs="+", help="links do Qobuz/Tidal")
+    sub.add_parser(
+        "repetir",
+        description="Devolve à fila os links que falharam.",
+        epilog="exemplo: fila repetir",
+        help="devolve à fila os links que falharam",
+    )
+    ret = sub.add_parser(
+        "retry",
+        description="Baixa de novo só o que faltou/falhou na fila.",
+        epilog="exemplo: fila retry",
+        help="baixa de novo só o que faltou/falhou na fila",
+    )
     ret.add_argument("N", nargs="?", help="só o N-ésimo falho da lista")
     ret.add_argument(
         "--atalho", action="store_true", help="modo Atalho do iOS (texto puro)"
@@ -4430,16 +4479,25 @@ def main(argv: list[str] | None = None) -> int:
         "--simular", action="store_true", help="lista o que tentaria, sem baixar"
     )
     rem = sub.add_parser(
-        "remover", help="remove um item (posição entre os esperando, ou o link)"
+        "remover",
+        description="Remove um item da fila, pela posição ou pelo link.",
+        epilog="exemplo: fila remover 1",
+        help="remove um item (posição entre os esperando, ou o link)",
     )
     rem.add_argument("ALVO", help="posição (1 = próximo) ou link")
-    lim = sub.add_parser("limpar", help="apaga links da fila")
+    lim = sub.add_parser(
+        "limpar",
+        description="Apaga links da fila: tudo, pendentes ou falhos.",
+        epilog="exemplo: fila limpar falhos",
+        help="apaga links da fila",
+    )
     lim.add_argument(
         "o_que",
         nargs="?",
         choices=LIMPAR_OPCOES,
+        metavar="O_QUE",
         default="tudo",
-        help="o que apagar (padrão: pendentes e falhos)",
+        help="tudo, pendentes ou falhos (padrão: tudo)",
     )
     # `adicionar LINK [flags]`: separa links/opções/flags guardadas antes
     # do argparse (flag de download depois do link não é erro de uso, e
