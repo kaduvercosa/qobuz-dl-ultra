@@ -283,3 +283,44 @@ async def test_faixa_avulsa_busca_so_a_dela(tmp_path, saida, fontes, monkeypatch
     notas = await _faixas_playlist(tmp_path, ["A"])
     assert chamadas == {"apple": 1, "qobuz": 0}
     assert notas == [["capa Apple (HQ)"]]
+
+
+async def test_segundo_isrc_pode_confirmar_apple_apos_negativa(
+    tmp_path, saida, fontes, monkeypatch
+):
+    """Negativa do 1º ISRC não bloqueia o 2º: ele pode achar a Apple."""
+    buscas = []
+
+    async def apple_por_isrc(session, **kwargs):
+        buscas.append(kwargs.get("isrc"))
+        return b"APPLE" if kwargs.get("isrc") == "ISRC2" else None
+
+    monkeypatch.setattr(downloader, "_try_apple_cover_bytes", apple_por_isrc)
+    cache = {}
+    resultados = []
+    for i, isrc in enumerate(["ISRC1", "ISRC2", "ISRC3"]):
+        notas = []
+        pasta = tmp_path / f"faixa{i}"
+        pasta.mkdir()
+        resultados.append(
+            await downloader._get_cover_and_embed(
+                {},
+                str(pasta),
+                save_cover=False,
+                embed_art=True,
+                saved_name="cover.jpg",
+                embed_name=f".embed_{i}.jpg",
+                saved_art_size="large",
+                embedded_art_size="large",
+                notas=notas,
+                cache=cache,
+                chave_cache="A",
+                isrc=isrc,
+                track_title=f"Faixa {i}",
+            )
+        )
+    assert buscas == ["ISRC1", "ISRC2"]
+    assert resultados[0] == downloader.COVER_SOURCE_QOBUZ_LABEL
+    assert resultados[1] == downloader.COVER_SOURCE_APPLE_LABEL
+    # 3ª faixa reusa a capa Apple já cacheada, sem nova busca.
+    assert resultados[2] == downloader.COVER_SOURCE_APPLE_LABEL
