@@ -293,4 +293,122 @@ def test_capa_primeiro_antes_do_audio_prazo_e_falha(monkeypatch, capsys):
 
     ordem = asyncio.run(cenario())
     assert ordem.index("audio-sem-esperar") < ordem.index("capa-lenta")
-    assert "áudio começou sem esperar" in capsys.readouterr().out
+    assert "seguindo sem esperar" in capsys.readouterr().out
+
+
+async def test_album_capa_acima_do_digital_booklet(monkeypatch, tmp_path, capsys):
+    # Preparação do álbum: informação da capa primeiro, acima do
+    # Digital Booklet, e as duas antes do áudio.
+    from types import SimpleNamespace
+
+    from qobuz_dl import downloader as dl_mod
+
+    track = {
+        "id": "track-1",
+        "title": "Track",
+        "track_number": 1,
+        "media_number": 1,
+        "streamable": True,
+    }
+    album = {
+        "id": "album-1",
+        "streamable": True,
+        "title": "Album",
+        "url": "album-url",
+        "release_date_original": "2024-01-01",
+        "artist": {"name": "Artist"},
+        "image": {"large": "https://example.test/cover.jpg"},
+        "tracks": {"items": [track]},
+    }
+
+    class FakeSession:
+        async def aclose(self):
+            return None
+
+    monkeypatch.setattr(dl_mod.httpx, "AsyncClient", lambda *a, **k: FakeSession())
+    obj = dl_mod.Download(SimpleNamespace(), "album-1", str(tmp_path), 6)
+
+    async def get_album_meta(item_id):
+        return album
+
+    obj.client.get_album_meta = get_album_meta
+
+    async def get_format(*args, **kwargs):
+        return ("flac", True, 16, 44100)
+
+    monkeypatch.setattr(obj, "_get_format", get_format)
+    ordem = []
+
+    async def fake_cover(*args, **kwargs):
+        ordem.append("capa")
+        dl_mod.ui.ok("Capa salva")
+        return "Apple/iTunes"
+
+    async def fake_process_track(*args, **kwargs):
+        ordem.append("audio")
+        return True
+
+    monkeypatch.setattr(dl_mod, "_get_cover_and_embed", fake_cover)
+    monkeypatch.setattr(obj, "_process_track", fake_process_track)
+
+    assert await obj.download_release() is True
+    saida = capsys.readouterr().out
+    assert ordem == ["capa", "audio"]
+    assert saida.index("Capa salva") < saida.index("Gerando Digital Booklet")
+    assert saida.index("Gerando Digital Booklet") < saida.index(
+        "Concluído: Digital Booklet.txt"
+    )
+
+
+def test_rotulo_letra_bilingue_consistente_nas_superficies(monkeypatch):
+    # Mesmo fato, formato de cada superfície já usado no qobuz:
+    # sequencial/paralelo `BILINGUAL · sincronizadas · via X`,
+    # retroativo/resumo `bilíngue ... via X`, Atalho `sync/tradução`;
+    # sem bilíngue, nenhum deles inventa tradução.
+    from types import SimpleNamespace
+
+    from qobuz_dl import downloader as dl_mod
+    from qobuz_dl.auxiliares import atalho
+    from qobuz_dl.letras import retro_tagger
+
+    bilingue = SimpleNamespace(source="Qobuz", bilingual=True)
+    simples = SimpleNamespace(source="Qobuz", bilingual=False)
+    for ok in (True, False):  # sucesso E falha de gravar
+        _, msg = LyricsEngine._delivery_message(bilingue, True, True, ok, "[01] T")
+        assert "BILINGUAL" in msg and "sincronizadas" in msg
+        assert "via Qobuz" in msg
+        _, msg = LyricsEngine._delivery_message(simples, True, True, ok, "[01] T")
+        assert "BILINGUAL" not in msg and "sincronizadas" in msg
+
+    estado = {
+        "has_lyrics": True,
+        "is_synced": True,
+        "language": "en+pt",
+        "is_bilingual": True,
+        "source": "Qobuz",
+    }
+    assert "bilíngue" in retro_tagger._descrever_letra(estado)
+    assert "via Qobuz" in retro_tagger._descrever_letra(estado)
+    resultado = {
+        "success": True,
+        "synchronized": True,
+        "language": "en+pt",
+        "bilingual": True,
+        "source": "Qobuz",
+    }
+    assert "bilíngue" in retro_tagger._descrever_resultado(resultado)
+    report = dl_mod._build_letras_report(resultado, "pt", None)
+    assert report["bilingue"] is True and report["fonte"] == "Qobuz"
+    evento = dl_mod._resultado_letra_evento(resultado)
+    assert evento["traducao"]
+    assert (
+        atalho.etapa_resultado_letra(
+            evento["provedor"], evento["sincronizada"], evento["traducao"]
+        )
+        == "Qobuz sync/tradução"
+    )
+    simples_resultado = {**resultado, "language": "en", "bilingual": False}
+    assert (
+        dl_mod._build_letras_report(simples_resultado, "pt", None)["bilingue"] is False
+    )
+    assert dl_mod._resultado_letra_evento(simples_resultado)["traducao"] == ""
