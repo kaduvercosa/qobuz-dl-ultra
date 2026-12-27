@@ -2,10 +2,9 @@
 
 Antes, só o JSON de letras do Qobuz era paralelo: a cascata externa
 de provedores só começava depois do download+tags e somava inteira
-ao tempo da faixa. A capa do álbum/faixa também serializava o início.
-Agora a busca da letra é pré-busca capturada (sem gravar/imprimir) e
-a entrega acontece no pós; a capa roda como tarefa e cada faixa só
-espera por ela ao gravar as tags.
+ao tempo da faixa. Agora a busca da letra é pré-busca capturada (sem
+gravar/imprimir) e a entrega acontece no pós; a capa resolve ANTES
+do áudio (informação primeiro, prazo nomeado sem travar o lote).
 """
 
 import argparse
@@ -252,3 +251,46 @@ def test_ordem_da_cascata_de_letras_e_a_compartilhada():
     assert LyricsEngine.TRANSLATING_PROVIDERS == LyricsEngine.TRANSLATION_SEEKERS
     # Orçamento de espera por fonte (cooldown/retries), não teto total.
     assert le.LYRICS_NETWORK_BUDGET == 15.0
+
+
+def test_capa_primeiro_antes_do_audio_prazo_e_falha(monkeypatch, capsys):
+    import asyncio
+
+    from qobuz_dl.downloads import downloader as dl_mod
+
+    monkeypatch.setattr(dl_mod, "PRAZO_CAPA_ANTES_AUDIO_S", 0.05)
+
+    async def cenario():
+        ordem = []
+
+        async def capa():
+            await asyncio.sleep(0.01)
+            ordem.append("capa")
+            return "Apple"
+
+        origem = await dl_mod.aguardar_capa_antes_audio(asyncio.ensure_future(capa()))
+        ordem.append("audio")
+        assert origem == "Apple"
+        assert ordem == ["capa", "audio"]  # capa conclui antes do áudio
+
+        async def capa_lenta():
+            await asyncio.sleep(0.3)
+            ordem.append("capa-lenta")
+            return "Qobuz"
+
+        tarefa = asyncio.ensure_future(capa_lenta())
+        assert await dl_mod.aguardar_capa_antes_audio(tarefa) is None
+        ordem.append("audio-sem-esperar")  # prazo: lote não trava
+        await tarefa
+
+        async def capa_falha():
+            raise RuntimeError("sem capa")
+
+        tarefa = asyncio.ensure_future(capa_falha())
+        assert await dl_mod.aguardar_capa_antes_audio(tarefa) is None
+        assert await dl_mod.aguardar_capa_antes_audio(None) is None
+        return ordem
+
+    ordem = asyncio.run(cenario())
+    assert ordem.index("audio-sem-esperar") < ordem.index("capa-lenta")
+    assert "áudio começou sem esperar" in capsys.readouterr().out
