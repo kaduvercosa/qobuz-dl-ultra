@@ -2200,19 +2200,24 @@ class Download:
                     return "existing"
                 return await process_track(idx, track)
 
-            # Capa primeiro, informação primeiro: só espera se há
-            # faixa p/ baixar (existente completo/retry filtrado não
-            # paga a espera); vencido o prazo, o áudio larga mesmo.
-            _so_estas_album = getattr(self, "only_track_ids", None)
-            if any(
-                str(t.get("id", "")) not in completed_ids
-                and (_so_estas_album is None or str(t.get("id", "")) in _so_estas_album)
-                for t in album_tracks
-            ):
-                _origem_capa = await aguardar_capa_antes_audio(cover_task)
-                if _origem_capa is not None:
-                    cover_source = _origem_capa
             try:
+                # Capa primeiro, informação primeiro: só espera se há
+                # faixa p/ baixar (existente completo/retry filtrado
+                # não paga a espera); vencido o prazo, o áudio larga
+                # mesmo. Dentro do try: Ctrl+C na espera marca o
+                # álbum abortado, nunca completo (devin PR #142).
+                _so_estas_album = getattr(self, "only_track_ids", None)
+                if any(
+                    str(t.get("id", "")) not in completed_ids
+                    and (
+                        _so_estas_album is None
+                        or str(t.get("id", "")) in _so_estas_album
+                    )
+                    for t in album_tracks
+                ):
+                    _origem_capa = await aguardar_capa_antes_audio(cover_task)
+                    if _origem_capa is not None:
+                        cover_source = _origem_capa
                 pending_results = await run_bounded(
                     album_track_items,
                     _bounded_process_track,
@@ -3083,7 +3088,10 @@ class Download:
 
                 embed_cover_path = None
                 if self.settings.embed_art:
-                    unique_embed_name = f".embed_{self.item_id}.jpg"
+                    # Único por ocorrência: faixa repetida em
+                    # playlist paralela não apaga o embed da outra
+                    # ao ser descartada como duplicata (devin #142).
+                    unique_embed_name = f".embed_{self.item_id}_{id(self):x}.jpg"
                     embed_cover_path = os.path.join(dirn, unique_embed_name)
                 elif notas_capa is None:
                     ui.skip("Pulando arte incorporada")
