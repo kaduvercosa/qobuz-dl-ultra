@@ -1170,8 +1170,7 @@ async def aguardar_capa_antes_audio(cover_task: Any) -> Any:
         )
     except asyncio.TimeoutError:
         ui.skip(
-            f"Capa: demorou mais de {PRAZO_CAPA_ANTES_AUDIO_S:g}s; "
-            "áudio começou sem esperar"
+            f"Capa: demorou mais de {PRAZO_CAPA_ANTES_AUDIO_S:g}s; seguindo sem esperar"
         )
         return None
     except asyncio.CancelledError:
@@ -1963,20 +1962,9 @@ class Download:
             logger.debug(f"Nao foi possivel instalar handler de SIGINT: {e}")
 
         try:
-            self._generate_tracklist(
-                album_meta,
-                dirn,
-                album_title,
-                file_format,
-                bit_depth,
-                sampling_rate,
-                qualidade_rotulo=(
-                    _agregado_catalogo.texto_resumo()
-                    if _agregado_catalogo.distintas
-                    else quality_request_label(self.quality)
-                ),
-            )
-
+            # Informação da capa PRIMEIRO na preparação do álbum, acima
+            # do Digital Booklet: a capa é procurada (uma vez) e
+            # aguardada com prazo antes de booklet/goodies/áudios.
             if self.settings.no_cover:
                 ui.skip("Pulando capa")
 
@@ -1984,6 +1972,7 @@ class Download:
             # gravada (antes ficava sem valor e levantava NameError).
             cover_source = None
             cover_task = None
+            _capa_aguardada = False
             if self.settings.no_cover and not self.settings.embed_art:
                 pass
             else:
@@ -2034,6 +2023,30 @@ class Download:
                         apple_links.finalizar_captura(_apple_cap, album_meta.get("id"))
 
                 cover_task = asyncio.create_task(_buscar_capa_album())
+
+            # Aguarda a capa (prazo nomeado) ANTES do booklet: a linha
+            # da capa (`Capa salva`/fallback/sem-capa/aviso de demora)
+            # sai acima de `Gerando Digital Booklet...`, sempre. Vencido
+            # o prazo, o aviso já saiu primeiro e a busca segue; a
+            # espera não se repete antes das faixas.
+            _origem_capa_prep = await aguardar_capa_antes_audio(cover_task)
+            _capa_aguardada = cover_task is not None
+            if _origem_capa_prep is not None:
+                cover_source = _origem_capa_prep
+
+            self._generate_tracklist(
+                album_meta,
+                dirn,
+                album_title,
+                file_format,
+                bit_depth,
+                sampling_rate,
+                qualidade_rotulo=(
+                    _agregado_catalogo.texto_resumo()
+                    if _agregado_catalogo.distintas
+                    else quality_request_label(self.quality)
+                ),
+            )
 
             if "goodies" in album_meta:
                 await _download_goodies(
@@ -2201,13 +2214,12 @@ class Download:
                 return await process_track(idx, track)
 
             try:
-                # Capa primeiro, informação primeiro: só espera se há
-                # faixa p/ baixar (existente completo/retry filtrado
-                # não paga a espera); vencido o prazo, o áudio larga
-                # mesmo. Dentro do try: Ctrl+C na espera marca o
-                # álbum abortado, nunca completo (devin PR #142).
+                # A capa já foi aguardada na preparação (antes do
+                # booklet); aqui só espera de novo quem não aguardou.
+                # Dentro do try: Ctrl+C na espera marca o álbum
+                # abortado, nunca completo (devin PR #142).
                 _so_estas_album = getattr(self, "only_track_ids", None)
-                if any(
+                if not _capa_aguardada and any(
                     str(t.get("id", "")) not in completed_ids
                     and (
                         _so_estas_album is None
@@ -3248,16 +3260,17 @@ class Download:
 
                 is_mp3 = True if int(self.quality) == 5 else False
 
-                # Faixa avulsa: separa as capas (preparação) da faixa, como no
-                # álbum. Em playlist/lote não há fase de preparação -- as
-                # faixas se intercalam --, então ali não entra linha em branco.
-                if not getattr(self, "is_playlist", False):
-                    ui.separator()
-
                 letras_info: dict[str, object] = {}
                 _origem_capa = await aguardar_capa_antes_audio(cover_task)
                 if _origem_capa is not None:
                     cover_source = _origem_capa
+
+                # Faixa avulsa: separa a preparação (capa primeiro,
+                # informação acima) da faixa, como no álbum. Em
+                # playlist/lote não há fase de preparação -- as faixas
+                # se intercalam --, então ali não entra linha em branco.
+                if not getattr(self, "is_playlist", False):
+                    ui.separator()
                 try:
                     success = await self._download_and_tag(
                         dirn,

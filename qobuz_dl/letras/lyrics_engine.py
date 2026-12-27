@@ -518,6 +518,41 @@ class LyricsEngine(_nucleo.LyricsEngine):
     def _provider_megalobiz(self, query: Any) -> Any:
         return _validar_candidata(super()._provider_megalobiz(query), query)
 
+    @staticmethod
+    def _delivery_message(
+        candidate: Any,
+        embed_lyrics: Any,
+        save_lrc: Any,
+        ok: Any,
+        ident: str = "",
+        terminal: Any = None,
+        save_ttml: Any = False,
+        embedded_ttml: Any = False,
+    ) -> Any:
+        # Rótulo da letra igual em sucesso e falha: bilíngue diz
+        # `BILINGUAL · sincronizadas · via X`, sem bilíngue só
+        # `sincronizadas · via X`. O núcleo publicado omite o
+        # BILINGUAL na falha de gravar; ponte local até o núcleo
+        # igualar (sucesso continua direto do núcleo).
+        if ok or not getattr(candidate, "bilingual", False):
+            return _nucleo.LyricsEngine._delivery_message(
+                candidate,
+                embed_lyrics,
+                save_lrc,
+                ok,
+                ident,
+                terminal,
+                save_ttml=save_ttml,
+                embedded_ttml=embedded_ttml,
+            )
+        terminal = terminal or _ui_padrao
+        nome = f" {ident}" if ident else ""
+        ramo = f" {terminal.tree_last()} "
+        return "error", terminal.tail(
+            f"{ramo}Falha ao gravar letras:{nome}",
+            terminal.join_meta("BILINGUAL", "sincronizadas", f"via {candidate.source}"),
+        )
+
     def _deliver(
         self, file_path: Any, candidate: Any, result: Any, *args: Any, **kwargs: Any
     ) -> Any:
