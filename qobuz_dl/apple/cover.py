@@ -137,6 +137,13 @@ except ImportError:  # ultra-core < 0.9.2: sem cache de capa p/ limpar
         """Sem efeito no núcleo antigo (não há cache de capa)."""
 
 
+try:
+    from ultra_core.apple.capa import (
+        extrair_essencia_album as extrair_essencia_album,
+    )
+except ImportError:  # ultra-core publicado antigo: sem essência de álbum
+    extrair_essencia_album = extrair_essencia
+
 from qobuz_dl.apple_vocabulario import VOCABULARIO_QOBUZ
 from qobuz_dl.http_download import make_client
 
