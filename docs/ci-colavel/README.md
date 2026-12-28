@@ -7,13 +7,19 @@ mesmo nome em `.github/workflows/` deste repositório
 (`kaduvercosa/qobuz-dl-ultra`). Depois de colar, conferir um run verde
 na aba Actions antes de afirmar que o workflow existe.
 
-Estado conferido em 2026-12-24 contra a `master`: **todos** os
+Estado conferido em 2026-12-28 contra a `master`: **todos** os 12
 workflows ativos têm modelo aqui, **byte a byte idênticos** aos de
 mesmo nome em `.github/workflows/` (conferido arquivo a arquivo,
 incluindo `changelog.yml` com artifact, `publicar-wiki.yml`,
 `dependabot-auto-merge.yml` e os canários `tests-python-novo.yml`
 3.15t/3.16-dev e `arm64-semanal.yml`). Nenhum modelo aguardando
-colagem nesta conferência. O Ruff é um arquivo só desde 2026-12-24:
+colagem nesta conferência. Em 2026-12-28 o PR #144 do Dependabot
+subiu `dawidd6/action-send-mail` v24 -> v25 só nos ativos
+(`canary.yaml` 1x, `tests.yml` 4x) e os modelos ficaram em v24;
+sincronizados na mesma data, e a paridade agora é travada por teste
+(`tests/unit/test_ci_colavel.py`, igual ao irmão tidal-dl-ultra):
+workflow ativo alterado, novo ou removido sem sincronizar o modelo
+reprova no CI, inclusive bump do Dependabot que só toca o ativo. O Ruff é um arquivo só desde 2026-12-24:
 o antigo `ruff-autofix.yml` foi absorvido pelo `ruff.yml` unificado
 (job `conferir` bloqueante em push/PR; job `corrigir` só no disparo
 manual com `corrigir: true`) e removido da `master` após o merge da
