@@ -43,6 +43,12 @@ from qobuz_dl.apple.cover import (  # noqa: F401  (reexporta o que foi movido)
     termo_de_busca,
     titulo_album_comparavel,
 )
+
+try:
+    from qobuz_dl.apple.cover import extrair_essencia_album  # noqa: F401
+except ImportError:  # ultra-core publicado antigo: sem essência de álbum
+    extrair_essencia_album = extrair_essencia  # type: ignore[assignment]
+
 from qobuz_dl.configuracao import perfil
 from qobuz_dl.ui.color import INFO as CYAN
 from qobuz_dl.ui.color import OFF, RED
