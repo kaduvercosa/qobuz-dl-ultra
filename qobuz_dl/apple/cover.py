@@ -137,6 +137,10 @@ except ImportError:  # ultra-core < 0.9.2: sem cache de capa p/ limpar
         """Sem efeito no núcleo antigo (não há cache de capa)."""
 
 
+# Essência de álbum do núcleo novo; no publicado antigo, a comum.
+# Via getattr p/ o mypy não reprovar em nenhuma das duas versões.
+extrair_essencia_album = getattr(_nucleo, "extrair_essencia_album", extrair_essencia)
+
 from qobuz_dl.apple_vocabulario import VOCABULARIO_QOBUZ
 from qobuz_dl.http_download import make_client
 
