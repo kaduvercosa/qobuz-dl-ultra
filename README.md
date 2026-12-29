@@ -380,6 +380,8 @@ python -m qobuz_dl dl list.txt
 
 **Retroativos sem rede e com limite:** `qobuz-dl tags --offline "PASTA"` só normaliza as tags que já estão nos arquivos (número/total, COMMENT na ordem canônica das categorias 01–08 com as link tags derivadas dele e multivalorado conforme `--multi-tags`), sem consultar o Qobuz nem a Apple e sem precisar de login — a capa não é pesquisada. `tags --limit N` e `lyrics --limit N` processam no máximo N arquivos, e `lyrics --force` substitui letras já existentes. `--concurrency N` é alias de `--max-workers N` em todos os comandos, igual ao tidal-dl-ultra.
 
+**Ordenação pelo título/álbum exatos (na `master` ainda não lançada; a 2.8.3 do PyPI segue como estava):** `TITLESORT` é cópia exata do `TITLE` final e `ALBUMSORT` cópia exata do `ALBUM` final, sem código de ordenação próprio — assim "Die On This Hill" ordena na letra D, e não na O (player que trata "Die" como artigo alemão). Vale no download, no `--tag-only` e no `tags` retroativo (catálogo e `--offline`, que corrige código antigo errado/duplicado/legado); desligar o título (`no_track_title_tag`/`no_album_title_tag`) remove o sort junto. `ARTISTSORT`/`ALBUMARTISTSORT` seguem como hoje.
+
 **Filtro por data e só-tags:** `qobuz-dl dl URL --since 2020 --before 2021-06-30` baixa só lançamentos do intervalo (inclusivo nos dois lados; ano isolado vale o ano inteiro; também `since_date`/`before_date` no `config.ini`). `qobuz-dl dl URL --tag-only` reaplica as tags nos arquivos já baixados sem baixar áudio, capa ou letra (ausente pula com aviso).
 
 **Blacklist de Discografia e Modo Anti-Spam:**

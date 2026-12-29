@@ -273,6 +273,17 @@ _M4A_TEXTO = {
 _M4A_TEXTO_INVERSO = {atomo: chave for chave, atomo in _M4A_TEXTO.items()}
 _M4A_FREEFORM_PREFIXO = "----:com.apple.iTunes:"
 _PARES_NUMERO = (("TRACKNUMBER", "TRACKTOTAL"), ("DISCNUMBER", "DISCTOTAL"))
+# Campos de ordenação com representação canônica própria (MP3
+# TSOT/TSOA/TSOP/TSO2, M4A sonm/soal/soar/soaa, Vorbis a própria
+# chave): ao gravar/remover um deles, a representação velha
+# (TXXX:<campo>/freeform em qualquer caixa/namespace) sai junto --
+# senão o player que lê a velha continua ordenando pelo código
+# antigo/duplicado. TITLESORT/ALBUMSORT são cópia exata de
+# TITLE/ALBUM (quem monta é metadata/retro_tags); ARTISTSORT/
+# ALBUMARTISTSORT seguem como hoje, só a representação é limpa.
+_CAMPOS_ORDENACAO = frozenset(
+    {"TITLESORT", "ALBUMSORT", "ARTISTSORT", "ALBUMARTISTSORT"}
+)
 
 
 def _formato(caminho: str) -> str:
@@ -310,6 +321,7 @@ def _ler_id3(
     audio: id3.ID3, vocabulario: VocabularioServico | None
 ) -> dict[str, list[str]]:
     resultado: dict[str, list[str]] = {}
+    canonicas: set[str] = set()
     descricoes_link = (
         {descricao: campo for _, campo, descricao in vocabulario.links}
         if vocabulario
@@ -321,7 +333,10 @@ def _ler_id3(
             continue
         if fid == "TXXX":
             chave = _MB_TXXX_INVERSO.get(frame.desc, frame.desc.upper())
-            resultado[chave] = [str(v) for v in frame.text]
+            # Canônica presente manda: TXXX equivalente é legado de
+            # outro editor e não sobrescreve o frame padrão.
+            if chave not in canonicas:
+                resultado[chave] = [str(v) for v in frame.text]
         elif fid == "WXXX":
             chave = descricoes_link.get(frame.desc, frame.desc.upper())
             resultado[chave] = [str(frame.url)]
@@ -348,11 +363,13 @@ def _ler_id3(
         elif isinstance(frame, id3.TextFrame):
             chave = _ID3_TEXTO_INVERSO.get(fid, fid)
             resultado[chave] = [str(v) for v in getattr(frame, "text", [])]
+            canonicas.add(chave)
     return resultado
 
 
 def _ler_m4a(audio: MP4) -> dict[str, list[str]]:
     resultado: dict[str, list[str]] = {}
+    canonicas: set[str] = set()
     tags_brutas: Any = audio.tags
     tags_m4a: Any = tags_brutas or {}
     for atomo, bruto in tags_m4a.items():
@@ -374,9 +391,14 @@ def _ler_m4a(audio: MP4) -> dict[str, list[str]]:
             resultado["COMPILATION"] = ["1" if v else "0" for v in valores]
         elif atomo.startswith("----:"):
             chave = atomo.rsplit(":", 1)[-1].upper()
-            resultado[chave] = [bytes(v).decode("utf-8", "replace") for v in valores]
+            # Átomo canônico presente manda sobre o freeform legado.
+            if chave not in canonicas:
+                resultado[chave] = [
+                    bytes(v).decode("utf-8", "replace") for v in valores
+                ]
         elif atomo in _M4A_TEXTO_INVERSO:
             resultado[_M4A_TEXTO_INVERSO[atomo]] = [str(v) for v in valores]
+            canonicas.add(_M4A_TEXTO_INVERSO[atomo])
         else:
             resultado[atomo] = [str(v) for v in valores]
     return resultado
@@ -437,6 +459,10 @@ def _remover_chave_id3(
 ) -> None:
     if chave in _ID3_TEXTO:
         audio.delall(_ID3_TEXTO[chave].__name__)
+        if chave in _CAMPOS_ORDENACAO:
+            for frame in list(audio.getall("TXXX")):
+                if frame.desc.upper() == chave:
+                    del audio[frame.HashKey]
     elif chave in ("TRACKNUMBER", "TRACKTOTAL"):
         audio.delall("TRCK")
     elif chave in ("DISCNUMBER", "DISCTOTAL"):
@@ -598,6 +624,17 @@ def _inteiro(texto: str | None, padrao: int = 0) -> int:
         return padrao
 
 
+def _remover_livres_m4a(audio: MP4, chave: str) -> None:
+    """Apaga freeforms ``----:*:<chave>`` (qualquer namespace/caixa)."""
+    tags_m4a: Any = audio.tags
+    for atomo in list((tags_m4a or {}).keys()):
+        if (
+            str(atomo).startswith("----:")
+            and str(atomo).rsplit(":", 1)[-1].upper() == chave
+        ):
+            audio.pop(atomo, None)
+
+
 def _aplicar_m4a(
     audio: MP4,
     novas: dict[str, list[str]],
@@ -622,11 +659,15 @@ def _aplicar_m4a(
     for chave in opcoes.remover_chaves:
         if chave not in explicitas:
             audio.pop(_atomo_m4a(chave), None)
+            if chave in _CAMPOS_ORDENACAO:
+                _remover_livres_m4a(audio, chave)
     for chave, valores in novas.items():
         if chave in ("TRACKNUMBER", "TRACKTOTAL", "DISCNUMBER", "DISCTOTAL", "YEAR"):
             continue
         atomo = _atomo_m4a(chave)
         audio.pop(atomo, None)
+        if chave in _CAMPOS_ORDENACAO:
+            _remover_livres_m4a(audio, chave)
         if not valores:
             continue
         if atomo == "tmpo":

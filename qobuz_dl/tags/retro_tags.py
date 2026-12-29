@@ -1297,7 +1297,7 @@ _CAMPOS_NORMALIZADOS_OFFLINE = frozenset(
 )
 
 
-def _dicionario_offline(antes, settings):
+def _dicionario_offline(antes, settings, caminho=None):
     """Dicionário a regravar offline, a partir das tags que já estão lá.
 
     Campo multivalorado com um valor só vai como texto: quem decide quebrar
@@ -1306,6 +1306,10 @@ def _dicionario_offline(antes, settings):
     ficam como lista. O COMMENT sai na ordem canônica do endereço fixo
     (categorias 01-08), preservando valores e notas: offline também
     força a ordem, e a segunda execução não muda nada.
+    TITLESORT/ALBUMSORT viram cópia exata do TITLE/ALBUM local
+    (código antigo errado/duplicado corrigido; toggle de título
+    ligado remove os dois, via ``remover_chaves`` de quem chama;
+    fonte vazia nunca apaga o sort existente).
     """
     from ultra_core.tags import CAMPOS_MULTI_VALOR_PADRAO
 
@@ -1330,6 +1334,28 @@ def _dicionario_offline(antes, settings):
             bruto[chave] = valores[0]
         else:
             bruto[chave] = list(valores)
+    # Sort exato da fonte que fica: com caminho, a fonte é o
+    # TITLE/ALBUM canônico do arquivo (a leitura de antes pode ter
+    # fundido a representação legada por cima); sem caminho, o
+    # próprio dicionário. Canônica presente corrige também a fonte
+    # regravada, p/ TITLE e TITLESORT não divergirem.
+    fontes = metadata.fontes_sort_locais(caminho) if caminho else {}
+    for campo_sort, campo_fonte, _quadro, _toggle in metadata._CAMPOS_SORT_EXATO:
+        if campo_sort in removidas:
+            bruto.pop(campo_sort, None)
+            continue
+        canonica = fontes.get(campo_sort)
+        if canonica and campo_fonte not in removidas:
+            bruto[campo_fonte] = canonica
+        fonte_final = bruto.get(campo_fonte)
+        if isinstance(fonte_final, (list, tuple)):
+            fonte_final = metadata._primeiro_valor(fonte_final)
+        if fonte_final and str(fonte_final).strip():
+            bruto[campo_sort] = str(fonte_final)
+        elif campo_sort in bruto and not str(bruto[campo_sort]).strip():
+            # Sort vazio não apaga o existente: fora do dicionário,
+            # a chave é preservada como está.
+            del bruto[campo_sort]
     return metadata._tags_para_nucleo(bruto, None, settings)
 
 
@@ -1526,7 +1552,7 @@ async def _normalizar_offline(
         return ler_tags(file_path, link_tags.VOCABULARIO)
 
     antes = await loop.run_in_executor(None, _ler_antes)
-    dicionario = _dicionario_offline(antes, settings)
+    dicionario = _dicionario_offline(antes, settings, caminho=file_path)
     replaygain_detalhe = await _completar_replaygain_offline(
         file_path,
         dicionario,

@@ -193,10 +193,9 @@ FLAC_MAX_BLOCKSIZE = 16777215
 # # Chaves do dicionário que o MP3 grava (e em qual frame). A escrita é do
 # # núcleo (`gravar_tags`, cujo mapeamento ID3 coincide com este para estas
 # # chaves); esta tabela continua sendo o FILTRO do MP3 em `tag_mp3`: chave
-# # fora dela (COMPILATION, *SORT, EXPLICIT, COVER_SOURCE...) não vira frame,
-# # como sempre foi -- o núcleo gravaria tudo em TXXX/frames próprios, o que
-# # mudaria o arquivo. IDs do MusicBrainz entram à parte (padrão Picard, que
-# # o núcleo também grava).
+# # fora dela não vira frame, como sempre foi -- o núcleo gravaria tudo
+# # em TXXX/frames próprios, o que mudaria o arquivo. IDs do MusicBrainz
+# # entram à parte (padrão Picard, que o núcleo também grava).
 ID3_LEGEND = {
     "albumartist": id3.TPE2,
     "album": id3.TALB,
@@ -234,6 +233,8 @@ ID3_LEGEND = {
     "work": id3.TIT1,
     "artistsort": id3.TSOP,
     "albumartistsort": id3.TSO2,
+    "titlesort": id3.TSOT,
+    "albumsort": id3.TSOA,
     "compilation": id3.TCMP,
     "explicit": id3.TXXX,
     "rating": id3.TXXX,
@@ -1451,9 +1452,9 @@ _CHAVES_BOOLEANAS = frozenset({"EXPLICIT", "ITUNESADVISORY", "RATING", "COMPILAT
 # no arquivo, inclusive a que uma gravação anterior deixou lá.
 _TOGGLES_REMOVER: dict[str, tuple[str, ...]] = {
     "no_album_artist_tag": ("ALBUMARTIST", "ALBUMARTISTSORT"),
-    "no_album_title_tag": ("ALBUM",),
+    "no_album_title_tag": ("ALBUM", "ALBUMSORT"),
     "no_track_artist_tag": ("ARTIST", "ARTISTSORT"),
-    "no_track_title_tag": ("TITLE",),
+    "no_track_title_tag": ("TITLE", "TITLESORT"),
     "no_release_date_tag": ("DATE",),
     "no_media_type_tag": ("MEDIATYPE",),
     "no_release_type_tag": ("RELEASETYPE",),
@@ -1490,6 +1491,124 @@ def _chaves_removidas_por_toggle(settings: Any) -> tuple[str, ...]:
         if getattr(settings, toggle, False):
             removidas.extend(chaves)
     return tuple(removidas)
+
+
+# TITLESORT/ALBUMSORT são cópia exata do TITLE/ALBUM que fica no
+# arquivo, sem código de ordenação próprio: gerar código tirando
+# artigo inicial fazia o player ordenar "Die On This Hill" na letra
+# O ("Die" lido como artigo alemão). ARTISTSORT/ALBUMARTISTSORT
+# seguem como sempre foram (nome de ordenação do artista).
+_CAMPOS_SORT_EXATO = (
+    ("TITLESORT", "TITLE", "TIT2", "no_track_title_tag"),
+    ("ALBUMSORT", "ALBUM", "TALB", "no_album_title_tag"),
+)
+
+
+def _primeiro_valor(valores: Any) -> str:
+    for valor in valores or []:
+        if str(valor).strip():
+            return str(valor)
+    return ""
+
+
+def _fontes_sort_do_objeto(audio: Any, formato: str) -> dict[str, str | None]:
+    """TITLE/ALBUM locais por campo de ordenação, do objeto já aberto.
+
+    Representação canônica presente manda (chave Vorbis, TIT2/TALB,
+    ©nam/©alb); sem ela, vale a última tag livre equivalente
+    (``TXXX:TITLE``/freeform em qualquer caixa/namespace), que é a
+    que a leitura da biblioteca exibe. ``None`` = canônica presente
+    mas vazia (o TITLE/ALBUM final é vazio: não inventar sort nem
+    apagar o existente); ``""`` = sem fonte nenhuma.
+    """
+    fontes: dict[str, str | None] = {}
+    for campo_sort, campo_fonte, quadro, _toggle in _CAMPOS_SORT_EXATO:
+        valores: list[str] | None = None
+        if formato == "flac":
+            if campo_fonte in audio:
+                valores = [str(v) for v in audio[campo_fonte]]
+        elif formato == "m4a":
+            atomo = "\xa9nam" if campo_fonte == "TITLE" else "\xa9alb"
+            tags_m4a = audio.tags or {}
+            if atomo in tags_m4a:
+                valores = [str(v) for v in tags_m4a[atomo]]
+            else:
+                livres = [
+                    [
+                        v.decode("utf-8", "replace") if isinstance(v, bytes) else str(v)
+                        for v in tags_m4a[chave]
+                    ]
+                    for chave in tags_m4a
+                    if str(chave).startswith("----:")
+                    and str(chave).rsplit(":", 1)[-1].upper() == campo_fonte
+                ]
+                valores = livres[-1] if livres else None
+        else:  # mp3: ``audio`` é o ID3
+            frame = audio.get(quadro)
+            if frame is not None:
+                valores = [str(v) for v in frame.text]
+            else:
+                livres_mp3 = [
+                    [str(v) for v in quadro_livre.text]
+                    for quadro_livre in audio.getall("TXXX")
+                    if str(getattr(quadro_livre, "desc", "")).upper() == campo_fonte
+                ]
+                valores = livres_mp3[-1] if livres_mp3 else None
+        if valores is None:
+            fontes[campo_sort] = ""
+        else:
+            fontes[campo_sort] = _primeiro_valor(valores) or None
+    return fontes
+
+
+def fontes_sort_locais(caminho: Any) -> dict[str, str | None]:
+    """Como :func:`_fontes_sort_do_objeto`, abrindo o arquivo pelo caminho.
+
+    Para o retroativo offline, cuja leitura de antes pode vir do
+    núcleo (que funde canônica e legada sem precedência): a fonte do
+    sort tem que ser o TITLE/ALBUM canônico que fica no arquivo.
+    Arquivo ilegível devolve fontes vazias (nada é inventado).
+    """
+    extensao = os.path.splitext(str(caminho))[1].lower()
+    try:
+        if extensao == ".flac":
+            return _fontes_sort_do_objeto(FLAC(str(caminho)), "flac")
+        if extensao in (".m4a", ".mp4"):
+            from mutagen.mp4 import MP4
+
+            return _fontes_sort_do_objeto(MP4(str(caminho)), "m4a")
+        if extensao == ".mp3":
+            return _fontes_sort_do_objeto(id3.ID3(str(caminho)), "mp3")
+    except Exception:
+        pass
+    return {campo_sort: "" for campo_sort, *_resto in _CAMPOS_SORT_EXATO}
+
+
+def _completar_sort_fonte_local(
+    tags: dict, audio: Any, formato: str, settings: Any
+) -> None:
+    """Preenche TITLESORT/ALBUMSORT ausentes pela fonte local.
+
+    Catálogo sem título/álbum não apaga o TITLE/ALBUM do arquivo
+    (vazio nunca apaga, inclusive só-espaços, que a normalização
+    leria como ordem de remover); o sort é cópia exata do que fica.
+    Toggle de título ligado não grava sort (a remoção é do
+    ``_TOGGLES_REMOVER``).
+    """
+    fontes = _fontes_sort_do_objeto(audio, formato)
+    for campo_sort, campo_fonte, _quadro, toggle in _CAMPOS_SORT_EXATO:
+        if getattr(settings, toggle, False):
+            continue
+        if campo_fonte in tags and not str(tags[campo_fonte]).strip():
+            del tags[campo_fonte]
+        atual = tags.get(campo_sort)
+        if atual and str(atual).strip():
+            continue
+        if campo_sort in tags:
+            del tags[campo_sort]
+        fonte = fontes.get(campo_sort)
+        if fonte:
+            tags[campo_sort] = fonte
 
 
 def _tags_para_nucleo(tags: dict, multi_out: Any, settings: Any) -> dict:
@@ -1600,6 +1719,8 @@ def tag_flac(
         multi_out=multi_out,
         istrack=istrack,
     )
+    # Catálogo sem título/álbum: sort exato do TITLE/ALBUM local.
+    _completar_sort_fonte_local(tags, audio, "flac", settings)
     # COVER_SOURCE é decidido junto do COMMENT (abaixo), quando se sabe se
     # há capa de fato para embutir.
 
@@ -1846,6 +1967,8 @@ def tag_mp3(
         multi_out=multi_out,
         istrack=istrack,
     )
+    # Catálogo sem título/álbum: sort exato do TITLE/ALBUM local.
+    _completar_sort_fonte_local(tags, audio, "mp3", settings)
     # COVER_SOURCE é decidido junto do COMMENT (abaixo), quando se sabe se
     # há capa de fato para embutir -- igual ao FLAC.
 
@@ -2373,6 +2496,10 @@ def _get_tags_to_add(
         tags["ALBUM"] = _get_title_with_version(
             title=qobuz_album.get("title", ""), version=qobuz_album.get("version", "")
         )
+        # Ordenação exata: cópia do ALBUM final, sem código próprio
+        # (tirar artigo inicial ordenava "Die ..." na letra errada).
+        if str(tags["ALBUM"]).strip():
+            tags["ALBUMSORT"] = tags["ALBUM"]
 
     # Flag de conteúdo explícito SOMENTE da faixa atual
     is_explicit_track = bool(qobuz_item.get("parental_warning", False))
@@ -2384,6 +2511,9 @@ def _get_tags_to_add(
         if is_explicit_track:
             track_title += " 🅴"
         tags["TITLE"] = track_title
+        # Ordenação exata: cópia do TITLE final (versão e 🅴 inclusos).
+        if str(track_title).strip():
+            tags["TITLESORT"] = track_title
 
     if not settings.no_album_artist_tag:
         # Faixa individual: prioriza o performer da faixa.

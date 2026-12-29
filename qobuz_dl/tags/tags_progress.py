@@ -41,7 +41,9 @@ FILE_NAME = "tags_progress.json"  # formato antigo (todas as pastas num JSON)
 DIR_NAME = "tags_progress"
 # Versão 2: o `tags` passou a gravar os links do Apple Music no COMMENT; subir a
 # versão descarta o progresso antigo, e o --incremental refaz os arquivos já prontos.
-VERSION = 2
+# Versão 3: TITLESORT/ALBUMSORT exatos (cópia de TITLE/ALBUM) -- sem subir, o
+# --incremental pulava arquivo já feito e o código de ordenação errado ficava.
+VERSION = 3
 # Mantido por compatibilidade: o diário append-only grava cada marca na
 # hora (custo constante), sem esperar N arquivos. A compactação do snapshot
 # acontece no fim da execução ou quando o diário passa de
