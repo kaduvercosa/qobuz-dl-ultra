@@ -1024,12 +1024,20 @@ class TestSeparator:
     def test_nao_escreve_depois_da_caixa_que_ja_termina_em_branco(
         self, estado_limpo, saida, colunas
     ):
+        # Um branco só depois da caixa, nas duas versões do núcleo:
+        # o antigo já deixava a linha em branco no cabeçalho (o
+        # separator vira no-op) e o novo (0.10.8) emite a caixa sem
+        # branco no fim p/ quem emite o bloco seguinte pôr o respiro
+        # único -- aí o separator põe esse um, e o segundo não empilha.
         colunas(60)
         ui.configure(color=False, unicode=False)
         ui.header("ÁLBUM", [("Álbum", "Disco")])
+        ui.separator()
+        texto = "".join(linha + "\n" for linha in saida)
+        assert texto.endswith("+\n\n") and not texto.endswith("+\n\n\n")
         antes = len(saida)
         ui.separator()
-        assert len(saida) == antes  # o cabeçalho já deixou a linha em branco
+        assert len(saida) == antes  # nunca duas linhas em branco seguidas
 
     def test_escreve_de_novo_depois_de_nova_mensagem(
         self, estado_limpo, saida, colunas

@@ -92,7 +92,20 @@ def test_mxm_meta_le_id_da_faixa_e_status(monkeypatch):
             "matcher.track.get": {"message": {"body": {"track": {"track_id": 42}}}}
         }
     }
-    assert LyricsEngine._mxm_meta({}, body) == {"track_id": 42, "status": ["st"]}
+    meta = LyricsEngine._mxm_meta({}, body)
+    assert meta["track_id"] == 42
+    assert meta["status"] == ["st"]
+    # Núcleo novo (0.10.8) também devolve a identidade do matcher
+    # (vazia aqui, sem campos no corpo); o antigo (0.10.6) não traz a
+    # chave. Os dois valem: o pin aceita as duas versões.
+    if "identidade" in meta:
+        assert meta["identidade"] == {
+            "track": "",
+            "artist": "",
+            "album": "",
+            "isrc": "",
+            "duration": None,
+        }
 
 
 @pytest.mark.parametrize("body", [{}, {"macro_calls": {}}, None])

@@ -137,10 +137,19 @@ async def test_download_and_tag_delay_from_argv(monkeypatch, tmp_path):
     monkeypatch.setattr(downloader.sys, "argv", ["pytest", "--delay", "2"])
     waits = []
 
-    async def record_sleep(seconds):
-        waits.append(seconds)
+    class _VigiaQueRegistra:
+        # Registra no vigia (não em ``asyncio.sleep`` global): mockar o
+        # sleep do módulo inteiro faz a tarefa do vigia de demora girar
+        # sem dormir de verdade enquanto o diário do núcleo novo espera
+        # em thread, e as fatias dela contaminam a soma.
+        async def dormir_async(self, segundos, espera=None):
+            restante = float(segundos)
+            while restante > 0:
+                fatia = min(1.0, restante)
+                waits.append(fatia)
+                restante -= fatia
 
-    monkeypatch.setattr(downloader.asyncio, "sleep", record_sleep)
+    monkeypatch.setattr(downloader, "vigia_padrao", lambda: _VigiaQueRegistra())
 
     result = await obj._download_and_tag(
         str(tmp_path), 1, {"url": "initial"}, metadata(), metadata(), True, False

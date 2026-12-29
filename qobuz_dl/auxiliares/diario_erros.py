@@ -1,6 +1,6 @@
 """Ponte p/ o diário de erros que aprende do núcleo (``ultra_core.diario_erros``).
 
-O núcleo novo (pós-#100, ainda não publicado; o pin segue
+O núcleo novo (0.10.8 já publicado; o pin segue
 ``ultra-core>=0.10.6,<0.11``) aprende fonte que falhou/demorou --
 operação/fonte/chave em hash, motivo sanitizado sem URL/token,
 prazo, duração e fallback que funcionou -- em ``diario_erros.json``
@@ -43,16 +43,26 @@ try:
 except Exception:  # núcleo antigo sem o teto nomeado
     PRAZO_BUSCA_CAPA_APPLE_S = 30.0
 
+# ``Any`` de propósito: com o núcleo novo os nomes vêm tipados dele e
+# com o antigo viram ``None``/reserva -- anotar com o tipo do núcleo
+# novo faria o mypy (que roda com o 0.10.8 do pin) recusar o ramo
+# antigo, que continua suportado no editável/a-Shell.
+DiarioErros: Any = None
+_diario_compartilhado: Any = None
+
 try:
-    from ultra_core.diario_erros import DiarioErros as DiarioErros
+    from ultra_core.diario_erros import DiarioErros as _DiarioErrosNucleo
     from ultra_core.diario_erros import chave_segura as chave_segura
-    from ultra_core.diario_erros import diario_compartilhado as _diario_compartilhado
+    from ultra_core.diario_erros import (
+        diario_compartilhado as _diario_compartilhado_nucleo,
+    )
     from ultra_core.diario_erros import sanitizar_motivo as sanitizar_motivo
+
+    DiarioErros = _DiarioErrosNucleo
+    _diario_compartilhado = _diario_compartilhado_nucleo
 
     _NUCLEO_TEM_DIARIO = True
 except Exception:  # núcleo publicado antigo: sem diário que aprende
-    DiarioErros = None
-    _diario_compartilhado = None
     _NUCLEO_TEM_DIARIO = False
 
     def chave_segura(*partes: Any) -> str:

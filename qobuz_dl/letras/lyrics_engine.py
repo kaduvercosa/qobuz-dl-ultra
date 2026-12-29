@@ -646,10 +646,10 @@ class LyricsEngine(_nucleo.LyricsEngine):
         ):
             kwargs["quiet"] = True
         # API nova do núcleo (prazo total/reserva e evento de provedor,
-        # ultra-core pós-0.10.6, ainda não publicado): repassa só se a
-        # assinatura instalada aceita; com o núcleo do PyPI (0.10.6)
-        # os argumentos novos são descartados e vale o
-        # `network_budget` por fonte de sempre, sem erro.
+        # ultra-core 0.10.8 já publicado): repassa só se a assinatura
+        # instalada aceita; com o núcleo antigo (0.10.6) os argumentos
+        # novos são descartados e vale o `network_budget` por fonte
+        # de sempre, sem erro.
         _novos = {
             nome: kwargs.pop(nome)
             for nome in ("total_budget", "on_provider", "forcar")
