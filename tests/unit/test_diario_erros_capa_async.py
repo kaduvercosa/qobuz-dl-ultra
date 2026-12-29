@@ -470,3 +470,33 @@ async def test_registro_sucesso_limpo_e_diario_que_levanta(monkeypatch):
     monkeypatch.setattr(ponte, "diario_qobuz", lambda: Explode())
     assert await ponte.consultar_download("chave") is None
     await ponte.registrar_download("chave", sucesso=True)  # não levanta
+
+
+def test_misto_pedido_setinha_por_grupo_real_sem_presumir_lote():
+    # Álbum/playlist mista: qualidade real por faixa, agrupamento com
+    # contagens reais (existente incluído) e setinha pedido → real
+    # pelo agregado -- nunca a qualidade de uma faixa p/ o lote todo.
+    from qobuz_dl.downloads import downloader as dl
+    from qobuz_dl.tags.qualidade_real import QualidadeReal
+
+    q96 = QualidadeReal(formato="FLAC", bits=24, taxa_hz=96000)
+    qcd = QualidadeReal(formato="FLAC", bits=16, taxa_hz=44100)
+    itens = [
+        {"titulo": "A", "status": "ok", "qualidade_real": q96},
+        {"titulo": "B", "status": "existing", "qualidade_real": qcd},
+        {"titulo": "C", "status": "ok", "qualidade_real": qcd},
+    ]
+    dados = dl.dados_resumo(itens)
+    assert dados["qualidade"] == (
+        "FLAC 24bit/96kHz · 1 faixa · FLAC 16bit/44,1kHz · 2 faixas"
+    )
+    frase = dl.diagnostico_qualidade(
+        3,
+        houve_outra_qualidade=False,
+        quality_met=False,
+        pedido=27,
+        entregue=dados["qualidade"],
+    )
+    assert frase.startswith("3 faixa(s): 24b/192kHz → FLAC 24bit/96kHz")
+    assert "16bit/44,1kHz · 2 faixas" in frase
+    assert "máx" not in frase.lower()
