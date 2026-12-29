@@ -1363,6 +1363,9 @@ async def process_retroactive_lyrics_async(
                 tom_rotulo="amarelo",
             )
         )
+    # Um respiro antes do painel (a linha anterior é o login/status):
+    # painel com exatamente um espaço antes e um depois, sem colar.
+    ui.emit("")
     ap.emitir(ap.painel("LETRAS RETROATIVAS", pares=pares), _legenda_lyrics())
 
     engine = LyricsEngine(genius_token=genius_token, settings=settings)

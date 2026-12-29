@@ -65,6 +65,12 @@ from qobuz_dl.auxiliares.demora import (
     vigiar,
     vigiar_async,
 )
+from qobuz_dl.auxiliares.diario_erros import (
+    PRAZO_BUSCA_CAPA_APPLE_S,
+    chave_segura,
+    consultar_download,
+    registrar_download,
+)
 from qobuz_dl.auxiliares.ffmpeg import ErroFFmpeg, preflight, remux_flac_async
 from qobuz_dl.auxiliares.utils import (
     album_titulo_completo,
@@ -1144,8 +1150,11 @@ DEFAULT_FORMATS = {
 EMB_COVER_NAME = "embed_cover.jpg"
 # Capa primeiro: o áudio só larga depois de a capa resolver (e a
 # informação dela sair), mas capa demorada não trava o lote --
-# vencido este prazo nomeado, o áudio começa e a busca segue.
-PRAZO_CAPA_ANTES_AUDIO_S = 30.0
+# vencido este prazo nomeado, o áudio começa e a busca segue. É o
+# mesmo teto da busca Apple (30 s, igual nos três programas): a
+# busca em si também vence aos 30 s e cai p/ a capa do Qobuz com
+# motivo nomeado, sem segurar tags/lote além do teto.
+PRAZO_CAPA_ANTES_AUDIO_S = PRAZO_BUSCA_CAPA_APPLE_S
 
 
 async def aguardar_capa_antes_audio(cover_task: Any) -> Any:
@@ -3706,7 +3715,55 @@ class Download:
             if not isinstance(_outcome, dict):
                 _outcome = {}
                 call_kwargs["outcome_out"] = _outcome
-            success = await self._download_and_tag_impl(*args, **call_kwargs)
+            # Diário de erros que aprende (núcleo novo): decisão antes
+            # e registro depois, por chave em hash (sem URL/token).
+            # Fonte única (Qobuz): a decisão nunca pula a faixa nem
+            # rebaixa a qualidade -- --force/retry explícito tentam
+            # sempre; sucesso limpa, falha temporária anota, tier
+            # menor entregue é o fallback aprendido. Existente e
+            # ausência legítima (amostra/indisponível) não penalizam.
+            _chave_diario = chave_segura(
+                (track_meta or {}).get("id"),
+                (track_meta or {}).get("isrc"),
+                _get_title(track_meta),
+            )
+            _decisao = await consultar_download(_chave_diario)
+            if _decisao is not None and getattr(_decisao, "acao", "tentar") != "tentar":
+                logger.debug(
+                    "Diário de erros: download já falhou %sx (%s: %s); "
+                    "tentando de novo sem rebaixar a qualidade",
+                    getattr(_decisao, "vezes", 0),
+                    getattr(_decisao, "tipo", ""),
+                    getattr(_decisao, "motivo", ""),
+                )
+            _inicio_download = time.monotonic()
+            try:
+                success = await self._download_and_tag_impl(*args, **call_kwargs)
+            except asyncio.CancelledError:
+                raise
+            except Exception as _erro_download:
+                await registrar_download(
+                    _chave_diario,
+                    sucesso=False,
+                    motivo=f"{type(_erro_download).__name__}: {_erro_download}",
+                    duracao_s=time.monotonic() - _inicio_download,
+                )
+                raise
+            if _outcome.get("outcome") == "downloaded":
+                await registrar_download(
+                    _chave_diario,
+                    sucesso=True,
+                    duracao_s=time.monotonic() - _inicio_download,
+                    fallback=bool(_outcome.get("fallback")),
+                )
+            elif success is not True and _outcome.get("outcome") != "skipped":
+                await registrar_download(
+                    _chave_diario,
+                    sucesso=False,
+                    motivo=_outcome.get("motivo") or "download não concluído",
+                    duracao_s=time.monotonic() - _inicio_download,
+                    fallback=bool(_outcome.get("fallback")),
+                )
             _q_arvore = _outcome.get("qualidade_real")
             if (
                 success is True
@@ -5802,7 +5859,10 @@ async def _try_apple_cover_bytes(
 
     try:
         async with vigiar_async(
-            "buscando capa", servico="Apple", item=str(album or track_title or "")
+            "buscando capa",
+            servico="Apple",
+            item=str(album or track_title or ""),
+            prazo=PRAZO_BUSCA_CAPA_APPLE_S,
         ):
             resultado = await get_apple_hq_cover(
                 session=session,
@@ -5818,6 +5878,11 @@ async def _try_apple_cover_bytes(
                 album_tracks=album_tracks,
                 deep_album_search=bool(album_tracks),
                 fallback_countries=bool(album_tracks),
+                # Teto total nomeado + fallback que o diário aprende:
+                # sem Apple em 30 s, a capa é a do Qobuz (origem no
+                # COMMENT), sem travar áudio/tags/lote.
+                prazo_s=PRAZO_BUSCA_CAPA_APPLE_S,
+                fallback_capa="qobuz",
                 # Prova de identidade (duração, posição, nº de faixas, capa da
                 # Qobuz como referência): ver apple_certeza.py.
                 **(identidade or {}),

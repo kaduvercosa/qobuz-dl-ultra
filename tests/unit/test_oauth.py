@@ -235,7 +235,11 @@ def test_obtain_code_em_linux_headless_cai_para_colagem(monkeypatch):
 
 def test_confirmacao_pode_pular_o_oauth(monkeypatch):
     monkeypatch.setattr(oauth.sys, "platform", "darwin")
-    monkeypatch.setattr(oauth, "_ask_before_opening_browser", lambda _accent: "manual")
+
+    async def _manual(_accent=None):
+        return "manual"
+
+    monkeypatch.setattr(oauth, "_ask_before_opening_browser", _manual)
 
     with pytest.raises(oauth.OAuthSkipped):
         asyncio.run(oauth.obtain_authorization_code(confirm=True))
@@ -243,7 +247,11 @@ def test_confirmacao_pode_pular_o_oauth(monkeypatch):
 
 def test_confirmacao_pode_mostrar_link_sem_abrir_browser(monkeypatch):
     monkeypatch.setattr(oauth.sys, "platform", "darwin")
-    monkeypatch.setattr(oauth, "_ask_before_opening_browser", lambda _accent: "url")
+
+    async def _url(_accent=None):
+        return "url"
+
+    monkeypatch.setattr(oauth, "_ask_before_opening_browser", _url)
     monkeypatch.setattr(oauth, "_say_always", lambda *_args: None)
     monkeypatch.setattr(
         builtins,
@@ -407,7 +415,7 @@ def test_prompt_de_confirmacao_interativo_respeita_escolha(
     )
     monkeypatch.setattr(builtins, "input", lambda _prompt: answer)
 
-    assert oauth._ask_before_opening_browser() == expected
+    assert asyncio.run(oauth._ask_before_opening_browser()) == expected
 
 
 @pytest.mark.parametrize(
@@ -421,7 +429,7 @@ def test_prompt_de_confirmacao_interativo_respeita_escolha(
 def test_prompt_de_confirmacao_sem_terminal_interativo_mostra_link(monkeypatch, stdin):
     monkeypatch.setattr(oauth.sys, "stdin", stdin)
 
-    assert oauth._ask_before_opening_browser() == "url"
+    assert asyncio.run(oauth._ask_before_opening_browser()) == "url"
 
 
 def test_helpers_ui_toleram_modulos_opcionais_indisponiveis(monkeypatch):

@@ -151,32 +151,32 @@ class TestEscolhaDoModo:
     def test_respostas(self, monkeypatch, resposta, tags_only, covers_only):
         self._terminal(monkeypatch, resposta)
         args = self._args()
-        cli._choose_tags_mode(args)
+        asyncio.run(cli._choose_tags_mode(args))
         assert (args.tags_only, args.covers_only) == (tags_only, covers_only)
 
     def test_resposta_invalida_usa_o_padrao(self, monkeypatch):
         self._terminal(monkeypatch, "banana")
         args = self._args()
-        cli._choose_tags_mode(args)
+        asyncio.run(cli._choose_tags_mode(args))
         assert not args.tags_only and not args.covers_only
 
     @pytest.mark.parametrize("erro", [EOFError(), KeyboardInterrupt()])
     def test_fim_da_entrada_usa_o_padrao(self, monkeypatch, erro):
         self._terminal(monkeypatch, erro)
         args = self._args()
-        cli._choose_tags_mode(args)
+        asyncio.run(cli._choose_tags_mode(args))
         assert not args.tags_only and not args.covers_only
 
     def test_nao_pergunta_sem_terminal(self, monkeypatch):
         pedidos = self._terminal(monkeypatch, "2", interativo=False)
         args = self._args()
-        cli._choose_tags_mode(args)
+        asyncio.run(cli._choose_tags_mode(args))
         assert pedidos == [] and not args.tags_only
 
     @pytest.mark.parametrize("flag", ["tags_only", "covers_only", "both"])
     def test_nao_pergunta_quando_o_modo_foi_dado(self, monkeypatch, flag):
         pedidos = self._terminal(monkeypatch, "2")
-        cli._choose_tags_mode(self._args(**{flag: True}))
+        asyncio.run(cli._choose_tags_mode(self._args(**{flag: True})))
         assert pedidos == []
 
 

@@ -19,7 +19,7 @@ antes de confiar; o mapa detalhado, módulo a módulo, está na seção 3 do
 | Terminal | `ui/` | painéis, árvore paralela, seletor prompt_toolkit, home/help |
 | Auxiliares | `auxiliares/`, `nucleo/`, `compatibilidade/` | doctor, fila, Atalho, eventos/hooks, pontes para o ultra-core com reserva local |
 
-Pontes/reservas locais para o núcleo (demora, COMMENT, plataforma etc.)
+Pontes/reservas locais para o núcleo (demora, diário de erros, COMMENT, plataforma etc.)
 são por detecção de recurso e degradam sem erro com núcleo anterior fora
 da faixa: ao adotar API nova do núcleo, mantenha ou aposente a reserva de
 forma explícita, com teste dos dois caminhos.

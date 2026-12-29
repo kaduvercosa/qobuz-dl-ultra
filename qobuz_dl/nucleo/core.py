@@ -41,6 +41,7 @@ from qobuz_dl import ui
 from qobuz_dl.api import qopy
 from qobuz_dl.api.bundle import Bundle
 from qobuz_dl.auxiliares import events, postprocess
+from qobuz_dl.auxiliares.executores import perguntar_async
 from qobuz_dl.auxiliares.utils import classify_release_type as _classify_release_type
 from qobuz_dl.auxiliares.utils import (
     create_and_return_dir,
@@ -3032,17 +3033,23 @@ class QobuzDL:
         repassa a lista limpa pra download_list_of_urls()."""
         try:
             valid_urls = []
-            with open(txt_file, encoding="utf-8") as txt:
-                for line in txt:
-                    line = line.strip()
-                    if not line or line.startswith("#") or "[DONE]" in line:
-                        continue
 
-                    try:
-                        get_url_info(line)
-                        valid_urls.append(line)
-                    except (KeyError, IndexError, AttributeError):
-                        logger.debug(f"Skipping invalid URL line: {line}")
+            def _ler_linhas() -> list:
+                # Leitura fora do laço: arquivo de URLs pode ser
+                # grande/rede lenta e o laço tem linha viva/rede.
+                with open(txt_file, encoding="utf-8") as txt:
+                    return list(txt)
+
+            for line in await asyncio.to_thread(_ler_linhas):
+                line = line.strip()
+                if not line or line.startswith("#") or "[DONE]" in line:
+                    continue
+
+                try:
+                    get_url_info(line)
+                    valid_urls.append(line)
+                except (KeyError, IndexError, AttributeError):
+                    logger.debug(f"Skipping invalid URL line: {line}")
 
         except Exception as e:
             ui.error(f"Arquivo de texto inválido ({type(e).__name__}).")
@@ -4242,8 +4249,10 @@ class QobuzDL:
             allowed_choices = (
                 ("0", "1", "2", "3") if remote_write_allowed else ("0", "1")
             )
-            choice = input(
-                "  Escolha (0-3): " if remote_write_allowed else "  Escolha (0-1): "
+            choice = (
+                await perguntar_async(
+                    "  Escolha (0-3): " if remote_write_allowed else "  Escolha (0-1): "
+                )
             ).strip()
             if choice in allowed_choices:
                 break

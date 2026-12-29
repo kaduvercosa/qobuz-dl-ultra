@@ -25,6 +25,7 @@ from qobuz_dl.apple.cover import (  # noqa: F401  (reexporta o que foi movido)
     _PAREN_MARCADOR_VERSAO,
     _SEPARADORES_ARTISTAS,
     _SUFIXO_EDICAO_INOFENSIVO,
+    PRAZO_BUSCA_CAPA_APPLE_S,
     _partes_artista,
     album_titulo_completo,
     apple_release_kind,
@@ -843,8 +844,21 @@ def qobuz_provas_de_identidade(album: dict, item: Optional[dict] = None) -> dict
     """
     album = album or {}
     imagem = album.get("image") or {}
+    # Total faixas+vídeos: a Apple ora conta os clipes no trackCount,
+    # ora só o áudio -- o núcleo confere as duas leituras quando sabe
+    # quantos vídeos o álbum tem. Sem lista de vídeos no payload do
+    # Qobuz, nada é presumido (vale só a contagem de faixas).
+    videos = album.get("videos")
+    total_videos = (
+        len(videos.get("items") or [])
+        if isinstance(videos, dict)
+        else len(videos)
+        if isinstance(videos, list)
+        else 0
+    )
     provas: dict = {
         "album_track_count": album.get("tracks_count") or None,
+        "album_video_count": total_videos or None,
         "reference_cover_url": imagem.get("large")
         or imagem.get("small")
         or imagem.get("thumbnail")
@@ -867,6 +881,7 @@ async def _buscar_capa_apple(
     item: Optional[dict] = None,
     artist: Optional[str] = None,
     trace: Optional[list] = None,
+    fallback_capa: str = "",
 ) -> tuple[Optional[str], Optional[str], Optional[str]]:
     """ÚNICO ponto de busca de capa Apple, usado pelo download e pelo `tags`.
 
@@ -876,10 +891,16 @@ async def _buscar_capa_apple(
 
     - Sem `item`: busca do ÁLBUM, confirmada pela lista de faixas.
     - Com `item`: busca da FAIXA (ISRC/título), com o álbum da faixa.
-    Devolve (url, fonte, motivo), como get_apple_hq_cover.
+    Devolve (url, fonte, motivo), como get_apple_hq_cover. O teto da
+    busca é o nomeado de 30 s (``PRAZO_BUSCA_CAPA_APPLE_S``, igual nos
+    três programas) e ``fallback_capa`` nomeia o que quem chama usa se
+    a Apple cair/vencer o prazo (diário de erros aprende com isso).
     """
     album = album or {}
-    kwargs: dict = {}
+    kwargs: dict = {
+        "prazo_s": PRAZO_BUSCA_CAPA_APPLE_S,
+        "fallback_capa": fallback_capa,
+    }
     if trace is not None:
         kwargs["trace"] = trace
 
@@ -923,13 +944,19 @@ async def find_apple_cover(
     item: Optional[dict] = None,
     artist: Optional[str] = None,
     trace: Optional[list] = None,
+    fallback_capa: str = "",
 ) -> tuple[Optional[str], Optional[str], Optional[str]]:
     """Busca de capa Apple (ver `_buscar_capa_apple`) que também guarda os links
     do Apple Music achados, pelo ID do álbum/faixa do Qobuz, para o COMMENT."""
     token = apple_links.iniciar_captura()
     try:
         return await _buscar_capa_apple(
-            session, album, item=item, artist=artist, trace=trace
+            session,
+            album,
+            item=item,
+            artist=artist,
+            trace=trace,
+            fallback_capa=fallback_capa,
         )
     finally:
         album_id = (album or {}).get("id") or ((item or {}).get("album") or {}).get(

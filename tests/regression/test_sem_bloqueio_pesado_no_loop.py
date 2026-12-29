@@ -8,8 +8,12 @@ HTTP síncrono -- ou um dos auxiliares do projeto que fazem isso.
 A forma correta é `await asyncio.to_thread(funcao, args)` (a função entra como
 argumento, não é chamada na hora) ou `loop.run_in_executor`.
 
-Operações pequenas (`os.rename`, `os.remove`, `os.makedirs`, `input()` nos
-assistentes interativos) ficam de fora de propósito.
+Operações pequenas (`os.rename`, `os.remove`, `os.makedirs`) ficam de
+fora de propósito. `input()` direto em `async def` também é proibido:
+congela o laço inteiro enquanto o usuário pensa -- o caminho é
+`perguntar_async` (thread serializada). Assistentes síncronos de
+primeiro plano (config/update/assistente) não são `async def` e ficam
+fora desta guarda de propósito.
 """
 
 import ast
@@ -79,6 +83,8 @@ def _chamadas_diretas(func):
 def _nome(chamada):
     f = chamada.func
     if isinstance(f, ast.Name):
+        if f.id == "input":
+            return "input"
         return f.id if f.id in NOMES else None
     if isinstance(f, ast.Attribute) and isinstance(f.value, ast.Name):
         if (f.value.id, f.attr) in ATRIBUTOS:
@@ -135,8 +141,10 @@ def test_nenhum_rmtree_vai_para_thread():
 
 def test_o_guarda_enxerga_o_problema(tmp_path):
     """Sanidade: o detector acusa uma chamada direta e aceita to_thread."""
-    ruim = ast.parse("async def f():\n    FLAC('x')\n    time.sleep(1)\n")
+    ruim = ast.parse(
+        "async def f():\n    FLAC('x')\n    time.sleep(1)\n    input('? ')\n"
+    )
     bom = ast.parse("async def f():\n    await asyncio.to_thread(FLAC, 'x')\n")
     achou = [_nome(c) for c in _chamadas_diretas(ruim.body[0])]
-    assert sorted(a for a in achou if a) == ["FLAC", "time.sleep"]
+    assert sorted(a for a in achou if a) == ["FLAC", "input", "time.sleep"]
     assert not [c for c in _chamadas_diretas(bom.body[0]) if _nome(c)]

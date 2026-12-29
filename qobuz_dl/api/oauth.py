@@ -21,7 +21,7 @@ from urllib.parse import parse_qs, urlencode, urlparse
 
 import httpx
 
-from qobuz_dl.auxiliares.executores import thread_isolada
+from qobuz_dl.auxiliares.executores import perguntar_async, thread_isolada
 
 logger = logging.getLogger(__name__)
 
@@ -253,7 +253,7 @@ def _step(text: str, accent: str | None = None) -> None:
     emit_tagged(cor, "*", text)
 
 
-def _ask_before_opening_browser(accent: str | None = None) -> str:
+async def _ask_before_opening_browser(accent: str | None = None) -> str:
     """Pergunta antes de abrir o navegador.
 
     Devolve ``"open"`` (abre o navegador), ``"url"`` (só mostra o link) ou
@@ -277,7 +277,7 @@ def _ask_before_opening_browser(accent: str | None = None) -> str:
     _say_always("Escolha (Enter para abrir)")
     # EOF/Ctrl+C propagam: no assistente viram saída limpa 130, sem cair
     # no manual como antes.
-    answer = input("- ").strip().lower()
+    answer = (await perguntar_async("- ")).strip().lower()
     if answer in ("m", "manual"):
         return "manual"
     if answer in ("u", "url", "link"):
@@ -306,7 +306,7 @@ async def obtain_authorization_code(
         _say_always(f"  {_link(url)}")
         _say_always("")
         _say_always("Cole aqui a URL completa de retorno")
-        redirect_url = input("- ").strip()
+        redirect_url = (await perguntar_async("- ")).strip()
         return extract_code_from_url(redirect_url)
 
     # Avoid launching xdg-open on headless Linux hosts (common on EC2): it can
@@ -317,7 +317,7 @@ async def obtain_authorization_code(
         return await obtain_authorization_code(port, no_browser=True, accent=accent)
 
     if confirm:
-        choice = _ask_before_opening_browser(accent)
+        choice = await _ask_before_opening_browser(accent)
         if choice == "manual":
             raise OAuthSkipped()
         if choice == "url":
@@ -349,7 +349,7 @@ async def obtain_authorization_code(
             _say_always(f"  {_link(url)}")
             _say_always("")
             _say_always("Cole aqui a URL completa de retorno")
-            redirect_url = input("- ").strip()
+            redirect_url = (await perguntar_async("- ")).strip()
             return extract_code_from_url(redirect_url)
 
         _step(
@@ -368,8 +368,12 @@ async def obtain_authorization_code(
             aguardando_usuario=True,
             validade=300.0,
         ):
+            import asyncio as _asyncio
+
             for _ in range(300):
-                if server.received.wait(1.0):
+                # Espera em thread: o laço segue livre (linha viva,
+                # rede) enquanto o usuário autoriza no navegador.
+                if await _asyncio.to_thread(server.received.wait, 1.0):
                     recebido = True
                     break
                 vigia_padrao().tick()

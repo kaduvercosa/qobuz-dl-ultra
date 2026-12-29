@@ -57,3 +57,32 @@ def iniciar_isolada(
     fio = thread_isolada(target, args, kwargs, name=name, daemon=daemon)
     fio.start()
     return fio
+
+
+# Um prompt por vez no terminal: a trava mora na thread que lê, então
+# cancelar quem espera (Ctrl+C/timeout) não libera um segundo prompt
+# por cima do primeiro -- a leitura cancelada continua dona do stdin
+# até responder/EOF, e o próximo prompt espera a vez sem imprimir.
+_TRAVA_PROMPT = threading.Lock()
+
+
+def _ler_prompt(prompt: str) -> str:
+    with _TRAVA_PROMPT:
+        return input(prompt)
+
+
+async def perguntar_async(prompt: str = "") -> str:
+    """``input(prompt)`` fora do laço de eventos, sem mudar o prompt.
+
+    ``input()`` síncrono dentro de ``async def`` congela o laço
+    inteiro (linha viva, rede e outras faixas param enquanto o
+    usuário pensa). Aqui a leitura roda em thread do executor
+    padrão -- não nos pools de download, p/ não ocupar vaga de
+    escrita/pós -- serializada por ``_TRAVA_PROMPT``. Prompt, EOF
+    (``EOFError``) e Ctrl+C na leitura propagam como no ``input()``
+    direto; cancelar a espera levanta ``CancelledError`` em quem
+    espera, sem matar a thread de leitura (igual ao ``to_thread``).
+    """
+    import asyncio
+
+    return await asyncio.to_thread(_ler_prompt, prompt)

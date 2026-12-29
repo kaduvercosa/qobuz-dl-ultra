@@ -142,17 +142,78 @@ except ImportError:  # ultra-core < 0.9.2: sem cache de capa p/ limpar
 extrair_essencia_album = getattr(_nucleo, "extrair_essencia_album", extrair_essencia)
 
 from qobuz_dl.apple_vocabulario import VOCABULARIO_QOBUZ
+from qobuz_dl.auxiliares.diario_erros import diario_qobuz
 from qobuz_dl.http_download import make_client
 
 globals().update(
     {nome: valor for nome, valor in vars(_nucleo).items() if not nome.startswith("__")}
 )
 
+# Teto nomeado da busca (30 s, igual nos três programas): o valor da
+# ponte vale nas duas versões do núcleo, mesmo se o módulo do núcleo
+# também o exportar (por isso o import vem depois do globals()).
+from qobuz_dl.auxiliares.diario_erros import (  # noqa: E402
+    PRAZO_BUSCA_CAPA_APPLE_S as PRAZO_BUSCA_CAPA_APPLE_S,
+)
+
+
+def _parametros_nucleo() -> set:
+    """Parâmetros que a busca do núcleo instalado aceita (compat)."""
+    import inspect
+
+    try:
+        parametros = inspect.signature(_nucleo.get_apple_hq_cover).parameters
+    except (TypeError, ValueError):
+        return set()
+    if any(
+        parametro.kind is inspect.Parameter.VAR_KEYWORD
+        for parametro in parametros.values()
+    ):
+        return set(parametros) | {"prazo_s", "diario", "fallback_capa"}
+    return set(parametros)
+
 
 async def get_apple_hq_cover(*args: Any, **kwargs: Any) -> Any:
-    """Busca da capa Apple com o vocabulário/cliente do Qobuz (ver núcleo)."""
+    """Busca da capa Apple com o vocabulário/cliente do Qobuz (ver núcleo).
+
+    Teto total de ``PRAZO_BUSCA_CAPA_APPLE_S`` (30 s) igual nos três
+    programas: busca lenta que entrega em até 30 s vale; vencido, cai
+    com motivo nomeado sem travar quem chama (o fallback -- capa do
+    Qobuz no download, capa atual no ``tags`` -- é de quem chama).
+    Com o núcleo novo, prazo/diário/fallback vão p/ dentro dele (o
+    diário aprende timeout/sem resposta e o fallback usado); com o
+    publicado antigo (0.10.6, sem esses parâmetros), o teto é imposto
+    aqui por fora e o diário simplesmente não existe ainda.
+    """
+    import asyncio
+
     kwargs.setdefault("vocabulario", VOCABULARIO_QOBUZ)
     kwargs.setdefault("fabrica_cliente", make_client)
+    prazo = kwargs.get("prazo_s")
+    prazo_s = PRAZO_BUSCA_CAPA_APPLE_S if prazo is None else max(0.0, float(prazo))
+    kwargs["prazo_s"] = prazo_s
+    if "diario" not in kwargs:
+        diario = diario_qobuz()
+        if diario is not None:
+            kwargs["diario"] = diario
+    aceitos = _parametros_nucleo()
+    if aceitos and not {"prazo_s", "diario", "fallback_capa"} <= aceitos:
+        # Núcleo antigo: tira o que ele não conhece (inclusive
+        # contagem de vídeos) e impõe o teto por fora -- sem isso as
+        # consultas de 8 s somavam minutos segurando tags/lote.
+        fallback = str(kwargs.pop("fallback_capa", "") or "")
+        for nome in list(kwargs):
+            if nome not in aceitos:
+                kwargs.pop(nome)
+        try:
+            return await asyncio.wait_for(
+                _nucleo.get_apple_hq_cover(*args, **kwargs), timeout=prazo_s
+            )
+        except (asyncio.TimeoutError, TimeoutError):
+            motivo = f"busca de capa Apple excedeu o prazo de {prazo_s:g}s"
+            if fallback:
+                motivo += f"; fallback: {fallback}"
+            return (None, None, motivo)
     return await _nucleo.get_apple_hq_cover(*args, **kwargs)
 
 

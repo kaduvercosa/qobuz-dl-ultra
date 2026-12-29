@@ -1,5 +1,6 @@
 """Parser e atalhos dos comandos novos: config, duplicates, cleanup, sync-db, watch."""
 
+import asyncio
 import os
 
 import pytest
@@ -197,7 +198,7 @@ def test_avisa_pasta_padrao_fica_quieto_em_json_e_historico():
 def test_confirmar_reset(monkeypatch):
     for resposta, esperado in [("s", True), ("SIM", True), ("n", False), ("", False)]:
         monkeypatch.setattr("builtins.input", lambda *_a, r=resposta: r)
-        assert cli._confirmar_reset() is esperado
+        assert asyncio.run(cli._confirmar_reset()) is esperado
 
 
 def test_confirmar_reset_sem_stdin_nega(monkeypatch):
@@ -205,7 +206,7 @@ def test_confirmar_reset_sem_stdin_nega(monkeypatch):
         raise EOFError
 
     monkeypatch.setattr("builtins.input", _eof)
-    assert cli._confirmar_reset() is False
+    assert asyncio.run(cli._confirmar_reset()) is False
 
 
 # --- assistente de primeira execução -------------------------------------------
