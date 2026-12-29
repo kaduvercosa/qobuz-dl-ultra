@@ -63,6 +63,7 @@ from qobuz_dl.api.namespaces import (
     StreamingNamespace,
 )
 from qobuz_dl.auxiliares.demora import motivo_de_status, vigiar_async
+from qobuz_dl.auxiliares.executores import perguntar_async
 from qobuz_dl.auxiliares.utilidades import criar_limitador
 from qobuz_dl.color import GREEN, OFF, RED, RESET
 from qobuz_dl.color import INFO as CYAN
@@ -1174,8 +1175,10 @@ class Client:
                     ui.emit(f" Target (Last.fm): {item['artist']} - {item['title']}")
                     ui.emit(f" Found (Qobuz) : {best_match_name}")
                     choice = (
-                        input(
-                            f"{CYAN} Voce quer baixar esta faixa de qualquer maneira? [y/n]: {OFF}"
+                        (
+                            await perguntar_async(
+                                f"{CYAN} Voce quer baixar esta faixa de qualquer maneira? [y/n]: {OFF}"
+                            )
                         )
                         .strip()
                         .lower()

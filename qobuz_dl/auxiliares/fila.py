@@ -2993,8 +2993,12 @@ async def delegar_item(
         dados = _extrair_json(saida)
         if arquivo_resultado and not dados:
             try:
-                with open(arquivo_resultado, encoding="utf-8") as arquivo:
-                    bruto = json.load(arquivo)
+
+                def _ler_resultado() -> Any:
+                    with open(arquivo_resultado, encoding="utf-8") as arquivo:
+                        return json.load(arquivo)
+
+                bruto = await asyncio.to_thread(_ler_resultado)
                 if isinstance(bruto, dict):
                     dados = bruto
             except (OSError, ValueError):

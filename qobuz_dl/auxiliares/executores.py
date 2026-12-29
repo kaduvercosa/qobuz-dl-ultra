@@ -57,3 +57,54 @@ def iniciar_isolada(
     fio = thread_isolada(target, args, kwargs, name=name, daemon=daemon)
     fio.start()
     return fio
+
+
+# Um prompt por vez no terminal: a trava mora na thread que lê, então
+# cancelar quem espera (Ctrl+C/timeout) não libera um segundo prompt
+# por cima do primeiro -- a leitura cancelada continua dona do stdin
+# até responder/EOF, e o próximo prompt espera a vez sem imprimir.
+_TRAVA_PROMPT = threading.Lock()
+
+
+def _ler_prompt(prompt: str) -> str:
+    with _TRAVA_PROMPT:
+        return input(prompt)
+
+
+async def perguntar_async(prompt: str = "") -> str:
+    """``input(prompt)`` fora do laço de eventos, sem mudar o prompt.
+
+    ``input()`` síncrono dentro de ``async def`` congela o laço
+    inteiro (linha viva, rede e outras faixas param enquanto o
+    usuário pensa). Aqui a leitura roda em thread daemon dedicada
+    -- não no executor padrão (o ``asyncio.run`` espera o executor
+    terminar na saída: Ctrl+C no prompt prenderia o terminal até
+    Enter/EOF) nem nos pools de download -- serializada por
+    ``_TRAVA_PROMPT``. Prompt e EOF (``EOFError``) propagam como no
+    ``input()`` direto; cancelar a espera (Ctrl+C) levanta
+    ``CancelledError`` em quem espera e o processo sai sem esperar
+    a leitura, que continua dona do stdin até responder.
+    """
+    import asyncio
+
+    laco = asyncio.get_running_loop()
+    futuro: asyncio.Future = laco.create_future()
+
+    def _entregar(valor: Any = None, erro: BaseException | None = None) -> None:
+        if futuro.done():
+            return
+        if erro is not None:
+            futuro.set_exception(erro)
+        else:
+            futuro.set_result(valor)
+
+    def _ler_e_entregar() -> None:
+        try:
+            valor = _ler_prompt(prompt)
+        except BaseException as erro:  # EOF/Ctrl+C na leitura propagam
+            laco.call_soon_threadsafe(_entregar, None, erro)
+        else:
+            laco.call_soon_threadsafe(_entregar, valor)
+
+    iniciar_isolada(_ler_e_entregar, name="prompt", daemon=True)
+    return await futuro

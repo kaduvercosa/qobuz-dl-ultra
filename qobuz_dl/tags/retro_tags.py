@@ -787,6 +787,9 @@ async def _decide_album_cover(
             album,
             artist=artist,
             trace=trace,
+            # Sem Apple validada, a capa embutida atual fica (nunca
+            # rebaixa): é o fallback que o diário aprende.
+            fallback_capa="capa-atual",
         )
         if isinstance(result, tuple) and result and isinstance(result[0], str):
             if result[0].strip():
@@ -865,7 +868,9 @@ async def _fetch_apple_cover_for_track(
     """Busca URL, fonte e diagnóstico da busca Apple (mesma regra do download)."""
     from qobuz_dl.utils import find_apple_cover
 
-    result: object = await find_apple_cover(http_session, album, item=item, trace=trace)
+    result: object = await find_apple_cover(
+        http_session, album, item=item, trace=trace, fallback_capa="capa-atual"
+    )
 
     if isinstance(result, tuple):
         url = result[0] if len(result) > 0 else None
@@ -1743,6 +1748,9 @@ async def retag_directory(
             else "1 arquivo por vez",
         )
     )
+    # Um respiro antes do painel (a linha anterior é o login/status):
+    # painel com exatamente um espaço antes e um depois, sem colar.
+    ui.emit("")
     ap.emitir(ap.painel("TAGS RETROATIVAS", pares=pares), _legend_lines())
 
     if not all_files:

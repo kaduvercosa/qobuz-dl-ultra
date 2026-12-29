@@ -95,7 +95,7 @@ _PREFERENCIAS: tuple[dict[str, Any], ...] = (
     },
     {
         "grupo": "Downloads",
-        "rotulo": "Permitir qualidade inferior quando necessário",
+        "rotulo": "Permitir outra qualidade quando necessário",
         "chave": "allow_quality_fallback",
         "opcoes": (("true", "Sim"), ("false", "Não")),
     },

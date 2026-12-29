@@ -65,6 +65,12 @@ from qobuz_dl.auxiliares.demora import (
     vigiar,
     vigiar_async,
 )
+from qobuz_dl.auxiliares.diario_erros import (
+    PRAZO_BUSCA_CAPA_APPLE_S,
+    chave_segura,
+    consultar_download,
+    registrar_download,
+)
 from qobuz_dl.auxiliares.ffmpeg import ErroFFmpeg, preflight, remux_flac_async
 from qobuz_dl.auxiliares.utils import (
     album_titulo_completo,
@@ -501,13 +507,90 @@ ALVO_QUALIDADE = {
 }
 
 
+# Pedido curto p/ o formato pedido → real (ex.: 24b → 16b).
+_PEDIDO_CURTO = {5: "MP3 320kbps", 6: "16b/44,1kHz", 7: "24b/96kHz", 27: "24b/192kHz"}
+
+
+def qualidade_pedido_real(pedido: Any, entregue: str) -> str:
+    """``pedido → real``: só a qualidade real entregue depois da setinha.
+
+    Sem máximo do catálogo, sem menor/rebaixada e sem prometer o
+    teto do nível: pedido 27 e entregue 7 sai ``24b/192kHz →
+    24b/96kHz``; pedido igual ao entregue sai só o entregue.
+    """
+    entregue = str(entregue or "").strip()
+    try:
+        pedido_int = int(pedido)
+        curto = _PEDIDO_CURTO.get(pedido_int, "")
+    except (TypeError, ValueError):
+        return entregue
+    if not curto or not entregue:
+        return entregue
+    # Nível é faixa, não valor exato: 24b/88,2kHz atende ao pedido 7
+    # (até 96) e 24b/176,4kHz ao 27 (acima de 96) -- sem setinha.
+    # No misto, só some a setinha se todo grupo real está no nível.
+    tiers = set()
+    for bits_txt, taxa_txt in re.findall(
+        r"(\d+)\s*(?:-bit|bit|b)\s*/\s*([\d.,]+)\s*kHz", entregue
+    ):
+        bits, taxa = int(bits_txt), float(taxa_txt.replace(",", "."))
+        tiers.add(27 if bits >= 24 and taxa > 96 else 7 if bits >= 24 else 6)
+    if "MP3" in entregue:
+        tiers.add(5)
+    if tiers and tiers == {pedido_int}:
+        return entregue
+    return f"{curto} → {entregue}"
+
+
+def diagnostico_qualidade(
+    n_faixas: int,
+    *,
+    houve_outra_qualidade: bool,
+    quality_met: bool,
+    pedido: Any,
+    entregue: str,
+) -> str:
+    """Frase do resumo: ``N faixa(s): pedido → real`` e nada além.
+
+    Só aparece quando o entregue difere do pedido (outro nível
+    tentado ou conteúdo sem o nível pedido); a qualidade mostrada
+    depois da setinha é sempre a real entregue/sondada.
+    """
+    if houve_outra_qualidade or not quality_met:
+        # Grupos do diagnóstico são os das faixas desta execução; a
+        # árvore do resumo pode incluir existentes de outro conjunto,
+        # então o diagnóstico mantém os grupos dele (quebra na tela
+        # estreita sem cortar qualidade/contagem).
+        return f"{n_faixas} faixa(s): {qualidade_pedido_real(pedido, entregue)}"
+    return ""
+
+
+def _qualidades_fallback_baixadas(
+    itens: list[dict[str, Any]],
+    resultados: list[Any],
+    sentinel_tracks: dict[str, dict[str, Any]],
+    qualidade_por_id: dict[str, Any],
+) -> list[Any]:
+    """Qualidade real só das faixas baixadas neste run com fallback."""
+    qualidades: list[Any] = []
+    for meta, resultado in zip(itens, resultados):
+        if resultado is not True or not isinstance(meta, dict):
+            continue
+        track_id = str(meta.get("id") or "")
+        entrada = sentinel_tracks.get(track_id, {})
+        qualidade = qualidade_por_id.get(track_id)
+        if entrada.get("fallback") and qualidade is not None:
+            qualidades.append(qualidade)
+    return qualidades
+
+
 def qualidade_catalogo_album(album_meta: Any) -> QualidadeReal:
     """Máximo do catálogo do álbum (maior faixa), p/ rotular no cabeçalho.
 
     É o teto que o catálogo anuncia, NÃO a qualidade do álbum: num
     álbum misto (14 faixas 24/96 + 1 bônus 24/192) o máximo é 192,
     mas apresentar isso como qualidade do álbum inteiro era o erro
-    corrigido nesta fatia. Quem chama rotula como "Máx. no catálogo".
+    corrigido nesta fatia. Só serve de estimativa interna.
     """
     meta = album_meta if isinstance(album_meta, dict) else {}
     faixas = (meta.get("tracks") or {}).get("items") or []
@@ -1144,8 +1227,11 @@ DEFAULT_FORMATS = {
 EMB_COVER_NAME = "embed_cover.jpg"
 # Capa primeiro: o áudio só larga depois de a capa resolver (e a
 # informação dela sair), mas capa demorada não trava o lote --
-# vencido este prazo nomeado, o áudio começa e a busca segue.
-PRAZO_CAPA_ANTES_AUDIO_S = 30.0
+# vencido este prazo nomeado, o áudio começa e a busca segue. É o
+# mesmo teto da busca Apple (30 s, igual nos três programas): a
+# busca em si também vence aos 30 s e cai p/ a capa do Qobuz com
+# motivo nomeado, sem segurar tags/lote além do teto.
+PRAZO_CAPA_ANTES_AUDIO_S = PRAZO_BUSCA_CAPA_APPLE_S
 
 
 async def aguardar_capa_antes_audio(cover_task: Any) -> Any:
@@ -1691,7 +1777,10 @@ class Download:
         file_format, quality_met, bit_depth, sampling_rate = format_info
 
         if not self.downgrade_quality and not quality_met:
-            ui.skip(f"Pulando {album_title} pois não atende ao requisito de qualidade")
+            ui.skip(
+                f"Pulando {album_title}: qualidade pedida não disponível "
+                "para este álbum"
+            )
             return
 
         if getattr(self.settings, "check_storage", False):
@@ -1906,28 +1995,10 @@ class Download:
                     ("Gênero", _safe_get(album_meta, "genre", "name", default="")),
                     ("Faixas", _faixas_label),
                     ("Duração", clock_label(_album_duration_seconds(album_meta))),
+                    # Antes de baixar não há qualidade entregue: só a
+                    # pedida. Pedido → real é do resumo, com o
+                    # agregado sondado/entregue de verdade.
                     ("Qualidade pedida", quality_request_label(self.quality)),
-                    (
-                        "Máx. no catálogo",
-                        (
-                            qualidade_texto(
-                                _max_catalogo.formato or "FLAC",
-                                _max_catalogo.bits,
-                                (
-                                    _max_catalogo.taxa_hz / 1000
-                                    if _max_catalogo.taxa_hz
-                                    else None
-                                ),
-                            )
-                            + (
-                                " · nem todas as faixas"
-                                if _agregado_catalogo.misto
-                                else ""
-                            )
-                            if _max_catalogo.conhecida and int(self.quality) != 5
-                            else ""
-                        ),
-                    ),
                     ("Modo", mode_label),
                     ("Destino", destination_label(target_dirn, self.path)),
                 ],
@@ -2166,11 +2237,10 @@ class Download:
                     "genero": _safe_get(album_meta, "genre", "name", default=""),
                     "upc": album_meta.get("upc", ""),
                     "url": url,
-                    # Pedida e máximo do catálogo rotulados como tais;
-                    # a qualidade entregue (agregado real) entra no
-                    # fim, em `qualidade`/`extra.qualidade_real`.
+                    # Pedida rotulada como tal; a qualidade entregue
+                    # (agregado real) entra no fim, em
+                    # `qualidade`/`extra.qualidade_real`.
                     "qualidade_pedida": quality_request_label(self.quality),
-                    "maximo_catalogo": qualidade_para_dict(_max_catalogo),
                 },
                 # Antes de baixar não há qualidade entregue: bits/
                 # taxa só quando o catálogo limitado ao tier é
@@ -2709,9 +2779,10 @@ class Download:
                             )
                             if _status in ("ok", "existing")
                             else None,
-                            "alvo": _alvo
-                            if (_entrada_item.get("fallback") or not quality_met)
-                            else None,
+                            # Alvo só quando houve tentativa em outro
+                            # nível; máximo do catálogo abaixo do
+                            # pedido não é alvo não atingido.
+                            "alvo": _alvo if _entrada_item.get("fallback") else None,
                             "erro": (
                                 f"{type(_res).__name__}: {_res}"
                                 if isinstance(_res, BaseException)
@@ -2729,22 +2800,32 @@ class Download:
                     for _meta, _res in zip(_items_album, results)
                     if _res is True and str(_meta.get("id")) in _qualidade_por_id
                 ]
-                if _houve_fallback and downloaded_count:
-                    _n_fallback = sum(
-                        1
-                        for entrada in sentinel_tracks.values()
-                        if entrada.get("fallback")
-                    )
+                _baixadas_fallback_q = _qualidades_fallback_baixadas(
+                    _items_album, results, sentinel_tracks, _qualidade_por_id
+                )
+                if _houve_fallback and _baixadas_fallback_q:
+                    _n_fallback = len(_baixadas_fallback_q)
+                    _qualidade_fallback = agregar_qualidades(
+                        _baixadas_fallback_q
+                    ).texto_resumo()
                     _diagnostico.append(
-                        f"{_n_fallback} faixa(s) com fallback de qualidade: "
-                        f"alvo {_alvo or '?'} não atingido; entregue "
-                        f"{agregar_qualidades(_baixadas_q).texto_resumo()}"
+                        diagnostico_qualidade(
+                            _n_fallback,
+                            houve_outra_qualidade=True,
+                            quality_met=quality_met,
+                            pedido=self.quality,
+                            entregue=_qualidade_fallback,
+                        )
                     )
-                elif not quality_met and downloaded_count:
+                elif not _houve_fallback and not quality_met and downloaded_count:
                     _diagnostico.append(
-                        f"{downloaded_count} faixa(s): alvo {_alvo or '?'} não "
-                        f"atingido; entregue "
-                        f"{agregar_qualidades(_baixadas_q).texto_resumo()}"
+                        diagnostico_qualidade(
+                            downloaded_count,
+                            houve_outra_qualidade=False,
+                            quality_met=quality_met,
+                            pedido=self.quality,
+                            entregue=agregar_qualidades(_baixadas_q).texto_resumo(),
+                        )
                     )
                 _pares_resumo = (
                     [("Lista das puladas", ".missing.txt", "warn")]
@@ -2958,18 +3039,12 @@ class Download:
                         ),
                         ("ISRC", track_meta.get("isrc") or ""),
                         (
-                            "Qualidade pedida",
-                            quality_request_label(self.quality)
-                            if tier_da_qualidade(_qualidade_stream)
-                            not in (None, int(self.quality))
-                            else "",
-                        ),
-                        (
                             "Qualidade",
-                            (
+                            qualidade_pedido_real(
+                                self.quality,
                                 qualidade_texto(file_format, bit_depth, sampling_rate)
                                 if bit_depth and sampling_rate is not None
-                                else rotulo_resumo(_qualidade_stream)
+                                else rotulo_resumo(_qualidade_stream),
                             ),
                         ),
                     ],
@@ -2989,7 +3064,8 @@ class Download:
 
             if not self.downgrade_quality and not quality_met:
                 ui.skip(
-                    f"Pulando {track_title} pois não atende ao requisito de qualidade"
+                    f"Pulando {track_title}: qualidade pedida não disponível "
+                    "para esta faixa"
                 )
                 success = False
                 track_attr = None
@@ -3537,8 +3613,13 @@ class Download:
                 _diagnostico = []
                 if success and (_fallback_faixa or not quality_met):
                     _diagnostico.append(
-                        f"1 faixa(s): alvo {_alvo or '?'} não atingido; "
-                        f"entregue {_qualidade}"
+                        diagnostico_qualidade(
+                            1,
+                            houve_outra_qualidade=_fallback_faixa,
+                            quality_met=quality_met,
+                            pedido=self.quality,
+                            entregue=_qualidade,
+                        )
                     )
                 ui.summary_downloads(
                     "DA FAIXA",
@@ -3555,9 +3636,7 @@ class Download:
                                 "qualidade_real": _qualidade_real_final
                                 if success
                                 else None,
-                                "alvo": _alvo
-                                if (_fallback_faixa or not quality_met)
-                                else None,
+                                "alvo": _alvo if _fallback_faixa else None,
                                 "indice": _indice_da_faixa(track_meta),
                             }
                         ],
@@ -3620,8 +3699,7 @@ class Download:
                     "qualidade_real": _qualidade_real_final if success else None,
                     "alvo": (
                         ALVO_QUALIDADE.get(int(self.quality))
-                        if (_fallback_faixa or not quality_met)
-                        and str(self.quality).isdigit()
+                        if _fallback_faixa and str(self.quality).isdigit()
                         else None
                     ),
                 }
@@ -3706,7 +3784,58 @@ class Download:
             if not isinstance(_outcome, dict):
                 _outcome = {}
                 call_kwargs["outcome_out"] = _outcome
-            success = await self._download_and_tag_impl(*args, **call_kwargs)
+            # Diário de erros que aprende (núcleo novo): decisão antes
+            # e registro depois, por chave em hash (sem URL/token).
+            # Fonte única (Qobuz): a decisão nunca pula a faixa nem
+            # rebaixa a qualidade -- --force/retry explícito tentam
+            # sempre; sucesso limpa, falha temporária anota, tier
+            # menor entregue é o fallback aprendido. Existente e
+            # ausência legítima (amostra/indisponível) não penalizam.
+            # Qualidade pedida na chave: sucesso em CD não apaga a
+            # falha de hi-res da mesma faixa (nem o contrário).
+            _chave_diario = chave_segura(
+                (track_meta or {}).get("id"),
+                (track_meta or {}).get("isrc"),
+                _get_title(track_meta),
+                getattr(self, "quality", None),
+            )
+            _decisao = await consultar_download(_chave_diario)
+            if _decisao is not None and getattr(_decisao, "acao", "tentar") != "tentar":
+                logger.debug(
+                    "Diário de erros: download já falhou %sx (%s: %s); "
+                    "tentando de novo sem rebaixar a qualidade",
+                    getattr(_decisao, "vezes", 0),
+                    getattr(_decisao, "tipo", ""),
+                    getattr(_decisao, "motivo", ""),
+                )
+            _inicio_download = time.monotonic()
+            try:
+                success = await self._download_and_tag_impl(*args, **call_kwargs)
+            except asyncio.CancelledError:
+                raise
+            except Exception as _erro_download:
+                await registrar_download(
+                    _chave_diario,
+                    sucesso=False,
+                    motivo=f"{type(_erro_download).__name__}: {_erro_download}",
+                    duracao_s=time.monotonic() - _inicio_download,
+                )
+                raise
+            if _outcome.get("outcome") == "downloaded":
+                await registrar_download(
+                    _chave_diario,
+                    sucesso=True,
+                    duracao_s=time.monotonic() - _inicio_download,
+                    fallback=bool(_outcome.get("fallback")),
+                )
+            elif success is not True and _outcome.get("outcome") != "skipped":
+                await registrar_download(
+                    _chave_diario,
+                    sucesso=False,
+                    motivo=_outcome.get("motivo") or "download não concluído",
+                    duracao_s=time.monotonic() - _inicio_download,
+                    fallback=bool(_outcome.get("fallback")),
+                )
             _q_arvore = _outcome.get("qualidade_real")
             if (
                 success is True
@@ -4236,8 +4365,8 @@ class Download:
 
             if attempt_fmt != int(self.quality):
                 ui.warn(
-                    "Downgrade automatico: tentando salvar em "
-                    f"{TIER_NAMES[attempt_fmt]}..."
+                    "Nível pedido indisponível nesta tentativa: "
+                    f"tentando em {TIER_NAMES[attempt_fmt]}..."
                 )
 
             async def get_fresh_url(
@@ -5802,7 +5931,10 @@ async def _try_apple_cover_bytes(
 
     try:
         async with vigiar_async(
-            "buscando capa", servico="Apple", item=str(album or track_title or "")
+            "buscando capa",
+            servico="Apple",
+            item=str(album or track_title or ""),
+            prazo=PRAZO_BUSCA_CAPA_APPLE_S,
         ):
             resultado = await get_apple_hq_cover(
                 session=session,
@@ -5818,6 +5950,11 @@ async def _try_apple_cover_bytes(
                 album_tracks=album_tracks,
                 deep_album_search=bool(album_tracks),
                 fallback_countries=bool(album_tracks),
+                # Teto total nomeado + fallback que o diário aprende:
+                # sem Apple em 30 s, a capa é a do Qobuz (origem no
+                # COMMENT), sem travar áudio/tags/lote.
+                prazo_s=PRAZO_BUSCA_CAPA_APPLE_S,
+                fallback_capa="qobuz",
                 # Prova de identidade (duração, posição, nº de faixas, capa da
                 # Qobuz como referência): ver apple_certeza.py.
                 **(identidade or {}),

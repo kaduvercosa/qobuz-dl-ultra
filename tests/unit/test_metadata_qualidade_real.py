@@ -90,11 +90,11 @@ def _comentario_mp3(monkeypatch, tmp_path, kbps):
 
 
 class TestFlacQualidadeReal:
-    def test_baixado_abaixo_do_maximo_mostra_real_e_maximo(self, tmp_path):
+    def test_baixado_mostra_so_a_qualidade_real(self, tmp_path):
         comentario = _comentario_flac(tmp_path, bits=16, rate=44100)
         assert "Qualidade: FLAC 16-bit / 44,1 kHz / Estéreo" in comentario
         assert "44.1" not in comentario
-        assert "Máx. no Qobuz: 24-bit / 96 kHz" in comentario
+        assert "Máx. no Qobuz" not in comentario
         assert "Qualidade: FLAC 24-bit" not in comentario
 
     def test_baixado_no_maximo_nao_repete_a_linha_de_maximo(self, tmp_path):
@@ -111,7 +111,7 @@ class TestFlacQualidadeReal:
         monkeypatch.setattr(metadata, "_flac_real_quality", lambda audio: (None, None))
         comentario = _comentario_flac(tmp_path)
         assert "Qualidade: qualidade desconhecida / Estéreo" in comentario
-        assert "Máx. no Qobuz: 24-bit / 96 kHz" in comentario
+        assert "Máx. no Qobuz" not in comentario
         assert "Qualidade: FLAC 24-bit" not in comentario
 
     def test_sem_leitura_preserva_qualidade_real_ja_gravada(
@@ -129,9 +129,9 @@ class TestFlacQualidadeReal:
 
 
 class TestMp3QualidadeReal:
-    def test_mp3_mostra_bitrate_real_e_maximo_do_qobuz(self, monkeypatch, tmp_path):
+    def test_mp3_mostra_so_bitrate_real(self, monkeypatch, tmp_path):
         comentario = _comentario_mp3(monkeypatch, tmp_path, 320)
-        esperado = "Qualidade: MP3 320 kbps / Estéreo\nMáx. no Qobuz: 24-bit / 96 kHz"
+        esperado = "Qualidade: MP3 320 kbps / Estéreo"
         assert esperado in comentario
         assert "24b/96kHz" not in comentario
 
@@ -140,7 +140,7 @@ class TestMp3QualidadeReal:
         # Sem bitrate real: desconhecida + máximo rotulado, nunca
         # "24b/96kHz" como se fosse o MP3 entregue.
         assert "Qualidade: MP3 · qualidade desconhecida / Estéreo" in comentario
-        assert "Máx. no Qobuz: 24-bit / 96 kHz" in comentario
+        assert "Máx. no Qobuz" not in comentario
         assert "24b/96kHz" not in comentario
 
     def test_comentario_do_mp3_tem_uma_linha_por_item(self, monkeypatch, tmp_path):

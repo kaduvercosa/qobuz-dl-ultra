@@ -46,7 +46,7 @@ from qobuz_dl import rede, ui
 from qobuz_dl.api import auth as _auth
 from qobuz_dl.api.bundle import Bundle
 from qobuz_dl.auxiliares import fuzzy, update_check
-from qobuz_dl.auxiliares.executores import thread_isolada
+from qobuz_dl.auxiliares.executores import perguntar_async, thread_isolada
 from qobuz_dl.auxiliares.utils import checar_binarios_externos, get_config_paths
 from qobuz_dl.configuracao import perfil
 from qobuz_dl.configuracao.config_padroes import valor_bool, valor_texto
@@ -689,7 +689,7 @@ def auth_failure_hint(exc: BaseException) -> str:
     return "Rode: qobuz-dl doctor para diagnosticar o ambiente e a configuração."
 
 
-def _choose_tags_mode(arguments: Any) -> None:
+async def _choose_tags_mode(arguments: Any) -> None:
     """Pergunta o que o `tags` deve atualizar quando o usuário não disse (só em terminal).
 
     Sem terminal interativo (script, cron, pipe) ou com --tags-only/--covers-only/
@@ -713,7 +713,7 @@ def _choose_tags_mode(arguments: Any) -> None:
     ui.emit_always("  2) só tags        (a capa não é pesquisada nem alterada)")
     ui.emit_always("  3) só capas       (nenhuma tag é regravada)")
     try:
-        answer = input("Escolha [1-3, Enter = 1]: ").strip()
+        answer = (await perguntar_async("Escolha [1-3, Enter = 1]: ")).strip()
     except (EOFError, KeyboardInterrupt):
         answer = ""
         ui.emit_always("")
@@ -1419,7 +1419,7 @@ async def _auth_command(
         )
         ui.emit(ui.colorir_rotulo("E-mail novo (Enter mantém o atual):"))
         try:
-            new_email = input("- ").strip()
+            new_email = (await perguntar_async("- ")).strip()
         except (EOFError, KeyboardInterrupt):
             ui.warn("Atualização cancelada. Nada foi alterado.")
             return False
@@ -1431,7 +1431,7 @@ async def _auth_command(
             ui.colorir_rotulo("Token de autenticação do navegador:") + " cole abaixo"
         )
         try:
-            new_token = input("- ").strip()
+            new_token = (await perguntar_async("- ")).strip()
         except (EOFError, KeyboardInterrupt):
             ui.warn("Atualização cancelada. Nada foi alterado.")
             return False
@@ -1701,7 +1701,13 @@ async def _auth_command(
             if not update_credentials:
                 try:
                     trocar = (
-                        input("Atualizar e-mail e token agora? [s/N]: ").strip().lower()
+                        (
+                            await perguntar_async(
+                                "Atualizar e-mail e token agora? [s/N]: "
+                            )
+                        )
+                        .strip()
+                        .lower()
                     )
                 except (EOFError, KeyboardInterrupt):
                     trocar = ""
@@ -1750,8 +1756,10 @@ async def _garantir_assinatura_ativa(qobuz: QobuzDL) -> bool:
         )
         try:
             resp = (
-                input(
-                    "Atualizar e-mail/token agora? [Enter = atualizar, cancelar = sair]: "
+                (
+                    await perguntar_async(
+                        "Atualizar e-mail/token agora? [Enter = atualizar, cancelar = sair]: "
+                    )
                 )
                 .strip()
                 .lower()
@@ -2832,7 +2840,7 @@ def _aplicar_atalhos(arguments: Any) -> None:
         arguments.watch = pasta
 
 
-def _confirmar_reset() -> bool:
+async def _confirmar_reset() -> bool:
     """Pergunta antes de sobrescrever o config.ini (usado só por `config reset`)."""
     ui.emit_always(
         "Isto reabre o assistente de configuração (os valores atuais "
@@ -2840,7 +2848,7 @@ def _confirmar_reset() -> bool:
         end="",
     )
     try:
-        resposta = input().strip().lower()
+        resposta = (await perguntar_async()).strip().lower()
     except (EOFError, KeyboardInterrupt):
         return False
     return resposta in ("s", "sim", "y", "yes")
@@ -4086,7 +4094,7 @@ async def _async_main_sem_vigia() -> None:
             and not getattr(arguments, "yes", False)
             and os.path.isfile(CONFIG_FILE)
             and not etapa_pendente(CONFIG_FILE)
-            and not _confirmar_reset()
+            and not await _confirmar_reset()
         ):
             ui.info("Nada foi alterado.")
             sys.exit(0)
@@ -4530,7 +4538,7 @@ async def _async_main_sem_vigia() -> None:
             sys.exit(_handle_tags_report(target_dir, arguments.report))
         tags_offline = bool(getattr(arguments, "offline", False))
         if not tags_offline:
-            _choose_tags_mode(arguments)
+            await _choose_tags_mode(arguments)
         tags_client = None
         if not tags_offline and not _tem_credenciais(email, password, token):
             _erro_nao_logado()

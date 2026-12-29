@@ -126,7 +126,7 @@ def qualidade_de_stream(stream: Any, tier: Any = None) -> QualidadeReal:
 def qualidade_do_catalogo(meta: Any) -> QualidadeReal:
     """MÁXIMO do catálogo da faixa/álbum (``maximum_*``), rotulado como tal.
 
-    Serve para o cabeçalho ("Máx. no catálogo: ...") e para estimar a
+    Serve para estimar a qualidade do cabeçalho (pedido → real) e a
     pasta provisória -- nunca como qualidade entregue.
     """
     dados = meta if isinstance(meta, dict) else {}

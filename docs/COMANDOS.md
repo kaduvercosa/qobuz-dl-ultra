@@ -60,7 +60,7 @@ Busca interativa: procura e escolhe o que baixar na hora.
 | `-q`, `--quality` | `QUALIDADE` | qualidade: 5 = MP3 320, 6 = FLAC 16/44,1, 7 = 24 até 96 kHz, 27 = 24 acima (padrão: 27) | `27` |
 | `--albums-only` |  | não baixa singles, EPs ou lançamentos de vários artistas (VA) |  |
 | `--no-m3u` |  | não cria arquivos .m3u ao baixar playlists |  |
-| `--no-fallback` |  | sem downgrade automático: pula o que não há na qualidade pedida |  |
+| `--no-fallback` |  | sem tentar outra qualidade: pula o que não há na qualidade pedida |  |
 | `--no-db` |  | ignora e não consulta o banco de dados |  |
 | `-ff`, `--folder-format` | `PADRÃO` | padrão de nome das pastas (ex.: "{album_artist} - {album_title}"; chaves no fim) |  |
 | `-fbff`, `--fallback-folder-format` | `PADRÃO` | padrão de pasta de reserva, se o principal falhar |  |
@@ -185,7 +185,7 @@ Baixa por URL do Qobuz ou arquivo de URLs (@fila baixa a fila).
 | `-q`, `--quality` | `QUALIDADE` | qualidade: 5 = MP3 320, 6 = FLAC 16/44,1, 7 = 24 até 96 kHz, 27 = 24 acima (padrão: 27) | `27` |
 | `--albums-only` |  | não baixa singles, EPs ou lançamentos de vários artistas (VA) |  |
 | `--no-m3u` |  | não cria arquivos .m3u ao baixar playlists |  |
-| `--no-fallback` |  | sem downgrade automático: pula o que não há na qualidade pedida |  |
+| `--no-fallback` |  | sem tentar outra qualidade: pula o que não há na qualidade pedida |  |
 | `--no-db` |  | ignora e não consulta o banco de dados |  |
 | `-ff`, `--folder-format` | `PADRÃO` | padrão de nome das pastas (ex.: "{album_artist} - {album_title}"; chaves no fim) |  |
 | `-fbff`, `--fallback-folder-format` | `PADRÃO` | padrão de pasta de reserva, se o principal falhar |  |
@@ -383,7 +383,7 @@ Baixa os primeiros resultados de uma busca, sem passar URL.
 | `-q`, `--quality` | `QUALIDADE` | qualidade: 5 = MP3 320, 6 = FLAC 16/44,1, 7 = 24 até 96 kHz, 27 = 24 acima (padrão: 27) | `27` |
 | `--albums-only` |  | não baixa singles, EPs ou lançamentos de vários artistas (VA) |  |
 | `--no-m3u` |  | não cria arquivos .m3u ao baixar playlists |  |
-| `--no-fallback` |  | sem downgrade automático: pula o que não há na qualidade pedida |  |
+| `--no-fallback` |  | sem tentar outra qualidade: pula o que não há na qualidade pedida |  |
 | `--no-db` |  | ignora e não consulta o banco de dados |  |
 | `-ff`, `--folder-format` | `PADRÃO` | padrão de nome das pastas (ex.: "{album_artist} - {album_title}"; chaves no fim) |  |
 | `-fbff`, `--fallback-folder-format` | `PADRÃO` | padrão de pasta de reserva, se o principal falhar |  |
@@ -582,7 +582,7 @@ Sincroniza uma pasta com uma playlist: baixa o que falta, remove o que saiu.
 | `-q`, `--quality` | `QUALIDADE` | qualidade: 5 = MP3 320, 6 = FLAC 16/44,1, 7 = 24 até 96 kHz, 27 = 24 acima (padrão: 27) | `27` |
 | `--albums-only` |  | não baixa singles, EPs ou lançamentos de vários artistas (VA) |  |
 | `--no-m3u` |  | não cria arquivos .m3u ao baixar playlists |  |
-| `--no-fallback` |  | sem downgrade automático: pula o que não há na qualidade pedida |  |
+| `--no-fallback` |  | sem tentar outra qualidade: pula o que não há na qualidade pedida |  |
 | `--no-db` |  | ignora e não consulta o banco de dados |  |
 | `-ff`, `--folder-format` | `PADRÃO` | padrão de nome das pastas (ex.: "{album_artist} - {album_title}"; chaves no fim) |  |
 | `-fbff`, `--fallback-folder-format` | `PADRÃO` | padrão de pasta de reserva, se o principal falhar |  |
@@ -816,7 +816,7 @@ Sincroniza os favoritos com o catálogo local e baixa o que falta.
 | `-q`, `--quality` | `QUALIDADE` | qualidade: 5 = MP3 320, 6 = FLAC 16/44,1, 7 = 24 até 96 kHz, 27 = 24 acima (padrão: 27) | `27` |
 | `--albums-only` |  | não baixa singles, EPs ou lançamentos de vários artistas (VA) |  |
 | `--no-m3u` |  | não cria arquivos .m3u ao baixar playlists |  |
-| `--no-fallback` |  | sem downgrade automático: pula o que não há na qualidade pedida |  |
+| `--no-fallback` |  | sem tentar outra qualidade: pula o que não há na qualidade pedida |  |
 | `--no-db` |  | ignora e não consulta o banco de dados |  |
 | `-ff`, `--folder-format` | `PADRÃO` | padrão de nome das pastas (ex.: "{album_artist} - {album_title}"; chaves no fim) |  |
 | `-fbff`, `--fallback-folder-format` | `PADRÃO` | padrão de pasta de reserva, se o principal falhar |  |

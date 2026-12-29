@@ -146,6 +146,7 @@ from ultra_core.letras.engine import (
 
 from qobuz_dl import __version__
 from qobuz_dl import ui as _ui_padrao
+from qobuz_dl.auxiliares.diario_erros import diario_qobuz, diario_somente_memoria
 from qobuz_dl.http_download import make_sync_client
 from qobuz_dl.letras import binilyrics as _binilyrics_qobuz  # noqa: F401  (guarda de duração no select_candidate do núcleo)
 
@@ -417,17 +418,43 @@ class LyricsEngine(_nucleo.LyricsEngine):
         settings: Any = None,
         user_agent: Any = None,
         terminal: Any = None,
+        diario_erros: Any = None,
     ) -> None:
         owns_session = session is None
         if owns_session:
             session = make_sync_client(follow_redirects=True)
+        # Diário que aprende do programa (pasta de config do Qobuz,
+        # QOBUZ_DL_DIARIO_ERROS): o mesmo da capa e dos downloads.
+        # Sem ele o núcleo novo aprenderia só na sessão; com o
+        # núcleo publicado antigo (sem o parâmetro), nada é passado
+        # e a cascata é a de sempre. --force/--provedor explícito
+        # nunca são pulados pelo diário (regra do núcleo).
+        # diario_erros=False é "só memória de propósito" (simulação
+        # --dry-run não pode gravar no diário persistente): entrega
+        # uma instância de sessão ao núcleo novo, nunca a do programa.
+        if diario_erros is False:
+            diario = diario_somente_memoria()
+        else:
+            diario = diario_erros if diario_erros is not None else diario_qobuz()
+        extras: dict[str, Any] = {}
+        if diario is not None:
+            import inspect as _inspect
+
+            if (
+                "diario_erros"
+                in _inspect.signature(_nucleo.LyricsEngine.__init__).parameters
+            ):
+                extras["diario_erros"] = diario
         super().__init__(
             genius_token=genius_token,
             session=session,
             settings=settings,
             user_agent=user_agent or USER_AGENT_PADRAO,
             terminal=terminal or _ui_padrao,
+            **extras,
         )
+        # Acessível p/ testes/diagnóstico nas duas versões do núcleo.
+        self.diario_erros = diario
         # A sessão foi criada aqui (não veio de fora): `close()` deve
         # fechá-la, como acontecia antes da extração.
         self._owns_session = owns_session
@@ -619,13 +646,13 @@ class LyricsEngine(_nucleo.LyricsEngine):
         ):
             kwargs["quiet"] = True
         # API nova do núcleo (prazo total/reserva e evento de provedor,
-        # ultra-core pós-0.10.6, ainda não publicado): repassa só se a
-        # assinatura instalada aceita; com o núcleo do PyPI (0.10.6)
-        # os argumentos novos são descartados e vale o
-        # `network_budget` por fonte de sempre, sem erro.
+        # ultra-core 0.10.8 já publicado): repassa só se a assinatura
+        # instalada aceita; com o núcleo antigo (0.10.6) os argumentos
+        # novos são descartados e vale o `network_budget` por fonte
+        # de sempre, sem erro.
         _novos = {
             nome: kwargs.pop(nome)
-            for nome in ("total_budget", "on_provider")
+            for nome in ("total_budget", "on_provider", "forcar")
             if nome in kwargs
         }
         if _novos:

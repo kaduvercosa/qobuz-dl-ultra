@@ -1702,13 +1702,10 @@ def tag_flac(
         "hi_res": "Sim" if qobuz_item.get("hires_streamable") else "Não",
         "tipo": str(_rtype).capitalize(),
     }
-    remover_slots: list[str] = []
-    if not _same and _bit is not None and _rate is not None:
-        valores_comment["maximo_servico"] = f"{_bit}-bit / {_khz_label(_rate)} kHz"
-    elif _same and _bit is not None and _rate is not None:
-        # Já está no máximo do catálogo: o slot 02.2 fica vazio
-        # (colapsa), inclusive removendo um "Máx." antigo que mentiria.
-        remover_slots.append("maximo_servico")
+    # Só a qualidade real entregue no COMMENT: o slot 02.2 fica vazio
+    # (colapsa), inclusive removendo um antigo gravado por versão
+    # anterior.
+    remover_slots: list[str] = ["maximo_servico"]
     if _dur_s:
         valores_comment["duracao"] = _duration
     if _rel_date != "?":
@@ -1913,8 +1910,7 @@ def tag_mp3(
             else f"MP3 · qualidade desconhecida / {_channels}"
         )
         valores_comment["hi_res"] = _hires
-    if _bit is not None and _rate is not None:
-        valores_comment["maximo_servico"] = f"{_bit}-bit / {_khz_label(_rate)} kHz"
+    remover_slots.append("maximo_servico")
     if _dur_s:
         valores_comment["duracao"] = _duration
     if _rel_date != "?":

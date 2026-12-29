@@ -2684,6 +2684,8 @@ def cmd_organize(
                 tom_rotulo="amarelo",
             )
         )
+    # Um respiro antes do painel, como nos retroativos de tags/letras.
+    ui.emit("")
     ap.emitir(ap.painel("ORGANIZAÇÃO DA BIBLIOTECA", pares=pares))
     ui.emit("")
     try:

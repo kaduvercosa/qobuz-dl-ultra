@@ -302,6 +302,8 @@ class _Registro:
     espera_total: float = 0.0
     aguardando_usuario: bool = False
     validade_ate: float | None = None
+    prazo_ate: float | None = None  # teto nomeado da operação (capa 30 s)
+    prazo_total: float = 0.0
     ultimo_byte: float | None = None
     permanente_em: float | None = None  # última linha permanente
     avisou: bool = False
@@ -331,6 +333,7 @@ class EsperaDemora:
         total_tentativas: int | None = None,
         proxima_em: float | None = None,
         validade: float | None = None,
+        prazo: float | None = None,
     ) -> None:
         """Atualiza o que a linha mostra (motivo é código fechado)."""
         with self._vigia._trava:
@@ -352,6 +355,9 @@ class EsperaDemora:
                 reg.espera_ate = self._vigia._agora() + reg.espera_total
             if validade is not None:
                 reg.validade_ate = self._vigia._agora() + max(0.0, float(validade))
+            if prazo is not None:
+                reg.prazo_total = max(0.0, float(prazo))
+                reg.prazo_ate = self._vigia._agora() + reg.prazo_total
         self._vigia.tick()
 
     def registrar_bytes(self) -> None:
@@ -468,6 +474,7 @@ class VigiaDemora:
         espera_conhecida: float | None = None,
         aguardando_usuario: bool = False,
         validade: float | None = None,
+        prazo: float | None = None,
     ) -> EsperaDemora:
         agora = self._agora()
         registro = _Registro(
@@ -485,6 +492,12 @@ class VigiaDemora:
             registro.espera_ate = agora + registro.espera_total
         if validade is not None:
             registro.validade_ate = agora + max(0.0, float(validade))
+        if prazo is not None:
+            # Teto nomeado da operação (ex.: busca de capa Apple de
+            # 30 s): a linha viva mostra o teto e a contagem até cair
+            # p/ o fallback, sem virar espera conhecida imediata.
+            registro.prazo_total = max(0.0, float(prazo))
+            registro.prazo_ate = agora + registro.prazo_total
         with self._trava:
             self._proximo_id += 1
             self._ativos[self._proximo_id] = registro
@@ -544,11 +557,16 @@ class VigiaDemora:
         validade = None
         if registro.validade_ate is not None:
             validade = max(0.0, registro.validade_ate - agora)
+        prazo_restante = None
+        if registro.prazo_ate is not None:
+            prazo_restante = max(0.0, registro.prazo_ate - agora)
         if estreita:
             nome = registro.servico or registro.operacao
             partes = [f"[*] {nome}: aguardando", _duracao(decorrido)]
             if validade is not None:
                 partes.append(f"válido {_duracao(validade)}")
+            elif prazo_restante is not None:
+                partes.append(f"teto {_duracao(prazo_restante)}")
             elif proxima is not None and proxima > 0:
                 partes.append(f"tenta em {_duracao(proxima)}")
             elif registro.tentativa:
@@ -565,6 +583,11 @@ class VigiaDemora:
             partes.append(f"tentativa {registro.tentativa}{total}")
         if validade is not None:
             partes.append(f"válido por mais {_duracao(validade)}")
+        elif prazo_restante is not None:
+            partes.append(
+                f"teto de {_duracao(registro.prazo_total)} "
+                f"(cai em {_duracao(prazo_restante)})"
+            )
         elif proxima is not None and proxima > 0:
             partes.append(f"próxima tentativa em {_duracao(proxima)}")
         partes.append(f"há {_duracao(decorrido)}")
