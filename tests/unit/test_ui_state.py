@@ -582,7 +582,17 @@ def logging_restaurado():
     handlers, nivel = list(raiz.handlers), raiz.level
     ruidosos = {
         n: logging.getLogger(n).level
-        for n in ("httpx", "httpcore", "urllib3", "asyncio", "PIL")
+        for n in (
+            "httpx",
+            "httpcore",
+            "urllib3",
+            "asyncio",
+            "PIL",
+            "hpack",
+            "h2",
+            "hpack.hpack",
+            "httpcore.http2",
+        )
     }
     yield raiz
     for h in list(raiz.handlers):
@@ -664,8 +674,23 @@ class TestInstallLogging:
     ):
         ui.configure(verbose=True)
         ui.install_logging()
-        for nome in ("httpx", "httpcore", "urllib3", "asyncio", "PIL"):
-            assert logging.getLogger(nome).level >= logging.WARNING
+        for nome in ("httpx", "httpcore", "urllib3", "asyncio", "PIL", "hpack", "h2"):
+            assert logging.getLogger(nome).getEffectiveLevel() >= logging.WARNING
+
+    def test_transporte_fica_em_warning_no_debug_explicito(
+        self, estado_limpo, logging_restaurado
+    ):
+        ui.install_logging(level=logging.DEBUG)
+        assert logging_restaurado.level == logging.DEBUG
+        for nome in (
+            "httpx",
+            "httpcore",
+            "hpack",
+            "hpack.hpack",
+            "h2",
+            "httpcore.http2",
+        ):
+            assert logging.getLogger(nome).getEffectiveLevel() >= logging.WARNING
 
 
 # ---------------------------------------------------------------------------
