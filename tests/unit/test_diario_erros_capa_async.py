@@ -504,6 +504,39 @@ def test_misto_pedido_setinha_por_grupo_real_sem_presumir_lote():
     assert "máx" not in frase.lower()
 
 
+def test_diagnostico_fallback_usa_so_faixas_fallback_baixadas():
+    from qobuz_dl.downloads import downloader as dl
+    from qobuz_dl.tags.qualidade_real import QualidadeReal
+
+    q96 = QualidadeReal(formato="FLAC", bits=24, taxa_hz=96000)
+    qcd = QualidadeReal(formato="FLAC", bits=16, taxa_hz=44100)
+    qualidades = dl._qualidades_fallback_baixadas(
+        [{"id": "fallback-ok"}, {"id": "normal"}, {"id": "fallback-failed"}],
+        [True, True, RuntimeError("stream failed")],
+        {
+            "fallback-ok": {"fallback": True},
+            "fallback-failed": {"fallback": True},
+        },
+        {
+            "fallback-ok": qcd,
+            "normal": q96,
+            "fallback-failed": q96,
+        },
+    )
+
+    assert qualidades == [qcd]
+    frase = dl.diagnostico_qualidade(
+        len(qualidades),
+        houve_outra_qualidade=True,
+        quality_met=False,
+        pedido=27,
+        entregue=dl.agregar_qualidades(qualidades).texto_resumo(),
+    )
+    assert frase.startswith("1 faixa(s):")
+    assert "FLAC 16bit/44,1kHz" in frase
+    assert "FLAC 24bit/96kHz" not in frase
+
+
 def test_resumo_qualidade_mista_arvore_nas_larguras(capsys):
     # Árvore escalonada indentada por qualidade real/contagem em
     # 79/60/48/40/37: sem linha gigante, sem cortar qualidade nem

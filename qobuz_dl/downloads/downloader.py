@@ -565,6 +565,25 @@ def diagnostico_qualidade(
     return ""
 
 
+def _qualidades_fallback_baixadas(
+    itens: list[dict[str, Any]],
+    resultados: list[Any],
+    sentinel_tracks: dict[str, dict[str, Any]],
+    qualidade_por_id: dict[str, Any],
+) -> list[Any]:
+    """Qualidade real só das faixas baixadas neste run com fallback."""
+    qualidades: list[Any] = []
+    for meta, resultado in zip(itens, resultados):
+        if resultado is not True or not isinstance(meta, dict):
+            continue
+        track_id = str(meta.get("id") or "")
+        entrada = sentinel_tracks.get(track_id, {})
+        qualidade = qualidade_por_id.get(track_id)
+        if entrada.get("fallback") and qualidade is not None:
+            qualidades.append(qualidade)
+    return qualidades
+
+
 def qualidade_catalogo_album(album_meta: Any) -> QualidadeReal:
     """Máximo do catálogo do álbum (maior faixa), p/ rotular no cabeçalho.
 
@@ -2781,22 +2800,24 @@ class Download:
                     for _meta, _res in zip(_items_album, results)
                     if _res is True and str(_meta.get("id")) in _qualidade_por_id
                 ]
-                if _houve_fallback and downloaded_count:
-                    _n_fallback = sum(
-                        1
-                        for entrada in sentinel_tracks.values()
-                        if entrada.get("fallback")
-                    )
+                _baixadas_fallback_q = _qualidades_fallback_baixadas(
+                    _items_album, results, sentinel_tracks, _qualidade_por_id
+                )
+                if _houve_fallback and _baixadas_fallback_q:
+                    _n_fallback = len(_baixadas_fallback_q)
+                    _qualidade_fallback = agregar_qualidades(
+                        _baixadas_fallback_q
+                    ).texto_resumo()
                     _diagnostico.append(
                         diagnostico_qualidade(
                             _n_fallback,
                             houve_outra_qualidade=True,
                             quality_met=quality_met,
                             pedido=self.quality,
-                            entregue=agregar_qualidades(_baixadas_q).texto_resumo(),
+                            entregue=_qualidade_fallback,
                         )
                     )
-                elif not quality_met and downloaded_count:
+                elif not _houve_fallback and not quality_met and downloaded_count:
                     _diagnostico.append(
                         diagnostico_qualidade(
                             downloaded_count,
