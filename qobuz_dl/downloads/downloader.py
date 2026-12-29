@@ -507,6 +507,37 @@ ALVO_QUALIDADE = {
 }
 
 
+def diagnostico_qualidade(
+    n_faixas: int,
+    *,
+    houve_outra_qualidade: bool,
+    quality_met: bool,
+    alvo: str | None,
+    entregue: str,
+    escopo: str,
+) -> str:
+    """Frase do resumo sobre a qualidade entregue (semântica do dono).
+
+    Pedido 27 que não existe p/ o conteúdo e entregue 7, que é o
+    máximo real do catálogo, NÃO é qualidade menor/inferior nem alvo
+    perdido: diz que é o máximo disponível no catálogo p/ aquele
+    álbum/faixa, com a qualidade real entregue. Só quando outro nível
+    foi tentado após falha no pedido é que o pedido aparece -- e
+    mesmo aí sem chamar o entregue de menor.
+    """
+    if houve_outra_qualidade:
+        return (
+            f"{n_faixas} faixa(s) entregues em outra qualidade após "
+            f"falha no nível pedido ({alvo or '?'}); entregue {entregue}"
+        )
+    if not quality_met:
+        return (
+            f"{n_faixas} faixa(s) no máximo disponível no catálogo "
+            f"para {escopo}: entregue {entregue}"
+        )
+    return ""
+
+
 def qualidade_catalogo_album(album_meta: Any) -> QualidadeReal:
     """Máximo do catálogo do álbum (maior faixa), p/ rotular no cabeçalho.
 
@@ -1700,7 +1731,10 @@ class Download:
         file_format, quality_met, bit_depth, sampling_rate = format_info
 
         if not self.downgrade_quality and not quality_met:
-            ui.skip(f"Pulando {album_title} pois não atende ao requisito de qualidade")
+            ui.skip(
+                f"Pulando {album_title}: o máximo disponível no catálogo "
+                "para este álbum não é a qualidade pedida"
+            )
             return
 
         if getattr(self.settings, "check_storage", False):
@@ -2718,9 +2752,10 @@ class Download:
                             )
                             if _status in ("ok", "existing")
                             else None,
-                            "alvo": _alvo
-                            if (_entrada_item.get("fallback") or not quality_met)
-                            else None,
+                            # Alvo só quando houve tentativa em outro
+                            # nível; máximo do catálogo abaixo do
+                            # pedido não é alvo não atingido.
+                            "alvo": _alvo if _entrada_item.get("fallback") else None,
                             "erro": (
                                 f"{type(_res).__name__}: {_res}"
                                 if isinstance(_res, BaseException)
@@ -2745,15 +2780,25 @@ class Download:
                         if entrada.get("fallback")
                     )
                     _diagnostico.append(
-                        f"{_n_fallback} faixa(s) com fallback de qualidade: "
-                        f"alvo {_alvo or '?'} não atingido; entregue "
-                        f"{agregar_qualidades(_baixadas_q).texto_resumo()}"
+                        diagnostico_qualidade(
+                            _n_fallback,
+                            houve_outra_qualidade=True,
+                            quality_met=quality_met,
+                            alvo=_alvo,
+                            entregue=agregar_qualidades(_baixadas_q).texto_resumo(),
+                            escopo="este álbum",
+                        )
                     )
                 elif not quality_met and downloaded_count:
                     _diagnostico.append(
-                        f"{downloaded_count} faixa(s): alvo {_alvo or '?'} não "
-                        f"atingido; entregue "
-                        f"{agregar_qualidades(_baixadas_q).texto_resumo()}"
+                        diagnostico_qualidade(
+                            downloaded_count,
+                            houve_outra_qualidade=False,
+                            quality_met=quality_met,
+                            alvo=_alvo,
+                            entregue=agregar_qualidades(_baixadas_q).texto_resumo(),
+                            escopo="este álbum",
+                        )
                     )
                 _pares_resumo = (
                     [("Lista das puladas", ".missing.txt", "warn")]
@@ -2981,6 +3026,10 @@ class Download:
                                 else rotulo_resumo(_qualidade_stream)
                             ),
                         ),
+                        (
+                            "Máx. no catálogo",
+                            ("é a qualidade entregue acima" if not quality_met else ""),
+                        ),
                     ],
                 )
 
@@ -2998,7 +3047,8 @@ class Download:
 
             if not self.downgrade_quality and not quality_met:
                 ui.skip(
-                    f"Pulando {track_title} pois não atende ao requisito de qualidade"
+                    f"Pulando {track_title}: o máximo disponível no catálogo "
+                    "para esta faixa não é a qualidade pedida"
                 )
                 success = False
                 track_attr = None
@@ -3546,8 +3596,14 @@ class Download:
                 _diagnostico = []
                 if success and (_fallback_faixa or not quality_met):
                     _diagnostico.append(
-                        f"1 faixa(s): alvo {_alvo or '?'} não atingido; "
-                        f"entregue {_qualidade}"
+                        diagnostico_qualidade(
+                            1,
+                            houve_outra_qualidade=_fallback_faixa,
+                            quality_met=quality_met,
+                            alvo=_alvo,
+                            entregue=_qualidade,
+                            escopo="esta faixa",
+                        )
                     )
                 ui.summary_downloads(
                     "DA FAIXA",
@@ -3564,9 +3620,7 @@ class Download:
                                 "qualidade_real": _qualidade_real_final
                                 if success
                                 else None,
-                                "alvo": _alvo
-                                if (_fallback_faixa or not quality_met)
-                                else None,
+                                "alvo": _alvo if _fallback_faixa else None,
                                 "indice": _indice_da_faixa(track_meta),
                             }
                         ],
@@ -3629,8 +3683,7 @@ class Download:
                     "qualidade_real": _qualidade_real_final if success else None,
                     "alvo": (
                         ALVO_QUALIDADE.get(int(self.quality))
-                        if (_fallback_faixa or not quality_met)
-                        and str(self.quality).isdigit()
+                        if _fallback_faixa and str(self.quality).isdigit()
                         else None
                     ),
                 }
@@ -4296,8 +4349,8 @@ class Download:
 
             if attempt_fmt != int(self.quality):
                 ui.warn(
-                    "Downgrade automatico: tentando salvar em "
-                    f"{TIER_NAMES[attempt_fmt]}..."
+                    "Nível pedido indisponível nesta tentativa: "
+                    f"tentando em {TIER_NAMES[attempt_fmt]}..."
                 )
 
             async def get_fresh_url(

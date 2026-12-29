@@ -156,7 +156,7 @@ async def test_download_consulta_e_registra_sem_pular_nem_rebaixar(monkeypatch):
         for c in diario.chamadas
         if c[0] == "falha" and c[4].get("tipo") == "qualidade"
     ]
-    assert falha_qualidade and falha_qualidade[0][4]["fallback"] == "qualidade-menor"
+    assert falha_qualidade and falha_qualidade[0][4]["fallback"] == "outra-qualidade"
     falha = [c for c in diario.chamadas if c[0] == "falha" and c[4]["tipo"] == "prazo"][
         0
     ]
@@ -399,3 +399,80 @@ def test_forcar_so_vai_ao_nucleo_que_aceita(monkeypatch):
     # A assinatura vista é a do falso (**kwargs): o que importa é não
     # levantar e, no núcleo antigo real, o wrapper descartar.
     assert recebidos.get("forcar") is True or not aceita
+
+
+def test_qualidade_27_pedido_7_maximo_do_catalogo_nao_e_menor():
+    # Semântica do dono: pedido 27 não existe p/ o conteúdo e o
+    # entregue 7 é o máximo real do catálogo -- nunca "menor",
+    # "inferior", "rebaixada" nem "alvo não atingido", e sem
+    # prometer 27. Vale álbum e faixa; misto mostra o agregado real.
+    from qobuz_dl.downloads.downloader import ALVO_QUALIDADE, diagnostico_qualidade
+
+    for escopo in ("este álbum", "esta faixa"):
+        frase = diagnostico_qualidade(
+            3,
+            houve_outra_qualidade=False,
+            quality_met=False,
+            alvo=ALVO_QUALIDADE[27],
+            entregue="FLAC 24bit/96kHz · 3 faixas",
+            escopo=escopo,
+        )
+        assert "máximo disponível no catálogo" in frase
+        assert escopo in frase
+        assert "FLAC 24bit/96kHz" in frase
+        for proibido in ("menor", "inferior", "rebaix", "não atingido", "192"):
+            assert proibido not in frase
+    # Outro nível tentado após falha: fato sem chamar de menor.
+    frase = diagnostico_qualidade(
+        1,
+        houve_outra_qualidade=True,
+        quality_met=False,
+        alvo=ALVO_QUALIDADE[27],
+        entregue="FLAC 24bit/96kHz",
+        escopo="esta faixa",
+    )
+    assert "outra qualidade" in frase and "menor" not in frase
+    # Pedido atendido: nenhum diagnóstico.
+    assert (
+        diagnostico_qualidade(
+            1,
+            houve_outra_qualidade=False,
+            quality_met=True,
+            alvo=ALVO_QUALIDADE[7],
+            entregue="FLAC 24bit/96kHz",
+            escopo="esta faixa",
+        )
+        == ""
+    )
+
+
+def test_ponte_diario_caminhos_e_falhas(monkeypatch):
+    # Cobertura da ponte: pasta de config, memória, sucesso limpo,
+    # tipos de falha e diário que levanta (nunca derruba a busca).
+    assert ponte._pasta_config()
+    memoria = ponte.diario_somente_memoria()
+    if ponte.nucleo_tem_diario():
+        assert memoria is not None
+    else:
+        assert memoria is None
+    assert ponte._tipo_falha("429 limite") == "rede"
+    assert ponte._tipo_falha("outra coisa") == "erro"
+    assert ponte.sanitizar_motivo("  a   b  ")
+
+
+async def test_registro_sucesso_limpo_e_diario_que_levanta(monkeypatch):
+    diario = _DiarioFalso()
+    monkeypatch.setattr(ponte, "diario_qobuz", lambda: diario)
+    await ponte.registrar_download("chave", sucesso=True)
+    assert ("sucesso", "download", "qobuz", "chave") in diario.chamadas
+
+    class Explode:
+        def decisao(self, *a, **k):
+            raise RuntimeError("boom")
+
+        def registrar_sucesso(self, *a, **k):
+            raise RuntimeError("boom")
+
+    monkeypatch.setattr(ponte, "diario_qobuz", lambda: Explode())
+    assert await ponte.consultar_download("chave") is None
+    await ponte.registrar_download("chave", sucesso=True)  # não levanta

@@ -44,18 +44,10 @@ except Exception:  # núcleo antigo sem o teto nomeado
     PRAZO_BUSCA_CAPA_APPLE_S = 30.0
 
 try:
-    from ultra_core.diario_erros import (
-        DiarioErros as DiarioErros,
-    )
-    from ultra_core.diario_erros import (
-        chave_segura as chave_segura,
-    )
-    from ultra_core.diario_erros import (
-        diario_compartilhado as _diario_compartilhado,
-    )
-    from ultra_core.diario_erros import (
-        sanitizar_motivo as sanitizar_motivo,
-    )
+    from ultra_core.diario_erros import DiarioErros as DiarioErros
+    from ultra_core.diario_erros import chave_segura as chave_segura
+    from ultra_core.diario_erros import diario_compartilhado as _diario_compartilhado
+    from ultra_core.diario_erros import sanitizar_motivo as sanitizar_motivo
 
     _NUCLEO_TEM_DIARIO = True
 except Exception:  # núcleo publicado antigo: sem diário que aprende
@@ -180,7 +172,7 @@ async def registrar_download(
 
     Sucesso no nível pedido limpa a penalidade da chave; falha
     temporária anota tipo/motivo sanitizado/duração (o núcleo redige
-    URL/token na entrada). Tier menor entregue NÃO é sucesso limpo:
+    URL/token na entrada). Outra qualidade entregue NÃO é sucesso limpo:
     é a qualidade pedida que falhou com o fallback funcionando --
     registra a falha contra o nível pedido com o fallback marcado
     (``registrar_sucesso`` apagaria a entrada antes de o fallback
@@ -200,9 +192,9 @@ async def registrar_download(
                 "qobuz",
                 chave,
                 tipo="qualidade",
-                motivo="qualidade solicitada indisponível; entregue menor",
+                motivo="nível pedido indisponível nesta tentativa; entregue em outra qualidade",
                 duracao_s=duracao_s,
-                fallback="qualidade-menor",
+                fallback="outra-qualidade",
             )
         elif sucesso:
             diario.registrar_sucesso("download", "qobuz", chave)
@@ -214,7 +206,7 @@ async def registrar_download(
                 tipo=_tipo_falha(motivo),
                 motivo=motivo,
                 duracao_s=duracao_s,
-                fallback="qualidade-menor" if fallback else "",
+                fallback="outra-qualidade" if fallback else "",
             )
 
     try:

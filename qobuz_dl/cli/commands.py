@@ -1193,7 +1193,7 @@ def add_common_arg(
     custom_parser.add_argument(
         "--no-fallback",
         action="store_true",
-        help="sem downgrade automático: pula o que não há na qualidade pedida",
+        help="sem tentar outra qualidade: pula o que não há na qualidade pedida",
     )
     custom_parser.add_argument(
         "--no-db", action="store_true", help="ignora e não consulta o banco de dados"
