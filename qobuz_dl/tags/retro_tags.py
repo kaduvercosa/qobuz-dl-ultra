@@ -1346,7 +1346,9 @@ def _dicionario_offline(antes, settings, caminho=None):
             continue
         canonica = fontes.get(campo_sort)
         if canonica and campo_fonte not in removidas:
-            bruto[campo_fonte] = canonica
+            # Lista canônica completa: truncar p/ o primeiro valor
+            # apagaria título/álbum adicional (original + traduzido).
+            bruto[campo_fonte] = list(canonica)
         fonte_final = bruto.get(campo_fonte)
         if isinstance(fonte_final, (list, tuple)):
             fonte_final = metadata._primeiro_valor(fonte_final)

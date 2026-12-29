@@ -1511,17 +1511,20 @@ def _primeiro_valor(valores: Any) -> str:
     return ""
 
 
-def _fontes_sort_do_objeto(audio: Any, formato: str) -> dict[str, str | None]:
+def _fontes_sort_do_objeto(audio: Any, formato: str) -> dict[str, list[str] | None]:
     """TITLE/ALBUM locais por campo de ordenação, do objeto já aberto.
 
     Representação canônica presente manda (chave Vorbis, TIT2/TALB,
     ©nam/©alb); sem ela, vale a última tag livre equivalente
     (``TXXX:TITLE``/freeform em qualquer caixa/namespace), que é a
-    que a leitura da biblioteca exibe. ``None`` = canônica presente
-    mas vazia (o TITLE/ALBUM final é vazio: não inventar sort nem
-    apagar o existente); ``""`` = sem fonte nenhuma.
+    que a leitura da biblioteca exibe. A lista é a COMPLETA (título
+    original + traduzido, por exemplo): quem regrava a fonte não
+    pode truncar p/ o primeiro valor -- só o sort é escalar (o
+    primeiro não vazio). ``None`` = canônica presente mas vazia (o
+    TITLE/ALBUM final é vazio: não inventar sort nem apagar o
+    existente); ``[]`` = sem fonte nenhuma.
     """
-    fontes: dict[str, str | None] = {}
+    fontes: dict[str, list[str] | None] = {}
     for campo_sort, campo_fonte, quadro, _toggle in _CAMPOS_SORT_EXATO:
         valores: list[str] | None = None
         if formato == "flac":
@@ -1555,13 +1558,13 @@ def _fontes_sort_do_objeto(audio: Any, formato: str) -> dict[str, str | None]:
                 ]
                 valores = livres_mp3[-1] if livres_mp3 else None
         if valores is None:
-            fontes[campo_sort] = ""
+            fontes[campo_sort] = []
         else:
-            fontes[campo_sort] = _primeiro_valor(valores) or None
+            fontes[campo_sort] = valores if _primeiro_valor(valores) else None
     return fontes
 
 
-def fontes_sort_locais(caminho: Any) -> dict[str, str | None]:
+def fontes_sort_locais(caminho: Any) -> dict[str, list[str] | None]:
     """Como :func:`_fontes_sort_do_objeto`, abrindo o arquivo pelo caminho.
 
     Para o retroativo offline, cuja leitura de antes pode vir do
@@ -1581,7 +1584,7 @@ def fontes_sort_locais(caminho: Any) -> dict[str, str | None]:
             return _fontes_sort_do_objeto(id3.ID3(str(caminho)), "mp3")
     except Exception:
         pass
-    return {campo_sort: "" for campo_sort, *_resto in _CAMPOS_SORT_EXATO}
+    return {campo_sort: [] for campo_sort, *_resto in _CAMPOS_SORT_EXATO}
 
 
 def _completar_sort_fonte_local(
@@ -1606,7 +1609,7 @@ def _completar_sort_fonte_local(
             continue
         if campo_sort in tags:
             del tags[campo_sort]
-        fonte = fontes.get(campo_sort)
+        fonte = _primeiro_valor(fontes.get(campo_sort))
         if fonte:
             tags[campo_sort] = fonte
 

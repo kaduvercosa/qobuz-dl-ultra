@@ -13,6 +13,7 @@ título remove o sort junto; ARTISTSORT/ALBUMARTISTSORT como hoje.
 """
 
 import asyncio
+import hashlib
 import json
 import os
 import shutil
@@ -287,6 +288,23 @@ class TestOfflineLocal:
         assert audio["TSOA"].text == [ALBUM]
         assert _txxx_sort(origem) == []
 
+    def test_offline_preserva_titulos_adicionais(self, tmp_path):
+        """Regressão devin PR #150: corrigir o sort não trunca a fonte."""
+        origem = _flac_minimo(tmp_path / "a.flac")
+        audio = FLAC(origem)
+        audio["TITLE"] = [TITULO, "Título Traduzido"]
+        audio["ALBUM"] = [ALBUM, "Álbum Traduzido"]
+        audio["TITLESORT"] = ["Errado"]
+        audio.save()
+
+        asyncio.run(retro_tags._normalizar_offline(origem, QobuzDLSettings()))
+
+        audio = FLAC(origem)
+        assert audio["TITLE"] == [TITULO, "Título Traduzido"]
+        assert audio["ALBUM"] == [ALBUM, "Álbum Traduzido"]
+        assert audio["TITLESORT"] == [TITULO]
+        assert audio["ALBUMSORT"] == [ALBUM]
+
     def test_dry_run_mostra_sem_gravar(self, tmp_path):
         origem = _flac_minimo(tmp_path / "a.flac")
         audio = FLAC(origem)
@@ -387,8 +405,12 @@ class TestSessaoM4a:
         assert not [chave for chave in audio.tags if str(chave).startswith("----:")]
 
 
-def test_checkpoint_antigo_descartado_pra_refazer_sort(tmp_path):
-    """Progresso da versão anterior não pula arquivo com sort errado."""
+def test_checkpoint_antigo_descartado_pra_refazer_sort(tmp_path, monkeypatch):
+    """Progresso da versão anterior não pula arquivo com sort errado.
+
+    Regressão devin PR #150: snapshot E diário JSONL da versão
+    anterior ficam de fora (estado isolado por versão no caminho).
+    """
     pasta = tmp_path / "musicas"
     pasta.mkdir()
     arquivo = pasta / "a.flac"
@@ -412,3 +434,38 @@ def test_checkpoint_antigo_descartado_pra_refazer_sort(tmp_path):
     retomada = tags_progress.Progress.open(str(tmp_path / "cfg"), str(pasta), "both")
     retomada.enable_skip()
     assert not retomada.is_done(str(arquivo))
+
+    # Marcas só no diário de uma execução interrompida na versão
+    # anterior também não são reaplicadas ao retomar na nova.
+    monkeypatch.setattr(tags_progress, "VERSION", tags_progress.VERSION - 1)
+    antigo = tags_progress.Progress.open(str(tmp_path / "cfg2"), str(pasta), "both")
+    antigo.start(keep_done=False)
+    antigo.mark(str(arquivo))
+    antigo.save()
+    monkeypatch.undo()
+    novo = tags_progress.Progress.open(str(tmp_path / "cfg2"), str(pasta), "both")
+    novo.enable_skip()
+    assert not novo.is_done(str(arquivo))
+
+    # E o caminho legado de verdade (digest sem versão, como a v2
+    # gravava snapshot + diário) também fica de fora.
+    digest_legado = hashlib.sha256(
+        f"{os.path.abspath(pasta)}\0both".encode("utf-8")
+    ).hexdigest()[:16]
+    pasta_estado = tmp_path / "cfg3" / tags_progress.DIR_NAME
+    pasta_estado.mkdir(parents=True)
+    (pasta_estado / f"{digest_legado}.jsonl").write_text(
+        json.dumps(
+            {
+                "seq": 1,
+                "op": "mark",
+                "key": "a.flac",
+                "sig": [info.st_mtime_ns, info.st_size],
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    legado = tags_progress.Progress.open(str(tmp_path / "cfg3"), str(pasta), "both")
+    legado.enable_skip()
+    assert not legado.is_done(str(arquivo))
