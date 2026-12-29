@@ -544,6 +544,14 @@ def diagnostico_qualidade(
     depois da setinha é sempre a real entregue/sondada.
     """
     if houve_outra_qualidade or not quality_met:
+        if entregue.count(" · ") >= 3:
+            # Misto: os grupos reais descem na árvore do resumo; o
+            # diagnóstico só marca a setinha, sem linha gigante.
+            try:
+                curto = _PEDIDO_CURTO.get(int(pedido), "")
+            except (TypeError, ValueError):
+                curto = ""
+            return f"{n_faixas} faixa(s): {curto} → real por grupo acima"
         return f"{n_faixas} faixa(s): {qualidade_pedido_real(pedido, entregue)}"
     return ""
 

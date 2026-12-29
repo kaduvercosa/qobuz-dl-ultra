@@ -497,6 +497,29 @@ def test_misto_pedido_setinha_por_grupo_real_sem_presumir_lote():
         pedido=27,
         entregue=dados["qualidade"],
     )
-    assert frase.startswith("3 faixa(s): 24b/192kHz → FLAC 24bit/96kHz")
-    assert "16bit/44,1kHz · 2 faixas" in frase
+    assert frase == "3 faixa(s): 24b/192kHz → real por grupo acima"
     assert "máx" not in frase.lower()
+
+
+def test_resumo_qualidade_mista_arvore_nas_larguras(capsys):
+    # Árvore escalonada indentada por qualidade real/contagem em
+    # 79/60/48/40/37: sem linha gigante, sem cortar qualidade nem
+    # contagem, respiro antes do diagnóstico.
+    from qobuz_dl import ui
+
+    for cols in (79, 60, 48, 40, 37):
+        ui.summary_downloads(
+            "DO ÁLBUM",
+            "Disco",
+            15,
+            15,
+            cols=cols,
+            qualidade=("FLAC 24bit/192kHz · 1 faixa · FLAC 24bit/96kHz · 14 faixas"),
+            diagnostico="15 faixa(s): 24b/192kHz → real por grupo acima",
+        )
+        saida = capsys.readouterr().out
+        assert "├─ FLAC 24bit/192kHz" in saida and "1 faixa" in saida
+        assert "└─ FLAC 24bit/96kHz" in saida and "14 faixas" in saida
+        assert "máx" not in saida.lower()
+        for linha in saida.splitlines():
+            assert len(linha) <= cols, (cols, linha)
