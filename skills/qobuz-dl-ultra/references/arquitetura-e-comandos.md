@@ -19,7 +19,7 @@ antes de confiar; o mapa detalhado, módulo a módulo, está na seção 3 do
 | Terminal | `ui/` | painéis, árvore paralela, seletor prompt_toolkit, home/help |
 | Auxiliares | `auxiliares/`, `nucleo/`, `compatibilidade/` | doctor, fila, Atalho, eventos/hooks, pontes para o ultra-core com reserva local |
 
-Pontes/reservas locais para o núcleo (demora, COMMENT, plataforma etc.)
+Pontes/reservas locais para o núcleo (demora, diário de erros, COMMENT, plataforma etc.)
 são por detecção de recurso e degradam sem erro com núcleo anterior fora
 da faixa: ao adotar API nova do núcleo, mantenha ou aposente a reserva de
 forma explícita, com teste dos dois caminhos.
@@ -55,7 +55,7 @@ documentação na mesma fatia.
 
 - Biblioteca compartilhada com o tidal: `library.db` e sentinela são o
   mesmo formato nos dois; mudar um lado sem o outro quebra a mistura.
-- Qualidade pedida, máxima do catálogo e real entregue são três valores;
+- Qualidade mostrada é `pedido → real`: só a real entregue depois da setinha;
   só o real aparece como do conteúdo, e pasta/nome são corrigidos após a
   sondagem sem sobrescrever destino existente.
 - `only_synced_lyrics = true` é o padrão (master não lançada):

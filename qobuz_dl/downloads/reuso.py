@@ -156,7 +156,7 @@ def conferir_com_qobuz(
         if info.formato != "mp3":
             return f"o Qobuz entrega MP3 e o arquivo é {_descrever(info)}"
         if info.bitrate < 320_000 - 16_000:
-            return f"bitrate menor que o MP3 do Qobuz ({_descrever(info)})"
+            return f"bitrate diferente do MP3 do Qobuz ({_descrever(info)})"
         return ""
     if info.formato != "flac":
         return f"o Qobuz entrega FLAC e o arquivo é {_descrever(info)}"
@@ -165,7 +165,7 @@ def conferir_com_qobuz(
     # Igual ou MAIOR serve: a cópia melhor que a pedida é mantida.
     if info.bits < esperado.bit_depth or info.taxa_khz < esperado.taxa_khz - 0.05:
         return (
-            f"qualidade menor (arquivo {_descrever(info)}; o Qobuz entrega "
+            f"qualidade diferente da entregue (arquivo {_descrever(info)}; o Qobuz entrega "
             f"{esperado.bit_depth}-bit/{esperado.taxa_khz:g} kHz)"
         )
     return ""

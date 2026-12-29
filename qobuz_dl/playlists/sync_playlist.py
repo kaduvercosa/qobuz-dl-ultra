@@ -13,6 +13,7 @@ from mutagen.id3 import ID3
 from send2trash import send2trash
 
 from qobuz_dl import ui
+from qobuz_dl.auxiliares.executores import perguntar_async
 from qobuz_dl.identidade import chave_texto as _chave_texto
 from qobuz_dl.playlist_links import remove_links, valid_links
 from qobuz_dl.ui.links import painel_com_links
@@ -439,7 +440,11 @@ async def sync_playlist(qobuz_dl, url, folder, auto_confirm=False):
     # # Exclusões são destrutivas; sem auto_confirm, exige confirmação explícita do usuário.
     if not auto_confirm:
         try:
-            answer = input("\nProsseguir com a sincronização? [s/N]: ").strip().lower()
+            answer = (
+                (await perguntar_async("\nProsseguir com a sincronização? [s/N]: "))
+                .strip()
+                .lower()
+            )
             if answer not in ("s", "sim", "y", "yes"):
                 ui.warn("Sincronização cancelada pelo usuário.")
                 return False

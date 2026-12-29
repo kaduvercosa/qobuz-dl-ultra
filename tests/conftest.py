@@ -90,6 +90,10 @@ os.environ["QOBUZ_DL_ATALHO_LIMITE_S"] = "0"
 # faria os seguintes (mesmo pedido falso) pularem o candidato. Os testes do diário
 # apontam para um arquivo próprio com monkeypatch.setenv.
 os.environ["QOBUZ_DL_APPLE_COVER_ERROS"] = "off"
+# Idem o diário de erros que aprende (capa/letras/downloads): falha
+# anotada num teste pularia a fonte nos seguintes. Os testes do diário
+# apontam para um arquivo próprio com monkeypatch.setenv.
+os.environ["QOBUZ_DL_DIARIO_ERROS"] = "off"
 os.environ["QOBUZ_DL_ATALHO_ESCALA"] = "1"
 os.environ["QOBUZ_DL_ATALHO_BATIDA_S"] = "0"
 

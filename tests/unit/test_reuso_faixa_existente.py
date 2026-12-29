@@ -105,7 +105,7 @@ def test_esperado_do_qobuz_normaliza_os_campos():
     ("info", "isrc", "esperado", "trecho"),
     [
         (FLAC_2496, "USRC17607839", _esperado(), ""),
-        (FLAC_1644, "USRC17607839", _esperado(), "qualidade menor"),
+        (FLAC_1644, "USRC17607839", _esperado(), "qualidade diferente da entregue"),
         # cópia MELHOR que a pedida é aceita (nunca rebaixada nem baixada de novo)
         (reuso.InfoAudio("flac", 24, 192.0, 252.0, 0), "USRC17607839", _esperado(), ""),
         (
@@ -118,7 +118,7 @@ def test_esperado_do_qobuz_normaliza_os_campos():
             reuso.InfoAudio("flac", 16, 96.0, 252.0, 0),
             "USRC17607839",
             _esperado(),
-            "qualidade menor",
+            "qualidade diferente da entregue",
         ),
         (
             reuso.InfoAudio("flac", 24, 96.0, 200.0, 0),
@@ -214,7 +214,7 @@ async def test_qualidade_menor_recusa_sem_rodar_o_ffmpeg(tmp_path, banco, arquiv
         banco, "1", 27, str(tmp_path / "t.tmp"), _esperado(), verificar
     )
 
-    assert r.formato is None and "qualidade menor" in r.motivo
+    assert r.formato is None and "qualidade diferente da entregue" in r.motivo
     assert verificar.chamadas == []  # a conferência barata vem antes da cara
 
 

@@ -49,7 +49,11 @@ no PyPI e o que a `master` tem além da tag (na última sincronização,
   padrão LRC embutida, tradução automática opt-in).
 - **Capas**: adaptadores Apple/iTunes próprios em `qobuz_dl/apple/` sobre
   a base do núcleo; reaproveitamento por álbum/playlist/faixa com aviso
-  único, capa personalizada nunca sobrescrita.
+  único, capa personalizada nunca sobrescrita. Busca com teto total de
+  30 s (linha viva mostra o teto) e diário que aprende
+  (`diario_erros.json`; `QOBUZ_DL_DIARIO_ERROS=off` desliga) p/ capa,
+  letras e downloads, sem rebaixar nada e sem pular `--force`; com
+  núcleo antigo o teto é imposto localmente e o diário é no-op.
 - **Extras opcionais** (`rapidfuzz`, `Pillow`, `numpy`, `cryptography`,
   `keyring`) degradam com aviso claro para o núcleo instalar no a-Shell só
   com Python puro; `cryptography`/`Pillow` sem piso de propósito e marker

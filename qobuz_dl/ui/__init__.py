@@ -1383,6 +1383,24 @@ def summary(
     )
 
 
+def _grupos_qualidade(qualidade: str) -> list[tuple[str, str]]:
+    """Grupos (qualidade, contagem) do agregado real misto.
+
+    ``FLAC 24bit/192kHz · 1 faixa · FLAC 24bit/96kHz · 14 faixas``
+    vira dois grupos; uniforme ou texto livre devolve um só (o
+    desenho de sempre, sem árvore).
+    """
+    partes = [parte.strip() for parte in str(qualidade or "").split(" · ")]
+    if len(partes) < 4 or len(partes) % 2:
+        return [(str(qualidade or ""), "")] if qualidade else []
+    grupos = []
+    for i in range(0, len(partes), 2):
+        if not re.fullmatch(r"\d+ faixas?", partes[i + 1]):
+            return [(str(qualidade), "")]
+        grupos.append((partes[i], partes[i + 1]))
+    return grupos
+
+
 def summary_downloads(
     kind: Any,
     name: Any,
@@ -1407,6 +1425,24 @@ def summary_downloads(
     cols: int | None = None,
     lead: bool = True,
 ) -> None:
+    # Qualidade mista desce em árvore escalonada: uma linha indentada
+    # por qualidade real/contagem, sem linha gigante nem cortar
+    # qualidade/contagem em tela estreita (40/37). Rótulo em accent
+    # só antes de ":" (desenho de pares do núcleo).
+    _grupos = _grupos_qualidade(qualidade)
+    if len(_grupos) > 1:
+        pares = (
+            list(pares)
+            + [(rotulo_qualidade, "")]
+            + [
+                (
+                    f"  {'└─' if i == len(_grupos) - 1 else '├─'} {grupo}",
+                    contagem,
+                )
+                for i, (grupo, contagem) in enumerate(_grupos)
+            ]
+        )
+        qualidade = ""
     _terminal.summary_downloads(
         kind,
         name,

@@ -192,6 +192,56 @@ def test_login_usuario_nao_e_demora_incomum_mas_conta_validade():
     assert vigia.resumo() == []
 
 
+def test_prazo_nomeado_mostra_teto_na_linha_viva():
+    # Busca de capa Apple: teto de 30 s visível na linha viva, com a
+    # contagem até cair p/ o fallback; sem espera conhecida imediata.
+    relogio, saida = Relogio(), []
+    vigia = _vigia(relogio, saida)
+    espera = vigia.iniciar("buscando capa", servico="Apple", item="Disco", prazo=30)
+    assert saida == []
+    relogio.avancar(6)
+    vigia.tick()
+    assert "teto de 30s (cai em 24s)" in saida[-1]
+    espera.concluir()
+
+    relogio, saida = Relogio(), []
+    vigia = _vigia(relogio, saida, largura=40)
+    espera = vigia.iniciar("buscando capa", servico="Apple", prazo=30)
+    relogio.avancar(6)
+    vigia.tick()
+    assert "teto 24s" in saida[-1]
+    espera.concluir()
+
+
+def test_prazo_nao_vaza_em_quiet_json_nem_atalho():
+    # Matriz da linha viva com teto: quiet cala até 60 s, JSON só
+    # evento estruturado (sem texto) e Atalho não recebe linha alguma.
+    relogio, saida = Relogio(), []
+    vigia = _vigia(relogio, saida, quiet=True)
+    espera = vigia.iniciar("buscando capa", servico="Apple", prazo=30)
+    relogio.avancar(6)
+    vigia.tick()
+    assert saida == []
+    espera.concluir()
+
+    relogio, saida, eventos = Relogio(), [], []
+    vigia = _vigia(relogio, saida, json_modo=True, eventos=eventos.append)
+    espera = vigia.iniciar("buscando capa", servico="Apple", prazo=30)
+    relogio.avancar(35)
+    vigia.tick()
+    espera.concluir()
+    assert all("teto" not in linha for linha in saida)
+    assert eventos  # permanente vira evento, nunca texto no stdout
+
+    relogio, saida = Relogio(), []
+    vigia = _vigia(relogio, saida, atalho=True)
+    espera = vigia.iniciar("buscando capa", servico="Apple", prazo=30)
+    relogio.avancar(35)
+    vigia.tick()
+    espera.concluir()
+    assert saida == []
+
+
 def test_nunca_token_url_query():
     texto = formatar_espera(
         "consultando https://api.exemplo/x?token=segredo123",
