@@ -729,7 +729,15 @@ class _TerminalQobuz(TerminalUI):
         handler.setFormatter(logging.Formatter("%(message)s"))
         raiz.addHandler(handler)
         raiz.setLevel(level)
-        for ruidoso in ("httpx", "httpcore", "urllib3", "asyncio", "PIL"):
+        for ruidoso in (
+            "httpx",
+            "httpcore",
+            "urllib3",
+            "asyncio",
+            "PIL",
+            "hpack",
+            "h2",
+        ):
             logging.getLogger(ruidoso).setLevel(max(level, logging.WARNING))
         return handler
 
