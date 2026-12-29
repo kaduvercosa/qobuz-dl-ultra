@@ -401,46 +401,40 @@ def test_forcar_so_vai_ao_nucleo_que_aceita(monkeypatch):
     assert recebidos.get("forcar") is True or not aceita
 
 
-def test_qualidade_27_pedido_7_maximo_do_catalogo_nao_e_menor():
-    # Semântica do dono: pedido 27 não existe p/ o conteúdo e o
-    # entregue 7 é o máximo real do catálogo -- nunca "menor",
-    # "inferior", "rebaixada" nem "alvo não atingido", e sem
-    # prometer 27. Vale álbum e faixa; misto mostra o agregado real.
-    from qobuz_dl.downloads.downloader import ALVO_QUALIDADE, diagnostico_qualidade
-
-    for escopo in ("este álbum", "esta faixa"):
-        frase = diagnostico_qualidade(
-            3,
-            houve_outra_qualidade=False,
-            quality_met=False,
-            alvo=ALVO_QUALIDADE[27],
-            entregue="FLAC 24bit/96kHz · 3 faixas",
-            escopo=escopo,
-        )
-        assert "máximo disponível no catálogo" in frase
-        assert escopo in frase
-        assert "FLAC 24bit/96kHz" in frase
-        for proibido in ("menor", "inferior", "rebaix", "não atingido", "192"):
-            assert proibido not in frase
-    # Outro nível tentado após falha: fato sem chamar de menor.
-    frase = diagnostico_qualidade(
-        1,
-        houve_outra_qualidade=True,
-        quality_met=False,
-        alvo=ALVO_QUALIDADE[27],
-        entregue="FLAC 24bit/96kHz",
-        escopo="esta faixa",
+def test_qualidade_pedido_setinha_real_sem_maximo_do_catalogo():
+    # Semântica do dono: só a qualidade real entregue depois da
+    # setinha (pedido → real, ex.: 24b → 16b), sem máximo do
+    # catálogo, menor, rebaixada ou fallback inferior. Pedido 27 e
+    # entregue 7 também só mostra o real depois da setinha.
+    from qobuz_dl.downloads.downloader import (
+        diagnostico_qualidade,
+        qualidade_pedido_real,
     )
-    assert "outra qualidade" in frase and "menor" not in frase
-    # Pedido atendido: nenhum diagnóstico.
+
+    assert qualidade_pedido_real(27, "FLAC 24bit/96kHz") == (
+        "24b/192kHz → FLAC 24bit/96kHz"
+    )
+    assert qualidade_pedido_real(7, "FLAC 16bit/44,1kHz") == (
+        "24b/96kHz → FLAC 16bit/44,1kHz"
+    )
+    assert qualidade_pedido_real(7, "FLAC 24-bit/96 kHz") == "FLAC 24-bit/96 kHz"
+    frase = diagnostico_qualidade(
+        3,
+        houve_outra_qualidade=False,
+        quality_met=False,
+        pedido=27,
+        entregue="FLAC 24bit/96kHz · 3 faixas",
+    )
+    assert frase == "3 faixa(s): 24b/192kHz → FLAC 24bit/96kHz · 3 faixas"
+    for proibido in ("máx", "menor", "inferior", "rebaix", "não atingido"):
+        assert proibido not in frase.lower()
     assert (
         diagnostico_qualidade(
             1,
             houve_outra_qualidade=False,
             quality_met=True,
-            alvo=ALVO_QUALIDADE[7],
+            pedido=7,
             entregue="FLAC 24bit/96kHz",
-            escopo="esta faixa",
         )
         == ""
     )

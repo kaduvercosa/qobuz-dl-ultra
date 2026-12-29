@@ -507,34 +507,44 @@ ALVO_QUALIDADE = {
 }
 
 
+# Pedido curto p/ o formato pedido → real (ex.: 24b → 16b).
+_PEDIDO_CURTO = {5: "MP3 320kbps", 6: "16b/44,1kHz", 7: "24b/96kHz", 27: "24b/192kHz"}
+
+
+def qualidade_pedido_real(pedido: Any, entregue: str) -> str:
+    """``pedido → real``: só a qualidade real entregue depois da setinha.
+
+    Sem máximo do catálogo, sem menor/rebaixada e sem prometer o
+    teto do nível: pedido 27 e entregue 7 sai ``24b/192kHz →
+    24b/96kHz``; pedido igual ao entregue sai só o entregue.
+    """
+    entregue = str(entregue or "").strip()
+    try:
+        curto = _PEDIDO_CURTO.get(int(pedido), "")
+    except (TypeError, ValueError):
+        curto = ""
+    compacto = entregue.replace(" ", "").replace("-bit", "b").replace("bit", "b")
+    if not curto or not entregue or curto in compacto:
+        return entregue
+    return f"{curto} → {entregue}"
+
+
 def diagnostico_qualidade(
     n_faixas: int,
     *,
     houve_outra_qualidade: bool,
     quality_met: bool,
-    alvo: str | None,
+    pedido: Any,
     entregue: str,
-    escopo: str,
 ) -> str:
-    """Frase do resumo sobre a qualidade entregue (semântica do dono).
+    """Frase do resumo: ``N faixa(s): pedido → real`` e nada além.
 
-    Pedido 27 que não existe p/ o conteúdo e entregue 7, que é o
-    máximo real do catálogo, NÃO é qualidade menor/inferior nem alvo
-    perdido: diz que é o máximo disponível no catálogo p/ aquele
-    álbum/faixa, com a qualidade real entregue. Só quando outro nível
-    foi tentado após falha no pedido é que o pedido aparece -- e
-    mesmo aí sem chamar o entregue de menor.
+    Só aparece quando o entregue difere do pedido (outro nível
+    tentado ou conteúdo sem o nível pedido); a qualidade mostrada
+    depois da setinha é sempre a real entregue/sondada.
     """
-    if houve_outra_qualidade:
-        return (
-            f"{n_faixas} faixa(s) entregues em outra qualidade após "
-            f"falha no nível pedido ({alvo or '?'}); entregue {entregue}"
-        )
-    if not quality_met:
-        return (
-            f"{n_faixas} faixa(s) no máximo disponível no catálogo "
-            f"para {escopo}: entregue {entregue}"
-        )
+    if houve_outra_qualidade or not quality_met:
+        return f"{n_faixas} faixa(s): {qualidade_pedido_real(pedido, entregue)}"
     return ""
 
 
@@ -544,7 +554,7 @@ def qualidade_catalogo_album(album_meta: Any) -> QualidadeReal:
     É o teto que o catálogo anuncia, NÃO a qualidade do álbum: num
     álbum misto (14 faixas 24/96 + 1 bônus 24/192) o máximo é 192,
     mas apresentar isso como qualidade do álbum inteiro era o erro
-    corrigido nesta fatia. Quem chama rotula como "Máx. no catálogo".
+    corrigido nesta fatia. Só serve de estimativa interna.
     """
     meta = album_meta if isinstance(album_meta, dict) else {}
     faixas = (meta.get("tracks") or {}).get("items") or []
@@ -1732,8 +1742,8 @@ class Download:
 
         if not self.downgrade_quality and not quality_met:
             ui.skip(
-                f"Pulando {album_title}: o máximo disponível no catálogo "
-                "para este álbum não é a qualidade pedida"
+                f"Pulando {album_title}: qualidade pedida não disponível "
+                "para este álbum"
             )
             return
 
@@ -1949,26 +1959,13 @@ class Download:
                     ("Gênero", _safe_get(album_meta, "genre", "name", default="")),
                     ("Faixas", _faixas_label),
                     ("Duração", clock_label(_album_duration_seconds(album_meta))),
-                    ("Qualidade pedida", quality_request_label(self.quality)),
                     (
-                        "Máx. no catálogo",
-                        (
-                            qualidade_texto(
-                                _max_catalogo.formato or "FLAC",
-                                _max_catalogo.bits,
-                                (
-                                    _max_catalogo.taxa_hz / 1000
-                                    if _max_catalogo.taxa_hz
-                                    else None
-                                ),
-                            )
-                            + (
-                                " · nem todas as faixas"
-                                if _agregado_catalogo.misto
-                                else ""
-                            )
-                            if _max_catalogo.conhecida and int(self.quality) != 5
-                            else ""
+                        "Qualidade",
+                        qualidade_pedido_real(
+                            self.quality,
+                            _agregado_catalogo.texto_resumo()
+                            if _agregado_catalogo.distintas
+                            else quality_request_label(self.quality),
                         ),
                     ),
                     ("Modo", mode_label),
@@ -2209,11 +2206,10 @@ class Download:
                     "genero": _safe_get(album_meta, "genre", "name", default=""),
                     "upc": album_meta.get("upc", ""),
                     "url": url,
-                    # Pedida e máximo do catálogo rotulados como tais;
-                    # a qualidade entregue (agregado real) entra no
-                    # fim, em `qualidade`/`extra.qualidade_real`.
+                    # Pedida rotulada como tal; a qualidade entregue
+                    # (agregado real) entra no fim, em
+                    # `qualidade`/`extra.qualidade_real`.
                     "qualidade_pedida": quality_request_label(self.quality),
-                    "maximo_catalogo": qualidade_para_dict(_max_catalogo),
                 },
                 # Antes de baixar não há qualidade entregue: bits/
                 # taxa só quando o catálogo limitado ao tier é
@@ -2784,9 +2780,8 @@ class Download:
                             _n_fallback,
                             houve_outra_qualidade=True,
                             quality_met=quality_met,
-                            alvo=_alvo,
+                            pedido=self.quality,
                             entregue=agregar_qualidades(_baixadas_q).texto_resumo(),
-                            escopo="este álbum",
                         )
                     )
                 elif not quality_met and downloaded_count:
@@ -2795,9 +2790,8 @@ class Download:
                             downloaded_count,
                             houve_outra_qualidade=False,
                             quality_met=quality_met,
-                            alvo=_alvo,
+                            pedido=self.quality,
                             entregue=agregar_qualidades(_baixadas_q).texto_resumo(),
-                            escopo="este álbum",
                         )
                     )
                 _pares_resumo = (
@@ -3012,23 +3006,13 @@ class Download:
                         ),
                         ("ISRC", track_meta.get("isrc") or ""),
                         (
-                            "Qualidade pedida",
-                            quality_request_label(self.quality)
-                            if tier_da_qualidade(_qualidade_stream)
-                            not in (None, int(self.quality))
-                            else "",
-                        ),
-                        (
                             "Qualidade",
-                            (
+                            qualidade_pedido_real(
+                                self.quality,
                                 qualidade_texto(file_format, bit_depth, sampling_rate)
                                 if bit_depth and sampling_rate is not None
-                                else rotulo_resumo(_qualidade_stream)
+                                else rotulo_resumo(_qualidade_stream),
                             ),
-                        ),
-                        (
-                            "Máx. no catálogo",
-                            ("é a qualidade entregue acima" if not quality_met else ""),
                         ),
                     ],
                 )
@@ -3047,8 +3031,8 @@ class Download:
 
             if not self.downgrade_quality and not quality_met:
                 ui.skip(
-                    f"Pulando {track_title}: o máximo disponível no catálogo "
-                    "para esta faixa não é a qualidade pedida"
+                    f"Pulando {track_title}: qualidade pedida não disponível "
+                    "para esta faixa"
                 )
                 success = False
                 track_attr = None
@@ -3600,9 +3584,8 @@ class Download:
                             1,
                             houve_outra_qualidade=_fallback_faixa,
                             quality_met=quality_met,
-                            alvo=_alvo,
+                            pedido=self.quality,
                             entregue=_qualidade,
-                            escopo="esta faixa",
                         )
                     )
                 ui.summary_downloads(
