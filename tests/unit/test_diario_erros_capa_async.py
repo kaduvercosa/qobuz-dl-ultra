@@ -266,10 +266,14 @@ async def test_download_matriz_diario_existente_skipped_e_fallback(monkeypatch):
 
     monkeypatch.setattr(dl, "consultar_download", consultar)
     monkeypatch.setattr(dl, "registrar_download", registrar)
-    monkeypatch.setattr(dl, "chave_segura", lambda *partes: "hash")
+    partes_chave = []
+    monkeypatch.setattr(
+        dl, "chave_segura", lambda *partes: partes_chave.append(partes) or "hash"
+    )
 
     async def rodar(outcome, sucesso):
         objeto = dl.Download.__new__(dl.Download)
+        objeto.quality = 27
 
         async def impl(*args, **kwargs):
             kwargs["outcome_out"].update(outcome)
@@ -290,6 +294,8 @@ async def test_download_matriz_diario_existente_skipped_e_fallback(monkeypatch):
     assert await rodar({"motivo": "rede caiu"}, False) is False
     assert registros[-1][1]["sucesso"] is False
     assert registros[-1][1]["motivo"] == "rede caiu"
+    # Qualidade pedida na chave: sucesso em CD não apaga falha hi-res.
+    assert partes_chave and all(partes[-1] == 27 for partes in partes_chave)
 
 
 def test_provas_de_identidade_contam_videos_quando_payload_traz():

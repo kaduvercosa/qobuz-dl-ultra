@@ -3722,10 +3722,13 @@ class Download:
             # sempre; sucesso limpa, falha temporária anota, tier
             # menor entregue é o fallback aprendido. Existente e
             # ausência legítima (amostra/indisponível) não penalizam.
+            # Qualidade pedida na chave: sucesso em CD não apaga a
+            # falha de hi-res da mesma faixa (nem o contrário).
             _chave_diario = chave_segura(
                 (track_meta or {}).get("id"),
                 (track_meta or {}).get("isrc"),
                 _get_title(track_meta),
+                getattr(self, "quality", None),
             )
             _decisao = await consultar_download(_chave_diario)
             if _decisao is not None and getattr(_decisao, "acao", "tentar") != "tentar":
