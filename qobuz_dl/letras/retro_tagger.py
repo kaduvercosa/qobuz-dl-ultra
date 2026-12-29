@@ -1368,7 +1368,17 @@ async def process_retroactive_lyrics_async(
     ui.emit("")
     ap.emitir(ap.painel("LETRAS RETROATIVAS", pares=pares), _legenda_lyrics())
 
-    engine = LyricsEngine(genius_token=genius_token, settings=settings)
+    # Simulação não grava nada -- nem no diário que aprende: motor
+    # com diário só de memória (False), nunca o persistente. Só
+    # passa o argumento a quem o aceita (motor real; dublês antigos
+    # de teste sem o parâmetro seguem como sempre).
+    _kwargs_engine: dict = {"genius_token": genius_token, "settings": settings}
+    if dry_run:
+        import inspect as _inspect
+
+        if "diario_erros" in _inspect.signature(LyricsEngine.__init__).parameters:
+            _kwargs_engine["diario_erros"] = False
+    engine = LyricsEngine(**_kwargs_engine)
     # Dedup de rede desta execução (ver _QOBUZ_CACHE): tarefas das
     # faixas herdam o contexto e compartilham o mesmo dicionário.
     token_cache_qobuz = _QOBUZ_CACHE.set({})
@@ -1984,6 +1994,13 @@ async def process_retroactive_lyrics_async(
                         for classe in type(engine).__mro__
                         if "fetch_and_inject" in classe.__dict__
                     )
+                    if force:
+                        # --force manda consultar: o diário não pula
+                        # provedor em espera (o núcleo só ignora a
+                        # penalidade com forcar/provedor explícito).
+                        # As travas de prioridade/não-rebaixar do
+                        # retroativo (better_than/_aceita) continuam.
+                        extra["forcar"] = True
                     if suporta_tipo:
                         extra["current_translation_kind"] = lyrics_state.get(
                             "translation_kind"

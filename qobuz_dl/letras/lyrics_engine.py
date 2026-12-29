@@ -146,7 +146,7 @@ from ultra_core.letras.engine import (
 
 from qobuz_dl import __version__
 from qobuz_dl import ui as _ui_padrao
-from qobuz_dl.auxiliares.diario_erros import diario_qobuz
+from qobuz_dl.auxiliares.diario_erros import diario_qobuz, diario_somente_memoria
 from qobuz_dl.http_download import make_sync_client
 from qobuz_dl.letras import binilyrics as _binilyrics_qobuz  # noqa: F401  (guarda de duração no select_candidate do núcleo)
 
@@ -429,7 +429,13 @@ class LyricsEngine(_nucleo.LyricsEngine):
         # núcleo publicado antigo (sem o parâmetro), nada é passado
         # e a cascata é a de sempre. --force/--provedor explícito
         # nunca são pulados pelo diário (regra do núcleo).
-        diario = diario_erros if diario_erros is not None else diario_qobuz()
+        # diario_erros=False é "só memória de propósito" (simulação
+        # --dry-run não pode gravar no diário persistente): entrega
+        # uma instância de sessão ao núcleo novo, nunca a do programa.
+        if diario_erros is False:
+            diario = diario_somente_memoria()
+        else:
+            diario = diario_erros if diario_erros is not None else diario_qobuz()
         extras: dict[str, Any] = {}
         if diario is not None:
             import inspect as _inspect
@@ -646,7 +652,7 @@ class LyricsEngine(_nucleo.LyricsEngine):
         # `network_budget` por fonte de sempre, sem erro.
         _novos = {
             nome: kwargs.pop(nome)
-            for nome in ("total_budget", "on_provider")
+            for nome in ("total_budget", "on_provider", "forcar")
             if nome in kwargs
         }
         if _novos:

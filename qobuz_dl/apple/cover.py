@@ -173,6 +173,15 @@ def _parametros_nucleo() -> set:
     return set(parametros)
 
 
+# No núcleo antigo a consulta opcional de links do Apple Music roda
+# depois de validar a capa e antes de devolver a URL: vencido o teto
+# da busca, uma capa já validada não pode cair só porque os links
+# demoraram. A graça é a mesma do núcleo novo (links são bônus com
+# teto próprio de 5 s) e só entrega sucesso; negativa tardia continua
+# sendo timeout nomeado no teto da busca.
+_GRACA_LINKS_S = 5.0
+
+
 async def get_apple_hq_cover(*args: Any, **kwargs: Any) -> Any:
     """Busca da capa Apple com o vocabulário/cliente do Qobuz (ver núcleo).
 
@@ -205,11 +214,22 @@ async def get_apple_hq_cover(*args: Any, **kwargs: Any) -> Any:
         for nome in list(kwargs):
             if nome not in aceitos:
                 kwargs.pop(nome)
+        tarefa = asyncio.ensure_future(_nucleo.get_apple_hq_cover(*args, **kwargs))
         try:
-            return await asyncio.wait_for(
-                _nucleo.get_apple_hq_cover(*args, **kwargs), timeout=prazo_s
-            )
+            return await asyncio.wait_for(asyncio.shield(tarefa), timeout=prazo_s)
         except (asyncio.TimeoutError, TimeoutError):
+            # Graça só p/ a entrega de capa já validada presa nos
+            # links opcionais (ver _GRACA_LINKS_S): sucesso tardio
+            # dentro da graça vale; o resto é timeout no teto.
+            try:
+                resultado = await asyncio.wait_for(
+                    asyncio.shield(tarefa), timeout=_GRACA_LINKS_S
+                )
+            except (asyncio.TimeoutError, TimeoutError):
+                tarefa.cancel()
+                resultado = None
+            if resultado is not None and resultado[0]:
+                return resultado
             motivo = f"busca de capa Apple excedeu o prazo de {prazo_s:g}s"
             if fallback:
                 motivo += f"; fallback: {fallback}"

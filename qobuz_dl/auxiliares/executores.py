@@ -76,13 +76,35 @@ async def perguntar_async(prompt: str = "") -> str:
 
     ``input()`` síncrono dentro de ``async def`` congela o laço
     inteiro (linha viva, rede e outras faixas param enquanto o
-    usuário pensa). Aqui a leitura roda em thread do executor
-    padrão -- não nos pools de download, p/ não ocupar vaga de
-    escrita/pós -- serializada por ``_TRAVA_PROMPT``. Prompt, EOF
-    (``EOFError``) e Ctrl+C na leitura propagam como no ``input()``
-    direto; cancelar a espera levanta ``CancelledError`` em quem
-    espera, sem matar a thread de leitura (igual ao ``to_thread``).
+    usuário pensa). Aqui a leitura roda em thread daemon dedicada
+    -- não no executor padrão (o ``asyncio.run`` espera o executor
+    terminar na saída: Ctrl+C no prompt prenderia o terminal até
+    Enter/EOF) nem nos pools de download -- serializada por
+    ``_TRAVA_PROMPT``. Prompt e EOF (``EOFError``) propagam como no
+    ``input()`` direto; cancelar a espera (Ctrl+C) levanta
+    ``CancelledError`` em quem espera e o processo sai sem esperar
+    a leitura, que continua dona do stdin até responder.
     """
     import asyncio
 
-    return await asyncio.to_thread(_ler_prompt, prompt)
+    laco = asyncio.get_running_loop()
+    futuro: asyncio.Future = laco.create_future()
+
+    def _entregar(valor: Any = None, erro: BaseException | None = None) -> None:
+        if futuro.done():
+            return
+        if erro is not None:
+            futuro.set_exception(erro)
+        else:
+            futuro.set_result(valor)
+
+    def _ler_e_entregar() -> None:
+        try:
+            valor = _ler_prompt(prompt)
+        except BaseException as erro:  # EOF/Ctrl+C na leitura propagam
+            laco.call_soon_threadsafe(_entregar, None, erro)
+        else:
+            laco.call_soon_threadsafe(_entregar, valor)
+
+    iniciar_isolada(_ler_e_entregar, name="prompt", daemon=True)
+    return await futuro

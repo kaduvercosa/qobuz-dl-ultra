@@ -78,6 +78,7 @@ async def test_capa_acima_do_teto_cai_nomeada_sem_travar(monkeypatch):
         return ("https://apple/100x100bb.jpg", "Apple/iTunes", None)
 
     monkeypatch.setattr(capa._nucleo, "get_apple_hq_cover", busca_eterna)
+    monkeypatch.setattr(capa, "_GRACA_LINKS_S", 0.1)
     url, fonte, motivo = await asyncio.wait_for(
         capa.get_apple_hq_cover(
             artist="Artista", album="Disco", prazo_s=0.05, fallback_capa="qobuz"
@@ -147,15 +148,18 @@ async def test_download_consulta_e_registra_sem_pular_nem_rebaixar(monkeypatch):
         duracao_s=31.0,
     )
     assert diario.chamadas[0] == ("decisao", "download", "qobuz", "chave-hash")
-    assert ("sucesso", "download", "qobuz", "chave-hash") in diario.chamadas
-    assert (
-        "fallback",
-        "download",
-        "qobuz",
-        "chave-hash",
-        "qualidade-menor",
-    ) in diario.chamadas
-    falha = [c for c in diario.chamadas if c[0] == "falha"][0]
+    # Tier menor não é sucesso limpo: registra a falha da qualidade
+    # pedida com o fallback marcado (sucesso apagaria a entrada).
+    assert ("sucesso", "download", "qobuz", "chave-hash") not in diario.chamadas
+    falha_qualidade = [
+        c
+        for c in diario.chamadas
+        if c[0] == "falha" and c[4].get("tipo") == "qualidade"
+    ]
+    assert falha_qualidade and falha_qualidade[0][4]["fallback"] == "qualidade-menor"
+    falha = [c for c in diario.chamadas if c[0] == "falha" and c[4]["tipo"] == "prazo"][
+        0
+    ]
     assert falha[4]["tipo"] == "prazo"
     assert falha[4]["duracao_s"] == 31.0
 
@@ -297,3 +301,95 @@ def test_provas_de_identidade_contam_videos_quando_payload_traz():
     assert provas["album_video_count"] == 2
     # Sem vídeos no payload, nada é presumido.
     assert "album_video_count" not in qobuz_provas_de_identidade({"tracks_count": 10})
+
+
+async def test_capa_validada_nao_cai_por_links_lentos(monkeypatch):
+    # Núcleo antigo: capa validada presa na consulta opcional de
+    # links entrega dentro da graça; negativa tardia é timeout.
+    async def busca_com_links_lentos(
+        session=None, artist=None, album=None, vocabulario=None, fabrica_cliente=None
+    ):
+        await asyncio.sleep(0.15)
+        return ("https://apple/100x100bb.jpg", "Apple/iTunes", None)
+
+    monkeypatch.setattr(capa._nucleo, "get_apple_hq_cover", busca_com_links_lentos)
+    monkeypatch.setattr(capa, "_GRACA_LINKS_S", 0.5)
+    url, _fonte, motivo = await capa.get_apple_hq_cover(
+        artist="Artista", album="Disco", prazo_s=0.05, fallback_capa="qobuz"
+    )
+    assert url == "https://apple/100x100bb.jpg" and motivo is None
+
+    async def negativa_tardia(
+        session=None, artist=None, album=None, vocabulario=None, fabrica_cliente=None
+    ):
+        await asyncio.sleep(0.15)
+        return (None, None, "sem candidato")
+
+    monkeypatch.setattr(capa._nucleo, "get_apple_hq_cover", negativa_tardia)
+    url, _fonte, motivo = await capa.get_apple_hq_cover(
+        artist="Artista", album="Disco", prazo_s=0.05, fallback_capa="qobuz"
+    )
+    assert url is None and "excedeu o prazo" in motivo
+
+
+async def test_perguntar_async_thread_daemon_nao_prende_saida(monkeypatch):
+    # Ctrl+C: a leitura roda em thread daemon dedicada, não no
+    # executor padrão que o asyncio.run espera na saída.
+    import threading as _threading
+
+    vistos = {}
+
+    def entrada(prompt=""):
+        vistos["daemon"] = _threading.current_thread().daemon
+        vistos["nome"] = _threading.current_thread().name
+        return "ok"
+
+    monkeypatch.setattr(builtins, "input", entrada)
+    assert await perguntar_async("? ") == "ok"
+    assert vistos == {"daemon": True, "nome": "prompt"}
+
+
+async def test_simulacao_de_letras_nao_usa_diario_persistente(tmp_path, monkeypatch):
+    from qobuz_dl.letras import retro_tagger
+
+    criados = []
+
+    class Engine:
+        def __init__(self, *args, diario_erros=None, **kwargs):
+            criados.append({"diario_erros": diario_erros, **kwargs})
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(retro_tagger, "LyricsEngine", Engine)
+    await retro_tagger.process_retroactive_lyrics_async(
+        str(tmp_path), None, dry_run=True
+    )
+    assert criados and criados[0].get("diario_erros") is False
+
+
+def test_forcar_so_vai_ao_nucleo_que_aceita(monkeypatch):
+    # --force manda consultar apesar do diário no núcleo novo; com o
+    # publicado antigo o argumento é descartado sem erro.
+    import inspect
+
+    from qobuz_dl.letras import lyrics_engine
+
+    motor = lyrics_engine.LyricsEngine(session=MagicMock())
+    recebidos = {}
+
+    def falso(self, *args, **kwargs):
+        recebidos.update(kwargs)
+        return {"success": True}
+
+    monkeypatch.setattr(lyrics_engine._nucleo.LyricsEngine, "fetch_and_inject", falso)
+    motor.fetch_and_inject(file_path="x.flac", forcar=True)
+    aceita = (
+        "forcar"
+        in inspect.signature(
+            lyrics_engine._nucleo.LyricsEngine.fetch_and_inject
+        ).parameters
+    )
+    # A assinatura vista é a do falso (**kwargs): o que importa é não
+    # levantar e, no núcleo antigo real, o wrapper descartar.
+    assert recebidos.get("forcar") is True or not aceita

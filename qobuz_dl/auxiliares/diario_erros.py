@@ -120,6 +120,23 @@ def diario_qobuz() -> Any:
         return None
 
 
+def diario_somente_memoria() -> Any:
+    """Diário só desta sessão, sem arquivo (simulação ``--dry-run``).
+
+    A simulação promete que nada será gravado: consultar as fontes
+    não pode gravar falhas nem limpar penalidades no diário
+    persistente que as execuções reais consultam. ``None`` com o
+    núcleo antigo (lá não há diário nenhum). Nunca levanta.
+    """
+    if not _NUCLEO_TEM_DIARIO or DiarioErros is None:
+        return None
+    try:
+        return DiarioErros()
+    except Exception:
+        logger.debug("Diário de memória indisponível", exc_info=True)
+        return None
+
+
 def _tipo_falha(motivo: Any) -> str:
     texto = str(motivo or "").lower()
     if "timeout" in texto or "prazo" in texto or "demorou" in texto:
@@ -161,9 +178,13 @@ async def registrar_download(
 ) -> None:
     """Aprende com o resultado do download da faixa, sem bloquear o laço.
 
-    Sucesso limpa a penalidade da chave; falha temporária anota
-    tipo/motivo sanitizado/duração (o núcleo redige URL/token na
-    entrada); tier menor entregue é o fallback que funcionou.
+    Sucesso no nível pedido limpa a penalidade da chave; falha
+    temporária anota tipo/motivo sanitizado/duração (o núcleo redige
+    URL/token na entrada). Tier menor entregue NÃO é sucesso limpo:
+    é a qualidade pedida que falhou com o fallback funcionando --
+    registra a falha contra o nível pedido com o fallback marcado
+    (``registrar_sucesso`` apagaria a entrada antes de o fallback
+    ser anotado, e sem entrada o diário não aprende nada).
     Ausência legítima (amostra, fora do intervalo, qualidade não
     atendida sem downgrade) não passa por aqui: quem chama só
     registra download tentado de verdade. Nunca levanta.
@@ -173,10 +194,18 @@ async def registrar_download(
         return
 
     def _registrar() -> None:
-        if sucesso:
+        if sucesso and fallback:
+            diario.registrar_falha(
+                "download",
+                "qobuz",
+                chave,
+                tipo="qualidade",
+                motivo="qualidade solicitada indisponível; entregue menor",
+                duracao_s=duracao_s,
+                fallback="qualidade-menor",
+            )
+        elif sucesso:
             diario.registrar_sucesso("download", "qobuz", chave)
-            if fallback:
-                diario.registrar_fallback("download", "qobuz", chave, "qualidade-menor")
         else:
             diario.registrar_falha(
                 "download",
@@ -202,6 +231,7 @@ __all__ = [
     "chave_segura",
     "consultar_download",
     "diario_qobuz",
+    "diario_somente_memoria",
     "env_diario_efetiva",
     "nucleo_tem_diario",
     "registrar_download",
