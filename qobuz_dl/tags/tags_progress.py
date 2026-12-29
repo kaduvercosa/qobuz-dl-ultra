@@ -41,7 +41,11 @@ FILE_NAME = "tags_progress.json"  # formato antigo (todas as pastas num JSON)
 DIR_NAME = "tags_progress"
 # Versão 2: o `tags` passou a gravar os links do Apple Music no COMMENT; subir a
 # versão descarta o progresso antigo, e o --incremental refaz os arquivos já prontos.
-VERSION = 2
+# Versão 3: TITLESORT/ALBUMSORT exatos (cópia de TITLE/ALBUM) -- sem subir, o
+# --incremental pulava arquivo já feito e o código de ordenação errado ficava.
+# A versão entra no caminho do estado (snapshot + diário JSONL): só o snapshot
+# era versionado e as marcas do diário antigo eram reaplicadas ao retomar.
+VERSION = 3
 # Mantido por compatibilidade: o diário append-only grava cada marca na
 # hora (custo constante), sem esperar N arquivos. A compactação do snapshot
 # acontece no fim da execução ou quando o diário passa de
@@ -100,7 +104,9 @@ class Progress:
     @classmethod
     def open(cls, base_dir: str, root: str, mode: str) -> "Progress":
         raiz = os.path.abspath(root)
-        digest = hashlib.sha256(f"{raiz}\0{mode}".encode("utf-8")).hexdigest()[:16]
+        digest = hashlib.sha256(
+            f"{raiz}\0{mode}\0v{VERSION}".encode("utf-8")
+        ).hexdigest()[:16]
         progress = cls(
             os.path.join(base_dir, DIR_NAME, digest + ".json"),
             root,

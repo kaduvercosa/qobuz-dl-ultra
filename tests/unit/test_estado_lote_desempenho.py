@@ -20,6 +20,7 @@ from qobuz_dl import tags_journal as tj
 from qobuz_dl.auxiliares import fila as fila_mod
 from qobuz_dl.auxiliares import postprocess as pp
 from qobuz_dl.lyrics_progress import LyricsProgress
+from qobuz_dl.tags import tags_progress as _tags_progress
 from qobuz_dl.tags_progress import Progress
 
 pytestmark = pytest.mark.unit
@@ -220,7 +221,7 @@ def test_tags_progress_legado_global_e_lido(tmp_path):
     a = _arq(pasta, "a.flac")
     info = os.stat(a)
     legado = {
-        "version": 2,
+        "version": _tags_progress.VERSION,
         "roots": {
             str(pasta): {
                 "both": {
