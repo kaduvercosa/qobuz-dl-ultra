@@ -13,6 +13,7 @@ from __future__ import annotations
 import asyncio
 import builtins
 import threading
+from contextlib import asynccontextmanager
 from unittest.mock import MagicMock
 
 import pytest
@@ -78,7 +79,7 @@ async def test_capa_acima_do_teto_cai_nomeada_sem_travar(monkeypatch):
         return ("https://apple/100x100bb.jpg", "Apple/iTunes", None)
 
     monkeypatch.setattr(capa._nucleo, "get_apple_hq_cover", busca_eterna)
-    monkeypatch.setattr(capa, "_GRACA_LINKS_S", 0.1)
+    monkeypatch.setattr(capa, "_PRAZO_LINKS_COMPAT_S", 0.1)
     url, fonte, motivo = await asyncio.wait_for(
         capa.get_apple_hq_cover(
             artist="Artista", album="Disco", prazo_s=0.05, fallback_capa="qobuz"
@@ -310,32 +311,155 @@ def test_provas_de_identidade_contam_videos_quando_payload_traz():
 
 
 async def test_capa_validada_nao_cai_por_links_lentos(monkeypatch):
-    # Núcleo antigo: capa validada presa na consulta opcional de
-    # links entrega dentro da graça; negativa tardia é timeout.
+    # A primeira chamada valida a capa sem esperar links; a segunda
+    # tenta enriquecer a captura, mas seu timeout não pode descartá-la.
+    destino = {}
+    token = capa.apple_links._DESTINO.set(destino)
+    chamadas = 0
+
     async def busca_com_links_lentos(
         session=None, artist=None, album=None, vocabulario=None, fabrica_cliente=None
     ):
+        nonlocal chamadas
+        chamadas += 1
+        captura = capa.apple_links.destino_atual()
+        if captura is None:
+            return ("https://apple/100x100bb.jpg", "Apple/iTunes", None)
         await asyncio.sleep(0.15)
+        captura["album_url"] = "https://music.apple.com/br/album/1"
         return ("https://apple/100x100bb.jpg", "Apple/iTunes", None)
 
     monkeypatch.setattr(capa._nucleo, "get_apple_hq_cover", busca_com_links_lentos)
-    monkeypatch.setattr(capa, "_GRACA_LINKS_S", 0.5)
-    url, _fonte, motivo = await capa.get_apple_hq_cover(
-        artist="Artista", album="Disco", prazo_s=0.05, fallback_capa="qobuz"
-    )
+    monkeypatch.setattr(capa, "_PRAZO_LINKS_COMPAT_S", 0.05)
+    try:
+        url, _fonte, motivo = await capa.get_apple_hq_cover(
+            session=object(),
+            artist="Artista",
+            album="Disco",
+            prazo_s=0.5,
+            fallback_capa="qobuz",
+        )
+    finally:
+        capa.apple_links._DESTINO.reset(token)
     assert url == "https://apple/100x100bb.jpg" and motivo is None
+    assert chamadas == 2
+    assert destino == {}
 
-    async def negativa_tardia(
+
+async def test_capa_compat_so_mescla_links_da_mesma_url(monkeypatch):
+    destino = {}
+    token = capa.apple_links._DESTINO.set(destino)
+    chamadas = 0
+
+    async def busca_com_links(
         session=None, artist=None, album=None, vocabulario=None, fabrica_cliente=None
     ):
-        await asyncio.sleep(0.15)
-        return (None, None, "sem candidato")
+        nonlocal chamadas
+        chamadas += 1
+        captura = capa.apple_links.destino_atual()
+        if captura is not None:
+            captura["album_url"] = "https://music.apple.com/br/album/1"
+        return ("https://apple/100x100bb.jpg", "Apple/iTunes", None)
 
-    monkeypatch.setattr(capa._nucleo, "get_apple_hq_cover", negativa_tardia)
-    url, _fonte, motivo = await capa.get_apple_hq_cover(
-        artist="Artista", album="Disco", prazo_s=0.05, fallback_capa="qobuz"
-    )
-    assert url is None and "excedeu o prazo" in motivo
+    monkeypatch.setattr(capa._nucleo, "get_apple_hq_cover", busca_com_links)
+    try:
+        url, _fonte, motivo = await capa.get_apple_hq_cover(
+            session=object(), artist="Artista", album="Disco", prazo_s=0.5
+        )
+    finally:
+        capa.apple_links._DESTINO.reset(token)
+    assert url == "https://apple/100x100bb.jpg" and motivo is None
+    assert chamadas == 2
+    assert destino == {"album_url": "https://music.apple.com/br/album/1"}
+
+
+async def test_capa_compat_nao_mescla_links_de_outra_url(monkeypatch):
+    destino = {}
+    token = capa.apple_links._DESTINO.set(destino)
+    chamadas = 0
+
+    async def busca_com_capa_diferente(
+        session=None, artist=None, album=None, vocabulario=None, fabrica_cliente=None
+    ):
+        nonlocal chamadas
+        chamadas += 1
+        captura = capa.apple_links.destino_atual()
+        if captura is not None:
+            captura["album_url"] = "https://music.apple.com/br/album/outro"
+            return ("https://apple/outra-100x100bb.jpg", "Apple/iTunes", None)
+        return ("https://apple/100x100bb.jpg", "Apple/iTunes", None)
+
+    monkeypatch.setattr(capa._nucleo, "get_apple_hq_cover", busca_com_capa_diferente)
+    try:
+        url, _fonte, motivo = await capa.get_apple_hq_cover(
+            session=object(), artist="Artista", album="Disco", prazo_s=0.5
+        )
+    finally:
+        capa.apple_links._DESTINO.reset(token)
+    assert url == "https://apple/100x100bb.jpg" and motivo is None
+    assert chamadas == 2
+    assert destino == {}
+
+
+async def test_capa_compat_reusa_sessao_ao_tentar_links(monkeypatch):
+    destino = {}
+    token = capa.apple_links._DESTINO.set(destino)
+    cliente = object()
+    clientes_usados = []
+
+    @asynccontextmanager
+    async def fabrica():
+        yield cliente
+
+    async def busca(
+        session=None, artist=None, album=None, vocabulario=None, fabrica_cliente=None
+    ):
+        clientes_usados.append(session)
+        captura = capa.apple_links.destino_atual()
+        if captura is not None:
+            captura["album_url"] = "https://music.apple.com/br/album/1"
+        return ("https://apple/100x100bb.jpg", "Apple/iTunes", None)
+
+    monkeypatch.setattr(capa._nucleo, "get_apple_hq_cover", busca)
+    try:
+        url, _fonte, motivo = await capa.get_apple_hq_cover(
+            artist="Artista",
+            album="Disco",
+            prazo_s=0.5,
+            fabrica_cliente=fabrica,
+        )
+    finally:
+        capa.apple_links._DESTINO.reset(token)
+    assert url == "https://apple/100x100bb.jpg" and motivo is None
+    assert clientes_usados == [cliente, cliente]
+    assert destino == {"album_url": "https://music.apple.com/br/album/1"}
+
+
+async def test_capa_atrasada_nao_passa_do_teto_com_captura_ativa(monkeypatch):
+    token = capa.apple_links._DESTINO.set({})
+    chamadas = 0
+
+    async def busca_tardia(
+        session=None, artist=None, album=None, vocabulario=None, fabrica_cliente=None
+    ):
+        nonlocal chamadas
+        chamadas += 1
+        await asyncio.sleep(0.15)
+        return ("https://apple/100x100bb.jpg", "Apple/iTunes", None)
+
+    monkeypatch.setattr(capa._nucleo, "get_apple_hq_cover", busca_tardia)
+    try:
+        url, _fonte, motivo = await capa.get_apple_hq_cover(
+            session=object(),
+            artist="Artista",
+            album="Disco",
+            prazo_s=0.05,
+            fallback_capa="qobuz",
+        )
+    finally:
+        capa.apple_links._DESTINO.reset(token)
+    assert url is None and "excedeu o prazo de 0.05s" in motivo
+    assert chamadas == 1
 
 
 async def test_perguntar_async_thread_daemon_nao_prende_saida(monkeypatch):

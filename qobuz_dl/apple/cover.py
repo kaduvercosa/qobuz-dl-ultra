@@ -173,29 +173,104 @@ def _parametros_nucleo() -> set:
     return set(parametros)
 
 
-# No núcleo antigo a consulta opcional de links do Apple Music roda
-# depois de validar a capa e antes de devolver a URL: vencido o teto
-# da busca, uma capa já validada não pode cair só porque os links
-# demoraram. A graça é a mesma do núcleo novo (links são bônus com
-# teto próprio de 5 s) e só entrega sucesso; negativa tardia continua
-# sendo timeout nomeado no teto da busca.
-_GRACA_LINKS_S = 5.0
+# No núcleo antigo, a consulta opcional de links roda dentro da busca da
+# capa. A compatibilidade separa as duas fases; este teto vale só para a
+# segunda chamada, depois de a URL já estar validada.
+_PRAZO_LINKS_COMPAT_S = 5.0
+
+
+def _tem_capa(resultado: Any) -> bool:
+    return (
+        isinstance(resultado, tuple)
+        and bool(resultado)
+        and isinstance(resultado[0], str)
+        and bool(resultado[0].strip())
+    )
+
+
+async def _buscar_nucleo_antigo(
+    args: tuple[Any, ...],
+    kwargs: dict[str, Any],
+    prazo_s: float,
+    fallback: str,
+) -> Any:
+    import asyncio
+
+    tarefa = asyncio.ensure_future(_nucleo.get_apple_hq_cover(*args, **kwargs))
+    try:
+        return await asyncio.wait_for(asyncio.shield(tarefa), timeout=prazo_s)
+    except (asyncio.TimeoutError, TimeoutError):
+        tarefa.cancel()
+        await asyncio.gather(tarefa, return_exceptions=True)
+        motivo = f"busca de capa Apple excedeu o prazo de {prazo_s:g}s"
+        if fallback:
+            motivo += f"; fallback: {fallback}"
+        return (None, None, motivo)
+
+
+async def _buscar_nucleo_antigo_com_links(
+    args: tuple[Any, ...],
+    kwargs: dict[str, Any],
+    prazo_s: float,
+    fallback: str,
+) -> Any:
+    """Busca a capa primeiro; enriquece links depois, sem trocar a capa."""
+    import asyncio
+
+    destino_var = getattr(apple_links, "_DESTINO", None)
+    destino = destino_var.get() if destino_var is not None else None
+    if destino is None or destino_var is None:
+        return await _buscar_nucleo_antigo(args, kwargs, prazo_s, fallback)
+
+    # O ultra-core 0.10.6 acopla o lookup opcional à busca. Desligamos a
+    # captura apenas nesta chamada para a URL validada obedecer ao teto de
+    # 30 s, sem esperar o lookup Apple Music.
+    token = destino_var.set(None)
+    try:
+        resultado = await _buscar_nucleo_antigo(args, kwargs, prazo_s, fallback)
+    finally:
+        destino_var.reset(token)
+    if not _tem_capa(resultado):
+        return resultado
+
+    # O mesmo cliente reutiliza as respostas Apple já obtidas. A captura
+    # temporária só entra no álbum se a segunda busca confirmar a mesma URL;
+    # se o lookup falhar ou vencer o prazo, a capa original continua válida.
+    destino_links: dict[str, Any] = {}
+    token_links = destino_var.set(destino_links)
+    tarefa_links = asyncio.ensure_future(_nucleo.get_apple_hq_cover(*args, **kwargs))
+    try:
+        try:
+            resultado_links = await asyncio.wait_for(
+                asyncio.shield(tarefa_links), timeout=_PRAZO_LINKS_COMPAT_S
+            )
+        except (asyncio.TimeoutError, TimeoutError):
+            tarefa_links.cancel()
+            await asyncio.gather(tarefa_links, return_exceptions=True)
+            return resultado
+        except Exception:
+            return resultado
+    finally:
+        destino_var.reset(token_links)
+
+    if _tem_capa(resultado_links) and resultado_links[0] == resultado[0]:
+        destino.update(destino_links)
+    return resultado
 
 
 async def get_apple_hq_cover(*args: Any, **kwargs: Any) -> Any:
     """Busca da capa Apple com o vocabulário/cliente do Qobuz (ver núcleo).
 
-    Teto total de ``PRAZO_BUSCA_CAPA_APPLE_S`` (30 s) igual nos três
-    programas: busca lenta que entrega em até 30 s vale; vencido, cai
-    com motivo nomeado sem travar quem chama (o fallback -- capa do
-    Qobuz no download, capa atual no ``tags`` -- é de quem chama).
+    Teto da busca da capa de ``PRAZO_BUSCA_CAPA_APPLE_S`` (30 s), igual
+    nos três programas: busca lenta que entrega dentro do teto vale;
+    vencido, cai com motivo nomeado sem travar quem chama (o fallback
+    -- capa do Qobuz no download, capa atual no ``tags`` -- é de quem chama).
     Com o núcleo novo, prazo/diário/fallback vão p/ dentro dele (o
-    diário aprende timeout/sem resposta e o fallback usado); com o
-    publicado antigo (0.10.6, sem esses parâmetros), o teto é imposto
-    aqui por fora e o diário simplesmente não existe ainda.
+    diário aprende timeout/sem resposta e o fallback usado). Com o
+    publicado antigo (0.10.6), a busca da capa tem teto externo de 30 s;
+    se houver captura, uma segunda passagem tenta os links por até 5 s
+    sem substituir a capa validada.
     """
-    import asyncio
-
     kwargs.setdefault("vocabulario", VOCABULARIO_QOBUZ)
     kwargs.setdefault("fabrica_cliente", make_client)
     prazo = kwargs.get("prazo_s")
@@ -214,26 +289,26 @@ async def get_apple_hq_cover(*args: Any, **kwargs: Any) -> Any:
         for nome in list(kwargs):
             if nome not in aceitos:
                 kwargs.pop(nome)
-        tarefa = asyncio.ensure_future(_nucleo.get_apple_hq_cover(*args, **kwargs))
-        try:
-            return await asyncio.wait_for(asyncio.shield(tarefa), timeout=prazo_s)
-        except (asyncio.TimeoutError, TimeoutError):
-            # Graça só p/ a entrega de capa já validada presa nos
-            # links opcionais (ver _GRACA_LINKS_S): sucesso tardio
-            # dentro da graça vale; o resto é timeout no teto.
-            try:
-                resultado = await asyncio.wait_for(
-                    asyncio.shield(tarefa), timeout=_GRACA_LINKS_S
-                )
-            except (asyncio.TimeoutError, TimeoutError):
-                tarefa.cancel()
-                resultado = None
-            if resultado is not None and resultado[0]:
-                return resultado
-            motivo = f"busca de capa Apple excedeu o prazo de {prazo_s:g}s"
-            if fallback:
-                motivo += f"; fallback: {fallback}"
-            return (None, None, motivo)
+        destino_var = getattr(apple_links, "_DESTINO", None)
+        destino = destino_var.get() if destino_var is not None else None
+        if destino is not None and destino_var is not None:
+            session = args[0] if args else kwargs.get("session")
+            if session is None:
+                fabrica = kwargs.get("fabrica_cliente") or make_client
+                async with fabrica() as session:
+                    call_args = (session, *args[1:]) if args else ()
+                    call_kwargs = dict(kwargs)
+                    if args:
+                        call_kwargs.pop("session", None)
+                    else:
+                        call_kwargs["session"] = session
+                    return await _buscar_nucleo_antigo_com_links(
+                        call_args, call_kwargs, prazo_s, fallback
+                    )
+            return await _buscar_nucleo_antigo_com_links(
+                args, kwargs, prazo_s, fallback
+            )
+        return await _buscar_nucleo_antigo(args, kwargs, prazo_s, fallback)
     return await _nucleo.get_apple_hq_cover(*args, **kwargs)
 
 
