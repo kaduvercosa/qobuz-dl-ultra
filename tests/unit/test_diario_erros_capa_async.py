@@ -497,7 +497,10 @@ def test_misto_pedido_setinha_por_grupo_real_sem_presumir_lote():
         pedido=27,
         entregue=dados["qualidade"],
     )
-    assert frase == "3 faixa(s): 24b/192kHz → real por grupo acima"
+    assert frase == (
+        "3 faixa(s): 24b/192kHz → FLAC 24bit/96kHz · 1 faixa "
+        "· FLAC 16bit/44,1kHz · 2 faixas"
+    )
     assert "máx" not in frase.lower()
 
 
@@ -515,7 +518,7 @@ def test_resumo_qualidade_mista_arvore_nas_larguras(capsys):
             15,
             cols=cols,
             qualidade=("FLAC 24bit/192kHz · 1 faixa · FLAC 24bit/96kHz · 14 faixas"),
-            diagnostico="15 faixa(s): 24b/192kHz → real por grupo acima",
+            diagnostico="15 faixa(s): 24b/192kHz → FLAC 24bit/96kHz",
         )
         saida = capsys.readouterr().out
         assert "├─ FLAC 24bit/192kHz" in saida and "1 faixa" in saida
@@ -523,3 +526,14 @@ def test_resumo_qualidade_mista_arvore_nas_larguras(capsys):
         assert "máx" not in saida.lower()
         for linha in saida.splitlines():
             assert len(linha) <= cols, (cols, linha)
+
+
+def test_pedido_real_nivel_e_faixa_nao_valor_exato():
+    from qobuz_dl.downloads.downloader import qualidade_pedido_real
+
+    # 88,2 atende ao 7 (até 96); 176,4 atende ao 27 (acima de 96).
+    assert qualidade_pedido_real(7, "FLAC 24-bit/88,2 kHz") == "FLAC 24-bit/88,2 kHz"
+    assert qualidade_pedido_real(27, "FLAC 24-bit/176,4 kHz") == (
+        "FLAC 24-bit/176,4 kHz"
+    )
+    assert qualidade_pedido_real(27, "FLAC 24-bit/96 kHz").startswith("24b/192kHz → ")

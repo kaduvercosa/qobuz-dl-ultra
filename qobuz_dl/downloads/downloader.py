@@ -520,11 +520,24 @@ def qualidade_pedido_real(pedido: Any, entregue: str) -> str:
     """
     entregue = str(entregue or "").strip()
     try:
-        curto = _PEDIDO_CURTO.get(int(pedido), "")
+        pedido_int = int(pedido)
+        curto = _PEDIDO_CURTO.get(pedido_int, "")
     except (TypeError, ValueError):
-        curto = ""
-    compacto = entregue.replace(" ", "").replace("-bit", "b").replace("bit", "b")
-    if not curto or not entregue or curto in compacto:
+        return entregue
+    if not curto or not entregue:
+        return entregue
+    # Nível é faixa, não valor exato: 24b/88,2kHz atende ao pedido 7
+    # (até 96) e 24b/176,4kHz ao 27 (acima de 96) -- sem setinha.
+    # No misto, só some a setinha se todo grupo real está no nível.
+    tiers = set()
+    for bits_txt, taxa_txt in re.findall(
+        r"(\d+)\s*(?:-bit|bit|b)\s*/\s*([\d.,]+)\s*kHz", entregue
+    ):
+        bits, taxa = int(bits_txt), float(taxa_txt.replace(",", "."))
+        tiers.add(27 if bits >= 24 and taxa > 96 else 7 if bits >= 24 else 6)
+    if "MP3" in entregue:
+        tiers.add(5)
+    if tiers and tiers == {pedido_int}:
         return entregue
     return f"{curto} → {entregue}"
 
@@ -544,14 +557,10 @@ def diagnostico_qualidade(
     depois da setinha é sempre a real entregue/sondada.
     """
     if houve_outra_qualidade or not quality_met:
-        if entregue.count(" · ") >= 3:
-            # Misto: os grupos reais descem na árvore do resumo; o
-            # diagnóstico só marca a setinha, sem linha gigante.
-            try:
-                curto = _PEDIDO_CURTO.get(int(pedido), "")
-            except (TypeError, ValueError):
-                curto = ""
-            return f"{n_faixas} faixa(s): {curto} → real por grupo acima"
+        # Grupos do diagnóstico são os das faixas desta execução; a
+        # árvore do resumo pode incluir existentes de outro conjunto,
+        # então o diagnóstico mantém os grupos dele (quebra na tela
+        # estreita sem cortar qualidade/contagem).
         return f"{n_faixas} faixa(s): {qualidade_pedido_real(pedido, entregue)}"
     return ""
 
@@ -1967,15 +1976,10 @@ class Download:
                     ("Gênero", _safe_get(album_meta, "genre", "name", default="")),
                     ("Faixas", _faixas_label),
                     ("Duração", clock_label(_album_duration_seconds(album_meta))),
-                    (
-                        "Qualidade",
-                        qualidade_pedido_real(
-                            self.quality,
-                            _agregado_catalogo.texto_resumo()
-                            if _agregado_catalogo.distintas
-                            else quality_request_label(self.quality),
-                        ),
-                    ),
+                    # Antes de baixar não há qualidade entregue: só a
+                    # pedida. Pedido → real é do resumo, com o
+                    # agregado sondado/entregue de verdade.
+                    ("Qualidade pedida", quality_request_label(self.quality)),
                     ("Modo", mode_label),
                     ("Destino", destination_label(target_dirn, self.path)),
                 ],

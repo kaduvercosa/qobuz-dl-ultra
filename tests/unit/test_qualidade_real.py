@@ -346,7 +346,7 @@ async def test_album_uniforme_pasta_e_resumo(monkeypatch, tmp_path, no_http_sess
     assert resultado is True
     assert any(p.endswith("[FLAC 24／96]") for p in pastas), pastas
     titulo, campos = cabecalhos[0]
-    assert campos["Qualidade"] == "24b/192kHz → FLAC 24bit/96kHz · 3 faixas"
+    assert campos["Qualidade pedida"] == "FLAC 24-bit acima de 96 kHz"
     assert "Máx. no catálogo" not in campos
     assert resumos[-1]["qualidade"] == "FLAC 24bit/96kHz · 3 faixas"
 
@@ -362,9 +362,8 @@ async def test_album_misto_nao_e_a_maior_faixa(monkeypatch, tmp_path, no_http_se
     assert any(p.endswith("[FLAC 24／192 · 24／96]") for p in pastas), pastas
     _titulo, campos = cabecalhos[0]
     # Pedido → agregado real misto, sem prometer 192 p/ o álbum todo.
-    assert campos["Qualidade"] == (
-        "FLAC 24bit/192kHz · 1 faixa · FLAC 24bit/96kHz · 14 faixas"
-    )
+    assert campos["Qualidade pedida"] == "FLAC 24-bit acima de 96 kHz"
+    assert "Qualidade" not in campos
     assert "Máx. no catálogo" not in campos
     assert resumos[-1]["qualidade"] == (
         "FLAC 24bit/192kHz · 1 faixa · FLAC 24bit/96kHz · 14 faixas"
