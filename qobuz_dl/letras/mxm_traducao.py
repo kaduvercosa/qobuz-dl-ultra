@@ -35,9 +35,6 @@ from ultra_core.letras.mxm_traducao import (
     _TOKEN_RE as _TOKEN_RE,
 )
 from ultra_core.letras.mxm_traducao import (
-    _VOCABLE_RE as _VOCABLE_RE,
-)
-from ultra_core.letras.mxm_traducao import (
     MARGEM_IDIOMA as MARGEM_IDIOMA,
 )
 from ultra_core.letras.mxm_traducao import (
@@ -163,6 +160,9 @@ from ultra_core.letras.mxm_traducao import (
 
 # Nomes privados e módulos importados que o `import *` não traz, mas que
 # código e testes acessam via este módulo (ex.: `resilient_http.time`).
+# Sem import explícito de `_VOCABLE_RE`: o ultra-core 0.10.8 trocou a regex
+# por segmentação linear (`_VOCABLE_SYLLABLES`/`_token_vocable`); o update
+# abaixo reexporta o que a versão instalada tiver, antiga ou nova.
 globals().update(
     {nome: valor for nome, valor in vars(_nucleo).items() if not nome.startswith("__")}
 )

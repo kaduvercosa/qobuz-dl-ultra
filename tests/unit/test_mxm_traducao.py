@@ -251,3 +251,10 @@ def test_original_cjk_traduzido_para_portugues_nao_e_recusado_por_tamanho():
     pares = [mt.Par(o, t) for o, t in zip(orig, trad, strict=True)]
     v = mt.verify(_lrc(orig), pares, "pt")
     assert v.ok, v.motivo
+
+
+def test_shim_importa_com_nucleo_antigo_e_novo_sem_vocable_re():
+    # Regressão ultra-core 0.10.8: `_VOCABLE_RE` saiu do núcleo; o shim não
+    # pode importá-lo explicitamente (quebrava a coleta inteira no CI).
+    assert mt.is_vocable_only("oh oh oh")
+    assert not mt.is_vocable_only("I know that you are the one")
