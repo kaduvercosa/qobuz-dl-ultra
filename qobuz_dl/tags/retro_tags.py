@@ -2186,6 +2186,10 @@ async def _retag_directory_impl(
                 # (capa preservada; --covers-only não tem o que fazer aqui).
                 if covers_only:
                     stats["unchanged"] += 1
+                    # Progresso antes do bloco: o arquivo já concluiu;
+                    # se o pipe fechar ao imprimir, a retomada não repete.
+                    if track_progress:
+                        track_progress.mark(file_path, "not_searched")
                     await _bloco(
                         index,
                         name,
@@ -2198,8 +2202,6 @@ async def _retag_directory_impl(
                             )
                         ],
                     )
-                    if track_progress:
-                        track_progress.mark(file_path, "not_searched")
                     return
                 # Todos os caminhos em que não é definido saem por `return`;
                 # o valor inicial só silencia o possibly-undefined do mypy
@@ -2239,6 +2241,10 @@ async def _retag_directory_impl(
                     if changed_keys
                     else "já estavam normalizadas"
                 )
+                # Progresso antes do bloco: o arquivo já concluiu;
+                # se o pipe fechar ao imprimir, a retomada não repete.
+                if track_progress:
+                    track_progress.mark(file_path, "not_searched")
                 await _bloco(
                     index,
                     name,
@@ -2259,8 +2265,6 @@ async def _retag_directory_impl(
                         else ()
                     ),
                 )
-                if track_progress:
-                    track_progress.mark(file_path, "not_searched")
                 return
 
             # IDs da faixa e do álbum num job só do pool de scan (antes
@@ -2740,6 +2744,10 @@ async def _retag_directory_impl(
             detalhes += _cover_detail_lines(
                 cover_outcome, cover_source, cover_status, ap.largura
             )
+            # Progresso antes do bloco: o arquivo já foi gravado; se o
+            # pipe fechar ao imprimir, a retomada não repete o concluído.
+            if track_progress:
+                track_progress.mark(file_path, None if tags_only else cover_outcome)
             await _bloco(
                 index,
                 name,
@@ -2754,9 +2762,6 @@ async def _retag_directory_impl(
                 ),
                 painel=painel,
             )
-
-            if track_progress:
-                track_progress.mark(file_path, None if tags_only else cover_outcome)
 
         async def process_worker(_worker_index: int, entry: tuple[int, str]) -> None:
             index, file_path = entry

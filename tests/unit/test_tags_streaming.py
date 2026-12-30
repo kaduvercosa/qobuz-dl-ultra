@@ -365,3 +365,32 @@ def test_ctrl_c_mantem_blocos_sem_resumo_nem_fantasma(amb, monkeypatch):
     # Sem viva fantasma: última escrita no stderr é a limpeza (ou nada).
     assert erros.texto == "" or erros.texto.endswith("\r\033[K")
     assert "[!]" not in erros.texto
+
+
+def test_pipe_fechado_marca_progresso_e_para_o_lote(amb, monkeypatch):
+    """Devin #152: arquivo gravado é marcado no progresso antes do
+    bloco; se o pipe fechar ao imprimir, a retomada não repete o
+    concluído e o lote para em vez de gravar o resto sem leitor."""
+    amb.arquivo("a.flac", 1)
+    amb.arquivo("b.flac", 2)
+
+    class PipeFechado(Coletor):
+        def write(self, texto):
+            if "[01/02]" in str(texto):
+                raise BrokenPipeError("sem leitor")
+            return super().write(texto)
+
+    monkeypatch.setattr(sys, "stdout", PipeFechado())
+    marcados = []
+    progresso = SimpleNamespace(
+        _skip_enabled=False,
+        is_done=lambda p: False,
+        start=lambda keep_done=False: None,
+        mark=lambda p, outcome: marcados.append(os.path.basename(p)),
+        finish=lambda: None,
+        save=lambda: None,
+    )
+    with pytest.raises(BrokenPipeError):
+        asyncio.run(amb.rodar(settings=amb.settings(max_workers=1), progress=progresso))
+    assert amb.gravados == ["a.flac"]  # parou: b nem começou
+    assert marcados == ["a.flac"]  # concluído marcado p/ a retomada
