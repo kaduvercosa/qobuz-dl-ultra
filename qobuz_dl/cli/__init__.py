@@ -781,7 +781,7 @@ def _handle_tags_report(target_dir: str, destination: str) -> int:
 
 def _handle_tags_undo(arguments: Any, base_dir: str) -> int:
     """`tags --undo [ID]` e `tags --undo-list`. Não consulta o Qobuz. Devolve o exit code."""
-    from qobuz_dl import tags_journal
+    from qobuz_dl.tags import tags_journal
 
     runs = tags_journal.list_runs(base_dir)
 

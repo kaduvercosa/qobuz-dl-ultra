@@ -25,9 +25,9 @@ import zlib
 from dataclasses import dataclass
 from typing import Any, Callable, Optional
 
-from qobuz_dl import tags_journal
 from qobuz_dl.auxiliares.progresso_jsonl import ler_eventos
 from qobuz_dl.downloads.fileio import append_line, replace_atomic
+from qobuz_dl.tags import tags_journal
 
 logger = logging.getLogger(__name__)
 

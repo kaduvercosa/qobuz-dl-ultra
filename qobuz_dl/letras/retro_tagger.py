@@ -1981,7 +1981,7 @@ async def process_retroactive_lyrics_async(
                     import inspect as _inspect
 
                     from qobuz_dl import lyrics_journal as _lj
-                    from qobuz_dl import tags_journal as _tj
+                    from qobuz_dl.tags import tags_journal as _tj
 
                     snap = diario.snapshot(file_path) if diario else None
                     # Snapshot próprio p/ restaurar se a candidata for
