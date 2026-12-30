@@ -50,7 +50,9 @@ async def test_download_release_consolida_resultados(
         {"id": "t1", "title": "One", "track_number": 1, "media_number": 1},
         {"id": "t2", "title": "Two", "track_number": 2, "media_number": 1},
     ]
-    obj = downloader.Download(SimpleNamespace(), "album-1", str(tmp_path), 6)
+    obj = downloader.Download(
+        SimpleNamespace(), "album-1", str(tmp_path), 6, fetch_lyrics=False
+    )
 
     async def get_album_meta(item_id):
         return album_data(tracks)

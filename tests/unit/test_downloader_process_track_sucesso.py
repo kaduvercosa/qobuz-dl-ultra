@@ -25,7 +25,9 @@ def no_http_session(monkeypatch):
 async def test_process_track_sucesso(monkeypatch, tmp_path, no_http_session):
     settings = SimpleNamespace(multiple_disc_track_format="{track_number}")
     client = SimpleNamespace()
-    obj = downloader.Download(client, "album", str(tmp_path), 6, settings=settings)
+    obj = downloader.Download(
+        client, "album", str(tmp_path), 6, settings=settings, fetch_lyrics=False
+    )
 
     monkeypatch.setattr(downloader, "is_track_streamable", lambda item: (True, ""))
 

@@ -326,7 +326,9 @@ async def test_album_capa_acima_do_digital_booklet(monkeypatch, tmp_path, capsys
             return None
 
     monkeypatch.setattr(dl_mod.httpx, "AsyncClient", lambda *a, **k: FakeSession())
-    obj = dl_mod.Download(SimpleNamespace(), "album-1", str(tmp_path), 6)
+    obj = dl_mod.Download(
+        SimpleNamespace(), "album-1", str(tmp_path), 6, fetch_lyrics=False
+    )
 
     async def get_album_meta(item_id):
         return album

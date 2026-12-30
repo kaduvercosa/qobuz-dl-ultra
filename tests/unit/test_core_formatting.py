@@ -117,7 +117,7 @@ class TestAlignText:
 # --------------------------------------------------------------------
 class TestMarkUrlDoneInFile:
     def _instancia(self, tmp_path):
-        return core.QobuzDL(directory=str(tmp_path / "downloads"))
+        return core.QobuzDL(directory=str(tmp_path / "downloads"), fetch_lyrics=False)
 
     def test_linha_correspondente_e_marcada_done(self, tmp_path):
         arquivo = tmp_path / "urls.txt"

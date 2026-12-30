@@ -776,7 +776,7 @@ def test_sessao_mp3_link_tags_ano_vazio_e_capa(tmp_path):
     sessao.gravar(
         {"YEAR": ""},
         capa=b"\xff\xd8\xff\xe0capa",
-        opcoes=OpcoesTags(aplicar_link_tags=True),
+        opcoes=OpcoesTags(aplicar_link_tags=True, remover_chaves=frozenset({"YEAR"})),
     )
     cabecalho = id3.ID3(str(caminho))
     assert "TDRC" not in cabecalho

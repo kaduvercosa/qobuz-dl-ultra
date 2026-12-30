@@ -40,7 +40,9 @@ async def test_download_release_paralelo(monkeypatch, tmp_path, no_http_session)
         {"id": "t1", "title": "One", "track_number": 1, "media_number": 1},
         {"id": "t2", "title": "Two", "track_number": 2, "media_number": 1},
     ]
-    obj = downloader.Download(SimpleNamespace(), "album-1", str(tmp_path), 6)
+    obj = downloader.Download(
+        SimpleNamespace(), "album-1", str(tmp_path), 6, fetch_lyrics=False
+    )
     obj.settings.max_workers = 2
     obj.client.get_album_meta = lambda item_id: album_data(tracks)
 
@@ -86,7 +88,9 @@ async def test_download_release_retoma_apenas_faixas_pendentes(
             "media_number": 1,
         },
     ]
-    obj = downloader.Download(SimpleNamespace(), "album-resume", str(tmp_path), 6)
+    obj = downloader.Download(
+        SimpleNamespace(), "album-resume", str(tmp_path), 6, fetch_lyrics=False
+    )
     obj.settings.max_workers = 2
     obj.client.get_album_meta = lambda _item_id: album_data(tracks)
 
@@ -158,7 +162,9 @@ async def test_cancelamento_aguarda_faixas_antes_de_fechar_sessao_http(
 
     monkeypatch.setattr(downloader, "make_client", lambda **kwargs: FakeSession())
     tracks = [{"id": "t1", "title": "One", "track_number": 1, "media_number": 1}]
-    obj = downloader.Download(SimpleNamespace(), "album-1", str(tmp_path), 6)
+    obj = downloader.Download(
+        SimpleNamespace(), "album-1", str(tmp_path), 6, fetch_lyrics=False
+    )
     obj.settings.max_workers = 1
 
     async def get_album_meta(item_id):

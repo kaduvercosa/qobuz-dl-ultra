@@ -924,8 +924,13 @@ def _aplicar_derivados_da_letra(
     """
     if getattr(settings, "lyrics_destino_nenhum", False):
         return False, ""
+    aplicar_derivados_letra: Any = None
     try:
-        from ultra_core.letras.ttml import aplicar_derivados_letra
+        from ultra_core.letras.ttml import (
+            aplicar_derivados_letra as _aplicar_derivados_letra,
+        )
+
+        aplicar_derivados_letra = _aplicar_derivados_letra
     except Exception:  # núcleo anterior fora da faixa: só conversão local
         aplicar_derivados_letra = None
     formato = getattr(settings, "lyrics_format", None)

@@ -211,7 +211,9 @@ def test_downloader_restaura_sigint_anterior(monkeypatch, tmp_path, anterior):
             return None
 
     monkeypatch.setattr(downloader.httpx, "AsyncClient", lambda *a, **kw: FakeSession())
-    obj = downloader.Download(SimpleNamespace(), "album-1", str(tmp_path), 6)
+    obj = downloader.Download(
+        SimpleNamespace(), "album-1", str(tmp_path), 6, fetch_lyrics=False
+    )
 
     async def get_album_meta(item_id):
         return {

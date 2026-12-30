@@ -25,7 +25,12 @@ def no_http_session(monkeypatch):
 def _obj(tmp_path):
     settings = SimpleNamespace(multiple_disc_track_format="{track_number}")
     return downloader.Download(
-        SimpleNamespace(), "album", str(tmp_path), 6, settings=settings
+        SimpleNamespace(),
+        "album",
+        str(tmp_path),
+        6,
+        settings=settings,
+        fetch_lyrics=False,
     )
 
 

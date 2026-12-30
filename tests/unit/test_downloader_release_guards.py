@@ -27,7 +27,7 @@ class Client:
 
 
 async def test_download_release_nao_streamable(tmp_path, no_http_session):
-    obj = downloader.Download(Client(), "album-1", str(tmp_path), 6)
+    obj = downloader.Download(Client(), "album-1", str(tmp_path), 6, fetch_lyrics=False)
 
     with pytest.raises(NonStreamable, match="está disponível"):
         await obj.download_release()
@@ -52,6 +52,7 @@ async def test_download_release_albums_only_ignora_tipo(
         str(tmp_path),
         6,
         albums_only=True,
+        fetch_lyrics=False,
     )
     monkeypatch.setattr(
         obj,

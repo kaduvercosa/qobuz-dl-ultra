@@ -72,8 +72,15 @@ class MetadataCache:
         try:
             await conn.execute("PRAGMA busy_timeout=5000")
             try:
-                await conn.execute("PRAGMA journal_mode=WAL")
-                await conn.execute("PRAGMA synchronous=NORMAL")
+                if (
+                    os.environ.get(
+                        "ULTRA_CORE_SQLITE_WAL",
+                        os.environ.get("QOBUZ_DL_SQLITE_WAL", "1"),
+                    )
+                    != "0"
+                ):
+                    await conn.execute("PRAGMA journal_mode=WAL")
+                    await conn.execute("PRAGMA synchronous=NORMAL")
             except aiosqlite.Error:
                 pass  # armazenamento sem WAL: cache continua valendo
             await conn.execute(

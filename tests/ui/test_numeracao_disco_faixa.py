@@ -200,7 +200,12 @@ async def _desc_da_barra(monkeypatch, tmp_path, track, album, **kwargs):
     )
     monkeypatch.setattr(downloader.httpx, "AsyncClient", lambda *a, **k: object())
     obj = downloader.Download(
-        SimpleNamespace(), "track-1", str(tmp_path), 6, settings=settings
+        SimpleNamespace(),
+        "track-1",
+        str(tmp_path),
+        6,
+        settings=settings,
+        fetch_lyrics=False,
     )
     obj.track_format = "{track_number} - {track_title}"
     obj.embed_art = False
