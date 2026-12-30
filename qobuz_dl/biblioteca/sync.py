@@ -148,12 +148,26 @@ async def _ler_janela(funcao, arquivos):
     """Lê tags/fingerprints de uma janela em paralelo no pool de scan.
 
     Resultado na ordem dos arquivos; exceção vira valor (quem chama decide
-    a mensagem, arquivo a arquivo, como na leitura em série).
+    a mensagem, arquivo a arquivo, como na leitura em série). Mesmo se um
+    chamador passar a lista inteira, tarefas e leituras ficam em blocos
+    de no máximo ``_JANELA_LEITURA``.
     """
-    return await asyncio.gather(
-        *(rodar("scan", funcao, caminho) for caminho in arquivos),
-        return_exceptions=True,
-    )
+    resultados = []
+    for inicio in range(0, len(arquivos), _JANELA_LEITURA):
+        lote = arquivos[inicio : inicio + _JANELA_LEITURA]
+        sem = asyncio.Semaphore(_JANELA_LEITURA)
+
+        async def ler(caminho, sem_leitura=sem):
+            async with sem_leitura:
+                return await rodar("scan", funcao, caminho)
+
+        resultados.extend(
+            await asyncio.gather(
+                *(ler(caminho) for caminho in lote),
+                return_exceptions=True,
+            )
+        )
+    return resultados
 
 
 # # Reconstrói o banco a partir dos arquivos já baixados, sem repetir chamadas de download.

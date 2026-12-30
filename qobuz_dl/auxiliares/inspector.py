@@ -1717,17 +1717,19 @@ async def run_inspector(
     # Se nenhum diretório foi informado, detecta a pasta padrão de música
     # de acordo com o dispositivo/SO (ver _detectar_pasta_padrao acima).
     informado = bool(diretorio_inicial)
+    from qobuz_dl.downloads.executors import rodar
+
     if not diretorio_inicial:
-        diretorio_inicial = _detectar_pasta_padrao()
+        diretorio_inicial = await rodar("scan", _detectar_pasta_padrao)
     diretorio_inicial = os.path.expanduser(str(diretorio_inicial))
-    if informado and not os.path.exists(diretorio_inicial):
+    if informado and not await rodar("scan", os.path.exists, diretorio_inicial):
         ui.error(f"Caminho não encontrado: {diretorio_inicial}")
         return 1
 
     if abrir:
         return abrir_link_do_arquivo(diretorio_inicial, str(abrir))
 
-    if os.path.isfile(diretorio_inicial):
+    if await rodar("scan", os.path.isfile, diretorio_inicial):
         caminho = diretorio_inicial
     else:
         if not os.path.isdir(diretorio_inicial):

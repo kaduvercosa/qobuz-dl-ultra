@@ -2956,6 +2956,8 @@ async def delegar_item(
     e agregado, nunca descartado em favor de `saiu com código 1`.
     Ctrl+C/cancelamento mata o filho e propaga, p/ o item voltar à fila.
     """
+    from qobuz_dl.downloads.executors import rodar
+
     comando = comando_delegacao(
         item, sessao_atalho=sessao_atalho, extra_flags=extra_flags
     )
@@ -2998,7 +3000,7 @@ async def delegar_item(
                     with open(arquivo_resultado, encoding="utf-8") as arquivo:
                         return json.load(arquivo)
 
-                bruto = await asyncio.to_thread(_ler_resultado)
+                bruto = await rodar("scan", _ler_resultado)
                 if isinstance(bruto, dict):
                     dados = bruto
             except (OSError, ValueError):
@@ -3006,7 +3008,7 @@ async def delegar_item(
     finally:
         if arquivo_resultado:
             try:
-                os.remove(arquivo_resultado)
+                await rodar("escrita", os.remove, arquivo_resultado)
             except OSError:
                 pass
     itens_dados = dados.get("itens")
@@ -3085,7 +3087,9 @@ async def _rodar_ios(
     saída redirecionada p/ arquivo p/ extrair o JSON. O delegado renova a
     marca `ativo` enquanto roda (o batimento daqui fica bloqueado).
     """
-    os.makedirs(diretorio, exist_ok=True)
+    from qobuz_dl.downloads.executors import rodar
+
+    await rodar("escrita", os.makedirs, diretorio, exist_ok=True)
     arquivo_saida = os.path.join(diretorio, f".delegado-{uuid.uuid4().hex}.log")
     arquivo_erro = arquivo_saida + ".erro"
     variaveis = {
@@ -3120,6 +3124,8 @@ async def _rodar_ios(
     renovador = thread_isolada(_renovar, daemon=True)
     renovador.start()
     try:
+        # No a-Shell, os.system encaminha para ios_system e precisa rodar
+        # na thread principal; movê-lo ao pool impede o comando de abrir.
         estado = os.system(linha)
     finally:
         parar.set()
@@ -3131,20 +3137,22 @@ async def _rodar_ios(
     )
     saida = erro = ""
     if capturar:
-        for caminho, destino in ((arquivo_saida, "saida"), (arquivo_erro, "erro")):
-            try:
-                with open(caminho, encoding="utf-8", errors="replace") as arquivo:
-                    texto = arquivo.read()
-            except OSError:
-                texto = ""
-            if destino == "saida":
-                saida = texto
-            else:
-                erro = texto
-            try:
-                os.remove(caminho)
-            except OSError:
-                pass
+
+        def _ler_e_remover_arquivos() -> tuple[str, str]:
+            textos = []
+            for caminho in (arquivo_saida, arquivo_erro):
+                try:
+                    with open(caminho, encoding="utf-8", errors="replace") as arquivo:
+                        textos.append(arquivo.read())
+                except OSError:
+                    textos.append("")
+                try:
+                    os.remove(caminho)
+                except OSError:
+                    pass
+            return textos[0], textos[1]
+
+        saida, erro = await rodar("scan", _ler_e_remover_arquivos)
     return int(codigo or 0), saida, erro
 
 

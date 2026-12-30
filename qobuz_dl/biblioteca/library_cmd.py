@@ -31,7 +31,7 @@ from qobuz_dl.paths import caminho_para_acesso_windows, resolve_library_director
 
 
 def library_db_path(config_path: Optional[str] = None) -> str:
-    """``library.db`` mora ao lado do config.ini (``$CONFIG_DIR/qobuz-dl``)."""
+    """Monta o caminho ao lado do config.ini; não consulta nem altera o disco."""
     if config_path is None:
         from qobuz_dl.utils import get_config_paths
 
@@ -635,13 +635,19 @@ async def cmd_library(
             ui.emit_json(dados)
             return 0
         destino = destino or "favoritos-qobuz.json"
-        if os.path.exists(destino):
-            ui.error(f"Já existe: {destino} (não sobrescrevo; escolha outro nome)")
-            return 1
-        try:
+
+        def _gravar_favoritos() -> None:
             with open(destino, "x", encoding="utf-8") as arquivo:
                 _json.dump(dados, arquivo, ensure_ascii=False, indent=2)
                 arquivo.write("\n")
+
+        try:
+            from qobuz_dl.downloads.executors import rodar
+
+            await rodar("escrita", _gravar_favoritos)
+        except FileExistsError:
+            ui.error(f"Já existe: {destino} (não sobrescrevo; escolha outro nome)")
+            return 1
         except OSError as erro:
             ui.error(f"Não consegui gravar {destino}: {erro}")
             return 1

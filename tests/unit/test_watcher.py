@@ -124,6 +124,18 @@ class TestNewAudioFileHandler:
         handler.on_moved(evento)
         assert fila.get_nowait() == "/musicas/Artista/Album"
 
+    def test_backlog_cheio_colapsa_para_uma_varredura_da_raiz(self):
+        fila = asyncio.Queue(maxsize=1)
+        handler = watcher._NewAudioFileHandler(
+            _LoopFalso(), fila, overflow_root="/musicas"
+        )
+
+        handler.on_created(_evento("/musicas/Artista 1/Album/Faixa.flac"))
+        handler.on_created(_evento("/musicas/Artista 2/Album/Faixa.flac"))
+
+        assert fila.qsize() == 1
+        assert fila.get_nowait() == "/musicas"
+
     def test_on_moved_de_diretorio_e_ignorado(self):
         fila = asyncio.Queue()
         handler = watcher._NewAudioFileHandler(_LoopFalso(), fila)

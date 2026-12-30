@@ -1918,18 +1918,20 @@ class Download:
         if is_standard_album and not _eh_raiz:
             working_dirn = inprogress_dirn
             try:
-                if os.path.exists(incomplete_dirn):
-                    os.rename(incomplete_dirn, working_dirn)
-                elif os.path.exists(target_dirn):
-                    os.rename(target_dirn, working_dirn)
+                if await rodar("scan", os.path.exists, incomplete_dirn):
+                    await rodar("escrita", os.rename, incomplete_dirn, working_dirn)
+                elif await rodar("scan", os.path.exists, target_dirn):
+                    await rodar("escrita", os.rename, target_dirn, working_dirn)
                 elif not _pasta_forcada:
                     # Pasta de versão anterior com outra tag
                     # ([FLAC 24] -> [FLAC 24/96], misto etc.): é a
                     # mesma pasta do álbum; adotar evita baixar tudo
                     # de novo numa pasta nova.
-                    _existente = _pasta_existente_do_album(base_path, folder_name)
+                    _existente = await rodar(
+                        "scan", _pasta_existente_do_album, base_path, folder_name
+                    )
                     if _existente:
-                        os.rename(_existente, working_dirn)
+                        await rodar("escrita", os.rename, _existente, working_dirn)
             except OSError as e:
                 ui.warn(
                     "Não foi possível renomear a pasta existente para [IN PROGRESS]. "
@@ -1938,13 +1940,20 @@ class Download:
                 working_dirn = target_dirn
         else:
             working_dirn = target_dirn
-            if not os.path.exists(working_dirn) and not _pasta_forcada:
-                _existente = _pasta_existente_do_album(base_path, folder_name)
+            if (
+                not await rodar("scan", os.path.exists, working_dirn)
+                and not _pasta_forcada
+            ):
+                _existente = await rodar(
+                    "scan", _pasta_existente_do_album, base_path, folder_name
+                )
                 if _existente:
-                    working_dirn = _renomear_pasta_seguro(_existente, target_dirn)
+                    working_dirn = await rodar(
+                        "escrita", _renomear_pasta_seguro, _existente, target_dirn
+                    )
 
         try:
-            os.makedirs(working_dirn, exist_ok=True)
+            await rodar("escrita", os.makedirs, working_dirn, exist_ok=True)
         except OSError as e:
             # Pasta não criável (ex.: EPERM no sandbox do iOS) é falha
             # DESTE álbum, com a causa na tela -- não exceção genérica
@@ -2136,7 +2145,9 @@ class Download:
                 if getattr(self.settings, "write_sentinel", True):
                     # Pasta sem áudio precisa de identidade persistente,
                     # senão um homônimo posterior pode reaproveitá-la.
-                    _registrar_identidade_pasta(
+                    await rodar(
+                        "escrita",
+                        _registrar_identidade_pasta,
                         working_dirn,
                         album_meta.get("id") or self.item_id,
                         album_title,
@@ -2145,7 +2156,7 @@ class Download:
                     )
                 if is_standard_album and working_dirn == inprogress_dirn:
                     try:
-                        os.rename(working_dirn, incomplete_dirn)
+                        await rodar("escrita", os.rename, working_dirn, incomplete_dirn)
                     except OSError as e:
                         logger.warning(
                             f"    {YELLOW}[!] Não foi possível renomear a pasta para [INCOMPLETE]. ({e}){OFF}"
@@ -2501,19 +2512,27 @@ class Download:
                     )
                 else:
                     _destino_final = _renderizado
-                final_dirn = _renomear_pasta_seguro(working_dirn, _destino_final)
+                final_dirn = await rodar(
+                    "escrita", _renomear_pasta_seguro, working_dirn, _destino_final
+                )
                 if final_dirn == working_dirn and is_standard_album and not _completo:
                     # Destino corrigido ocupado: mantém o marcador
                     # [INCOMPLETE] no nome provisório, sem sobrescrever.
-                    final_dirn = _renomear_pasta_seguro(working_dirn, incomplete_dirn)
+                    final_dirn = await rodar(
+                        "escrita", _renomear_pasta_seguro, working_dirn, incomplete_dirn
+                    )
                 elif final_dirn == working_dirn and is_standard_album and _completo:
                     # Correção de qualidade bloqueada (destino ocupado):
                     # finaliza no destino calculado sem o marcador de
                     # trabalho, em vez de deixar [IN PROGRESS] p/ trás.
-                    final_dirn = _renomear_pasta_seguro(working_dirn, target_dirn)
+                    final_dirn = await rodar(
+                        "escrita", _renomear_pasta_seguro, working_dirn, target_dirn
+                    )
             elif is_standard_album and working_dirn == inprogress_dirn:
                 final_dirn = target_dirn if _completo else incomplete_dirn
-                final_dirn = _renomear_pasta_seguro(working_dirn, final_dirn)
+                final_dirn = await rodar(
+                    "escrita", _renomear_pasta_seguro, working_dirn, final_dirn
+                )
             dirn = final_dirn
 
             if aborted_by_user:
@@ -3127,15 +3146,21 @@ class Download:
                                 f"álbum; esta faixa vai para "
                                 f"'{os.path.basename(dirn)}' para não misturar."
                             )
-                if not os.path.exists(dirn) and not getattr(self, "is_playlist", False):
+                if not await rodar("scan", os.path.exists, dirn) and not getattr(
+                    self, "is_playlist", False
+                ):
                     # Pasta legada [FLAC 24] é a mesma pasta: adotar
                     # em vez de criar [FLAC 24/96] e baixar de novo.
                     _base_pasta, _nome_pasta = os.path.split(dirn)
-                    _existente = _pasta_existente_do_album(_base_pasta, _nome_pasta)
+                    _existente = await rodar(
+                        "scan", _pasta_existente_do_album, _base_pasta, _nome_pasta
+                    )
                     if _existente:
-                        dirn = _renomear_pasta_seguro(_existente, dirn)
+                        dirn = await rodar(
+                            "escrita", _renomear_pasta_seguro, _existente, dirn
+                        )
                 try:
-                    os.makedirs(dirn, exist_ok=True)
+                    await rodar("escrita", os.makedirs, dirn, exist_ok=True)
                 except OSError as e:
                     # Idem álbum: falha desta faixa, com a causa na tela.
                     ui.error(f"Não foi possível criar a pasta da faixa '{dirn}': {e}")
@@ -3384,9 +3409,11 @@ class Download:
                             with contextlib.suppress(BaseException):
                                 await cover_task
 
-                if embed_cover_path and os.path.isfile(embed_cover_path):
+                if embed_cover_path and await rodar(
+                    "scan", os.path.isfile, embed_cover_path
+                ):
                     try:
-                        os.remove(embed_cover_path)
+                        await rodar("escrita", os.remove, embed_cover_path)
                     except OSError:
                         # Limpeza best-effort: o arquivo pode já ter sumido.
                         pass
@@ -3442,7 +3469,9 @@ class Download:
                         if _dirn_real and os.path.abspath(
                             _dirn_real
                         ) != os.path.abspath(dirn):
-                            _novo_dirn = _renomear_pasta_seguro(dirn, _dirn_real)
+                            _novo_dirn = await rodar(
+                                "escrita", _renomear_pasta_seguro, dirn, _dirn_real
+                            )
                             if _novo_dirn != dirn:
                                 _arquivo = getattr(self, "last_downloaded_file", None)
                                 if _arquivo and os.path.abspath(_arquivo).startswith(
@@ -4036,9 +4065,8 @@ class Download:
             candidate_files = [
                 os.path.join(root_dir, stem) + extension for stem in candidate_stems
             ]
-            final_file, name_state = await loop.run_in_executor(
-                None,
-                lambda: resolve_output_path(candidate_files, track_id_str, _claimed),
+            final_file, name_state = await rodar(
+                "scan", resolve_output_path, candidate_files, track_id_str, _claimed
             )
             if name_state == STATE_IN_PROGRESS:
                 ui.skip(
@@ -4059,7 +4087,7 @@ class Download:
             sondada = await rodar("scan", qualidade_do_arquivo, final_file)
             return sondada if sondada is not None else QualidadeReal()
 
-        if os.path.exists(final_file):
+        if await rodar("scan", os.path.exists, final_file):
             if getattr(self.settings, "verify_after_download", False):
                 ok, message = await loop.run_in_executor(
                     heavy_executor(getattr(self.settings, "max_workers", 1)),
@@ -4067,7 +4095,12 @@ class Download:
                 )
                 if ok is False:
                     try:
-                        replace_atomic(final_file, f"{final_file}.corrupt")
+                        await rodar(
+                            "escrita",
+                            replace_atomic,
+                            final_file,
+                            f"{final_file}.corrupt",
+                        )
                     except OSError as e:
                         logger.error(
                             "Arquivo existente falhou na integridade e não pôde ser "
@@ -4138,13 +4171,12 @@ class Download:
             root_dir = os.path.join(
                 root_dir, f"{self.settings.multiple_disc_prefix} {d_num:02}"
             )
-        if not os.path.exists(root_dir):
-            try:
-                os.makedirs(root_dir, exist_ok=True)
-            except OSError as e:
-                ui.error(f"Não foi possível criar a pasta '{root_dir}': {e}")
-                _anotar_motivo(f"falha ao criar a pasta: {e}")
-                return False
+        try:
+            await rodar("escrita", os.makedirs, root_dir, exist_ok=True)
+        except OSError as e:
+            ui.error(f"Não foi possível criar a pasta '{root_dir}': {e}")
+            _anotar_motivo(f"falha ao criar a pasta: {e}")
+            return False
 
         filename = os.path.join(root_dir, f"~tmp_{tmp_count:02}.tmp")
         track_title = _get_title(track_metadata)
@@ -5007,14 +5039,14 @@ class Download:
             if _novo_nome and os.path.abspath(_novo_arquivo) != os.path.abspath(
                 final_file
             ):
-                if os.path.exists(_novo_arquivo):
+                if await rodar("scan", os.path.exists, _novo_arquivo):
                     ui.warn(
                         "Nome corrigido pela qualidade real já existe e não "
                         f"foi sobrescrito: {os.path.basename(_novo_arquivo)}"
                     )
                 else:
                     try:
-                        os.rename(final_file, _novo_arquivo)
+                        await rodar("escrita", os.rename, final_file, _novo_arquivo)
                         final_file = _novo_arquivo
                     except OSError as e:
                         logger.debug(f"Renomear pela qualidade real falhou: {e}")
@@ -5026,7 +5058,12 @@ class Download:
             titulo=_get_title(track_metadata),
             caminho=final_file,
             qualidade=rotulo_resumo(_qualidade_final),
-            bytes=os.path.getsize(final_file) if os.path.isfile(final_file) else None,
+            bytes=await rodar(
+                "scan",
+                lambda: (
+                    os.path.getsize(final_file) if os.path.isfile(final_file) else None
+                ),
+            ),
         )
 
         delay_time = getattr(self.settings, "delay", 0)
@@ -6429,8 +6466,8 @@ async def tqdm_download_segments(
     # (ou sem muxer FLAC) falhar agora, com motivo claro, em vez de
     # baixar tudo e descobrir no remux com "ffmpeg" pelado.
     try:
-        _info_ffmpeg, _sonda_ffmpeg = await asyncio.get_running_loop().run_in_executor(
-            None, lambda: preflight(("muxer:flac", "demuxer:mov"))
+        _info_ffmpeg, _sonda_ffmpeg = await rodar(
+            "pos", preflight, ("muxer:flac", "demuxer:mov")
         )
     except ErroFFmpeg as exc:
         raise ConnectionError(
@@ -6816,15 +6853,15 @@ async def tqdm_download_segments(
         if _tarefa_barra_seg is not None:
             _tarefa_barra_seg.cancel()
         progresso_bytes.concluir(str(fname))
-        if os.path.isfile(tmp_fname):
+        if await rodar("scan", os.path.isfile, tmp_fname):
             try:
-                os.remove(tmp_fname)
+                await rodar("escrita", os.remove, tmp_fname)
             except OSError:
                 # Limpeza best-effort: o arquivo pode já ter sumido.
                 pass
-        if os.path.isfile(remux_tmp_fname):
+        if await rodar("scan", os.path.isfile, remux_tmp_fname):
             try:
-                os.remove(remux_tmp_fname)
+                await rodar("escrita", os.remove, remux_tmp_fname)
             except OSError:
                 # Falha de limpeza não deve mascarar o erro principal do download.
                 pass

@@ -36,6 +36,7 @@
 
 import asyncio
 import collections
+import contextlib
 import difflib
 import functools
 import inspect
@@ -1077,14 +1078,9 @@ async def _download_apple_cover(
             logger.warning("Apple retornou uma capa vazia: %s", cover_url)
             return None
 
-        descriptor, path = tempfile.mkstemp(
-            prefix=".apple-cover-",
-            suffix=".jpg",
-            dir=directory,
+        path = await rodar(
+            "escrita", _salvar_capa_temporaria, directory, response.content
         )
-
-        with os.fdopen(descriptor, "wb") as cover_file:
-            cover_file.write(response.content)
 
         return path
 
@@ -1093,12 +1089,28 @@ async def _download_apple_cover(
 
         if path:
             try:
-                os.remove(path)
+                await rodar("escrita", os.remove, path)
             except OSError:
                 # Limpeza best-effort: o arquivo pode já ter sumido.
                 pass
 
         return None
+
+
+def _salvar_capa_temporaria(directory: str, content: bytes) -> str:
+    descriptor, path = tempfile.mkstemp(
+        prefix=".apple-cover-",
+        suffix=".jpg",
+        dir=directory,
+    )
+    try:
+        with os.fdopen(descriptor, "wb") as cover_file:
+            cover_file.write(content)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.remove(path)
+        raise
+    return path
 
 
 def _discard_shared_cover(decision: CoverDecision) -> None:
@@ -1716,7 +1728,7 @@ async def _normalizar_offline(
             return {chave: list(valores) for chave, valores in leitura.tags.items()}
         return ler_tags(file_path, link_tags.VOCABULARIO)
 
-    antes = await loop.run_in_executor(None, _ler_antes)
+    antes = await rodar("scan", _ler_antes)
     dicionario = _dicionario_offline(antes, settings, caminho=file_path)
     replaygain_detalhe = await _completar_replaygain_offline(
         file_path,
@@ -1788,6 +1800,8 @@ async def _normalizar_offline(
             after = await _aguardar_executor(loop, snapshot_tags, work_path)
     finally:
         if work_dir:
+            # No a-Shell, executar rmtree em thread trava; manter a limpeza
+            # no contexto do aparelho preserva o comportamento suportado.
             shutil.rmtree(work_dir, ignore_errors=True)
     before_text = before.get("text", before)
     after_text = after.get("text", after)
@@ -2374,7 +2388,9 @@ async def _retag_directory_impl(
                                         previous is not None
                                         and previous is not album_decision
                                     ):
-                                        _discard_shared_cover(previous)
+                                        await rodar(
+                                            "escrita", _discard_shared_cover, previous
+                                        )
                                 path = await _download_apple_cover(
                                     http_session, cover_url, dl_dir
                                 )
@@ -2478,16 +2494,15 @@ async def _retag_directory_impl(
                     f"{cover_status} | troca forçada (sem comparar com a atual)"
                 )
             elif cover_path:
-                should_replace, compare_reason = await loop.run_in_executor(
-                    None,
-                    functools.partial(_compare_covers, file_path, cover_path),
+                should_replace, compare_reason = await rodar(
+                    "pos", _compare_covers, file_path, cover_path
                 )
             else:
                 should_replace, compare_reason = True, None
             if cover_path and not should_replace:
                 if not shared_cover:
                     try:
-                        os.remove(cover_path)
+                        await rodar("escrita", os.remove, cover_path)
                     except OSError:
                         # Limpeza best-effort: o arquivo pode já ter sumido.
                         pass
@@ -2531,7 +2546,7 @@ async def _retag_directory_impl(
                             }
                         return ler_tags(file_path, link_tags.VOCABULARIO)
 
-                    before_rg = await loop.run_in_executor(None, _tags_rg)
+                    before_rg = await rodar("scan", _tags_rg)
                     item_para_tags, replaygain_detalhe = await _preparar_replaygain_api(
                         file_path,
                         before_rg,
@@ -2655,13 +2670,13 @@ async def _retag_directory_impl(
                         )
                 if dry_run and work_path != file_path:
                     try:
-                        os.remove(work_path)
+                        await rodar("escrita", os.remove, work_path)
                     except OSError:
                         # Limpeza best-effort: o arquivo pode já ter sumido.
                         pass
                 if cover_path and not shared_cover:
                     try:
-                        os.remove(cover_path)
+                        await rodar("escrita", os.remove, cover_path)
                     except OSError as exc:
                         logger.debug(
                             "Falha ao remover capa temporária '%s': %s",
@@ -2933,7 +2948,7 @@ async def _retag_directory_impl(
         if track_progress and not completed:
             track_progress.save()
         for decision in album_decisions.values():
-            _discard_shared_cover(decision)
+            await rodar("escrita", _discard_shared_cover, decision)
         # Síncrono de propósito: `shutil.rmtree` em thread TRAVA no a-Shell.
         shutil.rmtree(work_dir, ignore_errors=True)
         await http_session.aclose()

@@ -49,7 +49,7 @@ import httpx
 from qobuz_dl import rede
 from qobuz_dl.auxiliares.demora import motivo_de_status, vigia_padrao, vigiar_async
 from qobuz_dl.downloads import fileio
-from qobuz_dl.downloads.executors import escrita_executor
+from qobuz_dl.downloads.executors import escrita_executor, rodar
 
 logger = logging.getLogger(__name__)
 
@@ -1020,7 +1020,7 @@ async def _attempt(
 
     offset = (
         _local_io_call("consultar tamanho do parcial", os.path.getsize, part)
-        if os.path.exists(part)
+        if await rodar("scan", os.path.exists, part)
         else 0
     )
 
