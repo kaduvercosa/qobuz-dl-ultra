@@ -1802,6 +1802,7 @@ async def _normalizar_offline(
         if work_dir:
             # No a-Shell, executar rmtree em thread trava; manter a limpeza
             # no contexto do aparelho preserva o comportamento suportado.
+            # async-audit: accept[async-bloqueio] — rmtree em thread trava no a-Shell; limpar na thread do aparelho.
             shutil.rmtree(work_dir, ignore_errors=True)
     before_text = before.get("text", before)
     after_text = after.get("text", after)
@@ -2950,5 +2951,6 @@ async def _retag_directory_impl(
         for decision in album_decisions.values():
             await rodar("escrita", _discard_shared_cover, decision)
         # Síncrono de propósito: `shutil.rmtree` em thread TRAVA no a-Shell.
+        # async-audit: accept[async-bloqueio] — no a-Shell, rmtree em worker trava; preservar limpeza local.
         shutil.rmtree(work_dir, ignore_errors=True)
         await http_session.aclose()

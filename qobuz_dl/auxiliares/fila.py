@@ -3126,6 +3126,7 @@ async def _rodar_ios(
     try:
         # No a-Shell, os.system encaminha para ios_system e precisa rodar
         # na thread principal; movê-lo ao pool impede o comando de abrir.
+        # async-audit: accept[async-bloqueio] — ios_system exige a thread principal no a-Shell; o offload falha.
         estado = os.system(linha)
     finally:
         parar.set()

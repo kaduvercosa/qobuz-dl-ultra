@@ -150,6 +150,7 @@ async def cmd_scan(
     lib: Optional[LibraryDB] = None,
 ) -> int:
     root = resolve_library_directory(getattr(args, "DIR", None), directory)
+    # async-audit: accept[async-bloqueio-indireto] — só monta o caminho da base; não consulta o disco.
     lib = lib or LibraryDB(library_db_path())
     dry = bool(getattr(args, "dry_run", False))
 
@@ -369,6 +370,7 @@ async def _library_review(
         ]
 
     if getattr(args, "catalog", False):
+        # async-audit: accept[async-bloqueio-indireto] — só monta o caminho da base; não consulta o disco.
         path = lib.path if lib is not None else library_db_path()
         catalog = _ReadOnlyLibraryIndex(path) if os.path.isfile(path) else None
         if catalog is None:
@@ -470,6 +472,7 @@ async def cmd_library(
     if action == "review":
         return await _library_review(args, directory=directory, lib=lib)
 
+    # async-audit: accept[async-bloqueio-indireto] — só monta o caminho da base; não consulta o disco.
     lib = lib or LibraryDB(library_db_path())
     if como_json and action in ("reset-stuck", "unmark"):
         ui.error(f"--json não se aplica a '{action}' (ele altera o catálogo).")
@@ -735,6 +738,7 @@ async def cmd_sync_favorites(
     sleep=asyncio.sleep,
 ) -> int:
     """Synchronize Qobuz favorites and optionally download pending albums."""
+    # async-audit: accept[async-bloqueio-indireto] — só monta o caminho da base; não consulta o disco.
     lib = lib or LibraryDB(library_db_path())
     download_new = bool(getattr(args, "download_new", False))
     download_missing = bool(getattr(args, "download_missing", False))
