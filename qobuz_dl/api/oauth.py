@@ -179,6 +179,11 @@ class _CallbackServer(HTTPServer):
         super().__init__(address, Handler)
 
 
+def _callback_code(server: _CallbackServer) -> str | None:
+    """Relê o código, que pode chegar de forma assíncrona pelo handler."""
+    return server.code
+
+
 def _ui():
     """Módulo de UI do programa (None se o oauth.py rodar isolado)."""
     try:
@@ -371,8 +376,9 @@ async def obtain_authorization_code(
     try:
         opened = await asyncio.to_thread(_open_authorization_url, url)
         if not opened:
-            if server.code:
-                return server.code
+            callback_code = _callback_code(server)
+            if callback_code:
+                return callback_code
             _say("warn", "Não foi possível abrir o navegador automaticamente.")
             _say_always("Abra este endereço manualmente:")
             _say_always("")
@@ -383,8 +389,9 @@ async def obtain_authorization_code(
                 "caso contrário, cole a URL completa de retorno"
             )
             redirect_url = (await perguntar_async("- ")).strip()
-            if server.code:
-                return server.code
+            callback_code = _callback_code(server)
+            if callback_code:
+                return callback_code
             return extract_code_from_url(redirect_url)
 
         _step(
@@ -411,8 +418,9 @@ async def obtain_authorization_code(
                     break
                 vigia_padrao().tick()
         if not recebido:
-            if server.code:
-                return server.code
+            callback_code = _callback_code(server)
+            if callback_code:
+                return callback_code
             _say(
                 "warn",
                 "O navegador não devolveu o código automaticamente; cole a URL de retorno.",
@@ -422,8 +430,9 @@ async def obtain_authorization_code(
                 "caso contrário, cole a URL completa exibida na barra"
             )
             redirect_url = (await perguntar_async("- ")).strip()
-            if server.code:
-                return server.code
+            callback_code = _callback_code(server)
+            if callback_code:
+                return callback_code
             if redirect_url:
                 return extract_code_from_url(redirect_url)
             raise TimeoutError(
