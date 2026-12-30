@@ -19,6 +19,19 @@
 # `qobuz_dl.tags.comentario`): o `tags` retroativo FORÇA a ordem
 # canônica mesmo quando só reordena -- reordenar conta como alteração
 # aplicada e a segunda execução não muda nada.
+#
+# Exibição em streaming (desenho aprovado em vídeo, igual nos três
+# programas): cabeçalho no início com um respiro antes e um depois,
+# bloco de cada arquivo com flush assim que ele conclui -- também com
+# API, sem esperar o álbum fechar -- na ordem de conclusão do pool
+# (`max_workers`), com a emissão serializada e o índice `[03/16]` da
+# posição no lote. O painel ÁLBUM sai uma vez por álbum, junto do
+# primeiro item concluído dele, mesmo intercalado com outros álbuns.
+# Sem bloco há 5 s, uma linha viva transitória no stderr mostra
+# etapa/provedor/tempo (e o teto, quando há -- capa Apple, 30 s) e
+# some no bloco seguinte, sem linha permanente de demora nem resumo
+# de esperas: o vigia geral fica desligado durante o comando.
+# `--quiet`/Atalho/JSON não recebem a apresentação nem a viva.
 # ============================================================================
 
 import asyncio
@@ -31,7 +44,9 @@ import math
 import os
 import re
 import shutil
+import sys
 import tempfile
+import time
 from collections.abc import Mapping
 from typing import Any, Optional, TypedDict
 
@@ -45,7 +60,6 @@ from qobuz_dl.color import GRAY, GREEN, OFF
 from qobuz_dl.color import WARNING as YELLOW
 from qobuz_dl.downloads.executors import escrita_executor, rodar, scan_executor
 from qobuz_dl.http_download import make_client
-from qobuz_dl.rede.concurrency import falha_de_item_nao_eh_fatal
 from qobuz_dl.tags import comentario as _comentario
 from qobuz_dl.tags import link_tags
 from qobuz_dl.tags.sessao_arquivo import SessaoArquivo, leitura_cacheada_ou_none
@@ -73,6 +87,155 @@ async def _aguardar_executor(loop, func, *args):
             except BaseException:
                 break
         raise
+
+
+_LIMIAR_VIVA_TAGS_S = 5.0
+
+
+class _VivaTags:
+    """Linha viva do ``tags`` em streaming: só após 5 s sem bloco.
+
+    Mostra etapa/provedor/tempo da etapa ativa há mais tempo (e o teto
+    dela, quando há -- capa Apple, 30 s), em uma linha física no
+    stderr sem ocupar a última coluna (guia de 40 colunas no
+    iPhone/a-Shell), com accent só no rótulo. Some no bloco seguinte
+    (:meth:`registrar_bloco` limpa e reinicia a contagem) e nunca vira
+    linha permanente: o vigia de demora geral fica desligado durante
+    o comando (ver ``retag_directory``). ``--quiet``/Atalho/JSON e
+    pipe/log (sem TTY) não recebem linha nenhuma. Sem thread nova:
+    uma tarefa do laço principal, como o vigia de demora.
+    """
+
+    def __init__(
+        self,
+        *,
+        limiar: float = _LIMIAR_VIVA_TAGS_S,
+        escrever: Any = None,
+        tty: bool | None = None,
+        largura: int = 80,
+        cor: bool = False,
+        accent: str = "",
+        unicode_: bool = True,
+        relogio: Any = time.monotonic,
+        ativa: bool = True,
+    ) -> None:
+        if tty is None:
+            tty = bool(getattr(sys.stderr, "isatty", lambda: False)())
+        self._ativa = bool(ativa and tty)
+        self._limiar = max(0.0, float(limiar))
+        self._escrever = escrever
+        self._largura = max(20, int(largura or 80))
+        self._cor = bool(cor)
+        self._accent = accent or ""
+        self._unicode = bool(unicode_)
+        self._relogio = relogio
+        self._ultimo_bloco = float(relogio())
+        self._etapas: dict[Any, tuple[str, str, float | None, float]] = {}
+        self._linha = False
+        self._parada = False
+        self._tarefa: asyncio.Task | None = None
+
+    def iniciar(self) -> None:
+        """Arma a tarefa do laço principal (no-op fora da superfície)."""
+        if not self._ativa or self._parada or self._tarefa is not None:
+            return
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return
+        self._tarefa = loop.create_task(self._vigiar())
+
+    async def _vigiar(self) -> None:
+        intervalo = max(0.01, min(1.0, self._limiar / 5 if self._limiar else 1.0))
+        try:
+            while not self._parada:
+                self.tick()
+                await asyncio.sleep(intervalo)
+        except asyncio.CancelledError:
+            return
+
+    def etapa(
+        self, chave: Any, etapa: str, provedor: str, teto: float | None = None
+    ) -> None:
+        """Registra a etapa corrente de um item (tempo zera ao trocar)."""
+        atual = self._etapas.get(chave)
+        if atual is not None and atual[:3] == (etapa, provedor, teto):
+            return
+        self._etapas[chave] = (etapa, provedor, teto, float(self._relogio()))
+
+    def concluir_etapa(self, chave: Any) -> None:
+        self._etapas.pop(chave, None)
+
+    def registrar_bloco(self) -> None:
+        """Bloco permanente saiu: a viva some e a contagem recomeça."""
+        self._limpar()
+        self._ultimo_bloco = float(self._relogio())
+
+    def parar(self) -> None:
+        """Encerra sem resíduo (fim, Ctrl+C, pipe fechado)."""
+        self._parada = True
+        self._limpar()
+        tarefa, self._tarefa = self._tarefa, None
+        if tarefa is not None and not tarefa.done():
+            tarefa.cancel()
+
+    def _limpar(self) -> None:
+        if self._linha:
+            self._emitir("\r\033[K")
+            self._linha = False
+
+    def _emitir(self, texto: str) -> None:
+        if self._escrever is not None:
+            self._escrever(texto)
+            return
+        sys.stderr.write(texto)
+        sys.stderr.flush()
+
+    def tick(self, agora: float | None = None) -> None:
+        """Redesenha a viva se venceu o limiar sem bloco; senão, limpa."""
+        if not self._ativa or self._parada:
+            return
+        instante = float(self._relogio()) if agora is None else float(agora)
+        if not self._etapas or instante - self._ultimo_bloco < self._limiar:
+            self._limpar()
+            return
+        from qobuz_dl.auxiliares.demora import _duracao, _sem_acento
+
+        etapa, provedor, teto, inicio = min(
+            self._etapas.values(), key=lambda item: item[3]
+        )
+        tempo = _duracao(instante - inicio)
+        if teto:
+            tempo = f"{tempo}/{teto:g}s"
+        sep = " · " if self._unicode else " | "
+        # Nunca a última coluna: o prefixo ``[*] `` conta na largura.
+        # Etapa/provedor/tempo sobrevivem; o provedor encurta primeiro.
+        limite = max(1, self._largura - 1 - 4)
+        texto = f"{etapa}: {provedor}{sep}{tempo}"
+        if len(texto) > limite:
+            sobra = limite - len(etapa) - len(sep) - len(tempo) - 2
+            reticencias = "…" if self._unicode else "..."
+            provedor = (
+                provedor[: max(1, sobra - len(reticencias))].rstrip() + reticencias
+                if sobra > len(reticencias)
+                else ""
+            )
+            texto = (
+                f"{etapa}: {provedor}{sep}{tempo}" if provedor else f"{etapa}: {tempo}"
+            )
+            if len(texto) > limite:
+                texto = texto[:limite].rstrip()
+        if not self._unicode:
+            texto = _sem_acento(texto)
+        cabeca, _, resto = texto.partition(": ")
+        rotulo = f"[*] {cabeca}: "
+        linha = (
+            f"{self._accent}{rotulo}\033[0m{resto}"
+            if self._cor and self._accent
+            else f"{rotulo}{resto}"
+        )
+        self._emitir("\r\033[K" + linha)
+        self._linha = True
 
 
 # Significado fixo das cores no log do `tags`:
@@ -1651,6 +1814,67 @@ async def retag_directory(
     offline=False,
     limit=None,
     calcular_replaygain=False,
+    json_modo=False,
+):
+    """``tags`` em streaming (ver o cabeçalho do módulo).
+
+    O vigia de demora geral fica desligado durante o comando -- no
+    vigia local e, pela ponte de ``configurar_demora``, no do núcleo:
+    a espera aqui é a linha viva própria (5 s sem bloco, some no
+    bloco), sem linha permanente de 30 s no meio dos blocos e sem
+    resumo de esperas no fim (as esperas deste comando são descartadas
+    do histórico). O estado anterior volta no fim, inclusive em
+    Ctrl+C/pipe fechado. ``json_modo`` é o JSON explícito do comando
+    (``--json``/``--progress-json`` na linha de comando): apresentação
+    e viva não saem; ``progress_json`` persistente do perfil e
+    ``QOBUZ_DL_DEMORA=json`` são do progresso de download/dos avisos
+    de espera e não calam a prévia/resumo do ``tags``.
+    """
+    from qobuz_dl.auxiliares.demora import configurar_demora, vigia_padrao
+
+    vigia = vigia_padrao()
+    anterior = vigia.config.ativo
+    historico = len(vigia._historico)
+    duracoes = len(vigia._duracoes)
+    configurar_demora(ativo=False)
+    try:
+        return await _retag_directory_impl(
+            directory_path,
+            client,
+            settings,
+            covers_only=covers_only,
+            tags_only=tags_only,
+            dry_run=dry_run,
+            journal=journal,
+            progress=progress,
+            force_covers=force_covers,
+            offline=offline,
+            limit=limit,
+            calcular_replaygain=calcular_replaygain,
+            json_modo=json_modo,
+        )
+    finally:
+        # Esperas deste comando não viram resumo no fim do processo.
+        del vigia._historico[historico:]
+        del vigia._duracoes[duracoes:]
+        configurar_demora(ativo=anterior)
+        vigia.limpar_linha_viva()
+
+
+async def _retag_directory_impl(
+    directory_path,
+    client,
+    settings,
+    covers_only=False,
+    tags_only=False,
+    dry_run=False,
+    journal=None,
+    progress=None,
+    force_covers=False,
+    offline=False,
+    limit=None,
+    calcular_replaygain=False,
+    json_modo=False,
 ):
     """Reescreve tags e tenta substituir capas por versoes Apple/iTunes.
 
@@ -1686,9 +1910,6 @@ async def retag_directory(
     """
     mode = resolve_mode(covers_only, tags_only)
     covers_only, tags_only = mode == "covers", mode == "tags"
-    if covers_only and calcular_replaygain:
-        ui.warn("--calcular-replaygain não tem efeito com --covers-only.")
-        calcular_replaygain = False
     try:
         requested_workers = int(getattr(settings, "max_workers", 1) or 1)
     except (TypeError, ValueError):
@@ -1696,14 +1917,75 @@ async def retag_directory(
     worker_count = max(1, min(requested_workers, MAX_TAGS_WORKERS))
 
     ap = ui.apresentacao()
+    # Superfície limpa: Atalho e JSON explícito não recebem
+    # apresentação nem linha viva (o resultado é o resumo dele / o
+    # canal estruturado); --quiet cala a apresentação pelo terminal e
+    # a viva aqui. `progress_json` persistente do perfil e
+    # QOBUZ_DL_DEMORA=json são do progresso de download/dos avisos de
+    # espera -- não pedem JSON do tags e não calam a prévia/resumo
+    # (senão o --dry-run terminaria sem mostrar o que mudaria).
+    suprimir = bool(json_modo) or bool(ui.estado.atalho)
+    # A viva é aviso de espera: o modo do ambiente (off/quiet/json)
+    # desliga a linha em texto sem calar a apresentação em stdout.
+    modo_env = (
+        (os.environ.get("QOBUZ_DL_DEMORA") or os.environ.get("ULTRA_CORE_DEMORA", ""))
+        .strip()
+        .lower()
+    )
+    viva_env_off = modo_env in {"off", "0", "nao", "não", "false", "quiet", "json"}
+    viva = _VivaTags(
+        limiar=_LIMIAR_VIVA_TAGS_S,
+        ativa=not suprimir and not ui.estado.quiet and not viva_env_off,
+        largura=ap.largura,
+        cor=ui.color_enabled(),
+        accent=ui.padrao.accent.escape,
+        unicode_=ui.unicode_enabled(),
+    )
+
+    def emitir(*blocos: Any, sempre: bool = False) -> None:
+        """Bloco permanente do streaming: respiro 1, flush, viva some.
+
+        Um respiro antes de cada bloco (cabeçalho inclusive: 1 antes e
+        1 depois, pois a legenda/bloco seguinte traz o dele), flush
+        mesmo em pipe p/ o bloco concluído aparecer na hora e a linha
+        viva limpa antes de imprimir. Atalho/JSON não recebem nada;
+        --quiet cala pelo terminal.
+        """
+        if suprimir:
+            return
+        try:
+            viva.registrar_bloco()
+            ui.emit("")
+            ap.emitir(*blocos, sempre=sempre)
+            if sempre or not ui.estado.quiet:
+                sys.stdout.flush()
+        except BaseException:
+            viva.parar()  # pipe fechado/Ctrl+C: sem viva órfã no stderr
+            raise
+
+    if covers_only and calcular_replaygain:
+        if not suprimir:
+            ui.warn("--calcular-replaygain não tem efeito com --covers-only.")
+        calcular_replaygain = False
     if not os.path.isdir(directory_path):
-        ap.emitir(
+        emitir(
             ap.conclusao(f"Pasta não encontrada: {directory_path}", status="erro"),
             sempre=True,
         )
+        viva.parar()
         return None
 
-    all_files = await rodar("scan", find_audio_files, directory_path)
+    # Scan fora do loop (pool de scan): biblioteca grande não trava a
+    # tela nem a linha viva antes do cabeçalho.
+    viva.etapa("scan", "Varredura", "local")
+    viva.iniciar()
+    try:
+        all_files = await rodar("scan", find_audio_files, directory_path)
+    except BaseException:
+        viva.parar()
+        raise
+    finally:
+        viva.concluir_etapa("scan")
     files = [f for f in all_files if not (progress and progress.is_done(f))]
     if limit and int(limit) > 0:
         files = files[: int(limit)]
@@ -1778,22 +2060,20 @@ async def retag_directory(
     )
     # Um respiro antes do painel (a linha anterior é o login/status):
     # painel com exatamente um espaço antes e um depois, sem colar.
-    ui.emit("")
-    ap.emitir(ap.painel("TAGS RETROATIVAS", pares=pares), _legend_lines())
+    emitir(ap.painel("TAGS RETROATIVAS", pares=pares), _legend_lines())
 
     if not all_files:
-        ui.emit("")
-        ap.emitir(
+        emitir(
             ap.conclusao(
                 "Nenhum arquivo .flac/.mp3 encontrado na pasta.",
                 status="atencao",
             )
         )
+        viva.parar()
         return stats
 
     if stats["skipped_done"]:
-        ui.emit("")
-        ap.emitir(
+        emitir(
             ap.texto(
                 f"{stats['skipped_done']} arquivo(s) já processados e sem "
                 "alteração serão pulados (rode sem --incremental/--resume "
@@ -1801,8 +2081,8 @@ async def retag_directory(
             )
         )
     if not files:
-        ui.emit("")
-        ap.emitir(ap.conclusao("Nada a fazer: todos os arquivos já foram processados."))
+        emitir(ap.conclusao("Nada a fazer: todos os arquivos já foram processados."))
+        viva.parar()
         if progress and not dry_run:
             progress.start(keep_done=True)
             progress.finish()
@@ -1819,15 +2099,17 @@ async def retag_directory(
     ] = {}  # faixa -> (url, fonte, motivo), da votação
     track_cover_locks: dict[str, asyncio.Lock] = {}
     shared_holder: dict[str, Optional[CoverDecision]] = {"decision": None}
-    last_album_key = None
+    # Painel ÁLBUM uma vez por álbum, junto do primeiro item concluído
+    # dele -- mesmo intercalado com outros álbuns no paralelo (a trava
+    # de emissão serializa a decisão e os blocos nunca se misturam).
+    paineis_emitidos: set[str] = set()
+    trava_emissao = asyncio.Lock()
 
     def _lock_for(locks: dict[str, asyncio.Lock], key: Any) -> asyncio.Lock:
         return locks.setdefault(str(key), asyncio.Lock())
 
-    width = len(str(len(files)))
-
     def _sem_marcador_no_indice(linhas: list[str]) -> list[str]:
-        """Remove `[+]`/`[-]`/`[!]` antes de `[1/N]` no modo tags, mantendo a cor."""
+        """Remove `[+]`/`[-]`/`[!]` antes de `[03/16]` no modo tags, mantendo a cor."""
         if not linhas:
             return linhas
         primeira = re.sub(
@@ -1837,22 +2119,32 @@ async def retag_directory(
         )
         return [primeira, *linhas[1:]]
 
-    def _bloco(index, name, status, detalhes=(), diffs=()):
-        """Bloco por faixa do desenho único, com um respiro antes."""
-        ui.emit("")
-        ap.emitir(
-            _sem_marcador_no_indice(
-                ap.bloco_item(
-                    ui.BlocoItem(
-                        name,
-                        status=status,
-                        detalhes=list(detalhes),
-                        diffs=list(diffs),
-                        indice=(index, len(files)),
-                    )
+    async def _bloco(index, name, status, detalhes=(), diffs=(), painel=None):
+        """Bloco por faixa concluída, emitido agora e serializado.
+
+        ``painel=(chave_do_álbum, linhas)`` sai junto, uma vez só por
+        álbum: quem conclui primeiro leva o painel, os demais do mesmo
+        álbum (mesmo intercalados) não repetem. Índice ``[03/16]`` da
+        posição no lote, com zero.
+        """
+        linhas = _sem_marcador_no_indice(
+            ap.bloco_item(
+                ui.BlocoItem(
+                    name,
+                    status=status,
+                    detalhes=list(detalhes),
+                    diffs=list(diffs),
+                    indice=f"[{ui.format_index(index, len(files))}]",
                 )
             )
         )
+        async with trava_emissao:
+            if painel is not None and painel[0] not in paineis_emitidos:
+                paineis_emitidos.add(painel[0])
+                if painel[1]:
+                    emitir(painel[1], linhas)
+                    return
+            emitir(linhas)
 
     http_session = make_client(
         follow_redirects=True,
@@ -1875,8 +2167,18 @@ async def retag_directory(
     try:
 
         async def process_file(index, file_path):
-            nonlocal last_album_key
-            label = f"[{index:0{width}d}/{len(files)}]"
+            chave_viva = f"item-{index}"
+
+            def etapa_item(nome, provedor, teto=None):
+                viva.etapa(chave_viva, nome, provedor, teto)
+
+            etapa_item("Tags", "local" if offline else "Qobuz")
+            try:
+                await _process_file(index, file_path, etapa_item)
+            finally:
+                viva.concluir_etapa(chave_viva)
+
+        async def _process_file(index, file_path, etapa_item):
             name = os.path.basename(file_path)
 
             if offline:
@@ -1884,7 +2186,11 @@ async def retag_directory(
                 # (capa preservada; --covers-only não tem o que fazer aqui).
                 if covers_only:
                     stats["unchanged"] += 1
-                    _bloco(
+                    # Progresso antes do bloco: o arquivo já concluiu;
+                    # se o pipe fechar ao imprimir, a retomada não repete.
+                    if track_progress:
+                        track_progress.mark(file_path, "not_searched")
+                    await _bloco(
                         index,
                         name,
                         "inalterado",
@@ -1896,13 +2202,12 @@ async def retag_directory(
                             )
                         ],
                     )
-                    if track_progress:
-                        track_progress.mark(file_path, "not_searched")
                     return
                 # Todos os caminhos em que não é definido saem por `return`;
                 # o valor inicial só silencia o possibly-undefined do mypy
                 # (try/except/finally).
                 resultado: Any = None
+                etapa_item("Gravação", "local")
                 try:
                     resultado = await _normalizar_offline(
                         file_path,
@@ -1913,7 +2218,7 @@ async def retag_directory(
                     )
                 except Exception as exc:
                     stats["errors"] += 1
-                    _bloco(
+                    await _bloco(
                         index,
                         name,
                         "erro",
@@ -1936,7 +2241,11 @@ async def retag_directory(
                     if changed_keys
                     else "já estavam normalizadas"
                 )
-                _bloco(
+                # Progresso antes do bloco: o arquivo já concluiu;
+                # se o pipe fechar ao imprimir, a retomada não repete.
+                if track_progress:
+                    track_progress.mark(file_path, "not_searched")
+                await _bloco(
                     index,
                     name,
                     _status_do_estado(bool(changed_keys), False, False),
@@ -1956,8 +2265,6 @@ async def retag_directory(
                         else ()
                     ),
                 )
-                if track_progress:
-                    track_progress.mark(file_path, "not_searched")
                 return
 
             # IDs da faixa e do álbum num job só do pool de scan (antes
@@ -1973,7 +2280,7 @@ async def retag_directory(
 
             if not track_id:
                 stats["no_id"] += 1
-                _bloco(
+                await _bloco(
                     index,
                     name,
                     "atencao",
@@ -1983,6 +2290,7 @@ async def retag_directory(
 
             resolved: tuple | None = None
 
+            etapa_item("Tags", "Qobuz")
             try:
                 # Sem lock por álbum: _fetch_album deduplica em voo e o
                 # cliente deduplica track/get; faixas do mesmo álbum
@@ -1995,7 +2303,7 @@ async def retag_directory(
                 )
             except Exception as exc:
                 stats["errors"] += 1
-                _bloco(
+                await _bloco(
                     index,
                     name,
                     "erro",
@@ -2005,7 +2313,7 @@ async def retag_directory(
 
             if not resolved:
                 stats["not_found"] += 1
-                _bloco(
+                await _bloco(
                     index,
                     name,
                     "atencao",
@@ -2041,6 +2349,10 @@ async def retag_directory(
 
             apple_cover_url = apple_cover_source = apple_diagnostic = None
             album_cover_reused = False
+            if not tags_only:
+                from qobuz_dl.apple.cover import PRAZO_BUSCA_CAPA_APPLE_S
+
+                etapa_item("Capa", "Apple", PRAZO_BUSCA_CAPA_APPLE_S)
             try:
                 album_decision: Optional[CoverDecision] = None
                 if album_key and not tags_only:
@@ -2264,6 +2576,7 @@ async def retag_directory(
                             f"({exc}); o arquivo NÃO foi alterado"
                         ) from exc
 
+                etapa_item("Gravação", "local")
                 resultado_tag: dict = {}
                 if covers_only:
                     # Modo "so capas": nenhuma tag e regravada; so a imagem
@@ -2320,7 +2633,7 @@ async def retag_directory(
 
             except Exception as exc:
                 stats["errors"] += 1
-                _bloco(
+                await _bloco(
                     index,
                     name,
                     "erro",
@@ -2394,13 +2707,13 @@ async def retag_directory(
             if dry_run:
                 state_text += " [simulação]"
 
-            # Painel do álbum no desenho único: uma vez, quando o álbum muda.
-            if album_key and album_key != last_album_key:
+            # Painel do álbum no desenho único: uma vez por álbum,
+            # junto do primeiro item concluído dele (ver _bloco).
+            painel = None
+            if album_key:
                 header_rows = _album_header_rows(album, album_decisions.get(album_key))
                 if header_rows:
-                    ui.emit("")
-                    ap.emitir(ap.painel("ÁLBUM", pares=header_rows))
-                last_album_key = album_key
+                    painel = (album_key, ap.painel("ÁLBUM", pares=header_rows))
 
             if covers_only:
                 tags_text = "não tocadas (modo só capas)"
@@ -2431,7 +2744,11 @@ async def retag_directory(
             detalhes += _cover_detail_lines(
                 cover_outcome, cover_source, cover_status, ap.largura
             )
-            _bloco(
+            # Progresso antes do bloco: o arquivo já foi gravado; se o
+            # pipe fechar ao imprimir, a retomada não repete o concluído.
+            if track_progress:
+                track_progress.mark(file_path, None if tags_only else cover_outcome)
+            await _bloco(
                 index,
                 name,
                 _status_do_estado(
@@ -2443,21 +2760,19 @@ async def retag_directory(
                     if tags_changed and not covers_only
                     else ()
                 ),
+                painel=painel,
             )
-
-            if track_progress:
-                track_progress.mark(file_path, None if tags_only else cover_outcome)
 
         async def process_worker(_worker_index: int, entry: tuple[int, str]) -> None:
             index, file_path = entry
             name = os.path.basename(file_path)
             try:
                 await process_file(index, file_path)
-            except asyncio.CancelledError:
+            except (asyncio.CancelledError, BrokenPipeError):
                 raise
             except Exception as exc:
                 stats["errors"] += 1
-                _bloco(
+                await _bloco(
                     index,
                     name,
                     "erro",
@@ -2469,13 +2784,15 @@ async def retag_directory(
         # limitada com backpressure, igual aos downloads e ao retroativo
         # de letras.
         # A falha de um arquivo já é tratada dentro do worker (conta em
-        # stats["errors"] e o lote segue); cancelamento propaga.
+        # stats["errors"] e o lote segue); cancelamento propaga e pipe
+        # fechado (BrokenPipe ao imprimir o bloco) é fatal: para o lote
+        # em vez de regravar a pasta toda sem leitor.
         await run_pool(
             enumerate(files, 1),
             process_worker,
             workers=worker_count,
             queue_size=worker_count * 2,
-            is_fatal=falha_de_item_nao_eh_fatal,
+            is_fatal=lambda exc: isinstance(exc, BrokenPipeError),
         )
         completed = True
         if track_progress:
@@ -2574,8 +2891,7 @@ async def retag_directory(
         elif dry_run and stats["updated"]:
             comando = "mesmo comando, sem --dry-run"
 
-        ui.emit("")
-        ap.emitir(
+        emitir(
             ap.resumo(
                 f"Resumo{' da simulação' if dry_run else ''}",
                 linhas_resumo,
@@ -2592,20 +2908,17 @@ async def retag_directory(
 
         detalhes_resumo = _summary_detail_lines(stats, tags_only or offline, dry_run)
         if detalhes_resumo:
-            ui.emit("")
-            ap.emitir(detalhes_resumo)
+            emitir(detalhes_resumo)
 
         if stats["no_id"] and not offline:
-            ui.emit("")
-            ap.emitir(
+            emitir(
                 ap.conclusao(
                     "Arquivos sem ID Qobuz não podem ser corrigidos automaticamente.",
                     status="atencao",
                 )
             )
         if journal is not None and not dry_run and journal.unbacked:
-            ui.emit("")
-            ap.emitir(
+            emitir(
                 ap.conclusao(
                     f"{journal.unbacked} arquivo(s) de formato não "
                     "reconhecido ficaram sem backup para desfazer.",
@@ -2616,6 +2929,7 @@ async def retag_directory(
         return stats
 
     finally:
+        viva.parar()  # fim/Ctrl+C/pipe fechado: sem linha viva órfã
         if track_progress and not completed:
             track_progress.save()
         for decision in album_decisions.values():
