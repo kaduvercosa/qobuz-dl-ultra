@@ -114,6 +114,10 @@ _CONFIG.write_text(
     "secrets = a\n"
     "default_limit = 20\n"
     "default_quality = 6\n"
+    # Padrão do programa é buscar letra; na suíte fica desligado p/
+    # nenhum teste de download consultar provedores por acidente
+    # (quem testa letra liga explicitamente).
+    "fetch_lyrics = false\n"
     f"directory = {_TMP / 'downloads'}\n",
     encoding="utf-8",
 )
