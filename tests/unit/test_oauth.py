@@ -352,11 +352,14 @@ def test_callback_sem_retorno_valido_encerra_com_erro(monkeypatch, received, exp
         asyncio.run(oauth.obtain_authorization_code())
 
 
-def test_termux_abre_url_com_comando_nativo(monkeypatch):
+@pytest.mark.parametrize("platform", ["linux", "android"])
+def test_termux_abre_url_com_comando_nativo(monkeypatch, platform):
     chamadas = []
-    monkeypatch.setattr(oauth.sys, "platform", "linux")
+    monkeypatch.setattr(oauth.sys, "platform", platform)
     monkeypatch.setattr(
-        oauth, "_termux_open_url_command", lambda: "/usr/bin/termux-open-url"
+        oauth.shutil,
+        "which",
+        lambda name: "/usr/bin/termux-open-url" if name == "termux-open-url" else None,
     )
     monkeypatch.setattr(
         oauth.subprocess,
@@ -375,7 +378,26 @@ def test_termux_abre_url_com_comando_nativo(monkeypatch):
     ]
 
 
-def test_linux_headless_com_termux_usa_navegador_nativo(monkeypatch):
+def test_termux_falha_no_lancador_e_tenta_navegador_padrao(monkeypatch):
+    aberturas = []
+    monkeypatch.setattr(oauth.sys, "platform", "android")
+    monkeypatch.setattr(
+        oauth, "_termux_open_url_command", lambda: "/usr/bin/termux-open-url"
+    )
+    monkeypatch.setattr(
+        oauth.subprocess, "run", lambda *_args, **_kwargs: SimpleNamespace(returncode=1)
+    )
+    monkeypatch.setattr(
+        oauth.webbrowser, "open", lambda url: aberturas.append(url) or True
+    )
+
+    url = "https://www.qobuz.com/signin/oauth"
+    assert oauth._open_authorization_url(url)
+    assert aberturas == [url]
+
+
+@pytest.mark.parametrize("platform", ["linux", "android"])
+def test_headless_com_termux_usa_navegador_nativo(monkeypatch, platform):
     class Event:
         def wait(self, _timeout):
             return True
@@ -395,11 +417,13 @@ def test_linux_headless_com_termux_usa_navegador_nativo(monkeypatch):
         def server_close(self):
             return None
 
-    monkeypatch.setattr(oauth.sys, "platform", "linux")
+    monkeypatch.setattr(oauth.sys, "platform", platform)
     monkeypatch.delenv("DISPLAY", raising=False)
     monkeypatch.delenv("WAYLAND_DISPLAY", raising=False)
     monkeypatch.setattr(
-        oauth, "_termux_open_url_command", lambda: "/usr/bin/termux-open-url"
+        oauth.shutil,
+        "which",
+        lambda name: "/usr/bin/termux-open-url" if name == "termux-open-url" else None,
     )
     monkeypatch.setattr(oauth, "_CallbackServer", FakeServer)
     monkeypatch.setattr(oauth, "_open_authorization_url", lambda _url: True)
@@ -450,6 +474,51 @@ def test_callback_timeout_aceita_url_de_retorno_colada(monkeypatch):
     assert (
         asyncio.run(oauth.obtain_authorization_code(port=12345))
         == "manual-after-timeout"
+    )
+
+
+@pytest.mark.parametrize(("opened", "timeout"), [(False, 300), (True, 1)])
+def test_callback_recebido_depois_do_prompt_conclui_login(monkeypatch, opened, timeout):
+    class Event:
+        def wait(self, _timeout):
+            return False
+
+    servers = []
+
+    class FakeServer:
+        def __init__(self, _address):
+            self.code = None
+            self.received = Event()
+            servers.append(self)
+
+        def serve_forever(self, **_kwargs):
+            return None
+
+        def shutdown(self):
+            return None
+
+        def server_close(self):
+            return None
+
+    async def sem_thread(func, *args, **kwargs):
+        return func(*args, **kwargs)
+
+    async def callback_chegou(_prompt):
+        servers[-1].code = "late-callback-code"
+        return ""
+
+    monkeypatch.setattr(oauth.sys, "platform", "darwin")
+    monkeypatch.setattr(oauth, "CALLBACK_TIMEOUT_SECONDS", timeout)
+    monkeypatch.setattr(oauth, "_CallbackServer", FakeServer)
+    monkeypatch.setattr(oauth, "_open_authorization_url", lambda _url: opened)
+    monkeypatch.setattr(oauth, "_step", lambda *_args: None)
+    monkeypatch.setattr(oauth, "_say", lambda *_args: None)
+    monkeypatch.setattr(oauth, "_say_always", lambda *_args: None)
+    monkeypatch.setattr(oauth, "perguntar_async", callback_chegou)
+    monkeypatch.setattr(oauth.asyncio, "to_thread", sem_thread)
+
+    assert (
+        asyncio.run(oauth.obtain_authorization_code(port=12345)) == "late-callback-code"
     )
 
 

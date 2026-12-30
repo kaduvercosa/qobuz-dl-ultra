@@ -291,7 +291,7 @@ async def _ask_before_opening_browser(accent: str | None = None) -> str:
 
 def _termux_open_url_command() -> str | None:
     """Devolve o lançador de URL do Termux, se estiver disponível."""
-    if not sys.platform.startswith("linux"):
+    if not (sys.platform.startswith("linux") or sys.platform == "android"):
         return None
     return shutil.which("termux-open-url")
 
@@ -304,9 +304,10 @@ def _open_authorization_url(url: str) -> bool:
             result = subprocess.run(
                 [command, url], check=False, capture_output=True, timeout=15
             )
-            return result.returncode == 0
+            if result.returncode == 0:
+                return True
         except (OSError, subprocess.SubprocessError):
-            return False
+            pass
     try:
         return bool(webbrowser.open(url))
     except Exception:
@@ -340,7 +341,7 @@ async def obtain_authorization_code(
     # Avoid launching xdg-open on headless Linux hosts (common on EC2): it can
     # report success while no browser is actually available to receive the URL.
     if (
-        sys.platform.startswith("linux")
+        (sys.platform.startswith("linux") or sys.platform == "android")
         and not _termux_open_url_command()
         and not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"))
     ):
@@ -370,13 +371,20 @@ async def obtain_authorization_code(
     try:
         opened = await asyncio.to_thread(_open_authorization_url, url)
         if not opened:
+            if server.code:
+                return server.code
             _say("warn", "Não foi possível abrir o navegador automaticamente.")
             _say_always("Abra este endereço manualmente:")
             _say_always("")
             _say_always(f"  {_link(url)}")
             _say_always("")
-            _say_always("Cole aqui a URL completa de retorno")
+            _say_always(
+                "Se o navegador já confirmou o login, pressione Enter; "
+                "caso contrário, cole a URL completa de retorno"
+            )
             redirect_url = (await perguntar_async("- ")).strip()
+            if server.code:
+                return server.code
             return extract_code_from_url(redirect_url)
 
         _step(
@@ -403,12 +411,19 @@ async def obtain_authorization_code(
                     break
                 vigia_padrao().tick()
         if not recebido:
+            if server.code:
+                return server.code
             _say(
                 "warn",
                 "O navegador não devolveu o código automaticamente; cole a URL de retorno.",
             )
-            _say_always("Cole a URL completa exibida na barra do navegador")
+            _say_always(
+                "Se o navegador já confirmou o login, pressione Enter; "
+                "caso contrário, cole a URL completa exibida na barra"
+            )
             redirect_url = (await perguntar_async("- ")).strip()
+            if server.code:
+                return server.code
             if redirect_url:
                 return extract_code_from_url(redirect_url)
             raise TimeoutError(
