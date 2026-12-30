@@ -30,6 +30,7 @@ from __future__ import annotations
 import logging
 import os
 import re
+from dataclasses import replace
 from typing import Any
 
 import mutagen.id3 as id3
@@ -39,7 +40,7 @@ logger = logging.getLogger(__name__)
 
 # [mm:ss.xx] ou [mm:ss.xxx]; também aceita [mm:ss] sem fração.
 _MARCA_RE = re.compile(r"\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?\]")
-_PALAVRA_RE = re.compile(r"<\d{1,3}:\d{2}(?:[.:]\d{1,3})?>")
+_PALAVRA_RE = re.compile(r"<(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?>")
 _META_RE = re.compile(r"^\[(ti|ar|al|by|la|offset|length|re|ve):", re.IGNORECASE)
 _OFFSET_RE = re.compile(r"^\[offset:\s*([+-]?\d+)\s*\]", re.IGNORECASE)
 _CAMPO_RE = re.compile(r"LYRICS-[A-Z]{2,3}(?:-[A-Z]{4})?")
@@ -51,9 +52,49 @@ def _ms(minutos: str, segundos: str, fracao: str | None) -> int:
     )
 
 
+def _offset_lrc(texto: str) -> int | None:
+    for bruta in str(texto or "").splitlines():
+        casamento = _OFFSET_RE.match(bruta.strip())
+        if casamento:
+            return int(casamento.group(1))
+    return None
+
+
+def _offset_colapsou_versos(texto: str) -> bool:
+    """Dois versos distintos colapsaram em 00:00 pelo offset positivo."""
+    offset = _offset_lrc(texto)
+    if offset is None or offset <= 0:
+        return False
+    vistos: dict[int, tuple[int, str]] = {}
+    for bruta in str(texto or "").splitlines():
+        if _META_RE.match(bruta.strip()):
+            continue
+        marcas = list(_MARCA_RE.finditer(bruta))
+        if not marcas:
+            continue
+        corpo = _PALAVRA_RE.sub("", _MARCA_RE.sub("", bruta))
+        corpo = re.sub(r"\s+", " ", corpo).strip()
+        if not corpo:
+            continue
+        for marca in marcas:
+            original = _ms(marca.group(1), marca.group(2), marca.group(3))
+            if original >= offset:
+                continue
+            anterior = vistos.get(0)
+            if anterior is not None and anterior[0] < offset and anterior[1] != corpo:
+                return True
+            vistos[0] = (original, corpo)
+    return False
+
+
 def _marca(ms: int) -> str:
     ms = max(0, int(ms))
     return f"[{ms // 60000:02d}:{(ms % 60000) / 1000:05.2f}]"
+
+
+def _marca_palavra(ms: int) -> str:
+    ms = max(0, int(ms))
+    return f"<{ms // 60000:02d}:{(ms % 60000) / 1000:05.2f}>"
 
 
 def linhas_lrc(texto: str, *, word_sync: bool = False) -> list[tuple[int, str]]:
@@ -66,12 +107,7 @@ def linhas_lrc(texto: str, *, word_sync: bool = False) -> list[tuple[int, str]]:
     o verso, como no player), p/ a letra serializada sem o cabeçalho
     não ficar deslocada em relação ao áudio.
     """
-    offset_ms = 0
-    for bruta in str(texto or "").splitlines():
-        casamento = _OFFSET_RE.match(bruta.strip())
-        if casamento:
-            offset_ms = int(casamento.group(1))
-            break
+    offset_ms = _offset_lrc(texto) or 0
     linhas: list[tuple[int, str]] = []
     for bruta in str(texto or "").splitlines():
         if _META_RE.match(bruta.strip()):
@@ -83,6 +119,13 @@ def linhas_lrc(texto: str, *, word_sync: bool = False) -> list[tuple[int, str]]:
         if not word_sync:
             corpo = _PALAVRA_RE.sub("", corpo)
             corpo = re.sub(r"\s+", " ", corpo).strip()
+        elif offset_ms:
+            corpo = _PALAVRA_RE.sub(
+                lambda marca: _marca_palavra(
+                    _ms(marca.group(1), marca.group(2), marca.group(3)) - offset_ms
+                ),
+                corpo,
+            )
         if not corpo:
             continue
         for marca in marcas:
@@ -307,13 +350,23 @@ def _gravar_sidecar(caminho: str, texto: str) -> bool:
         return False
 
 
-def _estruturada_ttml(texto_ttml: str, idioma_traducao: str) -> Any:
+def _estruturada_ttml(
+    texto_ttml: str, idioma_traducao: str, *, incluir_traducao: bool = True
+) -> Any:
     if not texto_ttml.strip():
         return None
     try:
         from ultra_core.letras.ttml import letra_de_ttml
 
-        return letra_de_ttml(texto_ttml, idioma_traducao=idioma_traducao)
+        letra = letra_de_ttml(texto_ttml, idioma_traducao=idioma_traducao)
+        if letra is not None and not incluir_traducao and letra.tem_traducao:
+            return replace(
+                letra,
+                linhas=tuple(replace(linha, traducao=None) for linha in letra.linhas),
+                idioma_traducao="",
+                tipo_traducao="",
+            )
+        return letra
     except Exception:
         return None
 
@@ -326,6 +379,7 @@ def converter_letra_existente(
     word_sync: bool = False,
     idioma_alvo: str = "pt",
     only_synced: bool = True,
+    metadados: dict[str, bool] | None = None,
 ) -> tuple[bool, str]:
     """Completa/sobe os destinos escolhidos da letra já gravada.
 
@@ -340,11 +394,17 @@ def converter_letra_existente(
         return False, ""
 
     gravada = ler_letra_gravada(file_path)
+    if metadados is not None:
+        metadados["ttml_derivado_de_lrc"] = False
     base = os.path.splitext(file_path)[0]
     caminho_lrc = f"{base}.lrc"
     caminho_ttml = f"{base}.ttml"
     sidecar_lrc = _ler_texto(caminho_lrc)
     sidecar_ttml = _ler_texto(caminho_ttml)
+    offset_sidecar = _offset_lrc(sidecar_lrc) is not None
+    offset_colapsou = _offset_colapsou_versos(sidecar_lrc) or _offset_colapsou_versos(
+        gravada["principal"]
+    )
     idioma_campo = (
         gravada["campo_nome"].removeprefix("LYRICS-").lower()
         if gravada["campo_nome"]
@@ -368,6 +428,9 @@ def converter_letra_existente(
     if m:
         idioma_sidecar = m.group(1).strip().lower()
     bilingue_marcado = gravada["bilingue"] == "1" or "+" in gravada["idioma"]
+    pode_inferir_bilingue_por_timestamp = (
+        not offset_colapsou and gravada["bilingue"] != "0"
+    )
 
     # Melhor texto bilíngue sincronizado derivável do que já existe,
     # na ordem: TTML embutido, TTML sidecar, principal+campo separado,
@@ -376,7 +439,7 @@ def converter_letra_existente(
     idioma_bilingue = ""
     estruturada: Any = None
     for texto_ttml in (gravada["ttml_embutido"], sidecar_ttml):
-        candidata = _estruturada_ttml(texto_ttml, alvo)
+        candidata = _estruturada_ttml(texto_ttml, alvo, incluir_traducao=quer_traducao)
         if candidata is not None and candidata.sincronizada:
             estruturada = estruturada or candidata
             if candidata.bilingue and quer_traducao:
@@ -395,10 +458,23 @@ def converter_letra_existente(
                 )
                 estruturada = candidata
                 break
+    if bilingue is None and do_sidecar and "+" in idioma_sidecar:
+        # A marca de idioma identifica pares explícitos; prefira esse
+        # LRC já alinhado à principal parcial com tempos diferentes.
+        bilingue = normalizar_bilingue(do_sidecar)
+        if bilingue:
+            idioma_bilingue = idioma_sidecar
     if (
         bilingue is None
         and principal
-        and (bilingue_marcado or tem_timestamps_iguais(principal))
+        and (
+            bilingue_marcado
+            or (
+                pode_inferir_bilingue_por_timestamp
+                and not offset_sidecar
+                and tem_timestamps_iguais(principal)
+            )
+        )
     ):
         # Principal já bilíngue: reutiliza os pares dela; intercalar o
         # campo separado de novo duplicaria cada verso traduzido.
@@ -416,7 +492,11 @@ def converter_letra_existente(
         bilingue is None
         and do_sidecar
         and (
-            tem_timestamps_iguais(do_sidecar)
+            (
+                pode_inferir_bilingue_por_timestamp
+                and not offset_sidecar
+                and tem_timestamps_iguais(do_sidecar)
+            )
             or "+" in idioma_sidecar
             # A marca bilíngue é da principal: só vale p/ o sidecar
             # quando ele é a única letra (senão sidecar monolíngue
@@ -430,7 +510,14 @@ def converter_letra_existente(
     if (
         bilingue is None
         and principal
-        and (bilingue_marcado or tem_timestamps_iguais(principal))
+        and (
+            bilingue_marcado
+            or (
+                pode_inferir_bilingue_por_timestamp
+                and not offset_sidecar
+                and tem_timestamps_iguais(principal)
+            )
+        )
     ):
         bilingue = normalizar_bilingue(principal)
         if bilingue:
@@ -471,6 +558,10 @@ def converter_letra_existente(
 
     if quer_lrc_emb and _precisa_subir(principal):
         novas_tags["LYRICS"] = melhor_lrc
+        if not bilingue and offset_colapsou:
+            # Impede conversões futuras de interpretar empates artificiais
+            # em 00:00 como original/tradução.
+            novas_tags["LYRICS_BILINGUAL"] = "0"
         if bilingue:
             if idioma_bilingue:
                 novas_tags["LYRICS_LANG"] = idioma_bilingue
@@ -537,12 +628,16 @@ def converter_letra_existente(
                     melhor_lrc,
                     idioma=idioma_bilingue or gravada["idioma"],
                     traducao=(gravada["campo_texto"] or None)
-                    if quer_traducao
+                    if quer_traducao and not bilingue
                     else None,
-                    idioma_traducao=idioma_campo if quer_traducao else "",
+                    idioma_traducao=(
+                        idioma_campo if quer_traducao and not bilingue else ""
+                    ),
                 )
                 if derivada is not None:
                     estruturada = derivada
+                    if metadados is not None:
+                        metadados["ttml_derivado_de_lrc"] = True
             except Exception:
                 estruturada = None
         if estruturada is not None and (estruturada.sincronizada or not only_synced):

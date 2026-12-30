@@ -521,3 +521,164 @@ def test_sidecar_de_bilingue_com_campo_nao_duplica_traducao(tmp_path):
     assert texto.count("Olá mundo") == 1
     assert texto.count("Segunda linha") == 1
     assert "[00:01.00]Olá mundo" in texto
+
+
+def test_lrc_alinhado_vence_principal_bilingue_parcial(tmp_path):
+    parcial = (
+        "[00:01.00]Hello world\n"
+        "[00:05.00]Second line\n"
+        "[00:05.40]Segunda linha\n"
+        "[00:09.00]Third line\n"
+    )
+    caminho = _flac(
+        tmp_path,
+        {
+            "LYRICS": parcial,
+            "LYRICS_LANG": "en+pt",
+            "LYRICS_BILINGUAL": "1",
+        },
+    )
+    sidecar = tmp_path / "faixa.lrc"
+    sidecar.write_text("[la:en+pt]\n" + BILINGUE, encoding="utf-8")
+
+    alterou, _texto = rt._aplicar_derivados_da_letra(caminho, QobuzDLSettings())
+
+    assert alterou is True
+    assert _principal(caminho) == BILINGUE.strip()
+
+
+def test_offset_aplica_ao_verso_e_as_marcas_word_sync(tmp_path):
+    caminho = _flac(tmp_path, {"LYRICS_LANG": "en"})
+    sidecar = tmp_path / "faixa.lrc"
+    sidecar.write_text(
+        "[offset:+500]\n[00:05.00]<00:05.00>Hello <00:05.50>world\n",
+        encoding="utf-8",
+    )
+    settings = QobuzDLSettings(lyrics_word_sync=True)
+
+    alterou, _texto = conversao_lrc.converter_letra_existente(
+        caminho,
+        formato="lrc",
+        local="embutida",
+        word_sync=settings.lyrics_word_sync,
+    )
+
+    assert alterou is True
+    assert _principal(caminho) == "[00:04.50]<00:04.50>Hello <00:05.00>world"
+
+
+def test_offset_alinha_campo_antes_de_gerar_ttml(tmp_path):
+    caminho = _flac(
+        tmp_path,
+        {
+            "LYRICS": "[offset:+500]\n[00:05.00]Hello world\n[00:09.00]Second line\n",
+            "LYRICS-PT": "[00:05.00]Olá mundo\n[00:09.00]Segunda linha\n",
+            "LYRICS_LANG": "en",
+        },
+    )
+
+    alterou, _texto = rt._aplicar_derivados_da_letra(
+        caminho,
+        QobuzDLSettings(lyrics_format="ambos", lyrics_location="ambos"),
+    )
+
+    assert alterou is True
+    audio = FLAC(caminho)
+    assert audio["LYRICS_TTML"]
+    ttml = audio["LYRICS_TTML"][0]
+    assert 'begin="00:00:04.500"' in ttml
+    assert "Olá mundo" in ttml
+    assert "Segunda linha" in ttml
+
+
+def test_traducao_desligada_nao_auto_seleciona_traducao_unica_do_ttml(tmp_path):
+    caminho = _flac(tmp_path, {"LYRICS_LANG": "en"})
+    sidecar = tmp_path / "faixa.ttml"
+    sidecar.write_text(TTML_BILINGUE, encoding="utf-8")
+
+    alterou, _texto = conversao_lrc.converter_letra_existente(
+        caminho,
+        formato="lrc",
+        local="embutida",
+        idioma_alvo="",
+    )
+
+    assert alterou is True
+    assert _principal(caminho) == ("[00:01.000]Hello world\n[00:05.000]Second line")
+    assert "Olá mundo" not in _principal(caminho)
+    assert sidecar.read_text(encoding="utf-8") == TTML_BILINGUE
+
+
+def test_offset_colapsado_nao_vira_bilingue_na_segunda_execucao(tmp_path):
+    caminho = _flac(tmp_path, {"LYRICS_LANG": "en"})
+    sidecar = tmp_path / "faixa.lrc"
+    original = (
+        "[la:en]\n[offset:+1500]\n"
+        "[00:00.00]First verse\n"
+        "[00:01.00]Second verse\n"
+        "[00:05.00]Third verse\n"
+    )
+    sidecar.write_text(original, encoding="utf-8")
+    settings = QobuzDLSettings(lyrics_location="ambos")
+
+    primeira, _ = rt._aplicar_derivados_da_letra(caminho, settings)
+    principal_apos_primeira = _principal(caminho)
+    segunda, _ = rt._aplicar_derivados_da_letra(caminho, settings)
+
+    assert primeira is True
+    assert segunda is False
+    assert sidecar.read_text(encoding="utf-8") == original
+    assert principal_apos_primeira == (
+        "[00:00.00]First verse\n[00:00.00]Second verse\n[00:03.50]Third verse"
+    )
+    audio = FLAC(caminho)
+    assert audio["LYRICS_LANG"][0] == "en"
+    assert audio["LYRICS_BILINGUAL"] == ["0"]
+
+
+def test_offset_na_principal_permanece_monolingue_ao_repetir(tmp_path):
+    caminho = _flac(
+        tmp_path,
+        {
+            "LYRICS": (
+                "[offset:+1500]\n"
+                "[00:00.00]First verse\n"
+                "[00:01.00]Second verse\n"
+                "[00:05.00]Third verse\n"
+            ),
+            "LYRICS_LANG": "en",
+        },
+    )
+    settings = QobuzDLSettings()
+
+    primeira, _ = rt._aplicar_derivados_da_letra(caminho, settings)
+    primeira_letra = _principal(caminho)
+    segunda, _ = rt._aplicar_derivados_da_letra(caminho, settings)
+
+    assert primeira is False
+    assert segunda is False
+    assert primeira_letra.startswith("[offset:+1500]")
+    assert FLAC(caminho)["LYRICS_LANG"][0] == "en"
+    assert FLAC(caminho).get("LYRICS_BILINGUAL", []) != ["1"]
+
+
+def test_ttml_copiado_de_sidecar_preserva_idioma_proprio(tmp_path):
+    caminho = _flac(
+        tmp_path,
+        {
+            "LYRICS": "[00:01.00]Olá mundo\n[00:05.00]Segunda linha\n",
+            "LYRICS_LANG": "pt",
+        },
+    )
+    sidecar = tmp_path / "faixa.ttml"
+    sidecar.write_text(TTML_BILINGUE, encoding="utf-8")
+
+    alterou, _texto = rt._aplicar_derivados_da_letra(
+        caminho,
+        QobuzDLSettings(lyrics_format="ttml", lyrics_location="embutida"),
+    )
+
+    assert alterou is True
+    ttml = FLAC(caminho)["LYRICS_TTML"][0]
+    assert 'xml:lang="en"' in ttml
+    assert 'xml:lang="pt-BR"' in ttml

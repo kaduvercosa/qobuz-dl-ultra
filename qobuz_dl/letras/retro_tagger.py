@@ -966,6 +966,7 @@ def _aplicar_derivados_da_letra(
         ttml_arq_antes = (
             os.path.isfile(caminho_ttml) and os.path.getsize(caminho_ttml) > 0
         )
+        metadados: dict[str, bool] = {}
         alterou_conversao, texto_conversao = converter_letra_existente(
             caminho,
             formato=str(formato or "lrc"),
@@ -973,29 +974,37 @@ def _aplicar_derivados_da_letra(
             word_sync=bool(getattr(settings, "lyrics_word_sync", False)),
             idioma_alvo=str(getattr(settings, "lyrics_translation_lang", "pt") or ""),
             only_synced=bool(getattr(settings, "only_synced_lyrics", True)),
+            metadados=metadados,
         )
         # TTML criado pela conversão local recebe a mesma correção de
         # idioma do derivado do núcleo (PT rotulado en -> pt-BR); o que
         # já existia nunca é tocado.
-        _corrigir_ttml_derivado(
-            caminho,
-            SimpleNamespace(
-                ttml_embutido_acrescentado=(
-                    not ttml_emb_antes
-                    and bool(ler_letra_gravada(caminho)["ttml_embutido"].strip())
+        if metadados.get("ttml_derivado_de_lrc"):
+            _corrigir_ttml_derivado(
+                caminho,
+                SimpleNamespace(
+                    ttml_embutido_acrescentado=(
+                        not ttml_emb_antes
+                        and bool(ler_letra_gravada(caminho)["ttml_embutido"].strip())
+                    ),
+                    ttml_acrescentado=(
+                        not ttml_arq_antes
+                        and os.path.isfile(caminho_ttml)
+                        and os.path.getsize(caminho_ttml) > 0
+                    ),
                 ),
-                ttml_acrescentado=(
-                    not ttml_arq_antes
-                    and os.path.isfile(caminho_ttml)
-                    and os.path.getsize(caminho_ttml) > 0
-                ),
-            ),
-        )
+            )
         partes = [texto_conversao] if texto_conversao else []
         alterou = alterou_conversao
         if aplicar_derivados_letra is not None:
-            resultado = aplicar_derivados_letra(caminho, formato=formato, local=local)
-            _corrigir_ttml_derivado(caminho, resultado)
+            resultado = aplicar_derivados_letra(
+                caminho,
+                formato=formato,
+                local=local,
+                lyrics_word_sync=bool(getattr(settings, "lyrics_word_sync", False)),
+            )
+            if not ttml_emb_antes and not ttml_arq_antes:
+                _corrigir_ttml_derivado(caminho, resultado)
             alterou = alterou or bool(resultado.alterou)
             texto_derivados = _texto(resultado)
             if texto_derivados and texto_derivados not in partes:
