@@ -435,6 +435,45 @@ def test_headless_com_termux_usa_navegador_nativo(monkeypatch, platform):
     )
 
 
+def test_android_sem_termux_tenta_browser_configurado(monkeypatch):
+    class Event:
+        def wait(self, _timeout):
+            return True
+
+    class FakeServer:
+        code = "android-browser-code"
+
+        def __init__(self, _address):
+            self.received = Event()
+
+        def serve_forever(self, **_kwargs):
+            return None
+
+        def shutdown(self):
+            return None
+
+        def server_close(self):
+            return None
+
+    aberturas = []
+    monkeypatch.setattr(oauth.sys, "platform", "android")
+    monkeypatch.setenv("BROWSER", "configured-browser")
+    monkeypatch.delenv("DISPLAY", raising=False)
+    monkeypatch.delenv("WAYLAND_DISPLAY", raising=False)
+    monkeypatch.setattr(oauth.shutil, "which", lambda _name: None)
+    monkeypatch.setattr(oauth, "_CallbackServer", FakeServer)
+    monkeypatch.setattr(
+        oauth.webbrowser, "open", lambda url: aberturas.append(url) or True
+    )
+    monkeypatch.setattr(oauth, "_step", lambda *_args: None)
+
+    assert (
+        asyncio.run(oauth.obtain_authorization_code(port=12345))
+        == "android-browser-code"
+    )
+    assert aberturas == [oauth.build_oauth_url(12345)]
+
+
 def test_callback_timeout_aceita_url_de_retorno_colada(monkeypatch):
     class Event:
         def wait(self, _timeout):

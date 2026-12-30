@@ -346,7 +346,7 @@ async def obtain_authorization_code(
     # Avoid launching xdg-open on headless Linux hosts (common on EC2): it can
     # report success while no browser is actually available to receive the URL.
     if (
-        (sys.platform.startswith("linux") or sys.platform == "android")
+        sys.platform.startswith("linux")
         and not _termux_open_url_command()
         and not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"))
     ):
