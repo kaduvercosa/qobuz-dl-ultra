@@ -954,8 +954,18 @@ def _aplicar_derivados_da_letra(
         return " + ".join(partes)
 
     def _aplicar_em(caminho: str) -> tuple[bool, str]:
-        from qobuz_dl.letras.conversao_lrc import converter_letra_existente
+        from types import SimpleNamespace
 
+        from qobuz_dl.letras.conversao_lrc import (
+            converter_letra_existente,
+            ler_letra_gravada,
+        )
+
+        caminho_ttml = os.path.splitext(caminho)[0] + ".ttml"
+        ttml_emb_antes = bool(ler_letra_gravada(caminho)["ttml_embutido"].strip())
+        ttml_arq_antes = (
+            os.path.isfile(caminho_ttml) and os.path.getsize(caminho_ttml) > 0
+        )
         alterou_conversao, texto_conversao = converter_letra_existente(
             caminho,
             formato=str(formato or "lrc"),
@@ -963,6 +973,23 @@ def _aplicar_derivados_da_letra(
             word_sync=bool(getattr(settings, "lyrics_word_sync", False)),
             idioma_alvo=str(getattr(settings, "lyrics_translation_lang", "pt") or ""),
             only_synced=bool(getattr(settings, "only_synced_lyrics", True)),
+        )
+        # TTML criado pela conversão local recebe a mesma correção de
+        # idioma do derivado do núcleo (PT rotulado en -> pt-BR); o que
+        # já existia nunca é tocado.
+        _corrigir_ttml_derivado(
+            caminho,
+            SimpleNamespace(
+                ttml_embutido_acrescentado=(
+                    not ttml_emb_antes
+                    and bool(ler_letra_gravada(caminho)["ttml_embutido"].strip())
+                ),
+                ttml_acrescentado=(
+                    not ttml_arq_antes
+                    and os.path.isfile(caminho_ttml)
+                    and os.path.getsize(caminho_ttml) > 0
+                ),
+            ),
         )
         partes = [texto_conversao] if texto_conversao else []
         alterou = alterou_conversao

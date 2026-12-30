@@ -500,3 +500,24 @@ def test_traducao_desligada_nao_incorpora_campo_separado(tmp_path):
     assert _principal(caminho).strip() == MONO.strip()  # segue monolíngue
     audio = FLAC(caminho)
     assert audio["LYRICS-PT"][0] == CAMPO_PT  # campo preservado, não apagado
+
+
+def test_sidecar_de_bilingue_com_campo_nao_duplica_traducao(tmp_path):
+    caminho = _flac(
+        tmp_path,
+        {
+            "LYRICS": BILINGUE,
+            "LYRICS-PT": CAMPO_PT,
+            "LYRICS_LANG": "en+pt",
+            "LYRICS_BILINGUAL": "1",
+            "LYRICS_SOURCE": "qobuz",
+        },
+    )
+    alterou, _texto = conversao_lrc.converter_letra_existente(
+        caminho, formato="lrc", local="arquivo"
+    )
+    assert alterou is True
+    texto = (tmp_path / "faixa.lrc").read_text(encoding="utf-8")
+    assert texto.count("Olá mundo") == 1
+    assert texto.count("Segunda linha") == 1
+    assert "[00:01.00]Olá mundo" in texto

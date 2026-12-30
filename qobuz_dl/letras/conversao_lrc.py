@@ -395,6 +395,16 @@ def converter_letra_existente(
                 )
                 estruturada = candidata
                 break
+    if (
+        bilingue is None
+        and principal
+        and (bilingue_marcado or tem_timestamps_iguais(principal))
+    ):
+        # Principal já bilíngue: reutiliza os pares dela; intercalar o
+        # campo separado de novo duplicaria cada verso traduzido.
+        bilingue = normalizar_bilingue(principal)
+        if bilingue:
+            idioma_bilingue = gravada["idioma"]
     if bilingue is None and quer_traducao and principal and campo:
         bilingue = intercalar(principal, campo)
         if bilingue:
