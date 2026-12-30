@@ -17,7 +17,7 @@ from mutagen.flac import FLAC
 
 from qobuz_dl import retro_tagger as rt
 from qobuz_dl.config_padroes import CONFIG_PADROES, TABELA
-from qobuz_dl.letras import conversao_lrc
+from qobuz_dl.letras import conversao_lrc, lyrics_journal
 from qobuz_dl.lyrics_engine import LyricsCandidate, LyricsEngine
 from qobuz_dl.settings import QobuzDLSettings
 
@@ -523,7 +523,7 @@ def test_sidecar_de_bilingue_com_campo_nao_duplica_traducao(tmp_path):
     assert "[00:01.00]Olá mundo" in texto
 
 
-def test_lrc_alinhado_vence_principal_bilingue_parcial(tmp_path):
+def test_lrc_alinhado_preserva_verso_extra_da_principal_parcial(tmp_path):
     parcial = (
         "[00:01.00]Hello world\n"
         "[00:05.00]Second line\n"
@@ -544,7 +544,7 @@ def test_lrc_alinhado_vence_principal_bilingue_parcial(tmp_path):
     alterou, _texto = rt._aplicar_derivados_da_letra(caminho, QobuzDLSettings())
 
     assert alterou is True
-    assert _principal(caminho) == BILINGUE.strip()
+    assert _principal(caminho) == (BILINGUE.strip() + "\n[00:09.00]Third line")
 
 
 def test_offset_aplica_ao_verso_e_as_marcas_word_sync(tmp_path):
@@ -682,3 +682,124 @@ def test_ttml_copiado_de_sidecar_preserva_idioma_proprio(tmp_path):
     ttml = FLAC(caminho)["LYRICS_TTML"][0]
     assert 'xml:lang="en"' in ttml
     assert 'xml:lang="pt-BR"' in ttml
+
+
+def test_sidecar_bilingue_parcial_nao_descarta_traducao_embutida_completa(tmp_path):
+    principal = "[00:01.00]First verse\n[00:05.00]Second verse\n[00:09.00]Third verse\n"
+    campo = (
+        "[00:01.40]Primeiro verso\n[00:05.40]Segundo verso\n[00:09.40]Terceiro verso\n"
+    )
+    esperado = (
+        "[00:01.00]First verse\n[00:01.00]Primeiro verso\n"
+        "[00:05.00]Second verse\n[00:05.00]Segundo verso\n"
+        "[00:09.00]Third verse\n[00:09.00]Terceiro verso"
+    )
+    caminho = _flac(
+        tmp_path,
+        {"LYRICS": principal, "LYRICS-PT": campo, "LYRICS_LANG": "en"},
+    )
+    (tmp_path / "faixa.lrc").write_text(
+        "[la:en+pt]\n[00:01.00]First verse\n[00:01.00]Primeiro verso\n",
+        encoding="utf-8",
+    )
+
+    alterou, _ = conversao_lrc.converter_letra_existente(
+        caminho, formato="lrc", local="embutida", idioma_alvo="pt"
+    )
+
+    assert alterou is True
+    assert _principal(caminho) == esperado
+
+
+def test_marcador_monolingue_embutido_nao_bloqueia_sidecar_bilingue(tmp_path):
+    caminho = _flac(
+        tmp_path,
+        {
+            "LYRICS": MONO,
+            "LYRICS_LANG": "en",
+            "LYRICS_BILINGUAL": "0",
+        },
+    )
+    (tmp_path / "faixa.lrc").write_text(
+        "[00:01.00]Hello world\n[00:01.00]Olá mundo\n"
+        "[00:05.00]Second line\n[00:05.00]Segunda linha\n",
+        encoding="utf-8",
+    )
+
+    alterou, _ = conversao_lrc.converter_letra_existente(
+        caminho, formato="lrc", local="embutida", idioma_alvo="pt"
+    )
+
+    assert alterou is True
+    assert _principal(caminho) == BILINGUE.strip()
+    assert FLAC(caminho)["LYRICS_BILINGUAL"] == ["1"]
+
+
+def test_offset_zero_no_sidecar_nao_bloqueia_pares_embutidos(tmp_path):
+    caminho = _flac(tmp_path, {"LYRICS": BILINGUE})
+    (tmp_path / "faixa.lrc").write_text(
+        "[offset:0]\n" + MONO,
+        encoding="utf-8",
+    )
+
+    alterou, _ = conversao_lrc.converter_letra_existente(
+        caminho, formato="lrc", local="arquivo", idioma_alvo="pt"
+    )
+
+    assert alterou is True
+    assert (tmp_path / "faixa.lrc").read_text(encoding="utf-8") == (
+        BILINGUE.strip() + "\n"
+    )
+
+
+def test_traducao_desligada_preserva_ttml_ao_copiar_de_sidecar(tmp_path):
+    caminho = _flac(tmp_path, {"LYRICS_LANG": "en"})
+    (tmp_path / "faixa.ttml").write_text(TTML_BILINGUE, encoding="utf-8")
+
+    alterou, _ = conversao_lrc.converter_letra_existente(
+        caminho,
+        formato="ttml",
+        local="embutida",
+        idioma_alvo="",
+    )
+
+    assert alterou is True
+    ttml = FLAC(caminho)["LYRICS_TTML"][0]
+    assert "<translations>" in ttml
+    assert "Olá mundo" in ttml
+    assert "Segunda linha" in ttml
+
+
+def test_core_antigo_nao_impede_undo_da_conversao_local(tmp_path, monkeypatch):
+    caminho = _flac(
+        tmp_path,
+        {
+            "LYRICS": MONO,
+            "LYRICS-PT": CAMPO_PT,
+            "LYRICS_LANG": "en",
+        },
+    )
+    diretorio_config = str(tmp_path / "config")
+    journal = lyrics_journal.LyricsJournal.create(diretorio_config, str(tmp_path))
+    chamadas_core = []
+
+    def core_antigo(audio_path, *, formato=None, local=None):
+        chamadas_core.append(audio_path)
+        raise AssertionError("não deveria receber lyrics_word_sync")
+
+    monkeypatch.setattr("ultra_core.letras.ttml.aplicar_derivados_letra", core_antigo)
+
+    alterou, mensagem = rt._aplicar_derivados_da_letra(
+        caminho,
+        QobuzDLSettings(lyrics_word_sync=True),
+        journal=journal,
+    )
+
+    assert alterou is True
+    assert "conversão local preservada" in mensagem
+    assert chamadas_core == []
+    assert journal.recorded > 0
+
+    restauracao = lyrics_journal.undo(diretorio_config, run_id=journal.run_id)
+    assert restauracao is not None
+    assert _principal(caminho).strip() == MONO.strip()

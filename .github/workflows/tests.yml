@@ -100,7 +100,9 @@ jobs:
         if: matrix.os != 'ubuntu-latest' || matrix.python-version != '3.12'
         shell: bash
         run: |
-          pytest -m "not slow" -q -ra --tb=short --junitxml=test-results.xml > pytest_saida.log 2>&1
+          set -o pipefail
+          pytest -m "not slow" -v -ra --tb=short --durations=20 \
+            --junitxml=test-results.xml 2>&1 | tee pytest_saida.log
 
       - name: Roda a suíte de testes com cobertura
         id: pytest_cov
@@ -108,13 +110,14 @@ jobs:
         if: matrix.os == 'ubuntu-latest' && matrix.python-version == '3.12'
         shell: bash
         run: |
-          pytest -m "not slow" -q -ra --tb=short \
+          set -o pipefail
+          pytest -m "not slow" -v -ra --tb=short --durations=20 \
             --cov=qobuz_dl \
             --cov-fail-under=84 \
             --cov-report=xml \
             --cov-report=term-missing \
             --junitxml=test-results.xml \
-            > pytest_saida.log 2>&1
+            2>&1 | tee pytest_saida.log
 
       - name: Mostra a saída do pytest
         if: always()

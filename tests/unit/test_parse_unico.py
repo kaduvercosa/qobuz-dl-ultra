@@ -17,6 +17,7 @@ from unittest.mock import AsyncMock
 import mutagen.id3 as id3
 import pytest
 from mutagen.flac import FLAC
+from ultra_core.tags import OpcoesTags
 
 from qobuz_dl import metadata, retro_tagger, sync
 from qobuz_dl.auxiliares import inspect_data
@@ -100,8 +101,8 @@ def test_ponte_vazio_nunca_apaga_e_ausencia_preserva(tmp_path):
         letra=LetraEmbutida("[00:01.00]ola", fonte="Qobuz"),
         vocabulario=VOCABULARIO,
     )
-    # Letra vazia não apaga; chave ausente preserva; chave entregue
-    # vazia remove (semântica do gravar_tags do núcleo).
+    # Valor vazio e chave ausente preservam a tag existente; remoção
+    # precisa ser explícita.
     gravar_tags_e_letra(
         caminho,
         {"ARTIST": ""},
@@ -110,8 +111,16 @@ def test_ponte_vazio_nunca_apaga_e_ausencia_preserva(tmp_path):
     )
     audio = FLAC(caminho)
     assert audio["TITLE"] == ["Oi"]
-    assert "ARTIST" not in audio
+    assert audio["ARTIST"] == ["Alguém"]
     assert audio["LYRICS"] == ["[00:01.00]ola"]
+    gravar_tags_e_letra(
+        caminho,
+        {"ARTIST": ""},
+        letra=LetraEmbutida(""),
+        opcoes=OpcoesTags(remover_chaves=frozenset({"ARTIST"})),
+        vocabulario=VOCABULARIO,
+    )
+    assert "ARTIST" not in FLAC(caminho)
 
 
 def test_ponte_mp3_tags_letra_capa_um_save(tmp_path, monkeypatch):

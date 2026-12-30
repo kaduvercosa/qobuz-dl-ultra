@@ -404,6 +404,7 @@ class TestUnsyncedLyricsPreservado:
 
         origem = self._mp3_com_letras(tmp_path)
         motor = LyricsEngine.__new__(LyricsEngine)
+        motor.settings = QobuzDLSettings()
         assert motor._inject_metadata(
             origem, "[00:01.000]Letra nova", source="Qobuz", language="pt"
         )

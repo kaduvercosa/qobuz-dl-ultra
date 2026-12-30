@@ -5,6 +5,7 @@
 import asyncio
 import collections
 import contextvars
+import inspect
 import logging
 import os
 import re
@@ -997,18 +998,38 @@ def _aplicar_derivados_da_letra(
         partes = [texto_conversao] if texto_conversao else []
         alterou = alterou_conversao
         if aplicar_derivados_letra is not None:
-            resultado = aplicar_derivados_letra(
-                caminho,
-                formato=formato,
-                local=local,
-                lyrics_word_sync=bool(getattr(settings, "lyrics_word_sync", False)),
-            )
-            if not ttml_emb_antes and not ttml_arq_antes:
-                _corrigir_ttml_derivado(caminho, resultado)
-            alterou = alterou or bool(resultado.alterou)
-            texto_derivados = _texto(resultado)
-            if texto_derivados and texto_derivados not in partes:
-                partes.append(texto_derivados)
+            word_sync = bool(getattr(settings, "lyrics_word_sync", False))
+            try:
+                parametros = inspect.signature(aplicar_derivados_letra).parameters
+                suporta_word_sync = "lyrics_word_sync" in parametros or any(
+                    parametro.kind is inspect.Parameter.VAR_KEYWORD
+                    for parametro in parametros.values()
+                )
+            except (TypeError, ValueError):
+                suporta_word_sync = False
+            if word_sync and not suporta_word_sync:
+                partes.append(
+                    "núcleo antigo sem suporte a lyrics_word_sync; "
+                    "conversão local preservada"
+                )
+            else:
+                if suporta_word_sync:
+                    resultado = aplicar_derivados_letra(
+                        caminho,
+                        formato=formato,
+                        local=local,
+                        lyrics_word_sync=word_sync,
+                    )
+                else:
+                    resultado = aplicar_derivados_letra(
+                        caminho, formato=formato, local=local
+                    )
+                if not ttml_emb_antes and not ttml_arq_antes:
+                    _corrigir_ttml_derivado(caminho, resultado)
+                alterou = alterou or bool(resultado.alterou)
+                texto_derivados = _texto(resultado)
+                if texto_derivados and texto_derivados not in partes:
+                    partes.append(texto_derivados)
         return alterou, " + ".join(partes)
 
     try:
