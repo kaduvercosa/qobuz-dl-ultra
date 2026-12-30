@@ -133,13 +133,12 @@ jobs:
           TAG_PREVIOUS="$(git describe --tags --abbrev=0 "$TAG^" 2>/dev/null || true)"
 
           if [[ -z "$TAG_PREVIOUS" ]]; then
-            echo "Não foi possível encontrar a tag anterior a $TAG."
-            echo "Para a primeira release, defina uma tag inicial ou trate esse caso no workflow."
-            exit 1
+            TAG_PREVIOUS="__raiz__"
+            echo "::notice::Primeira release: changelog desde o início do histórico."
           fi
 
           echo "tag=$TAG_PREVIOUS" >> "$GITHUB_OUTPUT"
-          echo "Tag anterior: $TAG_PREVIOUS"
+          echo "Início do changelog: $TAG_PREVIOUS"
 
       - name: Gerar changelog
         env:

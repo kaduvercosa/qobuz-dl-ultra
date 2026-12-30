@@ -57,6 +57,8 @@ from typing import NamedTuple, TypedDict
 
 _FS = "\x1f"
 _RS = "\x1e"
+REF_RAIZ = "__raiz__"
+ARVORE_VAZIA = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 
 # --- IA (cadeia de provedores compatíveis com OpenAI) -----------------------
 
@@ -426,11 +428,8 @@ def _resumo_estatisticas(commit_hash: str) -> str | None:
 
 def _coletar_commits(ref_de: str, ref_para: str) -> list[dict[str, str]]:
     formato = f"%h{_FS}%s{_FS}%b{_RS}"
-    log_bruto = _rodar_git(
-        "log",
-        f"--pretty=format:{formato}",
-        f"{ref_de}..{ref_para}",
-    )
+    intervalo = [ref_para] if ref_de == REF_RAIZ else [f"{ref_de}..{ref_para}"]
+    log_bruto = _rodar_git("log", f"--pretty=format:{formato}", *intervalo)
 
     commits = []
     for registro in log_bruto.split(_RS):
@@ -1073,7 +1072,8 @@ def _linhas_da_ia(
 
 
 def _secao_arquivos(ref_de: str, ref_para: str, url_base: str | None) -> list[str]:
-    arquivos = _numstat("diff", ref_de, ref_para)
+    inicio_diff = ARVORE_VAZIA if ref_de == REF_RAIZ else ref_de
+    arquivos = _numstat("diff", inicio_diff, ref_para)
     if not arquivos:
         return []
 
@@ -1098,7 +1098,7 @@ def _secao_arquivos(ref_de: str, ref_para: str, url_base: str | None) -> list[st
             f"- … e mais {len(arquivos) - LIMITE_ARQUIVOS_NA_LISTA} arquivo(s)"
         )
     linhas.extend(["", "</details>", ""])
-    if url_base:
+    if url_base and ref_de != REF_RAIZ:
         linhas.extend(
             [
                 f"[Comparar `{ref_de}...{ref_para}`]({url_base}/compare/{ref_de}...{ref_para})",
@@ -1197,7 +1197,8 @@ def _gerar_changelog_impl(
     linhas.extend(
         [
             "<!--",
-            f"Intervalo analisado: {ref_de}..{ref_para}",
+            f"Intervalo analisado: "
+            f"{'início do histórico' if ref_de == REF_RAIZ else ref_de}..{ref_para}",
             f"Commits analisados: {total}; listados: {listados}; "
             f"ignorados: {ignorados}.",
             f"Modo: {modo_seguro}",
@@ -1270,7 +1271,7 @@ def main() -> None:
     parser.add_argument(
         "--de",
         default=None,
-        help="Ref inicial. Padrão: tag mais próxima antes de --para.",
+        help="Ref inicial. Padrão: tag anterior ou início do histórico.",
     )
     parser.add_argument(
         "--versao",
@@ -1339,13 +1340,7 @@ def main() -> None:
     )
     args = parser.parse_args()
 
-    ref_de = args.de or _tag_anterior(args.para)
-    if ref_de is None:
-        print(
-            f"Não achei nenhuma tag antes de '{args.para}'. Use --de explicitamente.",
-            file=sys.stderr,
-        )
-        raise SystemExit(1)
+    ref_de = args.de or _tag_anterior(args.para) or REF_RAIZ
 
     config: ConfigIA | None = None
     if not (args.sem_ia or args.resumido):

@@ -507,6 +507,42 @@ def test_com_git_real_ignora_arquivos_de_ruido_e_monta_lista(tmp_path, monkeypat
     assert "- `app.py` (+2 −1)" in saida
 
 
+@pytest.mark.slow
+@pytest.mark.skipif(shutil.which("git") is None, reason="git não instalado")
+def test_primeira_release_inclui_commit_raiz_e_todos_os_arquivos(tmp_path, monkeypatch):
+    def git(*args):
+        subprocess.run(
+            ["git", "-c", "user.name=t", "-c", "user.email=t@t", *args],
+            cwd=tmp_path,
+            check=True,
+            capture_output=True,
+        )
+
+    git("init", "-q")
+    (tmp_path / "README.md").write_text("início\n")
+    git("add", ".")
+    git("commit", "-q", "-m", "chore: inicializa o projeto")
+    (tmp_path / "feature.py").write_text("print('primeira versão')\n")
+    git("add", ".")
+    git("commit", "-q", "-m", "feat: primeira funcionalidade")
+    git("tag", "v0.1.0")
+    monkeypatch.chdir(tmp_path)
+    gc_real = _carregar()
+
+    commits = gc_real._coletar_commits(gc_real.REF_RAIZ, "v0.1.0")
+    arquivos = gc_real._secao_arquivos(
+        gc_real.REF_RAIZ, "v0.1.0", "https://github.com/o/r"
+    )
+
+    assert {commit["titulo"] for commit in commits} == {
+        "chore: inicializa o projeto",
+        "feat: primeira funcionalidade",
+    }
+    assert any("README.md" in linha for linha in arquivos)
+    assert any("feature.py" in linha for linha in arquivos)
+    assert not any("/compare/" in linha for linha in arquivos)
+
+
 class TestSessaoReserva:
     def test_reserva_fica_ativa_e_nao_vaza_entre_geracoes(self, monkeypatch):
         chamadas = []
@@ -753,3 +789,8 @@ class TestWorkflowChangelog:
         assert "for NOME in MODEL_API_KEY GEMINI_API_KEY" in texto
         assert "CHANGELOG_MODELO_MUSE: ${{ vars.CHANGELOG_MODELO_MUSE }}" in texto
         assert "ordem padrão: muse, gemini, groq" in texto
+
+    def test_primeira_release_usa_todo_o_historico(self):
+        texto = self._texto(".github", "workflows", "changelog.yml")
+        assert 'TAG_PREVIOUS="__raiz__"' in texto
+        assert "Primeira release: changelog desde o início do histórico." in texto
