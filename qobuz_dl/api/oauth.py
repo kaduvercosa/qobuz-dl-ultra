@@ -11,8 +11,11 @@ Qobuz login/consent page in their own browser.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
+import shutil
+import subprocess
 import sys
 import threading
 import webbrowser
@@ -32,6 +35,7 @@ _OAUTH_PRIVATE_KEY = "6lz8C03UDIC7"
 OAUTH_APP_SECRET = "96c4538ca81015a5be0c1d5bd9573844"
 API_BASE_URL = "https://www.qobuz.com/api.json/0.2"
 DEFAULT_REDIRECT_PORT = 11111
+CALLBACK_TIMEOUT_SECONDS = 300
 
 
 class OAuthSkipped(Exception):
@@ -175,6 +179,11 @@ class _CallbackServer(HTTPServer):
         super().__init__(address, Handler)
 
 
+def _callback_code(server: _CallbackServer) -> str | None:
+    """Relê o código, que pode chegar de forma assíncrona pelo handler."""
+    return server.code
+
+
 def _ui():
     """Módulo de UI do programa (None se o oauth.py rodar isolado)."""
     try:
@@ -285,6 +294,31 @@ async def _ask_before_opening_browser(accent: str | None = None) -> str:
     return "open"
 
 
+def _termux_open_url_command() -> str | None:
+    """Devolve o lançador de URL do Termux, se estiver disponível."""
+    if not (sys.platform.startswith("linux") or sys.platform == "android"):
+        return None
+    return shutil.which("termux-open-url")
+
+
+def _open_authorization_url(url: str) -> bool:
+    """Abre no navegador do Android via Termux ou usa o navegador padrão."""
+    command = _termux_open_url_command()
+    if command:
+        try:
+            result = subprocess.run(
+                [command, url], check=False, capture_output=True, timeout=15
+            )
+            if result.returncode == 0:
+                return True
+        except (OSError, subprocess.SubprocessError):
+            pass
+    try:
+        return bool(webbrowser.open(url))
+    except Exception:
+        return False
+
+
 async def obtain_authorization_code(
     port: int = DEFAULT_REDIRECT_PORT,
     no_browser: bool = False,
@@ -311,8 +345,10 @@ async def obtain_authorization_code(
 
     # Avoid launching xdg-open on headless Linux hosts (common on EC2): it can
     # report success while no browser is actually available to receive the URL.
-    if sys.platform.startswith("linux") and not (
-        os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")
+    if (
+        sys.platform.startswith("linux")
+        and not _termux_open_url_command()
+        and not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"))
     ):
         return await obtain_authorization_code(port, no_browser=True, accent=accent)
 
@@ -338,18 +374,24 @@ async def obtain_authorization_code(
     )
     thread.start()
     try:
-        try:
-            opened = webbrowser.open(url)
-        except Exception:
-            opened = False
+        opened = await asyncio.to_thread(_open_authorization_url, url)
         if not opened:
+            callback_code = _callback_code(server)
+            if callback_code:
+                return callback_code
             _say("warn", "Não foi possível abrir o navegador automaticamente.")
             _say_always("Abra este endereço manualmente:")
             _say_always("")
             _say_always(f"  {_link(url)}")
             _say_always("")
-            _say_always("Cole aqui a URL completa de retorno")
+            _say_always(
+                "Se o navegador já confirmou o login, pressione Enter; "
+                "caso contrário, cole a URL completa de retorno"
+            )
             redirect_url = (await perguntar_async("- ")).strip()
+            callback_code = _callback_code(server)
+            if callback_code:
+                return callback_code
             return extract_code_from_url(redirect_url)
 
         _step(
@@ -366,18 +408,33 @@ async def obtain_authorization_code(
             servico="Qobuz",
             motivo="usuario",
             aguardando_usuario=True,
-            validade=300.0,
+            validade=float(CALLBACK_TIMEOUT_SECONDS),
         ):
-            import asyncio as _asyncio
-
-            for _ in range(300):
+            for _ in range(CALLBACK_TIMEOUT_SECONDS):
                 # Espera em thread: o laço segue livre (linha viva,
                 # rede) enquanto o usuário autoriza no navegador.
-                if await _asyncio.to_thread(server.received.wait, 1.0):
+                if await asyncio.to_thread(server.received.wait, 1.0):
                     recebido = True
                     break
                 vigia_padrao().tick()
         if not recebido:
+            callback_code = _callback_code(server)
+            if callback_code:
+                return callback_code
+            _say(
+                "warn",
+                "O navegador não devolveu o código automaticamente; cole a URL de retorno.",
+            )
+            _say_always(
+                "Se o navegador já confirmou o login, pressione Enter; "
+                "caso contrário, cole a URL completa exibida na barra"
+            )
+            redirect_url = (await perguntar_async("- ")).strip()
+            callback_code = _callback_code(server)
+            if callback_code:
+                return callback_code
+            if redirect_url:
+                return extract_code_from_url(redirect_url)
             raise TimeoutError(
                 "Tempo limite aguardando o retorno do Qobuz. "
                 "Tente novamente com --oauth-no-browser."
