@@ -135,12 +135,13 @@ async def watch_directory(
 
     def _registrar_pasta(alvo: str) -> None:
         """Bound the debounce set too; overflow collapses to one root scan."""
-        if directory in pending_dirs:
+        alvo_key = os.path.normcase(os.path.abspath(alvo))
+        pendentes_keys = {
+            os.path.normcase(os.path.abspath(pendente)) for pendente in pending_dirs
+        }
+        if root_key in pendentes_keys or alvo_key in pendentes_keys:
             return
-        if (
-            os.path.normcase(os.path.abspath(alvo)) == root_key
-            or len(pending_dirs) >= MAX_PENDING_DIRS
-        ):
+        if alvo_key == root_key or len(pending_dirs) >= MAX_PENDING_DIRS:
             pending_dirs.clear()
             pending_dirs.add(directory)
             return

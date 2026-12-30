@@ -3592,9 +3592,9 @@ async def _async_main_sem_vigia() -> None:
 
     async def _async_check_updates() -> None:
         try:
-            from qobuz_dl.downloads.executors import rodar
-
-            await rodar("pos", check_for_updates)
+            # A verificação de versão não deve inicializar o pool pesado:
+            # a primeira chamada fixa max_workers para o resto do processo.
+            await asyncio.to_thread(check_for_updates)
         except Exception as e:
             logger.debug(f"Checagem de atualização falhou: {e}")
 

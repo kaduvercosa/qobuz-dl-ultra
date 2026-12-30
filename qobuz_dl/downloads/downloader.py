@@ -1301,6 +1301,37 @@ def _progress_tail(track_name: Any, size_mb: Any = None) -> str:
     return ui.join_meta(tamanho, _PROGRESS_NOTES.get(track_name, ""))
 
 
+def _renomear_sem_sobrescrever(origem: str, destino: str) -> bool:
+    """Reserva o destino atomicamente antes de publicar o áudio renomeado.
+
+    ``os.rename`` substitui um arquivo existente em POSIX. A reserva com
+    ``O_EXCL`` fecha a corrida entre a checagem e a renomeação de duas faixas
+    paralelas que convergem para o mesmo nome final.
+    """
+    try:
+        fd = os.open(destino, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+    except FileExistsError:
+        return False
+    try:
+        reservado = os.fstat(fd)
+    finally:
+        os.close(fd)
+
+    try:
+        os.replace(origem, destino)
+    except BaseException:
+        # Só remove o marcador que esta chamada reservou; não toca em um
+        # destino que outro processo tenha substituído nesse intervalo.
+        try:
+            atual = os.stat(destino, follow_symlinks=False)
+            if (atual.st_dev, atual.st_ino) == (reservado.st_dev, reservado.st_ino):
+                os.unlink(destino)
+        except OSError:
+            pass
+        raise
+    return True
+
+
 logger = logging.getLogger(__name__)
 logger.setLevel(logging.INFO)
 
@@ -5039,17 +5070,22 @@ class Download:
             if _novo_nome and os.path.abspath(_novo_arquivo) != os.path.abspath(
                 final_file
             ):
-                if await rodar("scan", os.path.exists, _novo_arquivo):
-                    ui.warn(
-                        "Nome corrigido pela qualidade real já existe e não "
-                        f"foi sobrescrito: {os.path.basename(_novo_arquivo)}"
+                try:
+                    renomeou = await rodar(
+                        "escrita",
+                        _renomear_sem_sobrescrever,
+                        final_file,
+                        _novo_arquivo,
                     )
-                else:
-                    try:
-                        await rodar("escrita", os.rename, final_file, _novo_arquivo)
+                    if renomeou:
                         final_file = _novo_arquivo
-                    except OSError as e:
-                        logger.debug(f"Renomear pela qualidade real falhou: {e}")
+                    else:
+                        ui.warn(
+                            "Nome corrigido pela qualidade real já existe e não "
+                            f"foi sobrescrito: {os.path.basename(_novo_arquivo)}"
+                        )
+                except OSError as e:
+                    logger.debug(f"Renomear pela qualidade real falhou: {e}")
 
         emit_progress_json(
             self.settings,
