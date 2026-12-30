@@ -41,6 +41,7 @@ logger = logging.getLogger(__name__)
 _MARCA_RE = re.compile(r"\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?\]")
 _PALAVRA_RE = re.compile(r"<\d{1,3}:\d{2}(?:[.:]\d{1,3})?>")
 _META_RE = re.compile(r"^\[(ti|ar|al|by|la|offset|length|re|ve):", re.IGNORECASE)
+_OFFSET_RE = re.compile(r"^\[offset:\s*([+-]?\d+)\s*\]", re.IGNORECASE)
 _CAMPO_RE = re.compile(r"LYRICS-[A-Z]{2,3}(?:-[A-Z]{4})?")
 
 
@@ -60,8 +61,17 @@ def linhas_lrc(texto: str, *, word_sync: bool = False) -> list[tuple[int, str]]:
 
     Metadados ``[ti:]``/``[by:]``/``[la:]`` etc. ficam de fora. Sem
     ``word_sync``, as marcas de palavra ``<mm:ss.xx>`` saem (principal
-    por linha, o padrão); com ele, ficam como gravadas.
+    por linha, o padrão); com ele, ficam como gravadas. O ajuste
+    global ``[offset:]`` é incorporado aos tempos (positivo antecipa
+    o verso, como no player), p/ a letra serializada sem o cabeçalho
+    não ficar deslocada em relação ao áudio.
     """
+    offset_ms = 0
+    for bruta in str(texto or "").splitlines():
+        casamento = _OFFSET_RE.match(bruta.strip())
+        if casamento:
+            offset_ms = int(casamento.group(1))
+            break
     linhas: list[tuple[int, str]] = []
     for bruta in str(texto or "").splitlines():
         if _META_RE.match(bruta.strip()):
@@ -76,7 +86,12 @@ def linhas_lrc(texto: str, *, word_sync: bool = False) -> list[tuple[int, str]]:
         if not corpo:
             continue
         for marca in marcas:
-            linhas.append((_ms(marca.group(1), marca.group(2), marca.group(3)), corpo))
+            linhas.append(
+                (
+                    _ms(marca.group(1), marca.group(2), marca.group(3)) - offset_ms,
+                    corpo,
+                )
+            )
     return linhas
 
 
@@ -335,7 +350,15 @@ def converter_letra_existente(
         if gravada["campo_nome"]
         else ""
     )
-    alvo = idioma_campo or str(idioma_alvo or "").strip().lower()
+    # ``idioma_alvo`` vazio = tradução desligada (fetch_translation=
+    # false): campo separado/TTML traduzido não são incorporados à
+    # principal; bilíngue já intercalada é só preservada/normalizada.
+    quer_traducao = bool(str(idioma_alvo or "").strip())
+    alvo = (
+        (idioma_campo or str(idioma_alvo or "").strip().lower())
+        if quer_traducao
+        else ""
+    )
 
     principal = linhas_lrc(gravada["principal"], word_sync=word_sync)
     campo = linhas_lrc(gravada["campo_texto"], word_sync=word_sync)
@@ -356,7 +379,7 @@ def converter_letra_existente(
         candidata = _estruturada_ttml(texto_ttml, alvo)
         if candidata is not None and candidata.sincronizada:
             estruturada = estruturada or candidata
-            if candidata.bilingue:
+            if candidata.bilingue and quer_traducao:
                 from ultra_core.letras.ttml import texto_principal_lrc
 
                 bilingue = _texto_linhas(
@@ -372,7 +395,7 @@ def converter_letra_existente(
                 )
                 estruturada = candidata
                 break
-    if bilingue is None and principal and campo:
+    if bilingue is None and quer_traducao and principal and campo:
         bilingue = intercalar(principal, campo)
         if bilingue:
             original = gravada["idioma"].split("+")[0]
@@ -482,9 +505,12 @@ def converter_letra_existente(
         cabecalho = [
             linha.strip()
             for linha in sidecar_lrc.splitlines()
-            if _META_RE.match(linha.strip())
+            if _META_RE.match(linha.strip()) and not _OFFSET_RE.match(linha.strip())
         ]
-        corpo = normalizar_bilingue(do_sidecar) or _texto_linhas(do_sidecar)
+        # Sem presumir bilíngue: sidecar monolíngue de versos pares
+        # mantém cada verso no seu tempo (só as marcas de palavra
+        # saem; o offset já entrou nos tempos de ``do_sidecar``).
+        corpo = _texto_linhas(do_sidecar)
         if _gravar_sidecar(caminho_lrc, "\n".join([*cabecalho, corpo]) + "\n"):
             alteracoes.append("arquivo .lrc por linha (sem word-sync)")
 
@@ -500,8 +526,10 @@ def converter_letra_existente(
                 derivada = derivar_de_principal(
                     melhor_lrc,
                     idioma=idioma_bilingue or gravada["idioma"],
-                    traducao=gravada["campo_texto"] or None,
-                    idioma_traducao=idioma_campo,
+                    traducao=(gravada["campo_texto"] or None)
+                    if quer_traducao
+                    else None,
+                    idioma_traducao=idioma_campo if quer_traducao else "",
                 )
                 if derivada is not None:
                     estruturada = derivada

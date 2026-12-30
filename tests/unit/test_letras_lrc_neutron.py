@@ -430,3 +430,73 @@ async def test_retro_force_sem_candidata_converte_local(tmp_path, monkeypatch):
     stats = await _rodar_retro(tmp_path, monkeypatch, caminho, engine, force=True)
     assert _principal(caminho) == BILINGUE.strip()
     assert stats["updated_derivados"] == 1
+
+
+# ------------------------------------------------- revisões Devin PR #155
+def test_sidecar_monolingue_par_de_versos_nao_vira_bilingue(tmp_path):
+    caminho = _flac(tmp_path, {"LYRICS": MONO, "LYRICS_LANG": "en"})
+    sidecar = tmp_path / "faixa.lrc"
+    sidecar.write_text(
+        "[la:en]\n[00:01.00]Hello <00:01.50>world\n[00:05.00]Second <00:05.50>line\n",
+        encoding="utf-8",
+    )
+    alterou, _texto = conversao_lrc.converter_letra_existente(
+        caminho, formato="lrc", local="ambos"
+    )
+    assert alterou is True  # só removeu word-sync do sidecar
+    texto = sidecar.read_text(encoding="utf-8")
+    # Cada verso fica no seu tempo: nada antecipado p/ o anterior.
+    assert "[00:01.00]Hello world" in texto
+    assert "[00:05.00]Second line" in texto
+    assert "<00:" not in texto
+
+
+def test_offset_do_sidecar_entra_nos_tempos_ao_embutir(tmp_path):
+    caminho = _flac(tmp_path, {"LYRICS_LANG": "en"})
+    sidecar = tmp_path / "faixa.lrc"
+    sidecar.write_text(
+        "[offset:+500]\n[00:05.00]Hello world\n[00:09.00]Second line\n",
+        encoding="utf-8",
+    )
+    alterou, _texto = conversao_lrc.converter_letra_existente(
+        caminho, formato="lrc", local="embutida"
+    )
+    assert alterou is True
+    # Positivo antecipa: 5,00 - 0,50 = 4,50 (sem cabeçalho p/ deslocar).
+    assert _principal(caminho) == "[00:04.50]Hello world\n[00:08.50]Second line"
+    assert "[offset:" in sidecar.read_text(encoding="utf-8")  # fonte intacta
+
+
+def test_offset_nao_desloca_duas_vezes_ao_remover_word_sync(tmp_path):
+    caminho = _flac(tmp_path, {"LYRICS": MONO, "LYRICS_LANG": "en"})
+    sidecar = tmp_path / "faixa.lrc"
+    sidecar.write_text(
+        "[la:en]\n[offset:+500]\n"
+        "[00:05.00]Hello <00:05.50>world\n"
+        "[00:09.00]Second <00:09.50>line\n",
+        encoding="utf-8",
+    )
+    conversao_lrc.converter_letra_existente(caminho, formato="lrc", local="arquivo")
+    texto = sidecar.read_text(encoding="utf-8")
+    assert "[offset:" not in texto  # já incorporado aos tempos
+    assert "[00:04.50]Hello world" in texto
+    assert "[00:08.50]Second line" in texto
+
+
+def test_traducao_desligada_nao_incorpora_campo_separado(tmp_path):
+    caminho = _flac(
+        tmp_path,
+        {
+            "LYRICS": MONO,
+            "LYRICS-PT": CAMPO_PT,
+            "LYRICS_LANG": "en",
+            "LYRICS_SOURCE": "qobuz",
+        },
+    )
+    settings = QobuzDLSettings()
+    settings.fetch_translation = False
+    assert settings.lyrics_translation_lang == ""
+    rt._aplicar_derivados_da_letra(caminho, settings)
+    assert _principal(caminho).strip() == MONO.strip()  # segue monolíngue
+    audio = FLAC(caminho)
+    assert audio["LYRICS-PT"][0] == CAMPO_PT  # campo preservado, não apagado
