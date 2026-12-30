@@ -138,6 +138,7 @@ __all__ = [
     "dormir_async",
     "dormir_sync",
     "formatar_espera",
+    "limpar_linha_viva",
     "motivo_de_status",
     "postfix_sem_dados",
     "reiniciar_demora_para_testes",
@@ -630,6 +631,19 @@ class VigiaDemora:
         if self._linha_viva and self._tty() and not self.config.json_modo:
             self._escrever("\r\033[K")
         self._linha_viva = False
+        # Redesenho imediato no próximo tick: quem limpa p/ imprimir
+        # linha permanente não pode deixar a espera muda por ~1 s.
+        self._ultima_viva_em = 0.0
+
+    def limpar_linha_viva(self) -> None:
+        """Limpa a linha transitória antes de uma linha permanente.
+
+        Sem isto, o print permanente (stdout) cola no fim da linha
+        viva (stderr, sem ``\n``) e confirma as duas na mesma linha
+        física. A espera continua registrada e redesenha no tick
+        seguinte, abaixo da linha permanente: uma linha só, sempre.
+        """
+        self._limpar_viva()
 
     def _linha_permanente(
         self,
@@ -1097,6 +1111,11 @@ def tela_espera_atalho(
         if decorrido >= LIMIAR_LINHA_VIVA_S:
             texto = f"{nome}: há {_duracao(decorrido)}"
     return texto[:32]
+
+
+def limpar_linha_viva() -> None:
+    """Limpa a linha viva do vigia padrão (antes de linha permanente)."""
+    vigia_padrao().limpar_linha_viva()
 
 
 def resumo_esperas() -> list[str]:

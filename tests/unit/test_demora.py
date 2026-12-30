@@ -61,6 +61,22 @@ def test_nada_ate_4s_linha_viva_aos_5s():
     assert saida[-1] == "\r\033[K"  # limpa a viva, sem permanente
 
 
+def test_limpar_linha_viva_antes_do_permanente_redesenha_no_tick():
+    """Ponte do tidal: linha permanente limpa a viva local antes, e a
+    espera continua registrada redesenhando no tick seguinte."""
+    relogio, saida = Relogio(), []
+    vigia = _vigia(relogio, saida)
+    espera = vigia.iniciar("buscando capa", servico="Apple", item="Álbum X")
+    relogio.avancar(5)
+    vigia.tick()
+    assert len(saida) == 1
+    vigia.limpar_linha_viva()
+    assert saida[-1] == "\r\033[K"
+    vigia.tick()  # redesenha já, abaixo da linha permanente
+    assert "buscando capa" in saida[-1]
+    espera.concluir()
+
+
 def test_espera_conhecida_avisa_de_imediato_com_regressiva():
     relogio, saida = Relogio(), []
     vigia = _vigia(relogio, saida)

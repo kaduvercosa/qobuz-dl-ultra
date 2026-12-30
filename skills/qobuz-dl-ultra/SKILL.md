@@ -54,6 +54,15 @@ no PyPI e o que a `master` tem além da tag (na última sincronização,
   (`diario_erros.json`; `QOBUZ_DL_DIARIO_ERROS=off` desliga) p/ capa,
   letras e downloads, sem rebaixar nada e sem pular `--force`; com
   núcleo antigo o teto é imposto localmente e o diário é no-op.
+- **`tags` em streaming** (master não lançada; PyPI 2.8.3): bloco com
+  flush ao concluir cada arquivo, também com API e em pipe, na ordem
+  de conclusão do `max_workers` (emissão serializada, índice
+  `[03/16]`), painel ÁLBUM uma vez por álbum no primeiro item
+  concluído dele mesmo intercalado, cabeçalho com respiro 1/1, linha
+  viva só após 5 s sem bloco (etapa/provedor/tempo/teto, some no
+  bloco; vigia geral desligado no comando, sem permanente de 30 s
+  nem resumo de esperas), quiet/Atalho/JSON limpos e ponte
+  `limpar_linha_viva` da demora local antes de linha permanente.
 - **Ordenação exata**: `TITLESORT`/`ALBUMSORT` são cópia exata do
   `TITLE`/`ALBUM` final (sem código próprio; "Die ..." ordena na
   letra real), no download, `--tag-only` e `tags` catálogo/offline,

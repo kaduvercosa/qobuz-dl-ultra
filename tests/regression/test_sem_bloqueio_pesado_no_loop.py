@@ -59,7 +59,7 @@ NOMES = {
 # com um script isolado; `shutil.copyfile` e `shutil.copy2` em thread funcionam).
 # Por isso a limpeza da pasta temporária do `tags --dry-run` fica síncrona.
 PERMITIDOS = {
-    ("retro_tags.py", "retag_directory", "shutil.rmtree"): "pasta temporária pequena",
+    ("retro_tags.py", "_retag_directory_impl", "shutil.rmtree"): "pasta temporária pequena",
     (
         "retro_tags.py",
         "_normalizar_offline",

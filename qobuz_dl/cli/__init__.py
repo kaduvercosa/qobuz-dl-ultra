@@ -4638,6 +4638,13 @@ async def _async_main_sem_vigia() -> None:
                 calcular_replaygain=bool(
                     getattr(arguments, "calcular_replaygain", False)
                 ),
+                # JSON explícito na linha de comando cala a
+                # apresentação/viva do streaming; progress_json do
+                # perfil (settings) não -- é do download.
+                json_modo=bool(
+                    getattr(arguments, "json", False)
+                    or getattr(arguments, "progress_json", False)
+                ),
             )
         except KeyboardInterrupt:
             ui.error("Operação interrompida manualmente pelo usuário (CTRL+C).")

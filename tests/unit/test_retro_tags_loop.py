@@ -670,7 +670,7 @@ def _linhas_emitidas(amb):
     return linhas
 
 
-def _bloco(amb, prefixo="[1/1]"):
+def _bloco(amb, prefixo="[01/01]"):
     """Linhas do bloco do arquivo (do cabeçalho até a linha em branco)."""
     linhas = _linhas_emitidas(amb)
     inicio = next(i for i, t in enumerate(linhas) if prefixo in t)
@@ -768,11 +768,11 @@ class TestRotuloDeAcao:
         amb.arquivo("a.flac")
         _rodar(amb)
         cabecalho = _bloco(amb)[0]
-        assert cabecalho.endswith("[1/1] Banda - Musica")
+        assert cabecalho.endswith("[01/01] Banda - Musica")
         # Em tags, o índice já identifica o estado do arquivo; não repete
         # [+]/[-]/[!] antes da contagem. O status continua indicado pela cor.
-        assert "[+] [1/1]" not in cabecalho
-        assert "[-] [1/1]" not in cabecalho
+        assert "[+] [01/01]" not in cabecalho
+        assert "[-] [01/01]" not in cabecalho
 
 
 # ---------------------------------------------------------------------------
@@ -933,7 +933,7 @@ class TestPastaSessaoEResumo:
             amb.arquivo(f"f{i:02}.flac", str(i + 1))
         _rodar(amb)
         rotulos = [t for t in _linhas_emitidas(amb) if "/10]" in t]
-        assert any("[1/10]" in t for t in rotulos)
+        assert any("[01/10]" in t for t in rotulos)
         assert any("[10/10]" in t for t in rotulos)
 
     def test_ids_do_album_sao_repassados(self, amb, monkeypatch):
@@ -1625,7 +1625,7 @@ class TestCabecalhoDeAlbum:
     def _cabecalhos(self, amb):
         return _caixas_de_album(amb)
 
-    def test_uma_vez_por_album_e_de_novo_ao_voltar(self, amb):
+    def test_uma_vez_por_album_mesmo_intercalado(self, amb):
         amb.album_de = {
             "1": _album_com_titulo("A1", "Primeiro"),
             "2": _album_com_titulo("A2", "Segundo"),
@@ -1637,7 +1637,9 @@ class TestCabecalhoDeAlbum:
         titulos = [
             re.search(r"Título\s*:\s*(\w+)", c).group(1) for c in self._cabecalhos(amb)
         ]
-        assert titulos == ["Primeiro", "Segundo", "Primeiro"]
+        # Streaming: painel uma vez por álbum, mesmo voltando a ele
+        # intercalado com outro (antes repetia ao voltar).
+        assert titulos == ["Primeiro", "Segundo"]
 
     def test_faixas_do_mesmo_album_nao_repetem_o_cabecalho(self, amb):
         amb.album = _album_com_titulo("ALB", "Disco")
@@ -1671,10 +1673,13 @@ class TestCabecalhoDeAlbum:
         amb.arquivo("a.flac")
         _rodar(amb)
         emit = amb.de("emit")
-        i = next(i for i, t in enumerate(emit) if "ÁLBUM" in t and "\n" in t)
-        j = next(j for j, t in enumerate(emit) if "[1/1]" in t)
-        # Um respiro entre o painel do álbum e o bloco da faixa.
-        assert j > i and emit[j - 1] == ""
+        # Painel e bloco saem juntos no streaming (mesma emissão), com
+        # um respiro entre o painel do álbum e o bloco da faixa.
+        texto = next(t for t in emit if "ÁLBUM" in t and "[01/01]" in t)
+        linhas = texto.split("\n")
+        i = next(i for i, t in enumerate(linhas) if "ÁLBUM" in t)
+        j = next(j for j, t in enumerate(linhas) if "[01/01]" in t)
+        assert j > i and linhas[j - 1] == ""
 
 
 class TestLegendaEEspacamento:
@@ -1686,7 +1691,7 @@ class TestLegendaEEspacamento:
         legenda = emit[i]
         for palavra in ("verde", "amarelo", "cinza", "vermelho"):
             assert palavra in legenda
-        assert i < next(j for j, t in enumerate(emit) if "[1/1]" in t)
+        assert i < next(j for j, t in enumerate(emit) if "[01/01]" in t)
 
     def test_linha_em_branco_antes_de_cada_faixa(self, amb):
         for nome, tid in (("a.flac", "1"), ("b.flac", "2"), ("c.flac", "3")):
@@ -1694,7 +1699,7 @@ class TestLegendaEEspacamento:
         _rodar(amb)
         emit = amb.de("emit")
         for numero in (1, 2, 3):
-            i = next(i for i, t in enumerate(emit) if f"[{numero}/3]" in t)
+            i = next(i for i, t in enumerate(emit) if f"[{numero:02d}/03]" in t)
             assert emit[i - 1] == ""
 
     def test_mensagens_de_pulo_tambem_ficam_separadas(self, amb):

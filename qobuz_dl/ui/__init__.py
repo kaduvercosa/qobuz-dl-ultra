@@ -491,6 +491,17 @@ class _TerminalQobuz(TerminalUI):
             return
         super().emit_always(texto, end=end)
 
+    def _limpar_pendente(self) -> None:
+        super()._limpar_pendente()
+        # Ponte local (igual ao tidal): a viva do vigia de demora do
+        # programa mora no stderr sem "\n"; o terminal do núcleo só
+        # limpa a do vigia dele. Sem limpar a local antes de qualquer
+        # linha permanente, o print cola no fim dela e as duas viram
+        # uma linha física só. A espera redesenha no tick seguinte.
+        mod = sys.modules.get("qobuz_dl.auxiliares.demora")
+        if mod is not None:
+            mod.limpar_linha_viva()
+
     def step_inline(self, mensagem: Any) -> None:
         if self.quiet:
             return
