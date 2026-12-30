@@ -320,7 +320,6 @@ def test_callback_completa_fluxo_de_browser_local(monkeypatch):
 @pytest.mark.parametrize(
     ("received", "expected"),
     [
-        (False, TimeoutError),
         (True, ValueError),
     ],
 )
@@ -351,6 +350,107 @@ def test_callback_sem_retorno_valido_encerra_com_erro(monkeypatch, received, exp
 
     with pytest.raises(expected):
         asyncio.run(oauth.obtain_authorization_code())
+
+
+def test_termux_abre_url_com_comando_nativo(monkeypatch):
+    chamadas = []
+    monkeypatch.setattr(oauth.sys, "platform", "linux")
+    monkeypatch.setattr(
+        oauth, "_termux_open_url_command", lambda: "/usr/bin/termux-open-url"
+    )
+    monkeypatch.setattr(
+        oauth.subprocess,
+        "run",
+        lambda args, **kwargs: (
+            chamadas.append((args, kwargs)) or SimpleNamespace(returncode=0)
+        ),
+    )
+
+    assert oauth._open_authorization_url("https://www.qobuz.com/signin/oauth")
+    assert chamadas == [
+        (
+            ["/usr/bin/termux-open-url", "https://www.qobuz.com/signin/oauth"],
+            {"check": False, "capture_output": True, "timeout": 15},
+        )
+    ]
+
+
+def test_linux_headless_com_termux_usa_navegador_nativo(monkeypatch):
+    class Event:
+        def wait(self, _timeout):
+            return True
+
+    class FakeServer:
+        code = "termux-callback-code"
+
+        def __init__(self, _address):
+            self.received = Event()
+
+        def serve_forever(self, **_kwargs):
+            return None
+
+        def shutdown(self):
+            return None
+
+        def server_close(self):
+            return None
+
+    monkeypatch.setattr(oauth.sys, "platform", "linux")
+    monkeypatch.delenv("DISPLAY", raising=False)
+    monkeypatch.delenv("WAYLAND_DISPLAY", raising=False)
+    monkeypatch.setattr(
+        oauth, "_termux_open_url_command", lambda: "/usr/bin/termux-open-url"
+    )
+    monkeypatch.setattr(oauth, "_CallbackServer", FakeServer)
+    monkeypatch.setattr(oauth, "_open_authorization_url", lambda _url: True)
+    monkeypatch.setattr(oauth, "_step", lambda *_args: None)
+
+    assert (
+        asyncio.run(oauth.obtain_authorization_code(port=12345))
+        == "termux-callback-code"
+    )
+
+
+def test_callback_timeout_aceita_url_de_retorno_colada(monkeypatch):
+    class Event:
+        def wait(self, _timeout):
+            return False
+
+    class FakeServer:
+        code = None
+
+        def __init__(self, _address):
+            self.received = Event()
+
+        def serve_forever(self, **_kwargs):
+            return None
+
+        def shutdown(self):
+            return None
+
+        def server_close(self):
+            return None
+
+    async def sem_thread(func, *args, **kwargs):
+        return func(*args, **kwargs)
+
+    async def colar_url(_prompt):
+        return "http://localhost:12345/callback?code_autorisation=manual-after-timeout"
+
+    monkeypatch.setattr(oauth.sys, "platform", "darwin")
+    monkeypatch.setattr(oauth, "CALLBACK_TIMEOUT_SECONDS", 1)
+    monkeypatch.setattr(oauth, "_CallbackServer", FakeServer)
+    monkeypatch.setattr(oauth, "_open_authorization_url", lambda _url: True)
+    monkeypatch.setattr(oauth, "_step", lambda *_args: None)
+    monkeypatch.setattr(oauth, "_say", lambda *_args: None)
+    monkeypatch.setattr(oauth, "_say_always", lambda *_args: None)
+    monkeypatch.setattr(oauth, "perguntar_async", colar_url)
+    monkeypatch.setattr(oauth.asyncio, "to_thread", sem_thread)
+
+    assert (
+        asyncio.run(oauth.obtain_authorization_code(port=12345))
+        == "manual-after-timeout"
+    )
 
 
 def test_helpers_de_ui_tem_fallback_e_respeitam_funcoes_disponiveis(
