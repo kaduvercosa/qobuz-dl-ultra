@@ -42,7 +42,9 @@ logger = logging.getLogger(__name__)
 # [mm:ss.xx] ou [mm:ss.xxx]; também aceita [mm:ss] sem fração.
 _MARCA_RE = re.compile(r"\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?\]")
 _PALAVRA_RE = re.compile(r"<(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?>")
-_META_RE = re.compile(r"^\[(ti|ar|al|by|la|offset|length|re|ve):", re.IGNORECASE)
+_META_RE = re.compile(
+    r"^\[(ti|ar|al|by|la|offset|length|re|ve|lyrics_bilingual):", re.IGNORECASE
+)
 _OFFSET_RE = re.compile(r"^\[offset:\s*([+-]?\d+)\s*\]", re.IGNORECASE)
 _CAMPO_RE = re.compile(r"LYRICS-[A-Z]{2,3}(?:-[A-Z]{4})?")
 
@@ -151,21 +153,30 @@ def _cobertura_textos(linhas: list[tuple[int, str]]) -> Counter[str]:
     return Counter(chave for _, texto in linhas if (chave := _chave_texto_lrc(texto)))
 
 
+def _cobertura_combinada(fontes: list[list[tuple[int, str]]]) -> Counter[str]:
+    """Cobertura união; um mesmo texto em principal e campo conta uma vez."""
+    cobertura: Counter[str] = Counter()
+    for fonte in fontes:
+        for texto, quantidade in _cobertura_textos(fonte).items():
+            cobertura[texto] = max(cobertura[texto], quantidade)
+    return cobertura
+
+
 def _completar_lrc(
     prioridade: list[tuple[int, str]], fontes: list[list[tuple[int, str]]]
 ) -> list[tuple[int, str]]:
     """Acrescenta versos ausentes sem duplicar o texto já coberto."""
     saida = list(prioridade)
-    restantes = _cobertura_textos(prioridade)
+    presentes = _cobertura_textos(saida)
+    cobertura_alvo = _cobertura_combinada(fontes)
     for fonte in fontes:
         for linha in fonte:
             chave = _chave_texto_lrc(linha[1])
             if not chave:
                 continue
-            if restantes[chave]:
-                restantes[chave] -= 1
-            else:
+            if presentes[chave] < cobertura_alvo[chave]:
                 saida.append(linha)
+                presentes[chave] += 1
     return sorted(saida, key=lambda linha: linha[0])
 
 
@@ -252,6 +263,67 @@ def normalizar_bilingue(linhas: list[tuple[int, str]]) -> str | None:
     if reinicios == [metade]:
         return intercalar(linhas[:metade], linhas[metade:])
     return None
+
+
+def _fontes_para_completar_lrc(
+    principal: list[tuple[int, str]],
+    campo: list[tuple[int, str]],
+    *,
+    bilingue_marcado: bool,
+    principal_pode_inferir_bilingue: bool,
+    quer_traducao: bool,
+    word_sync: bool,
+) -> list[list[tuple[int, str]]]:
+    """Prepara fontes de completude sem separar a tradução do verso."""
+    if not principal:
+        return [campo] if quer_traducao and campo else []
+    if bilingue_marcado or (
+        principal_pode_inferir_bilingue and tem_timestamps_iguais(principal)
+    ):
+        return [_alinhar_pares_lrc(principal, word_sync=word_sync)]
+    if quer_traducao and campo:
+        alinhada = intercalar(principal, campo)
+        if alinhada:
+            return [linhas_lrc(alinhada, word_sync=word_sync)]
+    return [principal]
+
+
+def _alinhar_pares_lrc(
+    linhas: list[tuple[int, str]], *, word_sync: bool
+) -> list[tuple[int, str]]:
+    """Alinha pares evidentes sem emparelhar versos monolíngues por ordem."""
+    if len(linhas) < 2:
+        return list(linhas)
+    tempos = [ms for ms, _ in linhas]
+    reinicios = [
+        indice
+        for indice in range(1, len(tempos))
+        if tempos[indice] < tempos[indice - 1]
+    ]
+    metade = len(linhas) // 2
+    if len(linhas) % 2 == 0 and reinicios == [metade]:
+        normalizado = intercalar(linhas[:metade], linhas[metade:])
+        if normalizado:
+            return linhas_lrc(normalizado, word_sync=word_sync)
+    if tempos != sorted(tempos):
+        return list(linhas)
+
+    alinhadas = list(linhas)
+    for indice in range(len(linhas) - 1):
+        ms, original = linhas[indice]
+        proximo_ms, traducao = linhas[indice + 1]
+        intervalo_par = proximo_ms - ms
+        if intervalo_par <= 0 or original == traducao:
+            continue
+        intervalo_anterior = ms - tempos[indice - 1] if indice > 0 else float("inf")
+        intervalo_seguinte = (
+            tempos[indice + 2] - proximo_ms
+            if indice + 2 < len(tempos)
+            else float("inf")
+        )
+        if intervalo_par < intervalo_anterior and intervalo_par < intervalo_seguinte:
+            alinhadas[indice + 1] = (ms, traducao)
+    return alinhadas
 
 
 def _ler_texto(caminho: str) -> str:
@@ -429,9 +501,15 @@ def converter_letra_existente(
     caminho_ttml = f"{base}.ttml"
     sidecar_lrc = _ler_texto(caminho_lrc)
     sidecar_ttml = _ler_texto(caminho_ttml)
-    ttml_origem = gravada["ttml_embutido"].strip() or sidecar_ttml.strip()
+    ttml_origem = ""
     offset_colapsou_principal = _offset_colapsou_versos(gravada["principal"])
     offset_colapsou_sidecar = _offset_colapsou_versos(sidecar_lrc)
+    bilingue_sidecar = re.search(
+        r"\[lyrics_bilingual:\s*([01])\s*\]", sidecar_lrc, re.IGNORECASE
+    )
+    sidecar_explicitamente_mono = (
+        bilingue_sidecar is not None and bilingue_sidecar.group(1) == "0"
+    )
     idioma_campo = (
         gravada["campo_nome"].removeprefix("LYRICS-").lower()
         if gravada["campo_nome"]
@@ -454,9 +532,8 @@ def converter_letra_existente(
     m = re.search(r"\[la:\s*([a-zA-Z+\-]+)\s*\]", sidecar_lrc)
     if m:
         idioma_sidecar = m.group(1).strip().lower()
-    textos_embutidos = _cobertura_textos(principal)
-    if quer_traducao:
-        textos_embutidos.update(_cobertura_textos(campo))
+    fontes_embutidas = [principal, *([campo] if quer_traducao else [])]
+    textos_embutidos = _cobertura_combinada(fontes_embutidas)
     textos_sidecar = _cobertura_textos(do_sidecar)
     sidecar_cobre_embutida = not textos_embutidos or all(
         textos_sidecar[texto] >= quantidade
@@ -471,7 +548,17 @@ def converter_letra_existente(
     principal_pode_inferir_bilingue = (
         gravada["bilingue"] != "0" and not offset_colapsou_principal
     )
-    sidecar_pode_inferir_bilingue = not offset_colapsou_sidecar
+    sidecar_pode_inferir_bilingue = (
+        not offset_colapsou_sidecar and not sidecar_explicitamente_mono
+    )
+    fontes_para_completar = _fontes_para_completar_lrc(
+        principal,
+        campo,
+        bilingue_marcado=bilingue_marcado_principal,
+        principal_pode_inferir_bilingue=principal_pode_inferir_bilingue,
+        quer_traducao=quer_traducao,
+        word_sync=word_sync,
+    )
 
     # Melhor texto bilíngue sincronizado derivável do que já existe,
     # na ordem: TTML embutido, TTML sidecar, principal+campo separado,
@@ -483,32 +570,36 @@ def converter_letra_existente(
     offset_colapsou_origem = False
     for texto_ttml in (gravada["ttml_embutido"], sidecar_ttml):
         candidata = _estruturada_ttml(texto_ttml, alvo)
-        if candidata is not None and candidata.sincronizada:
-            estruturada = estruturada or candidata
-            if estruturada_lrc is None:
-                estruturada_lrc = (
-                    candidata if quer_traducao else _sem_traducao(candidata)
-                )
-            if candidata.bilingue and quer_traducao:
-                from ultra_core.letras.ttml import texto_principal_lrc
+        if candidata is None:
+            continue
+        if not ttml_origem:
+            ttml_origem = texto_ttml
+        if not candidata.sincronizada:
+            continue
+        estruturada = estruturada or candidata
+        if estruturada_lrc is None:
+            estruturada_lrc = candidata if quer_traducao else _sem_traducao(candidata)
+        if candidata.bilingue and quer_traducao:
+            from ultra_core.letras.ttml import texto_principal_lrc
 
-                bilingue = _texto_linhas(
-                    linhas_lrc(texto_principal_lrc(candidata), word_sync=word_sync)
+            bilingue = _texto_linhas(
+                linhas_lrc(texto_principal_lrc(candidata), word_sync=word_sync)
+            )
+            idioma_bilingue = "+".join(
+                parte
+                for parte in (
+                    candidata.idioma_original,
+                    candidata.idioma_traducao,
                 )
-                idioma_bilingue = "+".join(
-                    parte
-                    for parte in (
-                        candidata.idioma_original,
-                        candidata.idioma_traducao,
-                    )
-                    if parte
-                )
-                estruturada = candidata
-                break
+                if parte
+            )
+            estruturada = candidata
+            break
     if (
         bilingue is None
         and do_sidecar
         and sidecar_pode_priorizar
+        and not sidecar_explicitamente_mono
         and "+" in idioma_sidecar
     ):
         # A marca de idioma identifica pares explícitos; prefira esse
@@ -519,7 +610,7 @@ def converter_letra_existente(
             if not sidecar_cobre_embutida:
                 linhas_sidecar = _completar_lrc(
                     linhas_sidecar,
-                    [principal, *([campo] if quer_traducao else [])],
+                    fontes_para_completar,
                 )
             bilingue = _texto_linhas(linhas_sidecar)
             idioma_bilingue = idioma_sidecar
@@ -550,6 +641,7 @@ def converter_letra_existente(
         bilingue is None
         and do_sidecar
         and sidecar_pode_priorizar
+        and not sidecar_explicitamente_mono
         and (
             (sidecar_pode_inferir_bilingue and tem_timestamps_iguais(do_sidecar))
             or "+" in idioma_sidecar
@@ -565,7 +657,7 @@ def converter_letra_existente(
             if not sidecar_cobre_embutida:
                 linhas_sidecar = _completar_lrc(
                     linhas_sidecar,
-                    [principal, *([campo] if quer_traducao else [])],
+                    fontes_para_completar,
                 )
             bilingue = _texto_linhas(linhas_sidecar)
             idioma_bilingue = idioma_sidecar or gravada["idioma"]
@@ -624,7 +716,7 @@ def converter_letra_existente(
             return all(
                 candidata_textos[texto] >= quantidade
                 for texto, quantidade in atual_textos.items()
-            )
+            ) and sum(candidata_textos.values()) > sum(atual_textos.values())
         return _texto_linhas(atual) != melhor_lrc and not atual
 
     if quer_lrc_emb and _precisa_subir(principal):
@@ -657,6 +749,8 @@ def converter_letra_existente(
         idioma_arquivo = idioma_bilingue if bilingue else gravada["idioma"]
         if idioma_arquivo:
             cabecalho.append(f"[la:{idioma_arquivo}]")
+        if not bilingue and offset_colapsou_origem:
+            cabecalho.append("[lyrics_bilingual:0]")
         texto_arquivo = "\n".join([*cabecalho, melhor_lrc]) + "\n"
         if _gravar_sidecar(caminho_lrc, texto_arquivo):
             alteracoes.append(
@@ -679,6 +773,8 @@ def converter_letra_existente(
             for linha in sidecar_lrc.splitlines()
             if _META_RE.match(linha.strip()) and not _OFFSET_RE.match(linha.strip())
         ]
+        if offset_colapsou_sidecar and not sidecar_explicitamente_mono:
+            cabecalho.append("[lyrics_bilingual:0]")
         # Sem presumir bilíngue: sidecar monolíngue de versos pares
         # mantém cada verso no seu tempo (só as marcas de palavra
         # saem; o offset já entrou nos tempos de ``do_sidecar``).

@@ -523,6 +523,112 @@ def test_sidecar_de_bilingue_com_campo_nao_duplica_traducao(tmp_path):
     assert "[00:01.00]Olá mundo" in texto
 
 
+def test_mesmos_versos_nao_substituem_sincronia_bilingue_existente(tmp_path):
+    caminho = _flac(
+        tmp_path,
+        {
+            "LYRICS": BILINGUE,
+            "LYRICS_LANG": "en+pt",
+            "LYRICS_BILINGUAL": "1",
+        },
+    )
+    sidecar = tmp_path / "faixa.lrc"
+    sidecar.write_text(
+        "[la:en+pt]\n"
+        "[00:02.00]Hello world\n[00:02.00]Olá mundo\n"
+        "[00:06.00]Second line\n[00:06.00]Segunda linha\n",
+        encoding="utf-8",
+    )
+
+    alterou, _texto = conversao_lrc.converter_letra_existente(
+        caminho, formato="lrc", local="embutida"
+    )
+
+    assert alterou is False
+    assert _principal(caminho).strip() == BILINGUE.strip()
+
+
+def test_completar_nao_duplica_fonte_de_traducao_repetida():
+    prioridade = conversao_lrc.linhas_lrc(
+        "[00:01.00]Hello world\n[00:01.00]Olá mundo\n"
+    )
+    fontes = [
+        conversao_lrc.linhas_lrc(BILINGUE),
+        conversao_lrc.linhas_lrc(CAMPO_PT),
+    ]
+
+    completas = conversao_lrc._completar_lrc(prioridade, fontes)
+
+    assert sum(texto == "Olá mundo" for _, texto in completas) == 1
+    assert sum(texto == "Segunda linha" for _, texto in completas) == 1
+
+
+def test_completar_bilingue_alinha_traducao_ao_verso_original(tmp_path):
+    principal = (
+        "[00:01.00]Hello world\n[00:01.40]Olá mundo\n"
+        "[00:05.00]Second line\n[00:05.40]Segunda linha\n"
+    )
+    caminho = _flac(
+        tmp_path,
+        {
+            "LYRICS": principal,
+            "LYRICS_LANG": "en+pt",
+            "LYRICS_BILINGUAL": "1",
+        },
+    )
+    sidecar = tmp_path / "faixa.lrc"
+    sidecar.write_text(
+        "[la:en+pt]\n"
+        "[00:01.00]Hello world\n[00:01.00]Olá mundo\n"
+        "[00:05.00]Second line\n[00:06.00]Extra line\n",
+        encoding="utf-8",
+    )
+
+    conversao_lrc.converter_letra_existente(caminho, formato="lrc", local="arquivo")
+
+    linhas = conversao_lrc.linhas_lrc(sidecar.read_text(encoding="utf-8"))
+    tempo_original = next(ms for ms, texto in linhas if texto == "Second line")
+    tempo_traducao = next(ms for ms, texto in linhas if texto == "Segunda linha")
+    assert tempo_original == tempo_traducao == 5000
+
+
+def test_ttml_malformado_nao_e_copiado_para_destino_vazio(tmp_path):
+    caminho = _flac(tmp_path, {"LYRICS": MONO, "LYRICS_LANG": "en"})
+    (tmp_path / "faixa.ttml").write_text("<tt><p>broken", encoding="utf-8")
+
+    alterou, _texto = conversao_lrc.converter_letra_existente(
+        caminho, formato="ttml", local="embutida"
+    )
+
+    assert alterou is True
+    ttml = FLAC(caminho)["LYRICS_TTML"][0]
+    assert "Hello world" in ttml
+    assert "broken" not in ttml
+
+
+def test_offset_colapsado_no_sidecar_nao_vira_bilingue_na_proxima_execucao(
+    tmp_path,
+):
+    caminho = _flac(
+        tmp_path,
+        {
+            "LYRICS": (
+                "[offset:+500]\n[00:00.10]First verse\n[00:00.40]Second verse\n"
+            ),
+            "LYRICS_LANG": "en",
+        },
+    )
+    sidecar = tmp_path / "faixa.lrc"
+
+    conversao_lrc.converter_letra_existente(caminho, formato="lrc", local="arquivo")
+    assert "[lyrics_bilingual:0]" in sidecar.read_text(encoding="utf-8").lower()
+
+    conversao_lrc.converter_letra_existente(caminho, formato="lrc", local="embutida")
+
+    audio = FLAC(caminho)
+    assert audio.get("LYRICS_BILINGUAL", [""])[0] != "1"
+
+
 def test_lrc_alinhado_preserva_verso_extra_da_principal_parcial(tmp_path):
     parcial = (
         "[00:01.00]Hello world\n"
