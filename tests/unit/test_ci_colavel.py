@@ -26,9 +26,9 @@ MODELOS = RAIZ / "docs" / "ci-colavel"
 
 
 def test_todos_os_workflows_ativos_tem_modelo_byte_a_byte():
-    """Os 12 workflows ativos têm modelo em docs/ci-colavel idêntico."""
+    """Os 13 workflows ativos têm modelo em docs/ci-colavel idêntico."""
     ativos = sorted(caminho.name for caminho in ATIVOS.iterdir() if caminho.is_file())
-    assert len(ativos) == 12, ativos
+    assert len(ativos) == 13, ativos
     for nome in ativos:
         modelo = MODELOS / nome
         assert modelo.is_file(), f"sem modelo colável: {nome}"

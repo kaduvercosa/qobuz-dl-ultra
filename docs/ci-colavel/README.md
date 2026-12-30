@@ -7,12 +7,14 @@ mesmo nome em `.github/workflows/` deste repositório
 (`kaduvercosa/qobuz-dl-ultra`). Depois de colar, conferir um run verde
 na aba Actions antes de afirmar que o workflow existe.
 
-Estado conferido em 2026-12-28 contra a `master`: **todos** os 12
+Estado conferido em 2026-12-29 contra a `master`: **todos** os 13
 workflows ativos têm modelo aqui, **byte a byte idênticos** aos de
 mesmo nome em `.github/workflows/` (conferido arquivo a arquivo,
 incluindo `changelog.yml` com artifact, `publicar-wiki.yml`,
-`dependabot-auto-merge.yml` e os canários `tests-python-novo.yml`
-3.15t/3.16-dev e `arm64-semanal.yml`). Nenhum modelo aguardando
+`dependabot-auto-merge.yml` os canários `tests-python-novo.yml`
+3.15t/3.16-dev e `arm64-semanal.yml` e o chamador
+`auditoria-semanal.yml` da auditoria compartilhada do ultra-core
+(foco em assincronicidade, reutilizável fixado por SHA)). Nenhum modelo aguardando
 colagem nesta conferência. Em 2026-12-28 o PR #144 do Dependabot
 subiu `dawidd6/action-send-mail` v24 -> v25 só nos ativos
 (`canary.yaml` 1x, `tests.yml` 4x) e os modelos ficaram em v24;
