@@ -927,7 +927,7 @@ def _aplicar_derivados_da_letra(
     try:
         from ultra_core.letras.ttml import aplicar_derivados_letra
     except Exception:  # núcleo anterior fora da faixa: só conversão local
-        aplicar_derivados_letra = None  # type: ignore[assignment]
+        aplicar_derivados_letra = None
     formato = getattr(settings, "lyrics_format", None)
     local = getattr(settings, "lyrics_location", None)
     if formato is None and local is None:
@@ -2021,7 +2021,8 @@ async def process_retroactive_lyrics_async(
                         idioma = str(res.get("language") or "").lower()
                         partes = {p.strip() for p in idioma.split("+")}
                         if not res.get("bilingual") or (
-                            target_lang and target_lang.lower() not in partes
+                            target_lang
+                            and not _idioma_alvo_presente(target_lang, partes)
                         ):
                             return False
                     return True
@@ -2382,21 +2383,28 @@ async def process_retroactive_lyrics_async(
                 elif (
                     modo == "original"
                     and track_id_is_trusted
-                    and not is_bilingual
                     and target_lang
-                    and not idioma_alvo_presente
                     and lyrics_state.get("is_synced")
+                    and (force or (not is_bilingual and not idioma_alvo_presente))
                 ):
                     # Existente monolíngue sobe p/ bilíngue: sem tradução
                     # no Qobuz, a cascata procura tradução sincronizada
                     # nas outras fontes (traduzida vence monolíngue,
                     # mesmo de rank pior; automática só com opt-in).
+                    # Com --force, relê a fonte escolhida mesmo se já
+                    # houver bilíngue; rank_maximo impede rebaixar a atual.
                     # Sem candidata traduzida, nada é gravado.
+                    rank_atual = _rank_letra_atual(lyrics_state)
                     res = await _injetar(
                         qobuz_orig_json,
                         None,
-                        _rank_letra_atual(lyrics_state),
+                        rank_atual,
                         exigir_traducao=True,
+                        rank_maximo=(
+                            rank_atual
+                            if force and rank_atual not in (None, RANK_PLAIN)
+                            else None
+                        ),
                     )
                     if res.get("success"):
                         stats["updated_to_bilingual"] += 1

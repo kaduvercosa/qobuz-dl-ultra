@@ -129,6 +129,31 @@ def test_normalizar_timestamps_diferentes_e_blocos():
     assert conversao_lrc.normalizar_bilingue(blocos) == BILINGUE.strip()
 
 
+def test_normalizar_bilingue_preserva_versos_sem_par_evidente():
+    linhas = conversao_lrc.linhas_lrc(
+        "[00:01.00]First verse\n[00:01.40]Primeiro verso\n"
+        "[00:05.00]Second verse\n[00:09.00]Third verse\n"
+    )
+
+    normalizado = conversao_lrc.normalizar_bilingue(linhas)
+
+    assert conversao_lrc.linhas_lrc(normalizado or "") == [
+        (1000, "First verse"),
+        (1000, "Primeiro verso"),
+        (5000, "Second verse"),
+        (9000, "Third verse"),
+    ]
+
+
+def test_normalizar_bilingue_recusa_pares_sem_evidencia_temporal():
+    linhas = conversao_lrc.linhas_lrc(
+        "[00:01.00]First verse\n[00:05.00]Second verse\n"
+        "[00:09.00]Third verse\n[00:13.00]Fourth verse\n"
+    )
+
+    assert conversao_lrc.normalizar_bilingue(linhas) is None
+
+
 # ------------------------------------------------------------------ conversão
 def test_campo_separado_sobe_principal_sem_apagar_campo(tmp_path):
     caminho = _flac(
@@ -150,6 +175,47 @@ def test_campo_separado_sobe_principal_sem_apagar_campo(tmp_path):
     assert audio["LYRICS_BILINGUAL"][0] == "1"
     # Idempotente.
     assert rt._aplicar_derivados_da_letra(caminho, QobuzDLSettings())[0] is False
+
+
+def test_candidato_bilingue_incompleto_nao_apaga_versos_existentes(tmp_path):
+    principal = "[00:01.00]Hello world\n[00:05.00]Second line\n[00:09.00]Third verse\n"
+    caminho = _flac(
+        tmp_path,
+        {
+            "LYRICS": principal,
+            "LYRICS_TTML": TTML_BILINGUE,
+            "LYRICS_LANG": "en",
+        },
+    )
+
+    alterou, _texto = conversao_lrc.converter_letra_existente(
+        caminho, formato="lrc", local="embutida", idioma_alvo="pt-BR"
+    )
+
+    assert alterou is False
+    assert _principal(caminho).strip() == principal.strip()
+
+
+def test_campo_de_outro_idioma_nao_vira_traducao_do_alvo(tmp_path):
+    espanhol = "[00:01.00]Hola mundo\n[00:05.00]Segunda línea\n"
+    caminho = _flac(
+        tmp_path,
+        {
+            "LYRICS": MONO,
+            "LYRICS-ES": espanhol,
+            "LYRICS_LANG": "en",
+        },
+    )
+
+    alterou, _texto = conversao_lrc.converter_letra_existente(
+        caminho, formato="lrc", local="embutida", idioma_alvo="pt"
+    )
+
+    assert alterou is False
+    assert _principal(caminho).strip() == MONO.strip()
+    audio = FLAC(caminho)
+    assert audio["LYRICS-ES"][0] == espanhol
+    assert audio["LYRICS_LANG"][0] == "en"
 
 
 def test_ttml_embutido_converte_principal_e_ttml_fica(tmp_path):

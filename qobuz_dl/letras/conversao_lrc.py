@@ -162,6 +162,31 @@ def _cobertura_combinada(fontes: list[list[tuple[int, str]]]) -> Counter[str]:
     return cobertura
 
 
+def _idioma_compativel(alvo: str, existente: str) -> bool:
+    """Compara idioma-base/região sem aceitar uma escrita incompatível."""
+    partes_alvo = [parte.lower() for parte in str(alvo or "").split("-") if parte]
+    partes_existente = [
+        parte.lower() for parte in str(existente or "").split("-") if parte
+    ]
+    if not partes_alvo or not partes_existente or partes_alvo[0] != partes_existente[0]:
+        return False
+    escrita_alvo = next(
+        (parte for parte in partes_alvo[1:] if len(parte) == 4 and parte.isalpha()),
+        None,
+    )
+    if escrita_alvo is None:
+        return True
+    escrita_existente = next(
+        (
+            parte
+            for parte in partes_existente[1:]
+            if len(parte) == 4 and parte.isalpha()
+        ),
+        None,
+    )
+    return escrita_existente == escrita_alvo
+
+
 def _completar_lrc(
     prioridade: list[tuple[int, str]], fontes: list[list[tuple[int, str]]]
 ) -> list[tuple[int, str]]:
@@ -227,7 +252,9 @@ def intercalar(
     return None
 
 
-def normalizar_bilingue(linhas: list[tuple[int, str]]) -> str | None:
+def normalizar_bilingue(
+    linhas: list[tuple[int, str]], *, word_sync: bool = False
+) -> str | None:
     """Bilíngue já intercalado (ou em blocos) -> timestamps iguais.
 
     Já igual: devolve como está. Intercalado com timestamps
@@ -241,19 +268,17 @@ def normalizar_bilingue(linhas: list[tuple[int, str]]) -> str | None:
         return None
     if tem_timestamps_iguais(linhas):
         return _texto_linhas(linhas)
+    tempos = [ms for ms, _ in linhas]
+    if tempos == sorted(tempos):
+        alinhadas = _alinhar_pares_lrc(linhas, word_sync=word_sync)
+        # Só classifica como bilíngue quando a proximidade temporal
+        # sustenta ao menos um par; versos restantes ficam intactos.
+        if tem_timestamps_iguais(alinhadas):
+            return _texto_linhas(alinhadas)
+        return None
     if len(linhas) % 2:
         return None
     metade = len(linhas) // 2
-    tempos = [ms for ms, _ in linhas]
-    if tempos == sorted(tempos):
-        saida: list[tuple[int, str]] = []
-        for indice in range(0, len(linhas), 2):
-            ms, original = linhas[indice]
-            _ms_trad, traducao = linhas[indice + 1]
-            saida.append((ms, original))
-            if traducao != original:
-                saida.append((ms, traducao))
-        return _texto_linhas(saida)
     # Blocos: um único reinício do relógio, exatamente na metade.
     reinicios = [
         indice
@@ -519,20 +544,30 @@ def converter_letra_existente(
     # false): campo separado/TTML traduzido não são incorporados à
     # principal; bilíngue já intercalada é só preservada/normalizada.
     quer_traducao = bool(str(idioma_alvo or "").strip())
-    alvo = (
-        (idioma_campo or str(idioma_alvo or "").strip().lower())
-        if quer_traducao
-        else ""
+    alvo = str(idioma_alvo or "").strip().lower() if quer_traducao else ""
+    campo_compativel = bool(
+        quer_traducao and idioma_campo and _idioma_compativel(alvo, idioma_campo)
     )
+    idioma_campo_traducao = idioma_campo if campo_compativel else ""
 
     principal = linhas_lrc(gravada["principal"], word_sync=word_sync)
     campo = linhas_lrc(gravada["campo_texto"], word_sync=word_sync)
+    campo_traducao = campo if campo_compativel else []
     do_sidecar = linhas_lrc(sidecar_lrc, word_sync=word_sync)
     idioma_sidecar = ""
     m = re.search(r"\[la:\s*([a-zA-Z+\-]+)\s*\]", sidecar_lrc)
     if m:
         idioma_sidecar = m.group(1).strip().lower()
-    fontes_embutidas = [principal, *([campo] if quer_traducao else [])]
+    idioma_sidecar_compativel = (
+        not quer_traducao
+        or not idioma_sidecar
+        or any(
+            _idioma_compativel(alvo, parte)
+            for parte in idioma_sidecar.split("+")
+            if parte
+        )
+    )
+    fontes_embutidas = [principal, *([campo_traducao] if campo_traducao else [])]
     textos_embutidos = _cobertura_combinada(fontes_embutidas)
     textos_sidecar = _cobertura_textos(do_sidecar)
     sidecar_cobre_embutida = not textos_embutidos or all(
@@ -553,7 +588,7 @@ def converter_letra_existente(
     )
     fontes_para_completar = _fontes_para_completar_lrc(
         principal,
-        campo,
+        campo_traducao,
         bilingue_marcado=bilingue_marcado_principal,
         principal_pode_inferir_bilingue=principal_pode_inferir_bilingue,
         quer_traducao=quer_traducao,
@@ -600,11 +635,12 @@ def converter_letra_existente(
         and do_sidecar
         and sidecar_pode_priorizar
         and not sidecar_explicitamente_mono
+        and idioma_sidecar_compativel
         and "+" in idioma_sidecar
     ):
         # A marca de idioma identifica pares explícitos; prefira esse
         # LRC alinhado se não for menos completo que a fonte embutida.
-        normalizado = normalizar_bilingue(do_sidecar)
+        normalizado = normalizar_bilingue(do_sidecar, word_sync=word_sync)
         if normalizado:
             linhas_sidecar = linhas_lrc(normalizado, word_sync=word_sync)
             if not sidecar_cobre_embutida:
@@ -625,16 +661,16 @@ def converter_letra_existente(
     ):
         # Principal já bilíngue: reutiliza os pares dela; intercalar o
         # campo separado de novo duplicaria cada verso traduzido.
-        bilingue = normalizar_bilingue(principal)
+        bilingue = normalizar_bilingue(principal, word_sync=word_sync)
         if bilingue:
             idioma_bilingue = gravada["idioma"]
             offset_colapsou_origem = offset_colapsou_principal
-    if bilingue is None and quer_traducao and principal and campo:
-        bilingue = intercalar(principal, campo)
+    if bilingue is None and quer_traducao and principal and campo_traducao:
+        bilingue = intercalar(principal, campo_traducao)
         if bilingue:
             original = gravada["idioma"].split("+")[0]
             idioma_bilingue = "+".join(
-                parte for parte in (original, idioma_campo) if parte
+                parte for parte in (original, idioma_campo_traducao) if parte
             )
             offset_colapsou_origem = offset_colapsou_principal
     if (
@@ -642,6 +678,7 @@ def converter_letra_existente(
         and do_sidecar
         and sidecar_pode_priorizar
         and not sidecar_explicitamente_mono
+        and idioma_sidecar_compativel
         and (
             (sidecar_pode_inferir_bilingue and tem_timestamps_iguais(do_sidecar))
             or "+" in idioma_sidecar
@@ -651,7 +688,7 @@ def converter_letra_existente(
             or (bilingue_marcado_principal and not principal)
         )
     ):
-        normalizado = normalizar_bilingue(do_sidecar)
+        normalizado = normalizar_bilingue(do_sidecar, word_sync=word_sync)
         if normalizado:
             linhas_sidecar = linhas_lrc(normalizado, word_sync=word_sync)
             if not sidecar_cobre_embutida:
@@ -670,7 +707,7 @@ def converter_letra_existente(
             or (principal_pode_inferir_bilingue and tem_timestamps_iguais(principal))
         )
     ):
-        bilingue = normalizar_bilingue(principal)
+        bilingue = normalizar_bilingue(principal, word_sync=word_sync)
         if bilingue:
             idioma_bilingue = gravada["idioma"]
             offset_colapsou_origem = offset_colapsou_principal
@@ -697,27 +734,33 @@ def converter_letra_existente(
     novas_tags: dict[str, str] = {}
 
     def _precisa_subir(atual: list[tuple[int, str]]) -> bool:
-        """Destino LRC vazio, monolíngue ou com timestamps diferentes."""
+        """Só promove uma candidata que preserve toda a cobertura atual."""
         if not atual:
             return True
-        if bilingue and not tem_timestamps_iguais(atual):
-            # Só sobe se o destino não é bilíngue de timestamps iguais;
-            # bilíngue marcado com tempos diferentes também corrige.
-            return True
-        if bilingue and _texto_linhas(atual) != bilingue:
-            # Bilíngue já igual, mas de outra fonte/conteúdo: não
-            # substitui letra boa por derivação local equivalente. Se a
-            # candidata contém todos os versos atuais e acrescenta os que
-            # faltam, porém, promove a cópia parcial.
+        if bilingue:
             atual_textos = _cobertura_textos(atual)
             candidata_textos = _cobertura_textos(
                 linhas_lrc(bilingue, word_sync=word_sync)
             )
-            return all(
+            # Uma correção de timestamp não justifica trocar a letra atual
+            # por outra com os mesmos versos; promove apenas conteúdo que
+            # contém tudo que já existe e acrescenta linhas/traduções. A
+            # exceção é a principal já marcada bilíngue com tempos separados:
+            # ela pode ser normalizada sem alterar os textos.
+            preserva = all(
                 candidata_textos[texto] >= quantidade
                 for texto, quantidade in atual_textos.items()
-            ) and sum(candidata_textos.values()) > sum(atual_textos.values())
-        return _texto_linhas(atual) != melhor_lrc and not atual
+            )
+            adiciona_conteudo = sum(candidata_textos.values()) > sum(
+                atual_textos.values()
+            )
+            normaliza_pares_marcados = (
+                bilingue_marcado_principal
+                and candidata_textos == atual_textos
+                and not tem_timestamps_iguais(atual)
+            )
+            return preserva and (adiciona_conteudo or normaliza_pares_marcados)
+        return False
 
     if quer_lrc_emb and _precisa_subir(principal):
         novas_tags["LYRICS"] = melhor_lrc
@@ -797,10 +840,12 @@ def converter_letra_existente(
                         melhor_lrc,
                         idioma=idioma_bilingue or gravada["idioma"],
                         traducao=(gravada["campo_texto"] or None)
-                        if quer_traducao and not bilingue
+                        if campo_compativel and not bilingue
                         else None,
                         idioma_traducao=(
-                            idioma_campo if quer_traducao and not bilingue else ""
+                            idioma_campo_traducao
+                            if campo_compativel and not bilingue
+                            else ""
                         ),
                     )
                     if derivada is not None:

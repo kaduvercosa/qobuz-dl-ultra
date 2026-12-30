@@ -228,7 +228,9 @@ class CredentialStore:
             if self._keyring_module is not None:
                 kr = self._keyring_module
             else:
-                import keyring as kr  # noqa: PLC0415 - extra opcional
+                import keyring  # noqa: PLC0415 - extra opcional
+
+                kr = keyring
             get_keyring = getattr(kr, "get_keyring", None)
             if callable(get_keyring):
                 nome = get_keyring().__class__.__name__.lower()
