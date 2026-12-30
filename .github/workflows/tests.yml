@@ -29,8 +29,11 @@ jobs:
     runs-on: ${{ matrix.os }}
     # Teto finito (o padrão é 360 min): job travado libera o runner
     # escasso. Não conta o tempo de fila — quem cancela job macOS sem
-    # runner em ~15 min é o GitHub, não este timeout.
-    timeout-minutes: ${{ matrix.os == 'ubuntu-latest' && 30 || 60 }}
+    # runner em ~15 min é o GitHub, não este timeout. Ubuntu em 60
+    # como o Windows: a suíte completa passou dos 30 min em
+    # 2026-12-30 e todos os jobs Ubuntu cancelavam no teto sem
+    # concluir (PR #155), desperdiçando o runner inteiro.
+    timeout-minutes: 60
     env:
       # Ferramentas reais (ffmpeg/Pillow/mutagen) obrigatórias SÓ no job
       # Linux/Python 3.12 (decisão de Eduardo, 2026-12-22): instalar o
