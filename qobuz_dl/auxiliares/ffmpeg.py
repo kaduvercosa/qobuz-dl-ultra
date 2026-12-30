@@ -720,12 +720,14 @@ async def remux_flac_async(
     arquivo temporário).
     """
     if info is None or not info.caminho:
-        loop = asyncio.get_running_loop()
-        info, _sonda = await loop.run_in_executor(
-            None,
-            lambda: preflight(
-                ("muxer:flac",), explicito=explicito, dirs_extra=dirs_extra
-            ),
+        from qobuz_dl.downloads.executors import rodar
+
+        info, _sonda = await rodar(
+            "pos",
+            preflight,
+            ("muxer:flac",),
+            explicito=explicito,
+            dirs_extra=dirs_extra,
         )
     assert info.caminho is not None
     args = [

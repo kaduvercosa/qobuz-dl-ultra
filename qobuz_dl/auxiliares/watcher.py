@@ -25,6 +25,8 @@ from qobuz_dl.retro_tagger import inject_lyrics_retroactively
 logger = logging.getLogger(__name__)
 
 AUDIO_EXTENSIONS = (".flac", ".mp3")
+MAX_EVENT_QUEUE = 32
+MAX_PENDING_DIRS = 32
 
 
 class _NewAudioFileHandler(FileSystemEventHandler):
@@ -35,11 +37,24 @@ class _NewAudioFileHandler(FileSystemEventHandler):
     do lado async, em watch_directory() abaixo.
     """
 
-    def __init__(self, loop: Any, queue: asyncio.Queue[str]):
+    def __init__(self, loop: Any, queue: asyncio.Queue[str], overflow_root: str = ""):
         """Initialize file watcher with asyncio loop and queue for new audio files."""
         super().__init__()
         self._loop = loop
         self._queue = queue
+        self._overflow_root = overflow_root
+
+    def _enqueue_on_loop(self, directory: str) -> None:
+        """Bound event backlog; overflow schedules one safe root rescan."""
+        if self._queue.full():
+            while not self._queue.empty():
+                self._queue.get_nowait()
+            self._queue.put_nowait(self._overflow_root or directory)
+            logger.warning(
+                "Watcher event backlog reached its limit; scheduling a root rescan."
+            )
+            return
+        self._queue.put_nowait(directory)
 
     def _enqueue(self, path: str) -> None:
         """Add file to processing queue."""
@@ -48,7 +63,7 @@ class _NewAudioFileHandler(FileSystemEventHandler):
         # call_soon_threadsafe e' obrigatorio aqui: a callback do watchdog
         # roda numa thread separada da do asyncio, entao um
         # queue.put_nowait() direto NAO seria thread-safe.
-        self._loop.call_soon_threadsafe(self._queue.put_nowait, os.path.dirname(path))
+        self._loop.call_soon_threadsafe(self._enqueue_on_loop, os.path.dirname(path))
 
     def on_created(self, event: Any) -> None:
         """Handle file creation event."""
@@ -96,9 +111,9 @@ async def watch_directory(
         raise NotADirectoryError(f"Pasta não encontrada: {directory}")
 
     loop = asyncio.get_running_loop()
-    queue: asyncio.Queue[str] = asyncio.Queue()
+    queue: asyncio.Queue[str] = asyncio.Queue(maxsize=MAX_EVENT_QUEUE)
 
-    handler = _NewAudioFileHandler(loop, queue)
+    handler = _NewAudioFileHandler(loop, queue, overflow_root=directory)
     observer = Observer()
     observer.schedule(handler, directory, recursive=True)
     observer.start()
@@ -115,13 +130,29 @@ async def watch_directory(
         )
     )
 
-    pending_dirs = set()
+    pending_dirs: set[str] = set()
+    root_key = os.path.normcase(os.path.abspath(directory))
+
+    def _registrar_pasta(alvo: str) -> None:
+        """Bound the debounce set too; overflow collapses to one root scan."""
+        alvo_key = os.path.normcase(os.path.abspath(alvo))
+        pendentes_keys = {
+            os.path.normcase(os.path.abspath(pendente)) for pendente in pending_dirs
+        }
+        if root_key in pendentes_keys or alvo_key in pendentes_keys:
+            return
+        if alvo_key == root_key or len(pending_dirs) >= MAX_PENDING_DIRS:
+            pending_dirs.clear()
+            pending_dirs.add(directory)
+            return
+        pending_dirs.add(alvo)
+
     try:
         while True:
             # Espera o primeiro evento -- bloqueia indefinidamente sem
             # consumir CPU à toa enquanto nada está acontecendo.
             first_dir = await queue.get()
-            pending_dirs.add(first_dir)
+            _registrar_pasta(first_dir)
 
             # Debounce: continua acumulando pastas afetadas enquanto
             # eventos novos chegarem dentro da janela; só processa quando
@@ -137,7 +168,7 @@ async def watch_directory(
                         next_dir = await asyncio.wait_for(
                             queue.get(), timeout=debounce_seconds
                         )
-                    pending_dirs.add(next_dir)
+                    _registrar_pasta(next_dir)
                 except asyncio.TimeoutError:
                     break
 

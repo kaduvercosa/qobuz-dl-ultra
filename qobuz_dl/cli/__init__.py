@@ -67,6 +67,7 @@ from qobuz_dl.configuracao.settings import (
     resolver_only_synced_lyrics,
 )
 from qobuz_dl.downloads.downloader import DEFAULT_FOLDER, DEFAULT_TRACK
+from qobuz_dl.downloads.executors import rodar
 from qobuz_dl.downloads.fileio import replace_atomic
 from qobuz_dl.nucleo.core import QobuzDL
 from qobuz_dl.ui.color import (
@@ -1284,7 +1285,7 @@ async def _oauth_auth_command(
         ui.warn("As credenciais anteriores foram preservadas.")
         return False
     try:
-        _write_config_secure(config, config_file)
+        await rodar("escrita", _write_config_secure, config, config_file)
     except OSError as exc:
         ui.error("Não foi possível salvar a configuração OAuth.")
         ui.detail(type(exc).__name__)
@@ -1539,7 +1540,7 @@ async def _auth_command(
                 ui.error("As alterações NÃO foram salvas.")
                 return False
             try:
-                _write_config_secure(config, config_file)
+                await rodar("escrita", _write_config_secure, config, config_file)
             except OSError:
                 ui.error("Não foi possível gravar o arquivo de configuração.")
                 ui.warn(
@@ -3007,8 +3008,12 @@ async def _initial_checks() -> None:
     # não abre a 1ª configuração. O parse de verdade acontece depois, igual.
     if argv and not _pede_reset(argv) and not any(a in ("-h", "--help") for a in argv):
         qobuz_dl_args().parse_args(argv)
-    if not os.path.isdir(CONFIG_PATH) or not os.path.isfile(CONFIG_FILE):
-        os.makedirs(CONFIG_PATH, exist_ok=True)
+    config_dir_exists, config_file_exists = await rodar(
+        "scan",
+        lambda: (os.path.isdir(CONFIG_PATH), os.path.isfile(CONFIG_FILE)),
+    )
+    if not config_dir_exists or not config_file_exists:
+        await rodar("escrita", os.makedirs, CONFIG_PATH, exist_ok=True)
         if not _pede_reset(argv) and not _dispensa_assistente(argv):
             _barrar_assistente_no_atalho()
             codigo = await _reset_config(CONFIG_FILE)
@@ -3587,8 +3592,9 @@ async def _async_main_sem_vigia() -> None:
 
     async def _async_check_updates() -> None:
         try:
-            loop = asyncio.get_running_loop()
-            await loop.run_in_executor(None, check_for_updates)
+            # A verificação de versão não deve inicializar o pool pesado:
+            # a primeira chamada fixa max_workers para o resto do processo.
+            await asyncio.to_thread(check_for_updates)
         except Exception as e:
             logger.debug(f"Checagem de atualização falhou: {e}")
 
@@ -4110,7 +4116,7 @@ async def _async_main_sem_vigia() -> None:
         sys.exit(0)
 
     if arguments.purge:
-        removed = _purge_databases(CONFIG_PATH, QOBUZ_DB)
+        removed = await rodar("escrita", _purge_databases, CONFIG_PATH, QOBUZ_DB)
         if removed:
             ui.ok(
                 "Bancos de dados deletados: "

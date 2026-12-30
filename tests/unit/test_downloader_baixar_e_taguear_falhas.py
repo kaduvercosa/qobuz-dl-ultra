@@ -63,10 +63,6 @@ async def test_sample_url_creates_missing_placeholder(monkeypatch, tmp_path):
     obj = make_obj(tmp_path, monkeypatch)
     monkeypatch.setattr(downloader.abort_event, "is_set", lambda: False)
 
-    async def fresh_url(*args, **kwargs):
-        return {"sample": True}
-
-    obj.client.get_track_url = fresh_url
     missing = []
     monkeypatch.setattr(
         downloader,
@@ -75,7 +71,13 @@ async def test_sample_url_creates_missing_placeholder(monkeypatch, tmp_path):
     )
 
     result = await obj._download_and_tag(
-        str(tmp_path), 1, {"url": "initial"}, metadata(), metadata(), True, False
+        str(tmp_path),
+        1,
+        {"url": "sample", "sample": True},
+        metadata(),
+        metadata(),
+        True,
+        False,
     )
     assert result is False
     assert len(missing) == 1

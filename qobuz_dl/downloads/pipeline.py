@@ -298,21 +298,33 @@ async def resolve_pending(results: list[Any]) -> list[Any]:
     """Aguarda as faixas que ficaram no pós e devolve o resultado final de cada uma.
 
     Tarefas que falharam entram como a exceção (igual ao ``run_bounded``).
-    Cancelamento cancela as tarefas restantes antes de propagar.
+    Cancelamento cancela as tarefas restantes antes de propagar. Não cria
+    tarefas novas: ``run_bounded`` já entregou no máximo ``limit`` tarefas;
+    aqui apenas aguardamos essas tarefas existentes, sem ``gather`` criando
+    fanout adicional.
     """
     pending = [(i, r) for i, r in enumerate(results) if isinstance(r, asyncio.Task)]
     if not pending:
         return results
+    tasks = [task for _, task in pending]
     try:
-        done = await asyncio.gather(*(t for _, t in pending), return_exceptions=True)
+        await asyncio.wait(tasks)
     except BaseException:
-        for _, task in pending:
+        for task in tasks:
             task.cancel()
-        await asyncio.gather(*(t for _, t in pending), return_exceptions=True)
+        await asyncio.wait(tasks)
+        for task in tasks:
+            try:
+                task.result()
+            except BaseException:
+                pass
         raise
     resolved = list(results)
-    for (index, _), value in zip(pending, done):
-        resolved[index] = value
+    for index, task in pending:
+        try:
+            resolved[index] = task.result()
+        except BaseException as exc:
+            resolved[index] = exc
     return resolved
 
 

@@ -14,6 +14,7 @@ from send2trash import send2trash
 
 from qobuz_dl import ui
 from qobuz_dl.auxiliares.executores import perguntar_async
+from qobuz_dl.downloads.executors import rodar
 from qobuz_dl.identidade import chave_texto as _chave_texto
 from qobuz_dl.playlist_links import remove_links, valid_links
 from qobuz_dl.ui.links import painel_com_links
@@ -345,10 +346,10 @@ async def sync_playlist(qobuz_dl, url, folder, auto_confirm=False):
         )
     )
 
-    os.makedirs(target_folder, exist_ok=True)
+    await rodar("escrita", os.makedirs, target_folder, exist_ok=True)
     ui.emit("")
     ui.step("[2/4] Escaneando pasta local...")
-    local_tracks, untagged = await asyncio.to_thread(_scan_local_tracks, target_folder)
+    local_tracks, untagged = await rodar("scan", _scan_local_tracks, target_folder)
     ap.emitir(
         ap.texto(
             f"Encontradas {len(local_tracks)} faixas com tag de ID localmente.",
@@ -503,10 +504,10 @@ async def sync_playlist(qobuz_dl, url, folder, auto_confirm=False):
     else:
         # Só remove órfãos depois que as novas faixas estão seguras. A lixeira
         # mantém a operação recuperável caso a seleção tenha sido incorreta.
-        def _remove_orphan(path):
+        async def _remove_orphan(path):
             """Remove orphaned file from playlist sync."""
             try:
-                send2trash(path)
+                await rodar("escrita", send2trash, path)
                 ui.skip(f"Enviado à lixeira: {os.path.basename(path)}")
                 return True
             except OSError as trash_error:
@@ -515,7 +516,7 @@ async def sync_playlist(qobuz_dl, url, folder, auto_confirm=False):
                     f"({trash_error}); removendo diretamente."
                 )
                 try:
-                    os.remove(path)
+                    await rodar("escrita", os.remove, path)
                     ui.skip(f"Removido diretamente: {os.path.basename(path)}")
                     return True
                 except OSError as remove_error:
@@ -524,7 +525,7 @@ async def sync_playlist(qobuz_dl, url, folder, auto_confirm=False):
 
         for tid in to_delete_ids:
             fpath = local_tracks[tid]
-            audio_removed = _remove_orphan(fpath)
+            audio_removed = await _remove_orphan(fpath)
             if audio_removed:
                 deleted_count += 1
             else:
@@ -532,17 +533,19 @@ async def sync_playlist(qobuz_dl, url, folder, auto_confirm=False):
 
             for extensao in (".lrc", ".ttml"):
                 sidecar_path = os.path.splitext(fpath)[0] + extensao
-                if os.path.isfile(sidecar_path) and not _remove_orphan(sidecar_path):
+                if await rodar(
+                    "scan", os.path.isfile, sidecar_path
+                ) and not await _remove_orphan(sidecar_path):
                     deletions_ok = False
 
-        remove_links(target_folder, orphan_links)
+        await rodar("escrita", remove_links, target_folder, orphan_links)
 
-        await asyncio.to_thread(
-            _clean_empty_dirs, target_folder, exclude_dirs={"_Playlists"}
+        await rodar(
+            "escrita", _clean_empty_dirs, target_folder, exclude_dirs={"_Playlists"}
         )
 
     if not getattr(qobuz_dl, "no_m3u_for_playlists", False):
-        make_m3u(target_folder, remote_items)
+        await rodar("escrita", make_m3u, target_folder, remote_items)
 
     ui.emit("")
     ap.emitir(

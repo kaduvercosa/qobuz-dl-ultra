@@ -31,7 +31,7 @@ from qobuz_dl.paths import caminho_para_acesso_windows, resolve_library_director
 
 
 def library_db_path(config_path: Optional[str] = None) -> str:
-    """``library.db`` mora ao lado do config.ini (``$CONFIG_DIR/qobuz-dl``)."""
+    """Monta o caminho ao lado do config.ini; não consulta nem altera o disco."""
     if config_path is None:
         from qobuz_dl.utils import get_config_paths
 
@@ -150,6 +150,7 @@ async def cmd_scan(
     lib: Optional[LibraryDB] = None,
 ) -> int:
     root = resolve_library_directory(getattr(args, "DIR", None), directory)
+    # async-audit: accept[async-bloqueio-indireto] — só monta o caminho da base; não consulta o disco.
     lib = lib or LibraryDB(library_db_path())
     dry = bool(getattr(args, "dry_run", False))
 
@@ -369,6 +370,7 @@ async def _library_review(
         ]
 
     if getattr(args, "catalog", False):
+        # async-audit: accept[async-bloqueio-indireto] — só monta o caminho da base; não consulta o disco.
         path = lib.path if lib is not None else library_db_path()
         catalog = _ReadOnlyLibraryIndex(path) if os.path.isfile(path) else None
         if catalog is None:
@@ -470,6 +472,7 @@ async def cmd_library(
     if action == "review":
         return await _library_review(args, directory=directory, lib=lib)
 
+    # async-audit: accept[async-bloqueio-indireto] — só monta o caminho da base; não consulta o disco.
     lib = lib or LibraryDB(library_db_path())
     if como_json and action in ("reset-stuck", "unmark"):
         ui.error(f"--json não se aplica a '{action}' (ele altera o catálogo).")
@@ -635,13 +638,19 @@ async def cmd_library(
             ui.emit_json(dados)
             return 0
         destino = destino or "favoritos-qobuz.json"
-        if os.path.exists(destino):
-            ui.error(f"Já existe: {destino} (não sobrescrevo; escolha outro nome)")
-            return 1
-        try:
+
+        def _gravar_favoritos() -> None:
             with open(destino, "x", encoding="utf-8") as arquivo:
                 _json.dump(dados, arquivo, ensure_ascii=False, indent=2)
                 arquivo.write("\n")
+
+        try:
+            from qobuz_dl.downloads.executors import rodar
+
+            await rodar("escrita", _gravar_favoritos)
+        except FileExistsError:
+            ui.error(f"Já existe: {destino} (não sobrescrevo; escolha outro nome)")
+            return 1
         except OSError as erro:
             ui.error(f"Não consegui gravar {destino}: {erro}")
             return 1
@@ -729,6 +738,7 @@ async def cmd_sync_favorites(
     sleep=asyncio.sleep,
 ) -> int:
     """Synchronize Qobuz favorites and optionally download pending albums."""
+    # async-audit: accept[async-bloqueio-indireto] — só monta o caminho da base; não consulta o disco.
     lib = lib or LibraryDB(library_db_path())
     download_new = bool(getattr(args, "download_new", False))
     download_missing = bool(getattr(args, "download_missing", False))

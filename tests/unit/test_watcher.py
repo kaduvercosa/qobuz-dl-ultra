@@ -124,6 +124,18 @@ class TestNewAudioFileHandler:
         handler.on_moved(evento)
         assert fila.get_nowait() == "/musicas/Artista/Album"
 
+    def test_backlog_cheio_colapsa_para_uma_varredura_da_raiz(self):
+        fila = asyncio.Queue(maxsize=1)
+        handler = watcher._NewAudioFileHandler(
+            _LoopFalso(), fila, overflow_root="/musicas"
+        )
+
+        handler.on_created(_evento("/musicas/Artista 1/Album/Faixa.flac"))
+        handler.on_created(_evento("/musicas/Artista 2/Album/Faixa.flac"))
+
+        assert fila.qsize() == 1
+        assert fila.get_nowait() == "/musicas"
+
     def test_on_moved_de_diretorio_e_ignorado(self):
         fila = asyncio.Queue()
         handler = watcher._NewAudioFileHandler(_LoopFalso(), fila)
@@ -218,6 +230,34 @@ class TestWatchDirectoryDebounce:
         # pending_dirs e' um set processado em ordem (sorted) -- as duas
         # pastas do batch, cada uma com sua propria chamada.
         assert sorted(chamadas) == sorted([str(subpasta_a), str(subpasta_b)])
+
+    async def test_evento_repetido_no_limite_nao_colapsa_para_raiz(
+        self, tmp_path, monkeypatch
+    ):
+        observer_falso = _ObserverFalso()
+        monkeypatch.setattr(watcher, "Observer", lambda: observer_falso)
+        chamadas = []
+
+        async def inject_falso(directory_path, **kwargs):
+            chamadas.append(directory_path)
+
+        monkeypatch.setattr(watcher, "inject_lyrics_retroactively", inject_falso)
+        task = asyncio.create_task(
+            watcher.watch_directory(str(tmp_path), debounce_seconds=0.05)
+        )
+        await asyncio.sleep(0.02)
+        handler = observer_falso.handler
+        pastas = [tmp_path / f"Album-{i:02}" for i in range(watcher.MAX_PENDING_DIRS)]
+        for pasta in pastas:
+            handler.on_created(_evento(str(pasta / "01.flac")))
+            await asyncio.sleep(0)
+        handler.on_created(_evento(str(pastas[0] / "02.flac")))
+        await asyncio.sleep(0)
+
+        await self._rodar_e_encerrar(task, espera=0.12)
+
+        assert len(chamadas) == watcher.MAX_PENDING_DIRS
+        assert str(tmp_path) not in chamadas
 
     async def test_falha_numa_pasta_nao_impede_as_outras(self, tmp_path, monkeypatch):
         observer_falso = _ObserverFalso()

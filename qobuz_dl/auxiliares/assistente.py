@@ -40,6 +40,7 @@ import httpx
 
 from qobuz_dl import auth as _auth
 from qobuz_dl import perfil, ui
+from qobuz_dl.auxiliares.executores import perguntar_async
 from qobuz_dl.config_padroes import preencher
 from qobuz_dl.constants import DEFAULT_FOLDER, DEFAULT_TRACK
 from qobuz_dl.paths import (
@@ -260,6 +261,16 @@ def _perguntar(*linhas: str) -> str:
         ui.emit_always(linha)
     try:
         return input(_accent("- ")).strip()
+    except (EOFError, KeyboardInterrupt) as exc:
+        raise _Interrompido from exc
+
+
+async def _perguntar_async(*linhas: str) -> str:
+    """Mesma pergunta que ``_perguntar``, mas sem bloquear o event loop."""
+    for linha in linhas:
+        ui.emit_always(linha)
+    try:
+        return (await perguntar_async(_accent("- "))).strip()
     except (EOFError, KeyboardInterrupt) as exc:
         raise _Interrompido from exc
 
@@ -739,15 +750,14 @@ async def _tentar_manual(
     )
     ui.emit_always("")
     email = (
-        _perguntar(
+        await _perguntar_async(
             f"E-mail da conta Qobuz [{estado.email}]"
             if estado.email
             else "E-mail da conta Qobuz"
         )
-        or estado.email
-    )
+    ) or estado.email
     ui.emit_always("")
-    token = _perguntar("Token do Web Player")
+    token = await _perguntar_async("Token do Web Player")
     if not email or not token:
         ui.emit_always("")
         ui.warn("E-mail e token são necessários para o login manual.")

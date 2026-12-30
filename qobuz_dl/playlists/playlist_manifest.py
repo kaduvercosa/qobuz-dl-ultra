@@ -117,7 +117,9 @@ async def export_qobuz_playlist(
         "tracks": tracks,
     }
     try:
-        _write_json(output_path, payload, force=force)
+        from qobuz_dl.downloads.executors import rodar
+
+        await rodar("escrita", _write_json, output_path, payload, force=force)
     except FileExistsError:
         raise ValueError(
             f"O arquivo já existe: {output_path}. Use --force para substituí-lo."

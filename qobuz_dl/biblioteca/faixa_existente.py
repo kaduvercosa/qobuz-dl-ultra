@@ -371,14 +371,17 @@ async def _indice_em_dia(db_path: Any, raiz: Any) -> str:
         _trava = asyncio.Lock()
     async with _trava:
         if chave not in _atualizados:
-            primeira = not os.path.exists(index_path)
+            from qobuz_dl.downloads.executors import rodar
+
+            primeira = not await rodar("scan", os.path.exists, index_path)
             if primeira:
                 _avisar(
                     "Indexando a biblioteca",
                     "só na primeira vez; depois só os arquivos novos",
                 )
             inicio = time.monotonic()
-            stats = await asyncio.to_thread(
+            stats = await rodar(
+                "scan",
                 _atualizar_indice,
                 str(raiz),
                 index_path,
