@@ -1,0 +1,432 @@
+"""Letras LRC/Neutron: padrão lrc+embutida, word-sync desligado.
+
+Existente monolíngue sobe p/ LRC bilíngue intercalada com timestamps
+iguais (tradução sincronizada de outra fonte, TTML/campo separado/
+sidecar já gravados), --force converte localmente quando a candidata
+nova não serve, TTML não vence com o padrão LRC, explícito
+ttml/ambos é preservado e destino fora da escolha nunca é apagado.
+"""
+
+import configparser
+import os
+from types import SimpleNamespace
+from unittest.mock import MagicMock
+
+import pytest
+from mutagen.flac import FLAC
+
+from qobuz_dl import retro_tagger as rt
+from qobuz_dl.config_padroes import CONFIG_PADROES, TABELA
+from qobuz_dl.letras import conversao_lrc
+from qobuz_dl.lyrics_engine import LyricsCandidate, LyricsEngine
+from qobuz_dl.settings import QobuzDLSettings
+
+from .test_metadata_tagging import _flac_minimo
+
+pytestmark = pytest.mark.unit
+
+MONO = "[00:01.00]Hello world\n[00:05.00]Second line\n"
+CAMPO_PT = "[00:01.40]Olá mundo\n[00:05.40]Segunda linha\n"
+BILINGUE = (
+    "[00:01.00]Hello world\n[00:01.00]Olá mundo\n"
+    "[00:05.00]Second line\n[00:05.00]Segunda linha\n"
+)
+TTML_BILINGUE = """<?xml version="1.0" encoding="UTF-8"?>
+<tt xmlns="http://www.w3.org/ns/ttml" xmlns:itunes="http://music.apple.com/lyric-ttml-internal" xmlns:ttm="http://www.w3.org/ns/ttml#metadata" xml:lang="en">
+<head><metadata><iTunesMetadata xmlns="http://music.apple.com/lyric-ttml-internal">
+<translations><translation xml:lang="pt-BR" type="subtitle">
+<text for="L1">Olá mundo</text><text for="L2">Segunda linha</text>
+</translation></translations></iTunesMetadata></metadata></head>
+<body><div><p begin="00:01.000" end="00:04.000" itunes:key="L1">Hello world</p>
+<p begin="00:05.000" end="00:08.000" itunes:key="L2">Second line</p></div></body></tt>
+"""
+
+
+def _flac(tmp_path, tags=None, nome="faixa.flac"):
+    caminho = _flac_minimo(tmp_path / nome)
+    audio = FLAC(caminho)
+    audio["TITLE"] = ["Faixa"]
+    audio["ARTIST"] = ["Artista"]
+    for chave, valor in (tags or {}).items():
+        audio[chave] = [valor]
+    audio.save()
+    return caminho
+
+
+def _principal(caminho):
+    return FLAC(caminho)["LYRICS"][0]
+
+
+# ------------------------------------------------------------------ padrão
+def test_padrao_lrc_embutida_word_sync_desligado_e_fetch_ligado():
+    settings = QobuzDLSettings()
+    assert settings.lyrics_format == "lrc"
+    assert settings.lyrics_location == "embutida"
+    assert settings.lyrics_word_sync is False
+    assert CONFIG_PADROES["lyrics_format"] == "lrc"
+    assert CONFIG_PADROES["lyrics_location"] == "embutida"
+    assert CONFIG_PADROES["lyrics_word_sync"] == "false"
+    assert TABELA["fetch_lyrics"].padrao == "true"
+    from qobuz_dl.cli import CliConfig
+
+    assert CliConfig().fetch_lyrics is True
+
+
+def test_config_exemplo_traz_padrao_completo():
+    caminho = os.path.join(
+        os.path.dirname(__file__), "..", "..", "docs", "config.example.ini"
+    )
+    with open(caminho, encoding="utf-8") as arquivo:
+        texto = arquivo.read()
+    assert "fetch_lyrics = true" in texto
+    assert "lyrics_format = lrc" in texto
+    assert "lyrics_location = embutida" in texto
+    assert "lyrics_word_sync = false" in texto
+
+
+def test_fetch_lyrics_explicito_desligado_e_preservado():
+    from qobuz_dl.cli import _load_cli_config
+
+    for valores, esperado in (
+        ({}, True),
+        ({"fetch_lyrics": "false"}, False),
+        ({"lyrics": "false"}, False),
+        ({"lyrics": "true", "fetch_lyrics": "false"}, True),
+    ):
+        cfg = configparser.ConfigParser(interpolation=None)
+        cfg["qobuz"] = {
+            "email": "",
+            "default_limit": "500",
+            "default_quality": "27",
+            "app_id": "",
+            "secrets": "",
+            **valores,
+        }
+        carregado = _load_cli_config(cfg, 0.0, persistir=False)
+        assert carregado.fetch_lyrics is esperado
+
+
+# ------------------------------------------------------------------ puro
+def test_intercalar_campo_com_timestamps_diferentes():
+    original = conversao_lrc.linhas_lrc(MONO)
+    traducao = conversao_lrc.linhas_lrc(CAMPO_PT)
+    assert conversao_lrc.intercalar(original, traducao) == BILINGUE.strip()
+
+
+def test_intercalar_ambiguo_nao_gera_nada():
+    original = conversao_lrc.linhas_lrc(MONO)
+    traducao = conversao_lrc.linhas_lrc("[00:02.00]Só uma\n")
+    assert conversao_lrc.intercalar(original, traducao) is None
+
+
+def test_normalizar_timestamps_diferentes_e_blocos():
+    diferente = conversao_lrc.linhas_lrc(
+        "[00:01.00]Hello world\n[00:01.40]Olá mundo\n"
+        "[00:05.00]Second line\n[00:05.40]Segunda linha\n"
+    )
+    assert conversao_lrc.normalizar_bilingue(diferente) == BILINGUE.strip()
+    blocos = conversao_lrc.linhas_lrc(MONO + CAMPO_PT)
+    assert conversao_lrc.normalizar_bilingue(blocos) == BILINGUE.strip()
+
+
+# ------------------------------------------------------------------ conversão
+def test_campo_separado_sobe_principal_sem_apagar_campo(tmp_path):
+    caminho = _flac(
+        tmp_path,
+        {
+            "LYRICS": MONO,
+            "LYRICS-PT": CAMPO_PT,
+            "LYRICS_LANG": "en",
+            "LYRICS_SOURCE": "qobuz",
+        },
+    )
+    alterou, texto = rt._aplicar_derivados_da_letra(caminho, QobuzDLSettings())
+    assert alterou is True
+    assert "bilíngue" in texto
+    assert _principal(caminho) == BILINGUE.strip()
+    audio = FLAC(caminho)
+    assert audio["LYRICS-PT"][0] == CAMPO_PT  # campo preservado
+    assert audio["LYRICS_LANG"][0] == "en+pt"
+    assert audio["LYRICS_BILINGUAL"][0] == "1"
+    # Idempotente.
+    assert rt._aplicar_derivados_da_letra(caminho, QobuzDLSettings())[0] is False
+
+
+def test_ttml_embutido_converte_principal_e_ttml_fica(tmp_path):
+    caminho = _flac(
+        tmp_path,
+        {"LYRICS": MONO, "LYRICS_TTML": TTML_BILINGUE, "LYRICS_LANG": "en"},
+    )
+    alterou, _texto = rt._aplicar_derivados_da_letra(caminho, QobuzDLSettings())
+    assert alterou is True
+    assert _principal(caminho) == BILINGUE.strip()
+    assert FLAC(caminho)["LYRICS_TTML"][0] == TTML_BILINGUE
+
+
+def test_ttml_explicito_preserva_principal_e_destino(tmp_path):
+    caminho = _flac(
+        tmp_path,
+        {"LYRICS": MONO, "LYRICS_TTML": TTML_BILINGUE, "LYRICS_LANG": "en"},
+    )
+    settings = QobuzDLSettings(lyrics_format="ttml", lyrics_location="embutida")
+    alterou, _texto = rt._aplicar_derivados_da_letra(caminho, settings)
+    assert alterou is False
+    assert _principal(caminho) == MONO  # fora da escolha: intocada
+    assert FLAC(caminho)["LYRICS_TTML"][0] == TTML_BILINGUE
+
+
+def test_ambos_completa_lrc_e_preserva_ttml(tmp_path):
+    caminho = _flac(
+        tmp_path,
+        {"LYRICS": MONO, "LYRICS_TTML": TTML_BILINGUE, "LYRICS_LANG": "en"},
+    )
+    settings = QobuzDLSettings(lyrics_format="ambos", lyrics_location="ambos")
+    alterou, _texto = rt._aplicar_derivados_da_letra(caminho, settings)
+    assert alterou is True
+    assert _principal(caminho) == BILINGUE.strip()
+    assert FLAC(caminho)["LYRICS_TTML"][0] == TTML_BILINGUE
+    sidecar = os.path.splitext(caminho)[0] + ".lrc"
+    with open(sidecar, encoding="utf-8") as arquivo:
+        assert "Olá mundo" in arquivo.read()
+
+
+def test_sidecar_bilingue_usado_e_fora_da_escolha_intocado(tmp_path):
+    caminho = _flac(tmp_path, {"LYRICS": MONO, "LYRICS_LANG": "en"})
+    sidecar = os.path.splitext(caminho)[0] + ".lrc"
+    conteudo = "[la:en+pt]\n" + BILINGUE
+    with open(sidecar, "w", encoding="utf-8") as arquivo:
+        arquivo.write(conteudo)
+    alterou, _texto = rt._aplicar_derivados_da_letra(caminho, QobuzDLSettings())
+    assert alterou is True
+    assert _principal(caminho) == BILINGUE.strip()
+    with open(sidecar, encoding="utf-8") as arquivo:
+        assert arquivo.read() == conteudo  # destino arquivo não escolhido
+
+
+def test_sidecar_completado_conforme_destino_arquivo(tmp_path):
+    caminho = _flac(
+        tmp_path,
+        {"LYRICS": BILINGUE, "LYRICS_LANG": "en+pt", "LYRICS_BILINGUAL": "1"},
+    )
+    sidecar = os.path.splitext(caminho)[0] + ".lrc"
+    with open(sidecar, "w", encoding="utf-8") as arquivo:
+        arquivo.write(MONO)
+    settings = QobuzDLSettings(lyrics_format="lrc", lyrics_location="arquivo")
+    alterou, _texto = rt._aplicar_derivados_da_letra(caminho, settings)
+    assert alterou is True
+    with open(sidecar, encoding="utf-8") as arquivo:
+        assert "Olá mundo" in arquivo.read()
+    assert _principal(caminho) == BILINGUE  # embutida fora da escolha
+
+
+def test_timestamps_diferentes_na_principal_corrigidos(tmp_path):
+    diferente = (
+        "[00:01.00]Hello world\n[00:01.40]Olá mundo\n"
+        "[00:05.00]Second line\n[00:05.40]Segunda linha\n"
+    )
+    caminho = _flac(
+        tmp_path,
+        {"LYRICS": diferente, "LYRICS_LANG": "en+pt", "LYRICS_BILINGUAL": "1"},
+    )
+    alterou, _texto = rt._aplicar_derivados_da_letra(caminho, QobuzDLSettings())
+    assert alterou is True
+    assert _principal(caminho) == BILINGUE.strip()
+
+
+def test_word_sync_desligado_tira_marcas_de_palavra(tmp_path):
+    com_palavra = "[00:01.00]<00:01.00>Hello <00:01.50>world\n"
+    caminho = _flac(tmp_path, {"LYRICS": com_palavra, "LYRICS_LANG": "en"})
+    alterou, _texto = rt._aplicar_derivados_da_letra(caminho, QobuzDLSettings())
+    assert alterou is True
+    assert _principal(caminho) == "[00:01.00]Hello world"
+    # Explícito ligado: preserva.
+    caminho2 = _flac(
+        tmp_path, {"LYRICS": com_palavra, "LYRICS_LANG": "en"}, nome="outra.flac"
+    )
+    settings = QobuzDLSettings(lyrics_word_sync=True)
+    rt._aplicar_derivados_da_letra(caminho2, settings)
+    assert "<00:01.50>" in _principal(caminho2)
+
+
+def test_neutron_letra_a_letra_e_sidecar_viram_linha_por_linha(tmp_path):
+    # Neutron não lê sincronia por palavra/letra: candidata/existente
+    # bilíngue com marcas <mm:ss> na principal E no sidecar sai LRC
+    # por linha, original/tradução no mesmo timestamp, nos dois
+    # destinos escolhidos; cabeçalho do sidecar é preservado.
+    com_letra = (
+        "[00:01.00]<00:01.00>H<00:01.10>ello <00:01.50>world\n"
+        "[00:01.00]<00:01.00>Olá <00:01.50>mundo\n"
+        "[00:05.00]<00:05.00>Second <00:05.50>line\n"
+        "[00:05.00]<00:05.00>Segunda <00:05.50>linha\n"
+    )
+    caminho = _flac(
+        tmp_path,
+        {"LYRICS": com_letra, "LYRICS_LANG": "en+pt", "LYRICS_BILINGUAL": "1"},
+    )
+    sidecar = os.path.splitext(caminho)[0] + ".lrc"
+    with open(sidecar, "w", encoding="utf-8") as arquivo:
+        arquivo.write("[by:Teste]\n[la:en+pt]\n" + com_letra)
+    settings = QobuzDLSettings(lyrics_location="ambos")
+    assert settings.lyrics_word_sync is False
+    alterou, _texto = rt._aplicar_derivados_da_letra(caminho, settings)
+    assert alterou is True
+    assert _principal(caminho) == BILINGUE.strip()
+    with open(sidecar, encoding="utf-8") as arquivo:
+        texto_sidecar = arquivo.read()
+    assert "<00:" not in texto_sidecar
+    assert texto_sidecar == "[by:Teste]\n[la:en+pt]\n" + BILINGUE
+    # Idempotente: segunda vez não altera.
+    alterou2, _texto2 = rt._aplicar_derivados_da_letra(caminho, settings)
+    assert alterou2 is False
+
+
+def test_word_sync_explicito_preserva_sidecar(tmp_path):
+    com_palavra = "[00:01.00]<00:01.00>Hello <00:01.50>world\n"
+    caminho = _flac(tmp_path, {"LYRICS": MONO, "LYRICS_LANG": "en"})
+    sidecar = os.path.splitext(caminho)[0] + ".lrc"
+    with open(sidecar, "w", encoding="utf-8") as arquivo:
+        arquivo.write(com_palavra)
+    settings = QobuzDLSettings(lyrics_location="arquivo", lyrics_word_sync=True)
+    rt._aplicar_derivados_da_letra(caminho, settings)
+    with open(sidecar, encoding="utf-8") as arquivo:
+        assert "<00:01.50>" in arquivo.read()
+
+
+def test_ambiguo_e_vazio_nunca_apagam_existente(tmp_path):
+    caminho = _flac(
+        tmp_path,
+        {"LYRICS": MONO, "LYRICS-PT": "[00:02.00]Só uma\n", "LYRICS_LANG": "en"},
+    )
+    rt._aplicar_derivados_da_letra(caminho, QobuzDLSettings())
+    assert _principal(caminho) == MONO
+
+
+# ------------------------------------------------------------------ ranking
+def _engine():
+    return LyricsEngine(session=MagicMock(), settings=QobuzDLSettings())
+
+
+def test_traduzida_vence_monolingue_mesmo_de_rank_pior():
+    engine = _engine()
+    candidata = LyricsCandidate(
+        BILINGUE,
+        "Musixmatch",
+        True,
+        language="en+pt",
+        bilingual=True,
+        translation_kind="humana",
+    )
+    # Existente monolíngue do Qobuz: rank 2, tipo nenhuma.
+    assert engine._candidata_melhor(candidata, "_provider_musixmatch", 2, "nenhuma")
+    assert engine._candidata_final_melhor(candidata, 2, "nenhuma")
+    assert engine._provedor_pode_melhorar("_provider_musixmatch", 2, "nenhuma")
+    # Monolíngue de rank pior continua fora.
+    mono = LyricsCandidate(MONO, "Musixmatch", True, language="en")
+    assert not engine._candidata_melhor(mono, "_provider_musixmatch", 2, "nenhuma")
+    assert not engine._candidata_final_melhor(mono, 2, "nenhuma")
+
+
+def test_humana_vence_automatica_e_humana_gravada_nao_sai():
+    engine = _engine()
+    humana = LyricsCandidate(
+        BILINGUE,
+        "Musixmatch",
+        True,
+        language="en+pt",
+        bilingual=True,
+        translation_kind="humana",
+    )
+    automatica = LyricsCandidate(
+        BILINGUE,
+        "Qobuz",
+        True,
+        language="en+pt",
+        bilingual=True,
+        translation_kind="automatica",
+    )
+    assert engine._candidata_final_melhor(humana, 2, "automatica")
+    assert not engine._candidata_final_melhor(automatica, 3, "humana")
+    mono = LyricsCandidate(MONO, "Qobuz", True, language="en")
+    assert not engine._candidata_final_melhor(mono, 3, "humana")
+
+
+# ------------------------------------------------------------------ retroativo
+class _EngineFake:
+    def __init__(self, resultado):
+        self.resultado = resultado
+        self.chamadas = []
+
+    def fetch_and_inject(self, **kw):
+        self.chamadas.append(kw)
+        return dict(self.resultado)
+
+    def close(self):
+        pass
+
+
+async def _rodar_retro(tmp_path, monkeypatch, caminho, engine, *, force=False):
+    monkeypatch.setattr(rt.ui, "emit", lambda texto="", end="\n": None)
+    monkeypatch.setattr(rt, "LyricsEngine", lambda *a, **k: engine)
+
+    async def buscar(cli, tid, language=None):
+        if language:
+            return {"translation": None}
+        return {
+            "original": {
+                "lang": "en",
+                "lines": [
+                    {"start": 1000, "line": "Hello world"},
+                    {"start": 5000, "line": "Second line"},
+                ],
+            }
+        }
+
+    monkeypatch.setattr(rt, "fetch_qobuz_lyrics_raw", buscar)
+    return await rt.process_retroactive_lyrics_async(
+        str(tmp_path),
+        SimpleNamespace(),
+        settings=QobuzDLSettings(),
+        force=force,
+    )
+
+
+async def test_retro_monolingue_procura_traducao_sincronizada(tmp_path, monkeypatch):
+    caminho = _flac(
+        tmp_path,
+        {
+            "LYRICS": MONO,
+            "LYRICS_LANG": "en",
+            "LYRICS_SOURCE": "qobuz",
+            "QOBUZTRACKID": "100",
+        },
+    )
+    engine = _EngineFake(
+        {
+            "success": True,
+            "source": "Musixmatch",
+            "language": "en+pt",
+            "synchronized": True,
+            "bilingual": True,
+            "translation_kind": "humana",
+        }
+    )
+    stats = await _rodar_retro(tmp_path, monkeypatch, caminho, engine)
+    assert engine.chamadas, "cascata de tradução não foi consultada"
+    assert stats["updated_to_bilingual"] == 1
+
+
+async def test_retro_force_sem_candidata_converte_local(tmp_path, monkeypatch):
+    caminho = _flac(
+        tmp_path,
+        {
+            "LYRICS": MONO,
+            "LYRICS-PT": CAMPO_PT,
+            "LYRICS_LANG": "en",
+            "LYRICS_SOURCE": "qobuz",
+            "QOBUZTRACKID": "100",
+        },
+    )
+    engine = _EngineFake({"success": False, "synchronized": False, "bilingual": False})
+    stats = await _rodar_retro(tmp_path, monkeypatch, caminho, engine, force=True)
+    assert _principal(caminho) == BILINGUE.strip()
+    assert stats["updated_derivados"] == 1

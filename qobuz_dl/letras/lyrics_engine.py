@@ -466,6 +466,93 @@ class LyricsEngine(_nucleo.LyricsEngine):
 
         self._prefetch_local = _threading.local()
 
+    # Prioridade da tradução sobre o rank da fonte (ponte local até o
+    # núcleo igualar): letra sincronizada COM tradução (humana, depois
+    # automática) vence a monolíngue já gravada mesmo vindo de fonte de
+    # rank pior -- ex.: existente monolíngue do Qobuz (rank 2) sobe p/
+    # Musixmatch bilíngue (rank 3), e automática gravada só sai por
+    # humana. O núcleo publicado compara (rank, tipo) e o rank
+    # bloqueava essa subida no retroativo. Monolíngue continua só por
+    # rank, humana gravada nunca sai por não-humana e candidata sem
+    # sincronia nunca entra por aqui.
+    def _tipo_candidata(self, candidate: Any, *, assumido: bool = True) -> str:
+        # Tipo com que seria entregue (automática opt-in entra na
+        # entrega), pelo critério do próprio núcleo quando ele existe.
+        # Na conferência final vale o tipo REAL: automática assumida
+        # que não entrou (Google falhou) não conta como tradução.
+        if assumido:
+            metodo = getattr(super(), "_tipo_assumido", None)
+            if callable(metodo):
+                return str(metodo(candidate))
+        if not getattr(candidate, "bilingual", False):
+            return "nenhuma"
+        tipo = str(getattr(candidate, "translation_kind", "") or "").strip().lower()
+        return (
+            "automatica"
+            if tipo in {"automatica", "automática", "automatic"}
+            else "humana"
+        )
+
+    def _traducao_vence(
+        self, candidate: Any, tipo_atual: str, *, assumido: bool = True
+    ) -> bool:
+        if not getattr(candidate, "synchronized", True):
+            return False
+        penalidade = {"humana": 0, "automatica": 1, "nenhuma": 2}
+        atual = penalidade.get(str(tipo_atual or "").strip().lower())
+        if atual is None:
+            return False
+        return penalidade[self._tipo_candidata(candidate, assumido=assumido)] < atual
+
+    def _provedor_pode_melhorar(
+        self,
+        provider_name: str,
+        better_than: Any,
+        tipo_atual: str,
+        forcar: bool = False,
+    ) -> bool:
+        if super()._provedor_pode_melhorar(
+            provider_name, better_than, tipo_atual, forcar
+        ):
+            return True
+        # Fonte que pode traduzir vale consultar p/ subir a existente
+        # monolíngue/automática, mesmo com rank pior que o teto. Com
+        # tradução automática opt-in ligada, qualquer fonte sincronizada
+        # pode entregar bilíngue automática na entrega.
+        tipo = str(tipo_atual or "").strip().lower()
+        if tipo not in {"nenhuma", "automatica"}:
+            return False
+        if provider_name in getattr(self, "TRANSLATING_PROVIDERS", ()):
+            return True
+        return bool(
+            tipo == "nenhuma"
+            and getattr(self.settings, "lyrics_auto_translation", False)
+            and getattr(self.settings, "lyrics_translation_lang", "")
+        )
+
+    def _candidata_melhor(
+        self,
+        candidate: Any,
+        provider_name: str,
+        better_than: Any,
+        tipo_atual: str,
+        forcar: bool = False,
+    ) -> bool:
+        if self._traducao_vence(candidate, tipo_atual):
+            return True
+        return super()._candidata_melhor(
+            candidate, provider_name, better_than, tipo_atual, forcar
+        )
+
+    def _candidata_final_melhor(
+        self, candidate: Any, better_than: Any, tipo_atual: str, forcar: bool = False
+    ) -> bool:
+        if self._traducao_vence(candidate, tipo_atual, assumido=False):
+            return True
+        return super()._candidata_final_melhor(
+            candidate, better_than, tipo_atual, forcar
+        )
+
     def extract_qobuz_lyrics(
         self, lyrics_response: Any, translation_response: Any = None
     ) -> Any:

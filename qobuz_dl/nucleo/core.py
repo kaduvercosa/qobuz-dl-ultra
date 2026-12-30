@@ -1732,7 +1732,7 @@ class QobuzDL:
         folder_format: str = "{artist} - {album} ({year}) [{bit_depth}B-{sampling_rate}kHz]",
         track_format: str = "{track_number} - {track_title}",
         smart_discography: bool = False,
-        fetch_lyrics: bool = False,
+        fetch_lyrics: bool = True,
         no_lrc_files: bool = False,
         genius_token: str | None = None,
         force_english: bool = True,

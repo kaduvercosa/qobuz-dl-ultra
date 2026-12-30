@@ -910,11 +910,14 @@ def _aplicar_derivados_da_letra(
 ) -> tuple[bool, str]:
     """Completa destinos formato x local da letra já gravada, sem rede.
 
-    Delega ao ``aplicar_derivados_letra`` do núcleo: só acrescenta o
-    que falta e deriva de forma inequívoca (campo ``LYRICS-<LANG>``,
-    ``LYRICS_TTML``, sidecars ``.lrc``/``.ttml``, principal derivada
-    do TTML embutido), nunca apaga nem substitui existente e é
-    idempotente. ``dry_run`` aplica numa cópia temporária (com os
+    Conversão local primeiro (``conversao_lrc``): existente
+    monolíngue sobe p/ LRC bilíngue intercalada com timestamps
+    iguais (Neutron) usando TTML/campo separado/sidecar já gravados,
+    e sidecar existente é usado/completado conforme o destino --
+    sem tocar destino fora da escolha e sem apagar TTML/campo.
+    Depois o ``aplicar_derivados_letra`` do núcleo acrescenta o que
+    ainda falta (campo ``LYRICS-<LANG>``, ``LYRICS_TTML``, sidecars).
+    Idempotente; ``dry_run`` aplica numa cópia temporária (com os
     sidecars) e só reporta. Com ``journal``, snapshot/record cobrem
     metadados e sidecars p/ o ``--undo``. Devolve ``(alterou, texto)``.
     """
@@ -922,8 +925,8 @@ def _aplicar_derivados_da_letra(
         return False, ""
     try:
         from ultra_core.letras.ttml import aplicar_derivados_letra
-    except Exception:  # núcleo anterior fora da faixa: sem derivados
-        return False, ""
+    except Exception:  # núcleo anterior fora da faixa: só conversão local
+        aplicar_derivados_letra = None  # type: ignore[assignment]
     formato = getattr(settings, "lyrics_format", None)
     local = getattr(settings, "lyrics_location", None)
     if formato is None and local is None:
@@ -950,6 +953,28 @@ def _aplicar_derivados_da_letra(
             partes.append("COMMENT (slot da letra) atualizado")
         return " + ".join(partes)
 
+    def _aplicar_em(caminho: str) -> tuple[bool, str]:
+        from qobuz_dl.letras.conversao_lrc import converter_letra_existente
+
+        alterou_conversao, texto_conversao = converter_letra_existente(
+            caminho,
+            formato=str(formato or "lrc"),
+            local=str(local or "embutida"),
+            word_sync=bool(getattr(settings, "lyrics_word_sync", False)),
+            idioma_alvo=str(getattr(settings, "lyrics_translation_lang", "pt") or ""),
+            only_synced=bool(getattr(settings, "only_synced_lyrics", True)),
+        )
+        partes = [texto_conversao] if texto_conversao else []
+        alterou = alterou_conversao
+        if aplicar_derivados_letra is not None:
+            resultado = aplicar_derivados_letra(caminho, formato=formato, local=local)
+            _corrigir_ttml_derivado(caminho, resultado)
+            alterou = alterou or bool(resultado.alterou)
+            texto_derivados = _texto(resultado)
+            if texto_derivados and texto_derivados not in partes:
+                partes.append(texto_derivados)
+        return alterou, " + ".join(partes)
+
     try:
         if dry_run:
             import shutil
@@ -962,16 +987,13 @@ def _aplicar_derivados_da_letra(
                     origem = os.path.splitext(file_path)[0] + extensao
                     if os.path.isfile(origem):
                         shutil.copy2(origem, os.path.splitext(copia)[0] + extensao)
-                resultado = aplicar_derivados_letra(copia, formato=formato, local=local)
-                _corrigir_ttml_derivado(copia, resultado)
-            return bool(resultado.alterou), _texto(resultado)
+                return _aplicar_em(copia)
         with _trava_do_lrc(file_path):
             snap = journal.snapshot(file_path) if journal is not None else None
-            resultado = aplicar_derivados_letra(file_path, formato=formato, local=local)
-            _corrigir_ttml_derivado(file_path, resultado)
-            if journal is not None and snap is not None and resultado.alterou:
+            alterou, texto = _aplicar_em(file_path)
+            if journal is not None and snap is not None and alterou:
                 journal.record(file_path, snap)
-        return bool(resultado.alterou), _texto(resultado)
+        return alterou, texto
     except Exception as exc:  # derivados nunca derrubam o retroativo
         logger.debug("Derivados da letra falharam em %s: %s", file_path, exc)
         return False, ""
@@ -1610,6 +1632,15 @@ async def process_retroactive_lyrics_async(
                     journal=None if dry_run else journal,
                 )
 
+            if derivados_alterou and not dry_run:
+                # A conversão local pode ter subido a existente p/
+                # bilíngue: as decisões abaixo leem o estado novo,
+                # não o de antes (senão buscaria/trocaria à toa).
+                lyrics_state = await rodar("scan", inspect_existing_lyrics, file_path)
+                has_lyrics = lyrics_state["has_lyrics"]
+                is_bilingual = lyrics_state["is_bilingual"]
+                existing_lang = str(lyrics_state.get("language") or "").lower()
+
             idioma_existente = {
                 parte.strip() for parte in existing_lang.split("+") if parte.strip()
             }
@@ -1916,6 +1947,14 @@ async def process_retroactive_lyrics_async(
                         if rank_entregue is None or rank_entregue > rank_maximo:
                             return False
                     tipo = str(res.get("translation_kind") or "")
+                    # Nunca rebaixa: bilíngue existente só sai por
+                    # bilíngue, sincronizada só por sincronizada --
+                    # candidata nova que não serve mantém a atual
+                    # (e o --force converte a atual localmente).
+                    if lyrics_state.get("is_bilingual") and not res.get("bilingual"):
+                        return False
+                    if lyrics_state.get("is_synced") and not res.get("synchronized"):
+                        return False
                     if exigir_humana and not (
                         tipo == "humana"
                         or (not suporta_tipo and bool(res.get("bilingual")))
@@ -1947,9 +1986,16 @@ async def process_retroactive_lyrics_async(
                     snap = diario.snapshot(file_path) if diario else None
                     # Snapshot próprio p/ restaurar se a candidata for
                     # recusada (mesmo sem diário/--no-undo).
+                    proteger_bilingue = bool(
+                        lyrics_state.get("has_lyrics")
+                        and lyrics_state.get("is_bilingual")
+                    )
                     snap_local = None
                     if (
-                        exigir_humana or exigir_traducao or rank_maximo is not None
+                        exigir_humana
+                        or exigir_traducao
+                        or rank_maximo is not None
+                        or proteger_bilingue
                     ) and not dry_run:
                         snap_local = _lj.Snapshot(
                             _tj.read_head(file_path),
@@ -2027,7 +2073,10 @@ async def process_retroactive_lyrics_async(
                         **extra,
                     )
                     if (
-                        exigir_humana or exigir_traducao or rank_maximo is not None
+                        exigir_humana
+                        or exigir_traducao
+                        or rank_maximo is not None
+                        or proteger_bilingue
                     ) and not _aceita(res, suporta_tipo):
                         if snap_local is not None:
                             # Restaura SÓ o que esta chamada alterou
@@ -2071,6 +2120,31 @@ async def process_retroactive_lyrics_async(
                                     ):
                                         os.remove(caminho_sidecar)
                         return dict(res, success=False)
+                    if res.get("success") and not dry_run:
+                        # Candidata recém-gravada também obedece ao
+                        # padrão Neutron: sem word-sync explícito,
+                        # marcas por palavra/letra saem e a principal
+                        # fica LRC por linha, original/tradução no
+                        # mesmo timestamp (conversão local, idempotente,
+                        # sob a mesma trava e snapshot do --undo).
+                        from qobuz_dl.letras.conversao_lrc import (
+                            converter_letra_existente,
+                        )
+
+                        converter_letra_existente(
+                            file_path,
+                            formato=str(lyrics_format or "lrc"),
+                            local=str(lyrics_location or "embutida"),
+                            word_sync=bool(
+                                getattr(settings, "lyrics_word_sync", False)
+                            ),
+                            idioma_alvo=str(
+                                getattr(settings, "lyrics_translation_lang", "pt") or ""
+                            ),
+                            only_synced=bool(
+                                getattr(settings, "only_synced_lyrics", True)
+                            ),
+                        )
                     if diario and snap is not None:
                         diario.record(file_path, snap)
                     return res
@@ -2179,9 +2253,15 @@ async def process_retroactive_lyrics_async(
                     msg_igual = "Arquivo já possui letra bilíngue completa"
 
                 precisa_trocar, motivo = _decidir_troca(lyrics_state, melhor, esperado)
+                if is_bilingual and modo != "bilingue":
+                    # Candidata do Qobuz sem tradução nunca rebaixa a
+                    # bilíngue existente (inclusive TTML convertido
+                    # localmente p/ LRC): mantém a atual.
+                    precisa_trocar = False
                 if (
                     force
                     and has_lyrics
+                    and not (is_bilingual and modo != "bilingue")
                     and (rank_existente is None or melhor <= rank_existente)
                 ):
                     # --force: substitui mesmo a letra já correta, mas
@@ -2247,11 +2327,14 @@ async def process_retroactive_lyrics_async(
                     and track_id_is_trusted
                     and not is_bilingual
                     and target_lang
-                    and getattr(settings, "lyrics_auto_translation", False)
+                    and not idioma_alvo_presente
+                    and lyrics_state.get("is_synced")
                 ):
-                    # Opt-in ligado e falta o idioma alvo: o motor traduz
-                    # automaticamente a original já sincronizada (empate de
-                    # rank desempatado pelo tipo; sem tradução, não grava).
+                    # Existente monolíngue sobe p/ bilíngue: sem tradução
+                    # no Qobuz, a cascata procura tradução sincronizada
+                    # nas outras fontes (traduzida vence monolíngue,
+                    # mesmo de rank pior; automática só com opt-in).
+                    # Sem candidata traduzida, nada é gravado.
                     res = await _injetar(
                         qobuz_orig_json,
                         None,
@@ -2264,6 +2347,9 @@ async def process_retroactive_lyrics_async(
                         desc = (
                             f"Letra existente ganhou tradução automática "
                             f"{alvo_up} (opt-in)"
+                            if res.get("translation_kind") == "automatica"
+                            else f"Letra existente ganhou a tradução {alvo_up} "
+                            "sincronizada de outra fonte"
                         )
                     else:
                         stats[chave_igual] += 1
@@ -2300,13 +2386,17 @@ async def process_retroactive_lyrics_async(
                         not is_bilingual
                         and target_lang
                         and not idioma_alvo_presente
-                        and getattr(settings, "lyrics_auto_translation", False)
+                        and lyrics_state.get("is_synced")
                     )
                 ):
                     # Texto simples (qualquer fonte vence) ou fonte inferior
                     # (Musixmatch/LRCLIB): so troca por uma fonte MELHOR.
                     plano = rank_atual == RANK_PLAIN
-                    so_opt_in = not (
+                    # Só tradução: existente monolíngue sincronizada de
+                    # fonte boa só sai por candidata bilíngue traduzida
+                    # (humana, ou automática com opt-in) -- nunca por
+                    # outra monolíngue de rank pior.
+                    so_traducao = not (
                         force
                         or plano
                         or (rank_atual is not None and rank_atual > RANK_BINILYRICS)
@@ -2333,7 +2423,7 @@ async def process_retroactive_lyrics_async(
                         None,
                         None,
                         teto,
-                        exigir_traducao=so_opt_in,
+                        exigir_traducao=so_traducao,
                         rank_maximo=(
                             rank_atual
                             if force and rank_atual not in (None, RANK_PLAIN)
@@ -2342,7 +2432,16 @@ async def process_retroactive_lyrics_async(
                     )
                     if res.get("success"):
                         stats["updated_fallback"] += 1
-                        if plano:
+                        if so_traducao:
+                            status = "ATUALIZADO -> BILINGUE"
+                            desc = (
+                                "Letra existente ganhou tradução automática "
+                                f"{alvo_up} (opt-in)"
+                                if res.get("translation_kind") == "automatica"
+                                else "Letra existente ganhou a tradução "
+                                f"{alvo_up} sincronizada de outra fonte"
+                            )
+                        elif plano:
                             status = "UPGRADE -> SYNC"
                             desc = "Letra em texto simples substituída por versão sincronizada de outra fonte (o Qobuz não tem)"
                         elif force:
@@ -2353,7 +2452,9 @@ async def process_retroactive_lyrics_async(
                             desc = f"Letra atual era do {lyrics_state.get('source')} (prioridade {rank_atual}); encontrada fonte de maior prioridade"
                     else:
                         stats["unchanged_no_trans_yet"] += 1
-                        if plano:
+                        if so_traducao:
+                            desc = "Nenhuma fonte tem tradução sincronizada no idioma alvo; a letra monolíngue atual foi mantida"
+                        elif plano:
                             desc = "A letra atual é texto simples e nenhuma fonte tem versão sincronizada; mantida como está"
                         elif force:
                             desc = "Nenhuma fonte de prioridade igual ou melhor tem letra sincronizada; a atual foi mantida"
@@ -2362,6 +2463,32 @@ async def process_retroactive_lyrics_async(
                 else:
                     stats["unchanged_no_trans_yet"] += 1
                     desc = "Já possui letra; o Qobuz não tem letra sincronizada para esta faixa"
+
+            if (
+                status in ("SEM ALTERAÇÃO", "FALHA", "NÃO ENCONTRADO")
+                and force
+                and not refazer_pausas
+            ):
+                # --force com candidata nova que não serve (ou sem
+                # candidata): converte a existente localmente --
+                # TTML/campo separado/timestamps diferentes viram LRC
+                # bilíngue de timestamps iguais nos destinos
+                # escolhidos, sem apagar o que está fora da escolha.
+                derivados_alterou, derivados_texto = await rodar(
+                    "escrita",
+                    _aplicar_derivados_da_letra,
+                    file_path,
+                    settings,
+                    dry_run=dry_run,
+                    journal=None if dry_run else journal,
+                )
+                if derivados_alterou and status != "SEM ALTERAÇÃO":
+                    stats["not_found"] = max(0, stats["not_found"] - 1)
+                    status = "SEM ALTERAÇÃO"
+                    desc = (
+                        "Candidata nova não serviu; letra existente "
+                        "convertida localmente"
+                    )
 
             if derivados_alterou and status == "SEM ALTERAÇÃO":
                 # A letra não trocou, mas destinos faltantes foram

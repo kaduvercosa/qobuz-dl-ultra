@@ -1,0 +1,528 @@
+"""Conversão local da letra já gravada p/ LRC bilíngue do Neutron.
+
+Ponte local (até o ultra-core igualar): o ``aplicar_derivados_letra``
+do núcleo só acrescenta destino que falta a partir da principal/TTML
+embutidos. Ele não usa o sidecar ``.lrc``/``.ttml`` como fonte, não
+sobe a principal monolíngue usando o campo de tradução separado nem
+o TTML gravado, e não corrige tradução intercalada com timestamps
+diferentes do original -- justamente o que o Neutron não mostra
+(para ele, original e tradução precisam do MESMO timestamp, na
+principal LRC embutida).
+
+Aqui a letra existente vira/atualiza para LRC intercalada com
+timestamps iguais, sem rede, respeitando a matriz
+``lyrics_format`` x ``lyrics_location``:
+
+- formato ``lrc``/``ambos``: destinos LRC escolhidos são completados
+  ou sobem de monolíngue p/ bilíngue; TTML existente fora da escolha
+  é fonte, nunca apagado nem sobrescrito;
+- formato ``ttml`` explícito: nenhum destino LRC é criado/alterado;
+  destinos TTML que faltam são completados da letra existente e o
+  TTML gravado nunca é substituído;
+- destino fora do local escolhido nunca é tocado (``embutida`` não
+  mexe no ``.lrc`` ao lado; ``arquivo`` não mexe na principal);
+- valor vazio/ambíguo/sem sincronia nunca apaga nem substitui o que
+  existe; segunda execução não altera nada (idempotente).
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+import re
+from typing import Any
+
+import mutagen.id3 as id3
+from mutagen.flac import FLAC
+
+logger = logging.getLogger(__name__)
+
+# [mm:ss.xx] ou [mm:ss.xxx]; também aceita [mm:ss] sem fração.
+_MARCA_RE = re.compile(r"\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?\]")
+_PALAVRA_RE = re.compile(r"<\d{1,3}:\d{2}(?:[.:]\d{1,3})?>")
+_META_RE = re.compile(r"^\[(ti|ar|al|by|la|offset|length|re|ve):", re.IGNORECASE)
+_CAMPO_RE = re.compile(r"LYRICS-[A-Z]{2,3}(?:-[A-Z]{4})?")
+
+
+def _ms(minutos: str, segundos: str, fracao: str | None) -> int:
+    return (int(minutos) * 60 + int(segundos)) * 1000 + int(
+        (fracao or "0").ljust(3, "0")[:3]
+    )
+
+
+def _marca(ms: int) -> str:
+    ms = max(0, int(ms))
+    return f"[{ms // 60000:02d}:{(ms % 60000) / 1000:05.2f}]"
+
+
+def linhas_lrc(texto: str, *, word_sync: bool = False) -> list[tuple[int, str]]:
+    """Linhas sincronizadas ``(ms, texto)``, expandindo marcas múltiplas.
+
+    Metadados ``[ti:]``/``[by:]``/``[la:]`` etc. ficam de fora. Sem
+    ``word_sync``, as marcas de palavra ``<mm:ss.xx>`` saem (principal
+    por linha, o padrão); com ele, ficam como gravadas.
+    """
+    linhas: list[tuple[int, str]] = []
+    for bruta in str(texto or "").splitlines():
+        if _META_RE.match(bruta.strip()):
+            continue
+        marcas = list(_MARCA_RE.finditer(bruta))
+        if not marcas:
+            continue
+        corpo = _MARCA_RE.sub("", bruta).strip()
+        if not word_sync:
+            corpo = _PALAVRA_RE.sub("", corpo)
+            corpo = re.sub(r"\s+", " ", corpo).strip()
+        if not corpo:
+            continue
+        for marca in marcas:
+            linhas.append((_ms(marca.group(1), marca.group(2), marca.group(3)), corpo))
+    return linhas
+
+
+def _texto_linhas(linhas: list[tuple[int, str]]) -> str:
+    return "\n".join(f"{_marca(ms)}{texto}" for ms, texto in linhas)
+
+
+def tem_timestamps_iguais(linhas: list[tuple[int, str]]) -> bool:
+    """Dois versos diferentes no mesmo timestamp (bilíngue intercalado)."""
+    vistos: dict[int, str] = {}
+    for ms, texto in linhas:
+        if ms in vistos and vistos[ms] != texto:
+            return True
+        vistos.setdefault(ms, texto)
+    return False
+
+
+def intercalar(
+    original: list[tuple[int, str]], traducao: list[tuple[int, str]]
+) -> str | None:
+    """Original + tradução no MESMO timestamp, ou ``None`` se ambíguo.
+
+    Casa por timestamp (tradução parcial sincronizada entra nas
+    linhas dela); com contagens iguais e timestamps diferentes, casa
+    por ordem e a tradução herda o timestamp do original. Contagem
+    diferente sem casamento por timestamp é ambígua: nada é gerado
+    (nunca publicar tradução desalinhada como bilíngue).
+    """
+    if not original or not traducao:
+        return None
+    por_tempo: dict[int, list[str]] = {}
+    for ms, texto in traducao:
+        por_tempo.setdefault(ms, []).append(texto)
+    tempos_original = {ms for ms, _ in original}
+    if set(por_tempo) <= tempos_original:
+        saida: list[tuple[int, str]] = []
+        for ms, texto in original:
+            saida.append((ms, texto))
+            fila = por_tempo.get(ms)
+            if fila:
+                saida.append((ms, fila.pop(0)))
+        if any(fila for fila in por_tempo.values()):
+            return None
+        return _texto_linhas(saida)
+    if len(original) == len(traducao):
+        saida = []
+        for (ms, texto), (_ms_trad, texto_trad) in zip(original, traducao, strict=True):
+            saida.append((ms, texto))
+            if texto_trad != texto:
+                saida.append((ms, texto_trad))
+        return _texto_linhas(saida)
+    return None
+
+
+def normalizar_bilingue(linhas: list[tuple[int, str]]) -> str | None:
+    """Bilíngue já intercalado (ou em blocos) -> timestamps iguais.
+
+    Já igual: devolve como está. Intercalado com timestamps
+    diferentes (original, tradução, original, tradução... em ordem
+    crescente): cada tradução herda o timestamp do original dela.
+    Em blocos (original inteiro, depois tradução inteira, com o
+    relógio reiniciando): casa as metades por ordem. Qualquer outra
+    forma é ambígua e devolve ``None``.
+    """
+    if not linhas:
+        return None
+    if tem_timestamps_iguais(linhas):
+        return _texto_linhas(linhas)
+    if len(linhas) % 2:
+        return None
+    metade = len(linhas) // 2
+    tempos = [ms for ms, _ in linhas]
+    if tempos == sorted(tempos):
+        saida: list[tuple[int, str]] = []
+        for indice in range(0, len(linhas), 2):
+            ms, original = linhas[indice]
+            _ms_trad, traducao = linhas[indice + 1]
+            saida.append((ms, original))
+            if traducao != original:
+                saida.append((ms, traducao))
+        return _texto_linhas(saida)
+    # Blocos: um único reinício do relógio, exatamente na metade.
+    reinicios = [
+        indice
+        for indice in range(1, len(tempos))
+        if tempos[indice] < tempos[indice - 1]
+    ]
+    if reinicios == [metade]:
+        return intercalar(linhas[:metade], linhas[metade:])
+    return None
+
+
+def _ler_texto(caminho: str) -> str:
+    try:
+        with open(caminho, encoding="utf-8", errors="ignore") as arquivo:
+            return arquivo.read()
+    except OSError:
+        return ""
+
+
+def ler_letra_gravada(file_path: str) -> dict[str, str]:
+    """Principal/campo/TTML/idioma/fonte já gravados (FLAC/MP3)."""
+    dados = {
+        "principal": "",
+        "campo_nome": "",
+        "campo_texto": "",
+        "ttml_embutido": "",
+        "idioma": "",
+        "bilingue": "",
+        "fonte": "",
+    }
+    ext = os.path.splitext(file_path)[1].lower()
+    try:
+        if ext == ".flac":
+            audio = FLAC(file_path)
+            tags: Any = audio.tags or {}
+            for chave, valores in tags.items():
+                nome = str(chave).upper()
+                texto = str(valores[0]) if valores else ""
+                if nome in ("LYRICS", "UNSYNCEDLYRICS") and texto.strip():
+                    dados["principal"] = dados["principal"] or texto
+                elif nome == "LYRICS_TTML" and texto.strip():
+                    dados["ttml_embutido"] = texto
+                elif _CAMPO_RE.fullmatch(nome) and texto.strip():
+                    dados["campo_nome"], dados["campo_texto"] = nome, texto
+                elif nome == "LYRICS_LANG":
+                    dados["idioma"] = texto.strip().lower()
+                elif nome == "LYRICS_BILINGUAL":
+                    dados["bilingue"] = texto.strip()
+                elif nome == "LYRICS_SOURCE":
+                    dados["fonte"] = texto.strip()
+        elif ext == ".mp3":
+            audio_id3 = id3.ID3(file_path)
+            for uslt in audio_id3.getall("USLT"):
+                if not (uslt.text and str(uslt.text).strip()):
+                    continue
+                if str(getattr(uslt, "desc", "") or "").upper() == "UNSYNCEDLYRICS":
+                    continue
+                if not dados["principal"]:
+                    dados["principal"] = str(uslt.text)
+                    dados["fonte"] = str(getattr(uslt, "desc", "") or "").strip()
+                elif not dados["campo_texto"]:
+                    # Segundo USLT = tradução em campo separado (o
+                    # Neutron ignora): vira fonte p/ intercalar.
+                    lang = str(getattr(uslt, "lang", "") or "").strip().lower()
+                    dados["campo_texto"] = str(uslt.text)
+                    dados["campo_nome"] = f"LYRICS-{lang[:2].upper()}" if lang else ""
+            for txxx in audio_id3.getall("TXXX"):
+                desc = str(getattr(txxx, "desc", "") or "").upper()
+                texto = str(txxx.text[0]) if txxx.text else ""
+                if desc == "LYRICS_TTML" and texto.strip():
+                    dados["ttml_embutido"] = texto
+                elif _CAMPO_RE.fullmatch(desc) and texto.strip():
+                    dados["campo_nome"], dados["campo_texto"] = desc, texto
+                elif desc == "LYRICS_LANG":
+                    dados["idioma"] = texto.strip().lower()
+                elif desc == "LYRICS_BILINGUAL":
+                    dados["bilingue"] = texto.strip()
+    except Exception as exc:  # letra ilegível nunca derruba o retroativo
+        logger.debug("Letra gravada ilegível em %s: %s", file_path, exc)
+    return dados
+
+
+def _gravar_tags_letra(file_path: str, novas: dict[str, str]) -> bool:
+    """Grava só as tags de letra pedidas, preservando todo o resto."""
+    if not novas:
+        return False
+    ext = os.path.splitext(file_path)[1].lower()
+    try:
+        if ext == ".flac":
+            audio = FLAC(file_path)
+            for chave, valor in novas.items():
+                audio[chave] = [valor]
+            audio.save()
+            return True
+        if ext == ".mp3":
+            audio_id3 = id3.ID3(file_path)
+            for chave, valor in novas.items():
+                if chave == "LYRICS":
+                    existentes = [
+                        frame
+                        for frame in audio_id3.getall("USLT")
+                        if str(getattr(frame, "desc", "") or "").upper()
+                        != "UNSYNCEDLYRICS"
+                    ]
+                    if existentes:
+                        # Só o principal muda; USLT de tradução (campo
+                        # separado) fica como está, nunca apagado.
+                        existentes[0].text = valor
+                    else:
+                        audio_id3.add(
+                            id3.USLT(encoding=3, lang="eng", desc="", text=valor)
+                        )
+                else:
+                    audio_id3.delall(f"TXXX:{chave}")
+                    audio_id3.add(id3.TXXX(encoding=3, desc=chave, text=[valor]))
+            audio_id3.save()
+            return True
+    except Exception as exc:
+        logger.debug("Conversão de letra não gravada em %s: %s", file_path, exc)
+    return False
+
+
+def _gravar_sidecar(caminho: str, texto: str) -> bool:
+    """Escrita atômica do sidecar (mesma pasta, replace no fim)."""
+    from qobuz_dl.letras.lyrics_journal import _write_bytes_atomic
+
+    try:
+        _write_bytes_atomic(os.path.realpath(caminho), texto.encode("utf-8"))
+        return True
+    except OSError as exc:
+        logger.debug("Sidecar de letra não gravado em %s: %s", caminho, exc)
+        return False
+
+
+def _estruturada_ttml(texto_ttml: str, idioma_traducao: str) -> Any:
+    if not texto_ttml.strip():
+        return None
+    try:
+        from ultra_core.letras.ttml import letra_de_ttml
+
+        return letra_de_ttml(texto_ttml, idioma_traducao=idioma_traducao)
+    except Exception:
+        return None
+
+
+def converter_letra_existente(
+    file_path: str,
+    *,
+    formato: str,
+    local: str,
+    word_sync: bool = False,
+    idioma_alvo: str = "pt",
+    only_synced: bool = True,
+) -> tuple[bool, str]:
+    """Completa/sobe os destinos escolhidos da letra já gravada.
+
+    Devolve ``(alterou, descrição)``. Não busca rede, não apaga nada
+    e não toca destino fora da matriz ``formato`` x ``local``.
+    """
+    quer_lrc_emb = formato in ("lrc", "ambos") and local in ("embutida", "ambos")
+    quer_lrc_arq = formato in ("lrc", "ambos") and local in ("arquivo", "ambos")
+    quer_ttml_emb = formato in ("ttml", "ambos") and local in ("embutida", "ambos")
+    quer_ttml_arq = formato in ("ttml", "ambos") and local in ("arquivo", "ambos")
+    if not (quer_lrc_emb or quer_lrc_arq or quer_ttml_emb or quer_ttml_arq):
+        return False, ""
+
+    gravada = ler_letra_gravada(file_path)
+    base = os.path.splitext(file_path)[0]
+    caminho_lrc = f"{base}.lrc"
+    caminho_ttml = f"{base}.ttml"
+    sidecar_lrc = _ler_texto(caminho_lrc)
+    sidecar_ttml = _ler_texto(caminho_ttml)
+    idioma_campo = (
+        gravada["campo_nome"].removeprefix("LYRICS-").lower()
+        if gravada["campo_nome"]
+        else ""
+    )
+    alvo = idioma_campo or str(idioma_alvo or "").strip().lower()
+
+    principal = linhas_lrc(gravada["principal"], word_sync=word_sync)
+    campo = linhas_lrc(gravada["campo_texto"], word_sync=word_sync)
+    do_sidecar = linhas_lrc(sidecar_lrc, word_sync=word_sync)
+    idioma_sidecar = ""
+    m = re.search(r"\[la:\s*([a-zA-Z+\-]+)\s*\]", sidecar_lrc)
+    if m:
+        idioma_sidecar = m.group(1).strip().lower()
+    bilingue_marcado = gravada["bilingue"] == "1" or "+" in gravada["idioma"]
+
+    # Melhor texto bilíngue sincronizado derivável do que já existe,
+    # na ordem: TTML embutido, TTML sidecar, principal+campo separado,
+    # sidecar .lrc bilíngue, principal bilíngue (timestamps a corrigir).
+    bilingue: str | None = None
+    idioma_bilingue = ""
+    estruturada: Any = None
+    for texto_ttml in (gravada["ttml_embutido"], sidecar_ttml):
+        candidata = _estruturada_ttml(texto_ttml, alvo)
+        if candidata is not None and candidata.sincronizada:
+            estruturada = estruturada or candidata
+            if candidata.bilingue:
+                from ultra_core.letras.ttml import texto_principal_lrc
+
+                bilingue = _texto_linhas(
+                    linhas_lrc(texto_principal_lrc(candidata), word_sync=word_sync)
+                )
+                idioma_bilingue = "+".join(
+                    parte
+                    for parte in (
+                        candidata.idioma_original,
+                        candidata.idioma_traducao,
+                    )
+                    if parte
+                )
+                estruturada = candidata
+                break
+    if bilingue is None and principal and campo:
+        bilingue = intercalar(principal, campo)
+        if bilingue:
+            original = gravada["idioma"].split("+")[0]
+            idioma_bilingue = "+".join(
+                parte for parte in (original, idioma_campo) if parte
+            )
+    if (
+        bilingue is None
+        and do_sidecar
+        and (
+            tem_timestamps_iguais(do_sidecar)
+            or "+" in idioma_sidecar
+            # A marca bilíngue é da principal: só vale p/ o sidecar
+            # quando ele é a única letra (senão sidecar monolíngue
+            # viraria par original/tradução).
+            or (bilingue_marcado and not principal)
+        )
+    ):
+        bilingue = normalizar_bilingue(do_sidecar)
+        if bilingue:
+            idioma_bilingue = idioma_sidecar or gravada["idioma"]
+    if (
+        bilingue is None
+        and principal
+        and (bilingue_marcado or tem_timestamps_iguais(principal))
+    ):
+        bilingue = normalizar_bilingue(principal)
+        if bilingue:
+            idioma_bilingue = gravada["idioma"]
+
+    # Melhor monolíngue sincronizada p/ preencher destino vazio.
+    monolingue: str | None = None
+    if principal:
+        monolingue = _texto_linhas(principal)
+    elif do_sidecar:
+        monolingue = _texto_linhas(do_sidecar)
+    elif estruturada is not None and estruturada.sincronizada:
+        from ultra_core.letras.ttml import texto_principal_lrc
+
+        monolingue = texto_principal_lrc(estruturada) or None
+    if only_synced and not (bilingue or monolingue):
+        return False, ""
+    melhor_lrc = bilingue or monolingue
+    if not melhor_lrc:
+        return False, ""
+
+    alteracoes: list[str] = []
+    novas_tags: dict[str, str] = {}
+
+    def _precisa_subir(atual: list[tuple[int, str]]) -> bool:
+        """Destino LRC vazio, monolíngue ou com timestamps diferentes."""
+        if not atual:
+            return True
+        if bilingue and not tem_timestamps_iguais(atual):
+            # Só sobe se o destino não é bilíngue de timestamps iguais;
+            # bilíngue marcado com tempos diferentes também corrige.
+            return True
+        if bilingue and _texto_linhas(atual) != bilingue:
+            # Bilíngue já igual, mas de outra fonte/conteúdo: não
+            # substitui letra boa por derivação local equivalente.
+            return False
+        return _texto_linhas(atual) != melhor_lrc and not atual
+
+    if quer_lrc_emb and _precisa_subir(principal):
+        novas_tags["LYRICS"] = melhor_lrc
+        if bilingue:
+            if idioma_bilingue:
+                novas_tags["LYRICS_LANG"] = idioma_bilingue
+            novas_tags["LYRICS_BILINGUAL"] = "1"
+            alteracoes.append("principal LRC bilíngue (timestamps iguais)")
+        else:
+            alteracoes.append("principal LRC da letra existente")
+    elif (
+        quer_lrc_emb
+        and principal
+        and not word_sync
+        and _PALAVRA_RE.search(gravada["principal"])
+    ):
+        # Word-sync desligado: principal por linha, sem marcas de palavra.
+        novas_tags["LYRICS"] = _texto_linhas(principal)
+        alteracoes.append("principal LRC por linha (sem word-sync)")
+
+    if quer_lrc_arq and _precisa_subir(do_sidecar):
+        cabecalho = []
+        if gravada["fonte"]:
+            cabecalho.append(f"[by:{gravada['fonte']}]")
+        idioma_arquivo = idioma_bilingue if bilingue else gravada["idioma"]
+        if idioma_arquivo:
+            cabecalho.append(f"[la:{idioma_arquivo}]")
+        texto_arquivo = "\n".join([*cabecalho, melhor_lrc]) + "\n"
+        if _gravar_sidecar(caminho_lrc, texto_arquivo):
+            alteracoes.append(
+                "arquivo .lrc bilíngue (timestamps iguais)"
+                if bilingue
+                else "arquivo .lrc da letra existente"
+            )
+    elif (
+        quer_lrc_arq
+        and do_sidecar
+        and not word_sync
+        and _PALAVRA_RE.search(sidecar_lrc)
+    ):
+        # Neutron não lê sincronia por palavra/letra: sidecar destino
+        # vira LRC por linha (cabeçalhos preservados, timestamps do
+        # original/tradução iguais quando bilíngue). Word-sync só
+        # fica com escolha explícita (lyrics_word_sync=true).
+        cabecalho = [
+            linha.strip()
+            for linha in sidecar_lrc.splitlines()
+            if _META_RE.match(linha.strip())
+        ]
+        corpo = normalizar_bilingue(do_sidecar) or _texto_linhas(do_sidecar)
+        if _gravar_sidecar(caminho_lrc, "\n".join([*cabecalho, corpo]) + "\n"):
+            alteracoes.append("arquivo .lrc por linha (sem word-sync)")
+
+    # Destinos TTML que faltam: completa da estruturada existente ou
+    # derivada do melhor LRC; TTML gravado nunca é substituído.
+    if (quer_ttml_emb and not gravada["ttml_embutido"].strip()) or (
+        quer_ttml_arq and not sidecar_ttml.strip()
+    ):
+        if estruturada is None or (bilingue and not estruturada.bilingue):
+            try:
+                from ultra_core.letras.ttml import derivar_de_principal
+
+                derivada = derivar_de_principal(
+                    melhor_lrc,
+                    idioma=idioma_bilingue or gravada["idioma"],
+                    traducao=gravada["campo_texto"] or None,
+                    idioma_traducao=idioma_campo,
+                )
+                if derivada is not None:
+                    estruturada = derivada
+            except Exception:
+                estruturada = None
+        if estruturada is not None and (estruturada.sincronizada or not only_synced):
+            try:
+                from ultra_core.letras.ttml import renderizar_ttml
+
+                texto_ttml = renderizar_ttml(estruturada, fonte=gravada["fonte"])
+            except Exception:
+                texto_ttml = ""
+            if texto_ttml.strip():
+                if quer_ttml_emb and not gravada["ttml_embutido"].strip():
+                    novas_tags["LYRICS_TTML"] = texto_ttml
+                    alteracoes.append("TTML embutido (LYRICS_TTML)")
+                if quer_ttml_arq and not sidecar_ttml.strip():
+                    if _gravar_sidecar(caminho_ttml, texto_ttml):
+                        alteracoes.append("arquivo .ttml")
+
+    if novas_tags and not _gravar_tags_letra(file_path, novas_tags):
+        # Tags não gravaram: só conta o que foi p/ sidecar de fato.
+        alteracoes = [a for a in alteracoes if a.startswith("arquivo")]
+    return bool(alteracoes), " + ".join(alteracoes)

@@ -257,7 +257,7 @@ _EXTRAS_QOBUZ: tuple[ChaveConfig, ...] = tuple(
     replace(_COMUNS["delay"], completavel=False),
     replace(_COMUNS["requests_per_minute"], padrao="480"),
     # Nomes antigos e opções do assistente (fora da tabela de completar).
-    ChaveConfig("fetch_lyrics", "bool", "false", completavel=False),
+    ChaveConfig("fetch_lyrics", "bool", "true", completavel=False),
     ChaveConfig("embed_lyrics", "bool", "true", completavel=False),
     ChaveConfig("no_lrc_files", "bool", "false", completavel=False),
     # fetch_translation/account_language não têm equivalente no núcleo:
