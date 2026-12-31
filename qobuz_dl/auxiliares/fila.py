@@ -125,6 +125,7 @@ ENV_FILA_DIR = "ULTRA_DL_FILA_DIR"
 ENVS_FILA_ANTIGAS = ("QOBUZ_DL_FILA_DIR", "TIDAL_DL_FILA_DIR")
 ENV_SESSAO = "ULTRA_DL_FILA_SESSAO"
 ENV_POSICAO = "ULTRA_DL_FILA_POSICAO"
+ENV_EXECUTADOS = "ULTRA_DL_FILA_EXECUTADOS"  # posição na rodada executada
 ENV_MODO = "ULTRA_DL_FILA_MODO"  # "retry": posição é entre os falhos
 MODO_RETRY = "retry"
 SEM_FALHA = "Nenhuma falha para repetir."  # retry sem falho: texto, código 0
@@ -2851,6 +2852,8 @@ def ambiente_delegacao(
     anel_base: tuple[int, int] = (0, 0),
     anel_escala: int = 0,
     token_ativo: str = "",
+    dono_banner: bool = False,
+    executados: tuple[int, int] | None = None,
 ) -> dict[str, str]:
     """Ambiente da sessão externa: posição na fila + perfil do item.
 
@@ -2868,6 +2871,18 @@ def ambiente_delegacao(
     ambiente["PYTHONIOENCODING"] = "utf-8"
     ambiente[ENV_SESSAO] = "1"
     ambiente[ENV_POSICAO] = f"{indice}/{total}"
+    # Executados: posição na rodada que realmente roda (`retry 1`
+    # com 2 falhos é 1/1, a POSICAO 1/2 é só o título). Dono novo
+    # sem canal/SEM_DONE usa isto p/ decidir o `--done`.
+    exec_indice, exec_total = executados or (indice, total)
+    ambiente[ENV_EXECUTADOS] = f"{exec_indice}/{exec_total}"
+    # Consumidor dono do banner (modo Atalho) fecha só no fim da
+    # rodada: o delegado não manda `--done` no meio (devin). Sem
+    # banner do consumidor, o filho fecha o que ele abriu.
+    if dono_banner:
+        ambiente["ULTRA_DL_FILA_SEM_DONE"] = "1"
+    else:
+        ambiente.pop("ULTRA_DL_FILA_SEM_DONE", None)
     base_n, base_m = int(anel_base[0]), int(anel_base[1])
     if base_n > 0 or base_m > 0:
         ambiente[ENV_ANEL] = f"{base_n}/{max(base_m, base_n)}"
@@ -2947,6 +2962,8 @@ async def delegar_item(
     anel_base: tuple[int, int] = (0, 0),
     anel_escala: int = 0,
     token_ativo: str = "",
+    dono_banner: bool = False,
+    executados: tuple[int, int] | None = None,
 ) -> dict[str, Any]:
     """Roda o programa dono p/ um item; devolve o JSON dele (ou {}).
 
@@ -2979,6 +2996,8 @@ async def delegar_item(
         anel_base=anel_base,
         anel_escala=anel_escala,
         token_ativo=token_ativo,
+        dono_banner=dono_banner,
+        executados=executados,
     )
     try:
         if executar is not None:  # costura de teste
@@ -3436,6 +3455,7 @@ async def consumir(
                         total,
                         f.dir,
                         sessao_atalho=sessao_atalho,
+                        dono_banner=sessao_atalho,
                         extra_flags=extras,
                         anel_base=anel_base,
                         anel_escala=anel_escala,

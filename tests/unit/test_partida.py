@@ -291,3 +291,306 @@ def test_anel_da_partida_nao_encolhe_na_indexacao_nem_em_fase_nova() -> None:
     aneis = [c for c in g.comandos if c.startswith("progress ") and "/" in c]
     assert aneis == [f"progress {n}/7" for n in range(1, 7)]
     _limpo()
+
+
+def test_delegado_escreve_telas_no_arquivo_do_pai(tmp_path, monkeypatch) -> None:
+    # Rota udl -> qobuz: o banner é do pai (primeira thread);
+    # partida e emissor anexam cada `progress` no arquivo do
+    # consumidor, que reemite na thread principal. Sem arquivo, o
+    # nativo da thread do filho se perdia (0% com timeout).
+    from qobuz_dl.auxiliares.atalho import _executar_progress
+
+    arquivo = tmp_path / "progresso.log"
+    monkeypatch.setenv("ULTRA_DL_FILA_PROGRESSO", str(arquivo))
+    _limpo()
+    assert _partida.ligar() is True  # arquivo herdado liga fora do iOS
+    assert _executar_progress("progress --title '[01/01] Nome - Download'") == 0
+    linhas = arquivo.read_text(encoding="utf-8").splitlines()
+    assert linhas[0].startswith("progress --title 'Qobuz · carregando")
+    assert f"progress 1/{len(_partida.ETAPAS) + 1}" in linhas
+    assert linhas[-1] == "progress --title '[01/01] Nome - Download'"
+    _limpo()
+
+
+def test_comando_baixa_filtra_consulta_e_aceita_download() -> None:
+    # Filtro leve da importação (devin): só comando que baixa liga a
+    # partida; consulta com o ambiente herdado não grava andamento.
+    assert _partida.comando_baixa(["dl", "LINK", "--atalho"])
+    assert _partida.comando_baixa(["--perfil", "casa", "dl", "LINK"])
+    assert _partida.comando_baixa(["fila", "baixar"])
+    assert _partida.comando_baixa(["fila", "retry"])
+    assert _partida.comando_baixa(["retry"])
+    assert not _partida.comando_baixa(["fila", "listar"])
+    assert not _partida.comando_baixa(["fila", "adicionar", "LINK"])
+    assert not _partida.comando_baixa(["stats"])
+    assert not _partida.comando_baixa(["dl", "--help"])
+    assert not _partida.comando_baixa(["--version"])
+    # Ajuda/versão global antes do comando: terminal, sem banner
+    # (igual ao repasse do udl; abreviação --he/--vers idem).
+    assert not _partida.comando_baixa(["--help", "dl", "--atalho", "LINK"])
+    assert not _partida.comando_baixa(["--version", "dl", "--atalho", "LINK"])
+    assert not _partida.comando_baixa(["--he", "dl", "--atalho", "LINK"])
+    assert not _partida.comando_baixa(["--vers", "dl", "--atalho", "LINK"])
+
+
+def test_partida_darwin_do_ashell_liga_e_macos_comum_nao(monkeypatch) -> None:
+    # a-Shell `darwin` com HOME no container é iOS (critério leve
+    # igual ultra-core); macOS comum não liga.
+    _limpo()
+    comandos: list[str] = []
+    monkeypatch.setattr(_partida, "_executar_padrao", lambda c: comandos.append(c) or 0)
+    monkeypatch.delenv("ULTRA_DL_FILA_PROGRESSO", raising=False)
+    casa_ios = "/var/mobile/Containers/Data/Application/ABC-123"
+    assert _partida.ligar(plataforma="darwin", casa=casa_ios)
+    assert comandos and "Qobuz · carregando" in comandos[0]
+    _limpo()
+    comandos.clear()
+    assert not _partida.ligar(plataforma="darwin", casa="/Users/eduardo")
+    assert comandos == []
+    _limpo()
+
+
+@pytest.mark.skipif(
+    sys.platform == "ios",
+    reason="abre um processo python; no iOS/a-Shell o filho roda dentro do pytest e encerra o app",
+)
+def test_import_consulta_com_ambiente_nao_grava_andamento(tmp_path) -> None:
+    # Regressão (devin): `QOBUZ_DL_ATALHO=1 fila listar` importava o pacote,
+    # ligava a partida e gravava andamento falso na fila. Consulta
+    # não emite progress nem andamento; download liga a partida.
+    for argv, esperado in (
+        (["fila", "listar"], False),
+        (["dl", "LINK"], True),
+    ):
+        registro = tmp_path / ("download.txt" if esperado else "consulta.txt")
+        fila_dir = tmp_path / ("fila-download" if esperado else "fila-consulta")
+        # iOS simulado como o a-Shell `darwin` real (HOME no
+        # container): `sys.platform='ios'` quebra no Python 3.13+
+        # fora do iOS (`platform.ios_ver` carrega libobjc no uuid).
+        codigo = (
+            "import os, sys\n"
+            "import platform, urllib.request, uuid\n"
+            "sys.platform = 'darwin'\n"
+            "def _sistema(c):\n"
+            f"    open({str(registro)!r}, 'a', encoding='utf-8').write(c + chr(10))\n"
+            "    return 0\n"
+            "os.system = _sistema\n"
+            f"sys.argv = {['qobuz-dl', *argv]!r}\n"
+            "import qobuz_dl\n"
+            "from qobuz_dl import _partida\n"
+            "print(_partida.ligado())\n"
+        )
+        ambiente = {
+            **os.environ,
+            "QOBUZ_DL_ATALHO": "1",
+            "ULTRA_DL_FILA_DIR": str(fila_dir),
+            "HOME": str(tmp_path / "Containers" / "Data" / "Application" / "ABC-123"),
+            "USERPROFILE": str(
+                tmp_path / "Containers" / "Data" / "Application" / "ABC-123"
+            ),
+        }
+        ambiente.pop("ULTRA_DL_FILA_PROGRESSO", None)
+        resultado = subprocess.run(
+            [sys.executable, "-c", codigo],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            env=ambiente,
+            cwd=os.path.dirname(os.path.dirname(os.path.dirname(__file__))),
+            timeout=60,
+            check=False,
+        )
+        assert resultado.returncode == 0, resultado.stderr
+        assert resultado.stdout.strip() == str(esperado), (argv, resultado.stdout)
+        linhas = (
+            registro.read_text(encoding="utf-8").splitlines()
+            if registro.exists()
+            else []
+        )
+        assert bool(linhas) is esperado, (argv, linhas)
+        andamento = list(fila_dir.rglob("*andamento*")) if fila_dir.exists() else []
+        assert bool(andamento) is esperado, (argv, andamento)
+
+
+def test_comando_baixa_opcoes_globais_e_simulacao() -> None:
+    # Opção global com valor antes do subcomando não é comando
+    # (`--ui compact dl` suprimia a partida); `--opt=valor` idem;
+    # ação global/desconhecida/consulta não liga; simulação é só
+    # leitura, sem banner nem andamento falso (devin).
+    assert _partida.comando_baixa(["--ui", "compact", "dl", "LINK", "--atalho"])
+    assert _partida.comando_baixa(["--ui=compact", "dl", "LINK"])
+    assert _partida.comando_baixa(["--layout", "stats", "dl", "LINK"])
+    assert _partida.comando_baixa(["--perfil", "stats", "dl", "LINK"])
+    assert _partida.comando_baixa(["-v", "--quiet", "dl", "LINK"])
+    assert _partida.comando_baixa(["--log-level", "debug", "fila", "baixar"])
+    assert not _partida.comando_baixa(["--ui", "compact", "stats"])
+    assert not _partida.comando_baixa(["--sync-db", "pasta"])
+    assert not _partida.comando_baixa(["--reset"])
+    assert not _partida.comando_baixa(["--desconhecida", "dl", "LINK"])
+    assert not _partida.comando_baixa(["retry", "--simular"])
+    assert not _partida.comando_baixa(["fila", "retry", "--simular", "--atalho"])
+    assert not _partida.comando_baixa(["--ui"])  # valor faltando: erro de uso
+    # Verbose repetido/combinado do argparse; com ação global não.
+    assert _partida.comando_baixa(["-vv", "dl", "LINK", "--atalho"])
+    assert _partida.comando_baixa(["-vvv", "--verbose", "-v", "dl", "LINK"])
+    assert not _partida.comando_baixa(["-vr", "dl", "LINK"])
+    assert not _partida.comando_baixa(["-vp", "dl", "LINK"])
+    assert not _partida.comando_baixa(["-vsc"])
+    assert not _partida.comando_baixa(["dl", "LINK", "--dry-run", "--atalho"])
+    # Referência pelada sem subcomando é erro de uso do parser
+    # (quem aceita forma sem `dl` é o udl): sem banner (devin).
+    for ref in (
+        "tidal.com/browse/track/9",
+        "open.tidal.com/track/9",
+        "play.qobuz.com/track/1",
+        "open.qobuz.com/track/1",
+        "qobuz.com/track/1",
+        "open.deezer.com/track/3135556",
+        "deezer.page.link/abc",
+        "deezer://track/3135556",
+        "tidal://track/9",
+        "qobuz:123",
+        "tidal:9",
+        "deezer:3135556",
+        "@fila",
+    ):
+        assert not _partida.comando_baixa([ref, "--atalho"]), ref
+    assert not _partida.comando_baixa(["https://example.com/track/1", "--atalho"])
+    # `--` conforme o parser plano: antes do subcomando é erro de
+    # uso; antes da ação da fila a ação continua; opção depois da
+    # ação com item atrás é erro do argparse (items nargs="*").
+    assert _partida.comando_baixa(["dl", "--atalho", "--", "LINK"])
+    assert not _partida.comando_baixa(["--", "dl", "LINK", "--atalho"])
+    assert not _partida.comando_baixa(["--atalho", "dl", "LINK"])
+    assert _partida.comando_baixa(["fila", "--", "baixar", "--atalho"])
+    assert _partida.comando_baixa(
+        ["fila", "baixar", "--", "https://open.qobuz.com/track/1"]
+    )
+    assert _partida.comando_baixa(["fila", "retry", "--", "1"])
+    assert not _partida.comando_baixa(["fila", "retry", "--", "1", "--atalho"])
+    assert not _partida.comando_baixa(["fila", "baixar", "--atalho", "LINK"])
+    assert not _partida.comando_baixa(["fila", "baixar", "--atalho", "--", "LINK"])
+    assert not _partida.comando_baixa(["dl", "LINK", "--simular", "--atalho"])
+    # Fila: opção válida antes/depois da ação (parser plano).
+    assert _partida.comando_baixa(["fila", "--max-workers", "2", "baixar", "--atalho"])
+    assert _partida.comando_baixa(["fila", "--atalho", "baixar"])
+    assert _partida.comando_baixa(["fila", "-vv", "retry", "--atalho"])
+    assert not _partida.comando_baixa(["fila", "--force", "baixar"])  # qobuz não tem
+    assert not _partida.comando_baixa(["fila", "baixar", "--force"])
+    assert not _partida.comando_baixa(["fila", "--limit-rate", "1M", "baixar"])
+    assert not _partida.comando_baixa(["fila", "--simular", "baixar", "--atalho"])
+
+
+def test_emissor_darwin_do_ashell_emite_e_macos_comum_nao(monkeypatch) -> None:
+    # Mesmo critério da partida no emissor: a-Shell `darwin` com
+    # HOME no container emite `progress` (banner não congela depois
+    # da partida); macOS comum não (devin).
+    from qobuz_dl.auxiliares import atalho as atalho_mod
+
+    monkeypatch.delenv("ULTRA_DL_FILA_PROGRESSO", raising=False)
+    monkeypatch.setattr(sys, "platform", "darwin")
+    casa = "/var/mobile/Containers/Data/Application/ABC-123"
+    monkeypatch.setenv("HOME", casa)
+    monkeypatch.setenv("USERPROFILE", casa)
+    assert atalho_mod.Atalho()._executar is not None
+    monkeypatch.setenv("HOME", "/Users/eduardo")
+    monkeypatch.setenv("USERPROFILE", "/Users/eduardo")
+    assert atalho_mod.Atalho()._executar is None
+
+
+def test_finalizar_sem_done_do_consumidor_nao_fecha_banner(monkeypatch) -> None:
+    # Consumidor dono do banner fecha só no fim da rodada.
+    from qobuz_dl.auxiliares import atalho as atalho_mod
+
+    comandos: list[str] = []
+    monkeypatch.setenv("ULTRA_DL_FILA_SEM_DONE", "1")
+    a = atalho_mod.Atalho(executar=lambda c: comandos.append(c) or 0)
+    a.sem_resumo = True
+    a.finalizar(True)
+    assert "progress --done" not in comandos
+    monkeypatch.delenv("ULTRA_DL_FILA_SEM_DONE", raising=False)
+    b = atalho_mod.Atalho(executar=lambda c: comandos.append(c) or 0)
+    b.sem_resumo = True
+    b.finalizar(True)
+    assert "progress --done" in comandos
+    # Sessão de consumidor antigo, posição ambígua 1/2 sem sinal:
+    # fecha aqui (retry único não pendura). Com EXECUTADOS 1/3
+    # ainda tem item depois: não fecha. EXECUTADOS 1/1 fecha.
+    monkeypatch.setenv("ULTRA_DL_FILA_SESSAO", "1")
+    monkeypatch.setenv("ULTRA_DL_FILA_POSICAO", "1/2")
+    monkeypatch.delenv("ULTRA_DL_FILA_EXECUTADOS", raising=False)
+    comandos.clear()
+    c = atalho_mod.Atalho(executar=lambda c_: comandos.append(c_) or 0)
+    c.sem_resumo = True
+    c.finalizar(True)
+    assert "progress --done" in comandos
+    monkeypatch.setenv("ULTRA_DL_FILA_EXECUTADOS", "1/3")
+    comandos.clear()
+    d = atalho_mod.Atalho(executar=lambda c_: comandos.append(c_) or 0)
+    d.sem_resumo = True
+    d.finalizar(True)
+    assert "progress --done" not in comandos
+    monkeypatch.setenv("ULTRA_DL_FILA_EXECUTADOS", "1/1")
+    comandos.clear()
+    e = atalho_mod.Atalho(executar=lambda c_: comandos.append(c_) or 0)
+    e.sem_resumo = True
+    e.finalizar(True)
+    assert "progress --done" in comandos
+
+
+def test_fechar_partida_erro_inicial_e_dry_sem_telas(monkeypatch) -> None:
+    # Erro inicial depois da partida: fechar manda --done uma vez;
+    # delegado (SEM_DONE) não fecha no meio da rodada.
+    from qobuz_dl.auxiliares import atalho as atalho_mod
+
+    _limpo()
+    comandos: list[str] = []
+    monkeypatch.delenv("ULTRA_DL_FILA_PROGRESSO", raising=False)
+    monkeypatch.delenv("ULTRA_DL_FILA_SEM_DONE", raising=False)
+    assert _partida.ligar(executar=lambda c: comandos.append(c) or 0)
+    _partida.fechar()
+    _partida.fechar()
+    assert comandos.count("progress --done") == 1
+    monkeypatch.setenv("ULTRA_DL_FILA_SEM_DONE", "1")
+    comandos.clear()
+    assert _partida.ligar(executar=lambda c: comandos.append(c) or 0)
+    _partida.fechar()
+    assert "progress --done" not in comandos
+    _limpo()
+    # Dry-run: banner=False não emite tela/andamento/done.
+    monkeypatch.delenv("ULTRA_DL_FILA_SEM_DONE", raising=False)
+    comandos.clear()
+    a = atalho_mod.Atalho(executar=lambda c: comandos.append(c) or 0, banner=False)
+    a.sem_resumo = True
+    a.finalizar(True)
+    assert comandos == []
+
+
+def test_abreviacao_longa_e_banner_aberto_fecha_uma_vez(monkeypatch) -> None:
+    # allow_abbrev do argparse: --dry/--sim/--per/--max valem como
+    # as formas cheias (dry-run abreviado não abre banner).
+    assert not _partida.comando_baixa(["dl", "--atalho", "--dry", "LINK"])
+    assert not _partida.comando_baixa(["fila", "retry", "--sim", "--atalho"])
+    assert _partida.comando_baixa(["--per", "casa", "dl", "LINK", "--atalho"])
+    assert _partida.comando_baixa(["fila", "--max", "2", "baixar", "--atalho"])
+    assert _partida.comando_baixa(["fila", "baixar", "--atalho-j"])
+    # Banner já aberto + emissor dry-run (banner=False): finalizar
+    # não confirma a posse; o fechamento final manda --done 1x.
+    from qobuz_dl.auxiliares import atalho as atalho_mod
+
+    _limpo()
+    comandos: list[str] = []
+    monkeypatch.delenv("ULTRA_DL_FILA_PROGRESSO", raising=False)
+    monkeypatch.delenv("ULTRA_DL_FILA_SEM_DONE", raising=False)
+    assert _partida.ligar(executar=lambda c: comandos.append(c) or 0)
+    _partida.parar()  # modo completo assume (dry-run: sem banner)
+    a = atalho_mod.Atalho(executar=lambda c: comandos.append(c) or 0, banner=False)
+    a.sem_resumo = True
+    a.finalizar(True)
+    a.finalizar(True)  # idempotente
+    assert "progress --done" not in comandos
+    _partida.fechar()
+    _partida.fechar()
+    assert comandos.count("progress --done") == 1
+    _limpo()

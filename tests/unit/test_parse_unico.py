@@ -100,8 +100,9 @@ def test_ponte_vazio_nunca_apaga_e_ausencia_preserva(tmp_path):
         letra=LetraEmbutida("[00:01.00]ola", fonte="Qobuz"),
         vocabulario=VOCABULARIO,
     )
-    # Letra e valor vazio não apagam; chave ausente preserva. Remoção
-    # explícita só acontece pela opção própria do núcleo.
+    # Letra vazia não apaga; chave ausente preserva; chave entregue
+    # vazia também preserva (regra: nunca apagar valor existente
+    # com vazio -- semântica vigente do gravar_tags do núcleo).
     gravar_tags_e_letra(
         caminho,
         {"ARTIST": ""},
@@ -111,6 +112,17 @@ def test_ponte_vazio_nunca_apaga_e_ausencia_preserva(tmp_path):
     audio = FLAC(caminho)
     assert audio["TITLE"] == ["Oi"]
     assert audio["ARTIST"] == ["Alguém"]
+    assert audio["LYRICS"] == ["[00:01.00]ola"]
+    # Remoção só explícita, via remover_chaves.
+    gravar_tags_e_letra(
+        caminho,
+        {},
+        opcoes=sessao_arquivo.OpcoesTags(remover_chaves={"ARTIST"}),
+        vocabulario=VOCABULARIO,
+    )
+    audio = FLAC(caminho)
+    assert "ARTIST" not in {chave.upper() for chave in audio}
+    assert audio["TITLE"] == ["Oi"]
     assert audio["LYRICS"] == ["[00:01.00]ola"]
 
 
