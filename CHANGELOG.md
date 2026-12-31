@@ -15,6 +15,14 @@ publicar, renomeie a seção para a nova versão e a data.
 
 ## Não lançado
 
+- **Auditoria semanal: novidades deduplicadas (sem publicar):**
+  chamador atualizado p/ o reutilizável do ultra-core com relatório
+  de novidades em issue única (PyPI/OSV, Python/EOL, Actions,
+  a-Shell; streaming sem fonte oficial automatizável registrado
+  como limitação), atualizado só quando o fingerprint muda, sem
+  auto-update; manual com `somente-relatorio` é dry-run. Ruff
+  seguro/PR `auditoria/semanal` preservados, nunca merge automático.
+
 ### Adicionado
 - **Atalho: vigia fecha o banner pela thread principal (sem
   publicar):** download direto travado, o fechamento forçado do
