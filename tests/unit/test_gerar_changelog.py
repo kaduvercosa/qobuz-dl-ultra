@@ -543,6 +543,75 @@ def test_primeira_release_inclui_commit_raiz_e_todos_os_arquivos(tmp_path, monke
     assert not any("/compare/" in linha for linha in arquivos)
 
 
+@pytest.mark.slow
+@pytest.mark.skipif(shutil.which("git") is None, reason="git não instalado")
+def test_primeira_release_resolve_tag_com_nome_de_pasta(tmp_path, monkeypatch):
+    def git(*args):
+        subprocess.run(
+            ["git", "-c", "user.name=t", "-c", "user.email=t@t", *args],
+            cwd=tmp_path,
+            check=True,
+            capture_output=True,
+        )
+
+    git("init", "-q")
+    (tmp_path / "README.md").write_text("raiz\n")
+    git("add", ".")
+    git("commit", "-q", "-m", "chore: raiz")
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs" / "README.md").write_text("documentação\n")
+    (tmp_path / "feature.py").write_text("print('primeira release')\n")
+    git("add", ".")
+    git("commit", "-q", "-m", "feat: adiciona recurso")
+    git("tag", "docs")
+
+    monkeypatch.chdir(tmp_path)
+    gc_real = _carregar()
+    commits = gc_real._coletar_commits(gc_real.REF_RAIZ, "docs")
+
+    assert {commit["titulo"] for commit in commits} == {
+        "chore: raiz",
+        "feat: adiciona recurso",
+    }
+
+
+@pytest.mark.slow
+@pytest.mark.skipif(shutil.which("git") is None, reason="git não instalado")
+def test_tag_anterior_considera_todos_os_pais_e_ignora_a_tag_atual(
+    tmp_path, monkeypatch
+):
+    def git(*args):
+        subprocess.run(
+            ["git", "-c", "user.name=t", "-c", "user.email=t@t", *args],
+            cwd=tmp_path,
+            check=True,
+            capture_output=True,
+        )
+
+    git("init", "-q", "-b", "main")
+    (tmp_path / "base.txt").write_text("base\n")
+    git("add", ".")
+    git("commit", "-q", "-m", "base")
+    (tmp_path / "main.txt").write_text("main\n")
+    git("add", ".")
+    git("commit", "-q", "-m", "main work")
+    git("checkout", "-q", "-b", "release")
+    (tmp_path / "release.txt").write_text("release\n")
+    git("add", ".")
+    git("commit", "-q", "-m", "release work")
+    git("tag", "v1.0.0")
+    git("checkout", "-q", "main")
+    git("merge", "-q", "--no-ff", "release", "-m", "merge release")
+    git("tag", "v1.1.0")
+
+    monkeypatch.chdir(tmp_path)
+    gc_real = _carregar()
+    assert gc_real._tag_anterior("v1.1.0") == "v1.0.0"
+
+    git("tag", "v1.2.0")
+    assert gc_real._tag_anterior("v1.2.0") == "v1.0.0"
+
+
 class TestSessaoReserva:
     def test_reserva_fica_ativa_e_nao_vaza_entre_geracoes(self, monkeypatch):
         chamadas = []
@@ -792,5 +861,6 @@ class TestWorkflowChangelog:
 
     def test_primeira_release_usa_todo_o_historico(self):
         texto = self._texto(".github", "workflows", "changelog.yml")
-        assert 'TAG_PREVIOUS="__raiz__"' in texto
+        assert "g._tag_anterior(sys.argv[1]) or g.REF_RAIZ" in texto
+        assert 'TAG_PREVIOUS="__raiz__"' not in texto
         assert "Primeira release: changelog desde o início do histórico." in texto

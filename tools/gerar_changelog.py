@@ -373,7 +373,20 @@ def _rodar_git(*args: str) -> str:
 
 def _tag_anterior(ref: str) -> str | None:
     try:
-        return _rodar_git("describe", "--tags", "--abbrev=0", f"{ref}^")
+        commit = _rodar_git("rev-parse", "--verify", f"{ref}^{{commit}}")
+        tags = _rodar_git(
+            "for-each-ref",
+            "--merged",
+            commit,
+            "--sort=-version:refname",
+            "--format=%(refname:short)",
+            "refs/tags",
+        ).splitlines()
+        for tag in tags:
+            tag_commit = _rodar_git("rev-parse", "--verify", f"{tag}^{{commit}}")
+            if tag_commit != commit:
+                return tag
+        return None
     except subprocess.CalledProcessError:
         return None
 
@@ -429,7 +442,7 @@ def _resumo_estatisticas(commit_hash: str) -> str | None:
 def _coletar_commits(ref_de: str, ref_para: str) -> list[dict[str, str]]:
     formato = f"%h{_FS}%s{_FS}%b{_RS}"
     intervalo = [ref_para] if ref_de == REF_RAIZ else [f"{ref_de}..{ref_para}"]
-    log_bruto = _rodar_git("log", f"--pretty=format:{formato}", *intervalo)
+    log_bruto = _rodar_git("log", f"--pretty=format:{formato}", *intervalo, "--")
 
     commits = []
     for registro in log_bruto.split(_RS):

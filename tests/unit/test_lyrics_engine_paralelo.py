@@ -52,7 +52,10 @@ def test_busca_nao_segura_o_print_lock(monkeypatch):
     estados = []
 
     def fonte(query):
-        estados.append(ui.print_lock.locked())
+        adquirida = ui.print_lock.acquire(blocking=False)
+        estados.append(not adquirida)
+        if adquirida:
+            ui.print_lock.release()
         return LyricsCandidate(SYNC, "LRCLIB", True)
 
     eng.PROVIDERS = ("fonte",)
@@ -60,7 +63,9 @@ def test_busca_nao_segura_o_print_lock(monkeypatch):
 
     assert _run(eng, buffer_output=True)["success"] is True
     assert estados == [False]
-    assert ui.print_lock.locked() is False
+    adquirida = ui.print_lock.acquire(blocking=False)
+    assert adquirida is True
+    ui.print_lock.release()
 
 
 def test_buffer_output_so_escreve_no_fim_e_em_bloco(monkeypatch):
