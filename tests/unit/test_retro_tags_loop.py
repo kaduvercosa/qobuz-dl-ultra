@@ -340,9 +340,9 @@ class Ambiente:
         self.estado = {}  # caminho -> {"texto": n, "capa": n}
         self.linhas = []
         # Álbum Qobuz devolvido pela resolução (por faixa, ou o padrão) e
-        # decisão de capa por álbum (por ID de álbum; padrão: sem decisão,
-        # ou seja, cada faixa é avaliada sozinha).
-        self.album = {"id": "ALB"}
+        # decisão de capa por álbum (por ID de álbum; por padrão não há ID
+        # confiável e cada faixa pode ser avaliada individualmente).
+        self.album = {}
         self.album_de = {}  # track_id -> álbum
         self.decisao_de = {}  # ID do álbum -> decisão
         self.decisoes = []  # IDs de álbum para os quais houve decisão
@@ -1290,8 +1290,27 @@ class TestCapaPorAlbum:
         assert "Apple única para todas as faixas (busca do álbum)" in caixa
         assert _temporarios(amb.pasta) == []
 
+    def test_miss_apple_do_album_nao_repete_busca_por_faixa(self, amb):
+        amb.album = {"id": "ALB"}
+        amb.decisao_de["ALB"] = {
+            "url": None,
+            "source": None,
+            "method": None,
+            "note": "Apple não encontrou a edição",
+        }
+        amb.arquivo("a.flac", track_id="1")
+        amb.arquivo("b.flac", track_id="2")
+
+        stats = _rodar(amb)
+
+        assert amb.decisoes == ["ALB"]
+        assert self._downloads(amb) == []
+        assert stats["apple_not_found"] == 2
+        assert "Apple não encontrou a edição" in amb.texto
+
     def test_faixa_que_a_apple_nao_achou_herda_a_capa_do_album(self, amb):
         # É o caso do VSF: sozinha não casa, mas o álbum casou.
+        amb.album = {"id": "ALB"}
         amb.decisao_de["ALB"] = _decisao("https://img/album.jpg")
         amb.apple = (None, None, "versão da faixa incompatível")
         amb.arquivo("a.flac")
@@ -1334,6 +1353,7 @@ class TestCapaPorAlbum:
         assert _temporarios(amb.pasta) == []
 
     def test_sem_decisao_por_album_cada_faixa_e_avaliada_sozinha(self, amb):
+        amb.album = {}
         amb.arquivo("a.flac", track_id="1")
         amb.arquivo("b.flac", track_id="2")
         stats = _rodar(amb)
@@ -1344,6 +1364,7 @@ class TestCapaPorAlbum:
     def test_capa_nao_superior_em_uma_faixa_nao_apaga_a_do_album(
         self, amb, monkeypatch
     ):
+        amb.album = {"id": "ALB"}
         amb.decisao_de["ALB"] = _decisao("https://img/album.jpg")
         # 1ª faixa já tem capa igual/maior; a 2ª não tem capa melhor.
         monkeypatch.setattr(
@@ -1361,6 +1382,7 @@ class TestCapaPorAlbum:
         assert _temporarios(amb.pasta) == []
 
     def test_download_do_album_falha_conta_por_faixa_e_nada_e_embutido(self, amb):
+        amb.album = {"id": "ALB"}
         amb.decisao_de["ALB"] = _decisao("https://img/album.jpg")
         amb.baixar_bytes = None
         amb.arquivo("a.flac", track_id="1")
@@ -1371,6 +1393,7 @@ class TestCapaPorAlbum:
         assert "download falhou" in amb.texto
 
     def test_erro_ao_gravar_nao_deixa_temporario_da_capa_do_album(self, amb):
+        amb.album = {"id": "ALB"}
         amb.decisao_de["ALB"] = _decisao("https://img/album.jpg")
         amb.erro_ao_gravar = OSError("disco cheio")
         amb.arquivo("a.flac", track_id="1")
@@ -1382,6 +1405,7 @@ class TestCapaPorAlbum:
     def test_so_capas_usa_a_mesma_capa_do_album_e_nao_regrava_tags(
         self, amb, monkeypatch
     ):
+        amb.album = {"id": "ALB"}
         amb.decisao_de["ALB"] = _decisao("https://img/album.jpg")
         trocas = []
 
@@ -1436,7 +1460,7 @@ def _album_qobuz(n_faixas=5, **extra):
 
 @pytest.fixture
 def decisao_env(monkeypatch):
-    """Substitui a busca do álbum e a busca por faixa; guarda as chamadas."""
+    """Substitui as buscas e guarda as chamadas."""
     env = SimpleNamespace(
         album=("URL-ALBUM", "Apple/iTunes", None),
         faixa={},  # id da faixa -> (url, fonte, motivo)
@@ -1460,15 +1484,11 @@ def decisao_env(monkeypatch):
 
     monkeypatch.setattr("qobuz_dl.utils.get_apple_hq_cover", get_album)
     monkeypatch.setattr(retro_tags, "_fetch_apple_cover_for_track", por_faixa)
-    # Estes testes cobrem a votação por consenso, que só existe no modo `normal`
-    # (no estrito, o padrão, maioria não é certeza: ver TestSemConsensoNoEstrito).
-    monkeypatch.setenv("QOBUZ_DL_APPLE_COVER_MATCH", "normal")
     return env
 
 
-class TestSemConsensoNoEstrito:
-    async def test_modo_estrito_nao_decide_por_maioria(self, decisao_env, monkeypatch):
-        monkeypatch.delenv("QOBUZ_DL_APPLE_COVER_MATCH")  # volta ao padrão: estrito
+class TestMissAlbumNaoReconsultaFaixas:
+    async def test_album_nao_encontrado_nao_consulta_faixas(self, decisao_env):
         decisao_env.album = (None, None, "nenhum álbum compatível")
         for i in range(4):
             decisao_env.faixa[i] = ("URL-CONSENSO", "Apple/iTunes", None)
@@ -1476,7 +1496,8 @@ class TestSemConsensoNoEstrito:
         d = await retro_tags._decide_album_cover(_album_qobuz(5), object(), resultados)
         assert d["url"] is None and d["method"] is None
         assert d["note"] == "nenhum álbum compatível"
-        assert decisao_env.faixas_pesquisadas == []  # ninguém votou
+        assert decisao_env.faixas_pesquisadas == []
+        assert resultados == {}
 
 
 class TestDecideAlbumCover:
@@ -1502,67 +1523,20 @@ class TestDecideAlbumCover:
         await retro_tags._decide_album_cover(_album_qobuz(1), object(), {})
         assert decisao_env.args_album["release_kind"] == "single"
 
-    async def test_consenso_das_faixas_quando_o_album_nao_e_achado(self, decisao_env):
-        decisao_env.album = (None, None, "nenhum álbum compatível")
-        for i in range(4):
-            decisao_env.faixa[i] = ("URL-CONSENSO", "Apple/iTunes", None)
-        resultados = {}
-        d = await retro_tags._decide_album_cover(_album_qobuz(5), object(), resultados)
-        assert d["url"] == "URL-CONSENSO"
-        assert d["method"] == "consenso de 4/5 faixas"
-        assert sorted(resultados) == ["0", "1", "2", "3", "4"]  # reaproveitáveis
-
-    async def test_maioria_vence_a_capa_com_menos_votos(self, decisao_env):
-        decisao_env.album = (None, None, "x")
-        for i in range(3):
-            decisao_env.faixa[i] = ("MAIORIA", "Apple/iTunes", None)
-        decisao_env.faixa[3] = ("OUTRA", "Apple/iTunes", None)
-        d = await retro_tags._decide_album_cover(_album_qobuz(5), object(), {})
-        assert d["url"] == "MAIORIA"
-
-    async def test_empate_nao_decide(self, decisao_env):
-        decisao_env.album = (None, None, "motivo-do-album")
-        decisao_env.faixa[0] = ("A", "Apple/iTunes", None)
-        decisao_env.faixa[1] = ("A", "Apple/iTunes", None)
-        decisao_env.faixa[2] = ("B", "Apple/iTunes", None)
-        decisao_env.faixa[3] = ("B", "Apple/iTunes", None)
-        d = await retro_tags._decide_album_cover(_album_qobuz(5), object(), {})
-        assert d["url"] is None and d["note"] == "motivo-do-album"
-
-    async def test_um_voto_so_nao_basta(self, decisao_env):
-        decisao_env.album = (None, None, "x")
-        decisao_env.faixa[0] = ("A", "Apple/iTunes", None)
-        d = await retro_tags._decide_album_cover(_album_qobuz(5), object(), {})
-        assert d["url"] is None
-
-    async def test_coletanea_com_capas_espalhadas_nao_decide(self, decisao_env):
-        decisao_env.album = (None, None, "x")
-        for i in range(5):
-            decisao_env.faixa[i] = (f"CAPA-{i}", "Apple/iTunes", None)
-        d = await retro_tags._decide_album_cover(_album_qobuz(5), object(), {})
-        assert d["url"] is None
-
     async def test_album_de_uma_faixa_nao_faz_votacao(self, decisao_env):
         decisao_env.album = (None, None, "x")
         d = await retro_tags._decide_album_cover(_album_qobuz(1), object(), {})
         assert d["url"] is None and decisao_env.faixas_pesquisadas == []
 
-    async def test_erro_na_busca_do_album_cai_na_votacao(self, decisao_env):
+    async def test_erro_na_busca_do_album_nao_consulta_cada_faixa(self, decisao_env):
         decisao_env.album = RuntimeError("rede")
         for i in range(3):
             decisao_env.faixa[i] = ("URL", "Apple/iTunes", None)
-        d = await retro_tags._decide_album_cover(_album_qobuz(4), object(), {})
-        assert d["url"] == "URL"
-
-    async def test_erro_em_uma_faixa_nao_derruba_a_votacao(self, decisao_env):
-        decisao_env.album = (None, None, "x")
-        decisao_env.faixa[0] = RuntimeError("boom")
-        decisao_env.faixa[1] = ("URL", "Apple/iTunes", None)
-        decisao_env.faixa[2] = ("URL", "Apple/iTunes", None)
         resultados = {}
         d = await retro_tags._decide_album_cover(_album_qobuz(4), object(), resultados)
-        assert d["url"] == "URL"
-        assert resultados["0"][0] is None and "boom" in resultados["0"][2]
+        assert d["url"] is None and "RuntimeError" in d["note"]
+        assert decisao_env.faixas_pesquisadas == []
+        assert resultados == {}
 
 
 class TestTipoDeLancamento:
@@ -1661,7 +1635,7 @@ class TestCabecalhoDeAlbum:
         amb.arquivo("a.flac")
         _rodar(amb)
         caixa = " ".join(self._cabecalhos(amb)[0].split())
-        assert "sem capa única: cada faixa é avaliada separadamente" in caixa
+        assert "busca única sem capa validada; a capa atual foi mantida" in caixa
 
     def test_album_sem_titulo_nao_imprime_cabecalho(self, amb):
         amb.arquivo("a.flac")  # o álbum do ambiente é só {"id": "ALB"}
@@ -2436,6 +2410,7 @@ class TestTagsEmParalelo:
         assert stats["errors"] == 0
 
     def test_album_compartilhado_decide_e_baixa_capa_uma_vez(self, amb):
+        amb.album = {"id": "ALB"}
         amb.arquivo("a.flac", "1")
         amb.arquivo("b.flac", "2")
         amb.decisao_de["ALB"] = {

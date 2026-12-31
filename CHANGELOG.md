@@ -16,6 +16,13 @@ publicar, renomeie a seção para a nova versão e a data.
 ## Não lançado
 
 ### Adicionado
+- **Capa Apple única por álbum em `tags`:** a falta de capa, timeout ou
+  erro da busca do álbum é memoizado; não há nova busca Apple por faixa
+  do mesmo álbum. A capa atual é preservada e faixas sem ID de álbum
+  continuam podendo ser avaliadas individualmente.
+- **Linha viva de `tags`:** começa separada do bloco anterior, atualiza
+  a mesma linha e deixa um espaço antes do próximo resultado ao limpar.
+
 - **Atalho: vigia fecha o banner pela thread principal (sem
   publicar):** download direto travado, o fechamento forçado do
   vigia (thread de fundo) mandava `progress --done` da thread
