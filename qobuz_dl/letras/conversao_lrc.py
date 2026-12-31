@@ -36,6 +36,7 @@ from typing import Any
 
 import mutagen.id3 as id3
 from mutagen.flac import FLAC
+from ultra_core.letras.idiomas import base_do_uslt
 
 logger = logging.getLogger(__name__)
 
@@ -405,7 +406,8 @@ def ler_letra_gravada(file_path: str) -> dict[str, str]:
                     # Neutron ignora): vira fonte p/ intercalar.
                     lang = str(getattr(uslt, "lang", "") or "").strip().lower()
                     dados["campo_texto"] = str(uslt.text)
-                    dados["campo_nome"] = f"LYRICS-{lang[:2].upper()}" if lang else ""
+                    idioma = base_do_uslt(lang)
+                    dados["campo_nome"] = f"LYRICS-{idioma.upper()}" if idioma else ""
             for txxx in audio_id3.getall("TXXX"):
                 desc = str(getattr(txxx, "desc", "") or "").upper()
                 texto = str(txxx.text[0]) if txxx.text else ""
@@ -558,6 +560,13 @@ def converter_letra_existente(
     m = re.search(r"\[la:\s*([a-zA-Z+\-]+)\s*\]", sidecar_lrc)
     if m:
         idioma_sidecar = m.group(1).strip().lower()
+    bilingue_marcado_sidecar = bool(
+        not sidecar_explicitamente_mono
+        and (
+            (bilingue_sidecar is not None and bilingue_sidecar.group(1) == "1")
+            or "+" in idioma_sidecar
+        )
+    )
     idioma_sidecar_compativel = (
         not quer_traducao
         or not idioma_sidecar
@@ -733,7 +742,9 @@ def converter_letra_existente(
     alteracoes: list[str] = []
     novas_tags: dict[str, str] = {}
 
-    def _precisa_subir(atual: list[tuple[int, str]]) -> bool:
+    def _precisa_subir(
+        atual: list[tuple[int, str]], *, marcado_bilingue: bool = False
+    ) -> bool:
         """Só promove uma candidata que preserve toda a cobertura atual."""
         if not atual:
             return True
@@ -755,14 +766,16 @@ def converter_letra_existente(
                 atual_textos.values()
             )
             normaliza_pares_marcados = (
-                bilingue_marcado_principal
+                marcado_bilingue
                 and candidata_textos == atual_textos
                 and not tem_timestamps_iguais(atual)
             )
             return preserva and (adiciona_conteudo or normaliza_pares_marcados)
         return False
 
-    if quer_lrc_emb and _precisa_subir(principal):
+    if quer_lrc_emb and _precisa_subir(
+        principal, marcado_bilingue=bilingue_marcado_principal
+    ):
         novas_tags["LYRICS"] = melhor_lrc
         if not bilingue and offset_colapsou_origem:
             # Impede conversões futuras de interpretar empates artificiais
@@ -785,7 +798,9 @@ def converter_letra_existente(
         novas_tags["LYRICS"] = _texto_linhas(principal)
         alteracoes.append("principal LRC por linha (sem word-sync)")
 
-    if quer_lrc_arq and _precisa_subir(do_sidecar):
+    if quer_lrc_arq and _precisa_subir(
+        do_sidecar, marcado_bilingue=bilingue_marcado_sidecar
+    ):
         cabecalho = []
         if gravada["fonte"]:
             cabecalho.append(f"[by:{gravada['fonte']}]")

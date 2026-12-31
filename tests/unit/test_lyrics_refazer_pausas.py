@@ -13,6 +13,8 @@ import pytest
 from qobuz_dl import retro_tagger as rt
 from qobuz_dl.lyrics_engine import LyricsEngine, pause_marks
 
+from .test_metadata_tagging import _flac_minimo
+
 pytestmark = pytest.mark.unit
 
 # Verso 1 (1-4 s), pausa marcada de 6 s, verso 2 (10-13 s): vira ♪ em 4,000
@@ -81,7 +83,7 @@ def rodar(tmp_path, monkeypatch):
     async def executar(
         *, estado, resposta, trad=None, track_id="100", dry_run=False, progress=None
     ):
-        (tmp_path / "Artista - Faixa.flac").write_bytes(b"x")
+        _flac_minimo(tmp_path / "Artista - Faixa.flac")
 
         async def buscar(cli, tid, language=None):
             consultas.append(language)

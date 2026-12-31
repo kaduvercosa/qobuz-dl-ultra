@@ -236,16 +236,23 @@ def _restaura_logging_do_ui():
     nivel = root.level
     ruidosos = ("httpx", "httpcore", "urllib3", "asyncio", "PIL")
     niveis = {nome: logging.getLogger(nome).level for nome in ruidosos}
-    yield
-    ui = sys.modules.get("qobuz_dl.ui")
-    if ui is None:  # o teste nem importou o ui: nada a desfazer
-        return
-    for handler in list(root.handlers):
-        if isinstance(handler, ui.TqdmLoggingHandler):
-            root.removeHandler(handler)
-    root.setLevel(nivel)
-    for nome, valor in niveis.items():
-        logging.getLogger(nome).setLevel(valor)
+    filelock_logger = logging.getLogger("filelock")
+    nivel_filelock = filelock_logger.level
+    # O filelock 4.x emite detalhes de lock em DEBUG; não devem entrar na
+    # saída capturada da CLI quando outro teste deixou o root em DEBUG.
+    filelock_logger.setLevel(logging.WARNING)
+    try:
+        yield
+    finally:
+        ui = sys.modules.get("qobuz_dl.ui")
+        if ui is not None:
+            for handler in list(root.handlers):
+                if isinstance(handler, ui.TqdmLoggingHandler):
+                    root.removeHandler(handler)
+        root.setLevel(nivel)
+        for nome, valor in niveis.items():
+            logging.getLogger(nome).setLevel(valor)
+        filelock_logger.setLevel(nivel_filelock)
 
 
 @pytest.fixture(autouse=True)

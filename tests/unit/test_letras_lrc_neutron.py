@@ -14,6 +14,7 @@ from unittest.mock import MagicMock
 
 import pytest
 from mutagen.flac import FLAC
+from mutagen.id3 import ID3, USLT
 
 from qobuz_dl import retro_tagger as rt
 from qobuz_dl.config_padroes import CONFIG_PADROES, TABELA
@@ -905,6 +906,44 @@ def test_marcador_monolingue_embutido_nao_bloqueia_sidecar_bilingue(tmp_path):
     assert alterou is True
     assert _principal(caminho) == BILINGUE.strip()
     assert FLAC(caminho)["LYRICS_BILINGUAL"] == ["1"]
+
+
+def test_sidecar_bilingue_marcado_normaliza_timestamps_no_destino_arquivo(tmp_path):
+    caminho = _flac(tmp_path, {"LYRICS": MONO, "LYRICS_LANG": "en"})
+    sidecar = tmp_path / "faixa.lrc"
+    sidecar.write_text(
+        "[la:en+pt]\n"
+        "[00:01.00]Hello world\n[00:01.40]Olá mundo\n"
+        "[00:05.00]Second line\n[00:05.40]Segunda linha\n",
+        encoding="utf-8",
+    )
+
+    alterou, _ = conversao_lrc.converter_letra_existente(
+        caminho, formato="lrc", local="arquivo", idioma_alvo="pt"
+    )
+
+    assert alterou is True
+    assert sidecar.read_text(encoding="utf-8") == (
+        "[la:en+pt]\n" + BILINGUE.strip() + "\n"
+    )
+    assert _principal(caminho).strip() == MONO.strip()
+
+
+def test_idioma_iso639_2_do_uslt_vira_codigo_de_campo_pt(tmp_path):
+    caminho = tmp_path / "faixa.mp3"
+    audio = ID3()
+    audio.add(USLT(encoding=3, lang="eng", desc="original", text=MONO))
+    audio.add(USLT(encoding=3, lang="por", desc="traducao", text=CAMPO_PT))
+    audio.save(caminho)
+
+    dados = conversao_lrc.ler_letra_gravada(str(caminho))
+
+    assert dados["campo_nome"] == "LYRICS-PT"
+    alterou, _ = conversao_lrc.converter_letra_existente(
+        str(caminho), formato="lrc", local="embutida", idioma_alvo="pt"
+    )
+    assert alterou is True
+    assert "Olá mundo" in conversao_lrc.ler_letra_gravada(str(caminho))["principal"]
 
 
 def test_offset_zero_no_sidecar_nao_bloqueia_pares_embutidos(tmp_path):

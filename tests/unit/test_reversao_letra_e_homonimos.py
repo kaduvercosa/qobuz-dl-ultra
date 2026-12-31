@@ -149,7 +149,12 @@ def ambiente_retro(tmp_path, monkeypatch):
     return rodar
 
 
-async def test_rejeitada_nao_fica_em_mp3_so_com_id3v1(tmp_path, ambiente_retro):
+async def test_rejeitada_nao_fica_em_mp3_so_com_id3v1(
+    tmp_path, ambiente_retro, monkeypatch
+):
+    # Isola o rollback da candidata: a conversão local do .lrc existente para
+    # o destino embutido é coberta separadamente e ocorre antes do snapshot.
+    monkeypatch.setattr(rt, "_aplicar_derivados_da_letra", lambda *a, **k: (False, ""))
     caminho = tmp_path / "Faixa.mp3"
     original = _mp3_so_id3v1()
     caminho.write_bytes(original)

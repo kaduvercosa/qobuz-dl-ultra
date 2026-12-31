@@ -847,7 +847,10 @@ def _corrigir_ttml_derivado(file_path: str, resultado: Any) -> None:
 
     def corrigir(texto: str) -> str:
         texto = re.sub(r"xml:lang=([\"'])pt\1", r"xml:lang=\1pt-BR\1", texto)
-        if raiz_pt:
+        tem_traducao = bool(
+            re.search(r"<(?:[\w.-]+:)?translations?\b", texto, re.IGNORECASE)
+        )
+        if raiz_pt and not tem_traducao:
             cabeca, sep, resto = texto.partition("<head>")
             cabeca = re.sub(
                 r"xml:lang=([\"'])[^\"']*\1",
@@ -985,19 +988,18 @@ def _aplicar_derivados_da_letra(
         # TTML criado pela conversão local recebe a mesma correção de
         # idioma do derivado do núcleo (PT rotulado en -> pt-BR); o que
         # já existia nunca é tocado.
-        if metadados.get("ttml_derivado_de_lrc"):
+        ttml_emb_depois = bool(ler_letra_gravada(caminho)["ttml_embutido"].strip())
+        ttml_arq_depois = (
+            os.path.isfile(caminho_ttml) and os.path.getsize(caminho_ttml) > 0
+        )
+        if (not ttml_emb_antes and ttml_emb_depois) or (
+            not ttml_arq_antes and ttml_arq_depois
+        ):
             _corrigir_ttml_derivado(
                 caminho,
                 SimpleNamespace(
-                    ttml_embutido_acrescentado=(
-                        not ttml_emb_antes
-                        and bool(ler_letra_gravada(caminho)["ttml_embutido"].strip())
-                    ),
-                    ttml_acrescentado=(
-                        not ttml_arq_antes
-                        and os.path.isfile(caminho_ttml)
-                        and os.path.getsize(caminho_ttml) > 0
-                    ),
+                    ttml_embutido_acrescentado=not ttml_emb_antes and ttml_emb_depois,
+                    ttml_acrescentado=not ttml_arq_antes and ttml_arq_depois,
                 ),
             )
         partes = [texto_conversao] if texto_conversao else []
@@ -1029,8 +1031,24 @@ def _aplicar_derivados_da_letra(
                     resultado = aplicar_derivados_letra(
                         caminho, formato=formato, local=local
                     )
-                if not ttml_emb_antes and not ttml_arq_antes:
-                    _corrigir_ttml_derivado(caminho, resultado)
+                if not ttml_emb_antes or not ttml_arq_antes:
+                    _corrigir_ttml_derivado(
+                        caminho,
+                        SimpleNamespace(
+                            ttml_embutido_acrescentado=(
+                                not ttml_emb_antes
+                                and bool(
+                                    getattr(
+                                        resultado, "ttml_embutido_acrescentado", False
+                                    )
+                                )
+                            ),
+                            ttml_acrescentado=(
+                                not ttml_arq_antes
+                                and bool(getattr(resultado, "ttml_acrescentado", False))
+                            ),
+                        ),
+                    )
                 alterou = alterou or bool(resultado.alterou)
                 texto_derivados = _texto(resultado)
                 if texto_derivados and texto_derivados not in partes:
@@ -2403,7 +2421,11 @@ async def process_retroactive_lyrics_async(
                     res = await _injetar(
                         qobuz_orig_json,
                         None,
-                        rank_atual,
+                        (
+                            rank_atual + 1
+                            if force and rank_atual not in (None, RANK_PLAIN)
+                            else rank_atual
+                        ),
                         exigir_traducao=True,
                         rank_maximo=(
                             rank_atual

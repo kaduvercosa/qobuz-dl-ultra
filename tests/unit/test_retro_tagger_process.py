@@ -1032,6 +1032,36 @@ async def test_force_bilingue_com_qobuz_tenta_fallback_sem_rebaixar(ambiente):
     assert "Sem alterações" in ambiente.texto()
 
 
+async def test_force_permite_provedor_da_mesma_prioridade(ambiente):
+    _Engine.extra = {
+        "source": "Musixmatch",
+        "language": "en+pt",
+        "bilingual": True,
+        "synchronized": True,
+        "translation_kind": "humana",
+    }
+    try:
+        await ambiente(
+            resposta_orig=_orig("en"),
+            estados=[
+                _estado(
+                    has=True,
+                    bilingue=True,
+                    lang="en+pt",
+                    sync=True,
+                    source="Musixmatch",
+                )
+            ],
+            force=True,
+            dry_run=True,
+        )
+    finally:
+        _Engine.extra = {}
+
+    (chamada,) = _engine().chamadas
+    assert chamada["better_than"] == 4
+
+
 # --------------------------------------------------------------------------
 # Qobuz recusando consultas (sobrou limite/indisponibilidade após os retries)
 # --------------------------------------------------------------------------
