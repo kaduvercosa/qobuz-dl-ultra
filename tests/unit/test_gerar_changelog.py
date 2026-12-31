@@ -612,6 +612,39 @@ def test_tag_anterior_considera_todos_os_pais_e_ignora_a_tag_atual(
     assert gc_real._tag_anterior("v1.2.0") == "v1.0.0"
 
 
+@pytest.mark.slow
+@pytest.mark.skipif(shutil.which("git") is None, reason="git não instalado")
+def test_tag_anterior_escolhe_ancestral_mais_proximo_sem_ordenar_por_nome(
+    tmp_path, monkeypatch
+):
+    def git(*args):
+        subprocess.run(
+            ["git", "-c", "user.name=t", "-c", "user.email=t@t", *args],
+            cwd=tmp_path,
+            check=True,
+            capture_output=True,
+        )
+
+    git("init", "-q", "-b", "main")
+    (tmp_path / "history.txt").write_text("base\n")
+    git("add", ".")
+    git("commit", "-q", "-m", "base")
+    git("tag", "v2.3.4")
+    for indice in range(3):
+        (tmp_path / "history.txt").write_text(f"commit {indice}\n")
+        git("add", ".")
+        git("commit", "-q", "-m", f"commit {indice}")
+    git("tag", "2.4.0")
+    (tmp_path / "history.txt").write_text("release\n")
+    git("add", ".")
+    git("commit", "-q", "-m", "release")
+    git("tag", "2.4.1")
+
+    monkeypatch.chdir(tmp_path)
+    gc_real = _carregar()
+    assert gc_real._tag_anterior("2.4.1") == "2.4.0"
+
+
 class TestSessaoReserva:
     def test_reserva_fica_ativa_e_nao_vaza_entre_geracoes(self, monkeypatch):
         chamadas = []
@@ -862,5 +895,7 @@ class TestWorkflowChangelog:
     def test_primeira_release_usa_todo_o_historico(self):
         texto = self._texto(".github", "workflows", "changelog.yml")
         assert "g._tag_anterior(sys.argv[1]) or g.REF_RAIZ" in texto
+        assert 'GERADOR_DIR=".changelog-action/tools"' in texto
+        assert 'sys.path.insert(0, os.environ["GERADOR_DIR"])' in texto
         assert 'TAG_PREVIOUS="__raiz__"' not in texto
         assert "Primeira release: changelog desde o início do histórico." in texto

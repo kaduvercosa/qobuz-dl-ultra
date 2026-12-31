@@ -382,11 +382,18 @@ def _tag_anterior(ref: str) -> str | None:
             "--format=%(refname:short)",
             "refs/tags",
         ).splitlines()
+        candidatas: list[tuple[int, str]] = []
         for tag in tags:
             tag_commit = _rodar_git("rev-parse", "--verify", f"{tag}^{{commit}}")
             if tag_commit != commit:
-                return tag
-        return None
+                distancia = int(
+                    _rodar_git("rev-list", "--count", f"{tag_commit}..{commit}")
+                )
+                candidatas.append((distancia, tag))
+        # A quantidade de commits que entraria no intervalo é topológica:
+        # evita escolher uma tag antiga só porque seu nome (ou prefixo "v")
+        # ordena depois da tag realmente mais próxima.
+        return min(candidatas)[1] if candidatas else None
     except subprocess.CalledProcessError:
         return None
 

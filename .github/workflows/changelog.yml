@@ -130,7 +130,13 @@ jobs:
         run: |
           set -euo pipefail
 
-          TAG_PREVIOUS="$(python -c 'import sys; sys.path.insert(0, "tools"); import gerar_changelog as g; print(g._tag_anterior(sys.argv[1]) or g.REF_RAIZ)' "$TAG")"
+          if [[ -f ".changelog-action/tools/gerar_changelog.py" ]]; then
+            GERADOR_DIR=".changelog-action/tools"
+          else
+            GERADOR_DIR="tools"
+          fi
+
+          TAG_PREVIOUS="$(GERADOR_DIR="$GERADOR_DIR" python -c 'import os, sys; sys.path.insert(0, os.environ["GERADOR_DIR"]); import gerar_changelog as g; print(g._tag_anterior(sys.argv[1]) or g.REF_RAIZ)' "$TAG")"
 
           if [[ "$TAG_PREVIOUS" == "__raiz__" ]]; then
             echo "::notice::Primeira release: changelog desde o início do histórico."
