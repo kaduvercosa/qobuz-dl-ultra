@@ -179,6 +179,7 @@ class LyricsJournal:
     ) -> bool:
         """Atualiza só eventos/destinos efetivamente revertidos e ainda esperados."""
         changed = False
+        sidecars_changed = False
         if "head" in reverted_fields and receipt.get("audio"):
             audio = receipt["audio"]
             changed = self.journal.refresh_after(
@@ -206,15 +207,16 @@ class LyricsJournal:
                     ):
                         continue
                     entry["after_hash"] = _sha(atual[1] if atual[0] else None)
-                    changed = True
+                    sidecars_changed = True
                     break
-            if changed:
+            if sidecars_changed:
                 texto = "".join(
                     json.dumps(evento, ensure_ascii=False) + "\n" for evento in entries
                 )
                 _gravar_jsonl_atomico(
                     os.path.join(self.journal.run_dir, LRC_LOG), texto
                 )
+        changed = changed or sidecars_changed
         return changed
 
     def _commit_lrc(self, lrc_path: str, before: _Lrc, after: _Lrc) -> dict[str, str]:
@@ -233,7 +235,7 @@ class LyricsJournal:
                 json.dumps(entry, ensure_ascii=False),
             )
             self.lrc_recorded += 1
-        return {"event_id": event_id, "after_hash": entry["after_hash"]}
+        return {"event_id": event_id, "after_hash": _sha(after[1])}
 
 
 def _gravar_jsonl_atomico(path: str, texto: str) -> None:

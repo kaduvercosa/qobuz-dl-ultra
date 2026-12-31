@@ -552,6 +552,33 @@ def test_undo_preserva_lrc_compartilhado_entre_dois_eventos(tmp_path):
     assert lrc.read_bytes() == b"original\n"
 
 
+def test_atualizar_hash_do_audio_nao_apaga_diario_lrc_se_leitura_falhar(
+    tmp_path, monkeypatch
+):
+    from qobuz_dl import lyrics_journal as lj
+
+    audio = tmp_path / "Faixa.flac"
+    audio.write_bytes(_flac_minimo(b"LYRICS=antes"))
+    lrc = tmp_path / "Faixa.lrc"
+    lrc.write_bytes(b"antes\n")
+    config = str(tmp_path / "config")
+    diario = lj.LyricsJournal.create(config, str(tmp_path))
+    snap = diario.snapshot(str(audio))
+    audio.write_bytes(_flac_minimo(b"LYRICS=depois"))
+    lrc.write_bytes(b"depois\n")
+    mudou, recibo = diario.record_with_receipt(str(audio), snap)
+    assert mudou
+
+    log_lrc = os.path.join(diario.journal.run_dir, lj.LRC_LOG)
+    with open(log_lrc, "rb") as handle:
+        eventos_originais = handle.read()
+    monkeypatch.setattr(lj, "_read_entries", lambda _run_dir: [])
+
+    assert diario.refresh_after(str(audio), recibo, {"head", "lrc"})
+    with open(log_lrc, "rb") as handle:
+        assert handle.read() == eventos_originais
+
+
 def test_derivados_com_snapshots_roda_sob_a_trava_do_lrc(tmp_path, monkeypatch):
     # A normalização local fica como base; os derivados provisórios são
     # revertidos sem desfazer a normalização. Tudo ocorre sob a trava do .lrc.
