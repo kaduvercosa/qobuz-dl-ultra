@@ -2703,12 +2703,12 @@ async def process_retroactive_lyrics_async(
                     # rebaixa uma letra boa: sem o Qobuz, só fonte de
                     # prioridade igual ou melhor substitui a sincronizada
                     # (rank + 1 = empate aceito, pior recusado). Texto
-                    # simples continua aceitando qualquer sincronizada.
+                    # simples segue config; o núcleo protege destinos
+                    # cuja origem registrada seja desconhecida.
                     if plano or (force and rank_atual is None):
-                        # Texto simples: qualquer sincronizada vence. Origem
-                        # não registrada + --force: o usuário mandou reler
-                        # (inclusive --provedor escolhido); sem rank não há
-                        # como provar rebaixamento, então não inventa teto.
+                        # Sem teto no adaptador, o engine compara cada
+                        # destino e trata rank desconhecido como conservador;
+                        # --force não presume que seja inferior.
                         teto = None
                     elif force:
                         teto = rank_atual + 1
