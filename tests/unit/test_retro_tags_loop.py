@@ -1522,6 +1522,17 @@ class TestMissAlbumNaoReconsultaFaixas:
 
 
 class TestDecideAlbumCover:
+    def test_nome_de_candidato_timeout_nao_e_falha_de_rede(self):
+        assert not retro_tags._apple_cover_failure_is_transient(
+            "nenhum candidato compatível; exemplos: título: Timeout (Deluxe)"
+        )
+
+    def test_marcador_de_rede_expresso_e_transitorio(self):
+        assert retro_tags._apple_cover_failure_is_transient(
+            "Apple retornou resultados, mas nenhum tinha capa; erros de rede: "
+            "Timeout conectando à Apple; exemplos: Timeout (Deluxe)"
+        )
+
     async def test_busca_no_nivel_do_album_vence_e_nao_pesquisa_faixas(
         self, decisao_env
     ):

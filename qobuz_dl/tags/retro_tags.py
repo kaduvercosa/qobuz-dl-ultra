@@ -907,21 +907,21 @@ class RetagStats(TypedDict):
 
 
 def _apple_cover_failure_is_transient(reason: Optional[str]) -> bool:
-    """Distingue busca sem resultado de timeout/rede que pode se recuperar."""
-    texto = str(reason or "").casefold()
-    return any(
-        marcador in texto
-        for marcador in (
-            "excedeu o prazo",
-            "timeout",
-            "timed out",
-            "sem resposta válida",
-            "erros de rede",
-            "falha temporária",
-            "erro (",
-            "pulada pelo diário de erros",
+    """Classifica só o estado de busca, nunca nomes de candidatos recusados."""
+    texto = str(reason or "").strip().casefold()
+    if texto.startswith(
+        (
+            "busca de capa apple excedeu o prazo",
+            "apple api sem resposta válida:",
+            "capa apple pulada pelo diário de erros",
         )
-    )
+    ):
+        return True
+    # O núcleo anexa os detalhes de candidatos em ``; exemplos:``. Considere
+    # a marca explícita de erro de rede somente antes dessa seção; um álbum
+    # chamado "Timeout" não é uma falha transitória.
+    antes_dos_exemplos = texto.split("; exemplos:", 1)[0]
+    return "; erros de rede:" in antes_dos_exemplos
 
 
 async def _decide_album_cover(
