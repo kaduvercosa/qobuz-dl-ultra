@@ -1513,6 +1513,20 @@ class TestMissAlbumNaoReconsultaFaixas:
         assert decisao_env.faixas_pesquisadas == []
         assert resultados == {}
 
+    async def test_timeout_na_validacao_da_imagem_mantem_faixas_para_retentativa(
+        self, decisao_env
+    ):
+        decisao_env.album = (
+            None,
+            None,
+            "URL da imagem não validada (ReadTimeout em 1400x1400bb)",
+        )
+
+        decisao = await retro_tags._decide_album_cover(_album_qobuz(5), object(), {})
+
+        assert decisao["url"] is None and decisao["retry"] is True
+        assert decisao_env.faixas_pesquisadas == []
+
     async def test_ausencia_legitima_nao_e_transitoria(self, decisao_env):
         decisao_env.album = (None, None, "nenhum álbum compatível")
 

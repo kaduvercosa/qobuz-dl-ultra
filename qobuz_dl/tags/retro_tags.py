@@ -917,6 +917,12 @@ def _apple_cover_failure_is_transient(reason: Optional[str]) -> bool:
         )
     ):
         return True
+    prefixo_imagem = "url da imagem não validada ("
+    if texto.startswith(prefixo_imagem):
+        # A validação da URL usa HEAD no núcleo. Seu motivo estruturado pode
+        # conter ReadTimeout/ConnectTimeout sem a seção geral de erros de rede.
+        tipo_falha = texto[len(prefixo_imagem) :].split(")", 1)[0]
+        return "timeout" in tipo_falha
     # O núcleo anexa os detalhes de candidatos em ``; exemplos:``. Considere
     # a marca explícita de erro de rede somente antes dessa seção; um álbum
     # chamado "Timeout" não é uma falha transitória.
