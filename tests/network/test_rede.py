@@ -1,4 +1,4 @@
-"""Testa a camada de rede sem tocar em servico real, via pytest-httpx.
+"""Testa a camada de rede sem tocar em servico real, via respx.
 
 POR QUE ISTO IMPORTA
 --------------------
@@ -7,7 +7,7 @@ vive a maior parte dos bugs deste programa: resposta com formato inesperado,
 tag de versao estranha, HTTP 403/404, timeout, JSON invalido. Todos esses
 caminhos ficavam so' na esperanca de que a API se comportasse.
 
-`pytest-httpx` intercepta o transporte do `httpx` (a biblioteca que o projeto
+O `respx` intercepta o transporte do `httpx` (a biblioteca que o projeto
 usa), entao os testes rodam offline, em milissegundos, e podem simular
 respostas que na vida real sao dificeis de reproduzir de proposito.
 """
