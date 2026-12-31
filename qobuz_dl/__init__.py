@@ -22,7 +22,10 @@ if (
 ):  # modo Atalho do iOS: avisar o iOS já na partida
     from .auxiliares import _partida
 
-    _partida.ligar()
+    # Só comando que baixa liga na importação: com o ambiente
+    # herdado, consulta (`fila listar`) gravava andamento falso.
+    if _partida.comando_baixa(_sys.argv[1:]):
+        _partida.ligar()
 
 __version__ = "2.8.3"
 
