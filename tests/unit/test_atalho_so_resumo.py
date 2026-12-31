@@ -284,7 +284,6 @@ def test_log_level_explicito_nao_vaza_no_atalho(capsys):
         ["retry", "--atalho"],
         ["fila", "baixar", "--atalho"],
         ["fila", "retry", "--atalho"],
-        ["--atalho", "https://play.qobuz.com/album/1"],
         ["dl", "--atalho", "@fila"],
     ],
 )
@@ -303,6 +302,10 @@ def test_portas_que_baixam_gate_desde_o_boot(argv):
         ["dl", "--atalho-json", "https://play.qobuz.com/track/1"],
         ["dl", "https://play.qobuz.com/track/1"],
         ["stats", "--atalho"],
+        # Referência pelada sem subcomando é erro de uso do parser.
+        ["--atalho", "https://play.qobuz.com/album/1"],
+        ["qobuz:123", "--atalho"],
+        ["dl", "--dry-run", "--atalho", "https://play.qobuz.com/track/1"],
     ],
 )
 def test_portas_que_nao_baixam_sem_gate(argv):
