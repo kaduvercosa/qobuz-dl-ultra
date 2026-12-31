@@ -177,6 +177,28 @@ def test_alinhar_bilingue_preserva_pares_novos_e_nao_confunde_texto_igual():
     ]
 
 
+def test_alinhar_bilingue_ordena_ocorrencias_repetidas_por_tempo():
+    original = conversao_lrc.linhas_lrc("[00:01.00][00:09.00]Chorus\n[00:04.00]Verse\n")
+    candidata = (
+        "[00:02.00]Chorus\n[00:02.00]Tradução do refrão\n"
+        "[00:05.00]Verse\n[00:05.00]Tradução do verso\n"
+        "[00:10.00]Chorus\n[00:10.00]Tradução do refrão\n"
+    )
+
+    alinhada = conversao_lrc._alinhar_bilingue_a_original(
+        candidata, original, word_sync=False
+    )
+
+    assert conversao_lrc.linhas_lrc(alinhada) == [
+        (1000, "Chorus"),
+        (1000, "Tradução do refrão"),
+        (4000, "Verse"),
+        (4000, "Tradução do verso"),
+        (9000, "Chorus"),
+        (9000, "Tradução do refrão"),
+    ]
+
+
 @pytest.mark.parametrize(
     ("tempo_original", "tempo_candidato", "tempo_alinhado"),
     [(1000, 2000, 1000), (2500, 2000, 2500)],
@@ -214,6 +236,20 @@ def test_alinhar_bilingue_desloca_marcas_word_sync_com_o_verso(
         f"[00:{tempo_txt}]<00:{tempo_txt}>First <00:{palavra_txt}>verse\n"
         f"[00:{tempo_txt}]<00:{tempo_txt}>Primeiro <00:{palavra_txt}>verso"
     )
+
+
+def test_alinhar_bilingue_nao_antecipa_word_sync_abaixo_de_zero():
+    original = [(-200, "<00:00.00>First <00:00.20>verse")]
+    candidata = (
+        "[00:00.00]<00:00.00>First <00:00.20>verse\n"
+        "[00:00.00]<00:00.00>Primeiro <00:00.20>verso"
+    )
+
+    alinhada = conversao_lrc._alinhar_bilingue_a_original(
+        candidata, original, word_sync=True
+    )
+
+    assert alinhada == candidata
 
 
 # ------------------------------------------------------------------ conversão

@@ -226,6 +226,7 @@ def _alinhar_bilingue_a_original(
         return candidata
     if original_bilingue:
         original = _alinhar_pares_lrc(original, word_sync=word_sync)
+    original = sorted(original, key=lambda linha: linha[0])
     referencia = [
         (_chave_texto_lrc(texto), ms)
         for ms, texto in original
@@ -254,7 +255,7 @@ def _alinhar_bilingue_a_original(
         if correspondencia is None:
             alinhadas.extend(grupo)
             continue
-        tempo_novo = referencia[correspondencia][1]
+        tempo_novo = max(0, referencia[correspondencia][1])
         indice_referencia = correspondencia + 1
         deslocamento = tempo_novo - grupo[0][0]
         for ms, texto in grupo:
