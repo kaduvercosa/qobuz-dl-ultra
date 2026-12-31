@@ -1499,6 +1499,27 @@ class TestMissAlbumNaoReconsultaFaixas:
         assert decisao_env.faixas_pesquisadas == []
         assert resultados == {}
 
+    async def test_timeout_album_e_transitorio_sem_consultar_cada_faixa(
+        self, decisao_env
+    ):
+        decisao_env.album = (None, None, "busca de capa Apple excedeu o prazo de 30s")
+        resultados = {}
+
+        decisao = await retro_tags._decide_album_cover(
+            _album_qobuz(5), object(), resultados
+        )
+
+        assert decisao["url"] is None and decisao["retry"] is True
+        assert decisao_env.faixas_pesquisadas == []
+        assert resultados == {}
+
+    async def test_ausencia_legitima_nao_e_transitoria(self, decisao_env):
+        decisao_env.album = (None, None, "nenhum álbum compatível")
+
+        decisao = await retro_tags._decide_album_cover(_album_qobuz(5), object(), {})
+
+        assert decisao["url"] is None and decisao["retry"] is False
+
 
 class TestDecideAlbumCover:
     async def test_busca_no_nivel_do_album_vence_e_nao_pesquisa_faixas(
@@ -2319,6 +2340,24 @@ class TestProgressoTags:
         _rodar_com(amb, progress=prog(amb))
         depois = prog(amb, pular=True)
         assert not depois.is_done(str(amb.pasta / "a.flac"))
+
+    def test_timeout_da_busca_por_album_tenta_de_novo_no_incremental(self, amb, prog):
+        caminho = amb.arquivo("a.flac", "1")
+        amb.album = {"id": "Q1"}
+        amb.album_ids["a.flac"] = "Q1"
+        amb.decisao_de["Q1"] = {
+            **SEM_DECISAO,
+            "note": "busca de capa Apple excedeu o prazo de 30s",
+            "retry": True,
+        }
+
+        _rodar_com(amb, progress=prog(amb))
+        depois = prog(amb, pular=True)
+        assert not depois.is_done(str(caminho))
+
+        stats = _rodar_com(amb, progress=depois)
+        assert stats["skipped_done"] == 0
+        assert amb.decisoes == ["Q1", "Q1"]
 
     def test_so_tags_ignora_o_resultado_da_capa(self, amb, prog):
         amb.arquivo("a.flac", "1")

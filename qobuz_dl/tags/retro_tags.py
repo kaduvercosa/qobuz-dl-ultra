@@ -885,6 +885,7 @@ class CoverDecision(TypedDict):
     note: Optional[str]
     path: Optional[str]  # arquivo temporário já baixado, se houver
     used: bool
+    retry: bool  # falha transitória: não finalizar no progresso incremental
 
 
 class RetagStats(TypedDict):
@@ -903,6 +904,24 @@ class RetagStats(TypedDict):
     # Para o resumo final: quais campos mais mudaram e o que houve com as capas.
     field_changes: "collections.Counter[str]"
     cover_outcomes: "collections.Counter[str]"
+
+
+def _apple_cover_failure_is_transient(reason: Optional[str]) -> bool:
+    """Distingue busca sem resultado de timeout/rede que pode se recuperar."""
+    texto = str(reason or "").casefold()
+    return any(
+        marcador in texto
+        for marcador in (
+            "excedeu o prazo",
+            "timeout",
+            "timed out",
+            "sem resposta válida",
+            "erros de rede",
+            "falha temporária",
+            "erro (",
+            "pulada pelo diário de erros",
+        )
+    )
 
 
 async def _decide_album_cover(
@@ -927,6 +946,7 @@ async def _decide_album_cover(
         "note": None,
         "path": None,
         "used": False,
+        "retry": False,
     }
     artist = (album.get("artist") or {}).get("name", "")
     reason = None
@@ -958,9 +978,11 @@ async def _decide_album_cover(
             reason = result[2]
     except Exception as exc:
         reason = f"erro ({type(exc).__name__}: {exc})"
+        decision["retry"] = True
         logger.debug("Falha na busca de capa do álbum", exc_info=True)
 
     decision["note"] = reason
+    decision["retry"] = decision["retry"] or _apple_cover_failure_is_transient(reason)
     return decision
 
 
@@ -2389,11 +2411,18 @@ async def _retag_directory_impl(
                 elif (
                     not isinstance(apple_cover_url, str) or not apple_cover_url.strip()
                 ):
-                    cover_outcome = "not_found"
+                    cover_outcome = (
+                        "error"
+                        if album_decision and album_decision.get("retry")
+                        else "not_found"
+                    )
                     cover_status = (
                         apple_diagnostic or "nenhum candidato passou pelos filtros"
                     )
-                    stats["apple_not_found"] += 1
+                    if cover_outcome == "error":
+                        stats["apple_failed"] += 1
+                    else:
+                        stats["apple_not_found"] += 1
 
                 elif album_decision:
                     # Capa do álbum: baixada uma vez e reaproveitada pelas
