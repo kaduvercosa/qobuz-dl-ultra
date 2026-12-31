@@ -232,7 +232,12 @@ def _alinhar_bilingue_a_original(
         for ms, texto in original
         if _chave_texto_lrc(texto)
     ]
-    linhas_candidatas = linhas_lrc(candidata, word_sync=word_sync)
+    # LRC permite múltiplas marcas na mesma linha; sua expansão preserva
+    # ordem textual, que pode não ser cronológica. Alinhar pelo cursor sem
+    # ordenar faz um refrão futuro consumir a ocorrência que ainda vem depois.
+    linhas_candidatas = sorted(
+        linhas_lrc(candidata, word_sync=word_sync), key=lambda linha: linha[0]
+    )
     grupos: list[list[tuple[int, str]]] = []
     for linha in linhas_candidatas:
         if grupos and grupos[-1][-1][0] == linha[0]:
@@ -847,6 +852,9 @@ def converter_letra_existente(
     if not melhor_lrc:
         return False, ""
     if bilingue and principal:
+        # O LRC existente é a referência temporal também quando o destino
+        # é a tag embutida. Um TTML com os mesmos versos pode ter outro
+        # relógio; ele só acrescenta a tradução, não substitui a sync do LRC.
         melhor_lrc = _alinhar_bilingue_a_original(
             bilingue,
             principal,
