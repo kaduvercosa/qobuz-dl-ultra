@@ -934,6 +934,7 @@ def _aplicar_derivados_sem_trava(
     dry_run: bool = False,
     journal: Any = None,
     snapshot_intermediario: list[Any] | None = None,
+    receipt_out: list[Any] | None = None,
 ) -> tuple[bool, str]:
     """Completa destinos formato x local da letra já gravada, sem rede.
 
@@ -1104,7 +1105,13 @@ def _aplicar_derivados_sem_trava(
         snap = journal.snapshot(file_path) if journal is not None else None
         alterou, texto = _aplicar_em(file_path)
         if journal is not None and snap is not None and alterou:
-            journal.record(file_path, snap)
+            registrar = getattr(journal, "record_with_receipt", None)
+            if callable(registrar):
+                _, receipt = registrar(file_path, snap)
+                if receipt_out is not None:
+                    receipt_out.append(receipt)
+            else:
+                journal.record(file_path, snap)
         return alterou, texto
     except Exception as exc:  # derivados nunca derrubam o retroativo
         logger.debug("Derivados da letra falharam em %s: %s", file_path, exc)
@@ -1169,7 +1176,7 @@ def _snapshot_letra(file_path: str) -> Any:
 
 def _aplicar_derivados_com_snapshots(
     file_path: str, settings: Any, journal: Any = None
-) -> tuple[bool, str, Any, Any]:
+) -> tuple[bool, str, Any, Any, Any]:
     """Normalização/derivados + snapshots num job só, sob a trava do .lrc.
 
     FLAC e MP3 de mesmo nome compartilham o ``.lrc``: snapshot tirado
@@ -1187,18 +1194,21 @@ def _aplicar_derivados_com_snapshots(
         except Exception:
             snap_pre = None
         intermediarios: list[Any] = []
+        recibos: list[Any] = []
         alterou, texto = _aplicar_derivados_sem_trava(
             file_path,
             settings,
             journal=journal,
             snapshot_intermediario=intermediarios,
+            receipt_out=recibos,
         )
         try:
             snap_pos = _snapshot_letra(file_path)
         except Exception:
             snap_pos = None
     snap_base = intermediarios[0] if intermediarios else snap_pre
-    return alterou, texto, snap_base, snap_pos
+    receipt = recibos[0] if recibos else None
+    return alterou, texto, snap_base, snap_pos, receipt
 
 
 def _mesmo_destino(snap_a: Any, snap_b: Any, campo: str) -> bool:
@@ -1225,14 +1235,26 @@ def _snapshot_mesclado(snap_pre: Any, snap_pos: Any, snap_atual: Any) -> Any:
         return snap_atual
     from qobuz_dl import lyrics_journal as _lj
 
+    revertidos = _destinos_revertidos(snap_pos, snap_atual)
     return _lj.Snapshot(
         *(
             getattr(snap_pre, campo)
-            if _mesmo_destino(snap_pos, snap_atual, campo)
+            if campo in revertidos
             else getattr(snap_atual, campo)
             for campo in ("head", "lrc", "ttml")
         )
     )
+
+
+def _destinos_revertidos(snap_pos: Any, snap_atual: Any) -> set[str]:
+    """Destinos que ainda coincidem com os derivados e serão revertidos."""
+    if snap_pos is None or snap_atual is None:
+        return set()
+    return {
+        campo
+        for campo in ("head", "lrc", "ttml")
+        if _mesmo_destino(snap_pos, snap_atual, campo)
+    }
 
 
 def _reverter_derivados_mesclado(file_path: str, snap_pre: Any, snap_pos: Any) -> None:
@@ -1875,6 +1897,7 @@ async def process_retroactive_lyrics_async(
             # existente já normalizada.
             snap_pre_derivados = None
             snap_pos_derivados = None
+            recibo_derivados = None
             if (
                 not refazer_pausas
                 and not force
@@ -1899,6 +1922,7 @@ async def process_retroactive_lyrics_async(
                         derivados_texto,
                         snap_pre_derivados,
                         snap_pos_derivados,
+                        recibo_derivados,
                     ) = await rodar(
                         "escrita",
                         _aplicar_derivados_com_snapshots,
@@ -2361,18 +2385,23 @@ async def process_retroactive_lyrics_async(
                         # compartilhado que mudou fica como estava antes
                         # do motor. Candidata recusada não deixa a letra
                         # nova, mas a conversão local permanece.
-                        _restaurar_snapshot_letra(
-                            file_path,
+                        campos_revertidos = _destinos_revertidos(
+                            snap_pos_derivados, snap_local
+                        )
+                        snap_revertido = (
                             _snapshot_mesclado(
                                 snap_pre_derivados, snap_pos_derivados, snap_local
                             )
                             if snap_pre_derivados is not None
-                            else snap_local,
+                            else snap_local
                         )
-                        if snap_pre_derivados is not None:
-                            atualizar_diario = getattr(journal, "refresh_after", None)
+                        _restaurar_snapshot_letra(file_path, snap_revertido)
+                        if snap_pre_derivados is not None and recibo_derivados:
+                            atualizar_diario = getattr(diario, "refresh_after", None)
                             if callable(atualizar_diario):
-                                atualizar_diario(file_path)
+                                atualizar_diario(
+                                    file_path, recibo_derivados, campos_revertidos
+                                )
                             # Derivados desfeitos junto: o bloco não
                             # anuncia destino completado que não ficou.
                             derivados_alterou = False

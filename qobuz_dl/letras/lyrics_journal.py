@@ -21,6 +21,7 @@ import os
 import shutil
 import tempfile
 import threading
+import uuid
 import zlib
 from dataclasses import dataclass
 from typing import Any, Callable, Optional
@@ -142,9 +143,20 @@ class LyricsJournal:
 
     def record(self, audio_path: str, snap: Snapshot) -> bool:
         """Depois de gravar: registra o que mudou. True se algo foi alterado."""
+        changed, _ = self.record_with_receipt(audio_path, snap)
+        return changed
+
+    def record_with_receipt(
+        self, audio_path: str, snap: Snapshot
+    ) -> tuple[bool, dict[str, Any]]:
+        """Registra mudanças e devolve IDs exatos dos eventos criados."""
         changed = False
+        receipt: dict[str, Any] = {"audio": None, "sidecars": {}}
         if snap.head is not None:
-            changed = self.journal.record_change(audio_path, snap.head)
+            receipt["audio"] = self.journal.record_change_with_receipt(
+                audio_path, snap.head
+            )
+            changed = receipt["audio"] is not None
         for caminho, antes in (
             (_lrc_path(audio_path), snap.lrc),
             (_ttml_path(audio_path), snap.ttml),
@@ -153,35 +165,63 @@ class LyricsJournal:
                 continue
             after = _read_lrc(caminho)
             if after is not None and after != antes:
-                self._commit_lrc(caminho, antes, after)
+                receipt["sidecars"][os.path.abspath(caminho)] = self._commit_lrc(
+                    caminho, antes, after
+                )
                 changed = True
-        return changed
+        return changed, receipt
 
-    def refresh_after(self, audio_path: str) -> bool:
-        """Sincroniza o hash final depois de reverter só derivados provisórios."""
-        changed = self.journal.refresh_after(audio_path)
-        alvos = {os.path.abspath(path) for path in _sidecar_paths(audio_path)}
+    def refresh_after(
+        self,
+        audio_path: str,
+        receipt: dict[str, Any],
+        reverted_fields: set[str],
+    ) -> bool:
+        """Atualiza só eventos/destinos efetivamente revertidos e ainda esperados."""
+        changed = False
+        if "head" in reverted_fields and receipt.get("audio"):
+            audio = receipt["audio"]
+            changed = self.journal.refresh_after(
+                audio_path, audio["event_id"], audio["after_hash"]
+            )
+        alvos = [
+            os.path.abspath(path)
+            for field, path in zip(("lrc", "ttml"), _sidecar_paths(audio_path))
+            if field in reverted_fields
+        ]
         with self._lock:
             entries = _read_entries(self.journal.run_dir)
-            for entry in reversed(entries):
-                if os.path.abspath(str(entry.get("path") or "")) not in alvos:
+            for caminho in alvos:
+                event = receipt.get("sidecars", {}).get(caminho)
+                if not event:
                     continue
-                atual = _read_lrc(entry["path"])
+                atual = _read_lrc(caminho)
                 if atual is None:
                     continue
-                entry["after_hash"] = _sha(atual[1] if atual[0] else None)
+                for entry in reversed(entries):
+                    if (
+                        entry.get("event_id") != event["event_id"]
+                        or os.path.abspath(str(entry.get("path") or "")) != caminho
+                        or entry.get("after_hash") != event["after_hash"]
+                    ):
+                        continue
+                    entry["after_hash"] = _sha(atual[1] if atual[0] else None)
+                    changed = True
+                    break
+            if changed:
                 texto = "".join(
                     json.dumps(evento, ensure_ascii=False) + "\n" for evento in entries
                 )
                 _gravar_jsonl_atomico(
                     os.path.join(self.journal.run_dir, LRC_LOG), texto
                 )
-                changed = True
         return changed
 
-    def _commit_lrc(self, lrc_path: str, before: _Lrc, after: _Lrc) -> None:
+    def _commit_lrc(self, lrc_path: str, before: _Lrc, after: _Lrc) -> dict[str, str]:
         existed, before_data = before
+        event_id = uuid.uuid4().hex
         entry = {
+            "event_id": event_id,
             "path": os.path.abspath(lrc_path),
             "existed": existed,
             "before": _pack(before_data) if before_data is not None else None,
@@ -193,6 +233,7 @@ class LyricsJournal:
                 json.dumps(entry, ensure_ascii=False),
             )
             self.lrc_recorded += 1
+        return {"event_id": event_id, "after_hash": entry["after_hash"]}
 
 
 def _gravar_jsonl_atomico(path: str, texto: str) -> None:
