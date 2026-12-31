@@ -473,3 +473,65 @@ def test_download_completo_prefere_pasta_confirmada_do_encarte(tmp_path):
     _pasta_com_sentinela(tmp_path, "[INCOMPLETE] Ao Vivo [222]", "222")
     destino, sufixo = _resolver_destino_album(str(tmp_path), "Ao Vivo", "222")
     assert (destino, sufixo) == (str(tmp_path / "Ao Vivo [222]"), " [222]")
+
+
+def test_snapshot_mesclado_preserva_destino_do_outro_formato():
+    # Merge por destino: .lrc que o outro formato gravou depois dos
+    # derivados (humana) fica; .ttml intocado volta ao pré-derivados.
+    from qobuz_dl import lyrics_journal as lj
+
+    pre = lj.Snapshot(None, (True, b"automatica"), (True, b"ttml antes"))
+    pos = lj.Snapshot(None, (True, b"automatica"), (True, b"ttml derivados"))
+    atual = lj.Snapshot(None, (True, b"humana"), (True, b"ttml derivados"))
+    alvo = rt._snapshot_mesclado(pre, pos, atual)
+    assert alvo.lrc == (True, b"humana")
+    assert alvo.ttml == (True, b"ttml antes")
+    # Sem mexida depois dos derivados: volta tudo ao pré.
+    alvo2 = rt._snapshot_mesclado(pre, pos, pos)
+    assert alvo2.lrc == (True, b"automatica")
+    assert alvo2.ttml == (True, b"ttml antes")
+
+
+def test_reverter_derivados_nao_apaga_humana_do_outro_formato(tmp_path):
+    # Ordem forçada (sem depender do escalonamento): derivados do
+    # FLAC tiram pré/pós com "automatica", o MP3 grava a humana
+    # aceita no mesmo .lrc, e a reversão do FLAC preserva a humana.
+    flac = tmp_path / "Faixa.flac"
+    flac.write_bytes(_flac_minimo())
+    lrc = tmp_path / "Faixa.lrc"
+    lrc.write_text("[00:01.00]hello\n[00:01.00]ola automatica\n", encoding="utf-8")
+    snap_pre = rt._snapshot_letra(str(flac))
+    snap_pos = rt._snapshot_letra(str(flac))
+    lrc.write_text("[00:01.00]hello\n[00:01.00]ola humana\n", encoding="utf-8")
+    rt._reverter_derivados_mesclado(str(flac), snap_pre, snap_pos)
+    assert "ola humana" in lrc.read_text(encoding="utf-8")
+
+
+def test_derivados_com_snapshots_roda_sob_a_trava_do_lrc(tmp_path, monkeypatch):
+    # Pré/derivados/pós atômicos: durante os derivados a trava do
+    # .lrc compartilhado está segurada (o outro formato espera).
+    flac = tmp_path / "Faixa.flac"
+    flac.write_bytes(_flac_minimo())
+    lrc = tmp_path / "Faixa.lrc"
+    # Bytes, não texto: no Windows write_text traduz \n p/ \r\n e o
+    # snapshot (bytes) divergia do esperado byte a byte (CI 3.13).
+    lrc.write_bytes(b"automatica\n")
+    trava_livre_durante = []
+
+    def derivados_falsos(file_path, settings, journal=None):
+        trava = rt._trava_do_lrc(file_path)
+        livre = trava.acquire(blocking=False)
+        trava_livre_durante.append(livre)
+        if livre:
+            trava.release()
+        lrc.write_bytes(b"derivados\n")
+        return True, "arquivo .lrc"
+
+    monkeypatch.setattr(rt, "_aplicar_derivados_sem_trava", derivados_falsos)
+    alterou, _texto, snap_pre, snap_pos = rt._aplicar_derivados_com_snapshots(
+        str(flac), SimpleNamespace()
+    )
+    assert alterou
+    assert trava_livre_durante == [False]
+    assert snap_pre.lrc == (True, b"automatica\n")
+    assert snap_pos.lrc == (True, b"derivados\n")

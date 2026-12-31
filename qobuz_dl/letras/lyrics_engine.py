@@ -583,6 +583,20 @@ class LyricsEngine(_nucleo.LyricsEngine):
             forcar=forcar,
         )
 
+    def _inject_metadata(self, *args: Any, **kwargs: Any) -> Any:
+        # Compat. núcleo publicado (<=0.10.8): ele lia
+        # `self.settings.lyrics_word_sync` sem guarda e quebrava
+        # quando chamado sem instância completa (`self=None` nos
+        # testes/ponte, `__new__` sem `settings`). Sem settings,
+        # vale o padrão linha por linha (Neutron) via shim mínimo;
+        # com settings, caminho normal do núcleo.
+        if getattr(self, "settings", None) is None:
+            shim = object.__new__(LyricsEngine)
+            shim.settings = _types.SimpleNamespace(lyrics_word_sync=False)
+            shim.terminal = _ui_padrao
+            return _nucleo.LyricsEngine._inject_metadata(shim, *args, **kwargs)
+        return super()._inject_metadata(*args, **kwargs)
+
     def extract_qobuz_lyrics(
         self, lyrics_response: Any, translation_response: Any = None
     ) -> Any:

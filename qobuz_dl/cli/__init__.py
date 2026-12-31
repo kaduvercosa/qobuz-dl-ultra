@@ -246,56 +246,6 @@ def _saida_valor_unico(argv: list) -> bool:
     return False
 
 
-_COMANDOS_BAIXA_BOOT = frozenset(
-    {
-        "dl",
-        "lucky",
-        "search",
-        "interactive",
-        "i",
-        "fun",
-        "sync-playlist",
-        "sp",
-        "import-playlist",
-        "ip",
-        "sync-favorites",
-        "sf",
-        "retry",
-    }
-)
-
-_COMANDOS_SEM_DOWNLOAD_BOOT = frozenset(
-    {
-        "adicionar",
-        "add",
-        "artists",
-        "auth",
-        "cleanup",
-        "completion",
-        "config",
-        "cfg",
-        "doctor",
-        "duplicates",
-        "export-playlist",
-        "hooks",
-        "inspect",
-        "library",
-        "login",
-        "logout",
-        "lyrics",
-        "organize",
-        "scan",
-        "stats",
-        "sync-db",
-        "tags",
-        "tidal-login",
-        "tidal-logout",
-        "update",
-        "watch",
-    }
-)
-
-
 def _atalho_so_resumo_boot(argv: list) -> bool:
     """Atalho ligado E comando que baixa, antes do argparse.
 
@@ -310,24 +260,12 @@ def _atalho_so_resumo_boot(argv: list) -> bool:
     ).strip().lower() in {"1", "true", "yes", "on", "sim", "s"}
     if not ligado:
         return False
-    tokens = [a for a in argv if not a.startswith("-")]
-    if not tokens:
-        return True
-    # Valor de flag global (`--perfil casa dl ...`) não é comando:
-    # procura o comando conhecido em qualquer posição inicial.
-    for indice, token in enumerate(tokens):
-        if token in _COMANDOS_BAIXA_BOOT:
-            return True
-        if token in _COMANDOS_SEM_DOWNLOAD_BOOT:
-            return False
-        if token == "fila":
-            return indice + 1 < len(tokens) and tokens[indice + 1] in (
-                "baixar",
-                "retry",
-            )
-        if "://" in token or token.startswith(("www.", "play.qobuz")):
-            return True  # link solto: download padrão
-    return False
+    # Mesmo filtro leve da partida: valor de opção global
+    # (`--ui compact dl`, `--perfil stats dl`) não é comando, e
+    # `--simular` é só leitura (saída da simulação não é resumo).
+    from qobuz_dl.auxiliares import _partida
+
+    return _partida.comando_baixa(list(argv))
 
 
 def _bootstrap_ui() -> None:
@@ -2650,11 +2588,13 @@ async def _retry_fila(qobuz: Any, arguments: Any) -> int:
                     total,
                     fila_obj.dir,
                     sessao_atalho=True,
+                    dono_banner=modo is not None,
                     modo=_fila.MODO_RETRY,
                     extra_flags=extras_retry,
                     anel_base=anel_base,
                     anel_escala=anel_escala,
                     token_ativo=fila_obj.token_ativo,
+                    executados=(1, 1) if somente is not None else (posicao, total),
                 )
                 detalhe_dono = _fila.detalhe_do_json(dados)
                 if not detalhe_dono["completo"]:
@@ -3045,7 +2985,19 @@ async def _initial_checks() -> None:
 
 
 _FLAGS_COM_VALOR_GLOBAIS = frozenset(
-    {"--perfil", "--profile", "--proxy", "--limit-rate"}
+    {
+        "--perfil",
+        "--profile",
+        "--proxy",
+        "--limit-rate",
+        "--ui",
+        "--layout",
+        "--interactive-layout",
+        "--log-level",
+        "--sync-db",
+        "--find-duplicates",
+        "--watch",
+    }
 )
 
 
@@ -3064,8 +3016,8 @@ def _find_command(argv: list) -> str | None:
         if pula:
             pula = False
             continue
-        if arg in _FLAGS_COM_VALOR_GLOBAIS:
-            pula = True
+        if arg.partition("=")[0] in _FLAGS_COM_VALOR_GLOBAIS:
+            pula = "=" not in arg
             continue
         if arg in names:
             return arg
@@ -3276,14 +3228,18 @@ def _load_cli_config(
 
 
 def _atalho_pedido(argv: list[str]) -> bool:
-    """O modo Atalho foi pedido (flag ou ambiente) para um comando que baixa?"""
+    """O modo Atalho foi pedido (flag ou ambiente) para um comando que baixa?
+
+    Mesmo filtro leve da partida (`_partida.comando_baixa`, alinhado
+    ao parser real): referência pelada sem subcomando, `--` antes
+    dele, fila que o parser rejeita e simulação
+    (`--simular`/`--dry-run` antes do `--`) não ligam banner.
+    """
+    from qobuz_dl import _partida
     from qobuz_dl import atalho as _atalho
 
     pedido = _atalho.ligado(argparse.Namespace(atalho="--atalho" in argv))
-    comando = _find_command(argv)
-    if comando == "fila":
-        return pedido and any(a in ("baixar", "retry") for a in argv)
-    return pedido and comando in _atalho.COMANDOS_DE_DOWNLOAD
+    return pedido and _partida.comando_baixa(argv)
 
 
 def _partida_antecipada() -> None:
@@ -3292,13 +3248,16 @@ def _partida_antecipada() -> None:
     Sem isto o título ficava em "carregando" até a leitura do config terminar
     (o batimento só nascia mais adiante). Vale também para `QOBUZ_DL_ATALHO=1`
     sem `--atalho` na linha de comando (o aviso da importação só ouve a flag).
+    Comando que não baixa/simulação fecha o banner que a importação
+    possa ter aberto, em vez de pendurar.
     """
     from qobuz_dl import _partida
 
     argv = sys.argv[1:]
+    if not _atalho_pedido(argv):
+        _partida.fechar()
+        return
     if not _partida.ligado():
-        if not _atalho_pedido(argv):
-            return
         _partida.ligar()
     _partida.fase("lendo a configuração")
     _partida.iniciar_batimento()
@@ -4050,10 +4009,17 @@ async def _async_main_sem_vigia() -> None:
     modo_atalho = _atalho.aplicavel(arguments)  # --atalho ou QOBUZ_DL_ATALHO=1
     from qobuz_dl import _partida
 
-    if modo_atalho:
+    if (
+        modo_atalho
+        and not getattr(arguments, "dry_run", False)
+        and not getattr(arguments, "simular", False)
+    ):
         # Avisa o iOS desde já (o login pode demorar e o Long Command é
         # cancelado se ficar muito tempo sem progresso); o `--atalho` na linha
-        # de comando já ligou isto na importação do pacote.
+        # de comando já ligou isto na importação do pacote. Dry-run/
+        # simulação detectável aqui não abre banner (resumo preservado,
+        # sem telas); se a partida já abriu, o fechamento final manda
+        # o --done exatamente uma vez.
         _partida.ligar()
         _partida.fase("preparando")
         _partida.iniciar_batimento()
@@ -4933,6 +4899,10 @@ def main() -> None:
         except Exception as exc:
             exit_code = 1
             captured_err.write(str(exc))
+        finally:
+            from qobuz_dl import _partida as _partida_checklist
+
+            _partida_checklist.fechar()
 
         payload = _extract_checklist_json(captured_out.getvalue())
         if payload is None:
@@ -4966,6 +4936,11 @@ def main() -> None:
         # Atalho: com resumo, intermediário guardado some; sem resumo
         # (erro fatal/login/uso), o guardado é o resultado.
         ui.encerrar_saida_atalho()
+        # Erro inicial depois da partida fecha o banner (idempotente;
+        # delegado com canal/SEM_DONE não fecha no meio da rodada).
+        from qobuz_dl import _partida as _partida_main
+
+        _partida_main.fechar()
         _armar_saida_do_atalho(codigo)
 
 
