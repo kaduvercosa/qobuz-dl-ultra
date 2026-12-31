@@ -15,6 +15,7 @@ from unittest.mock import MagicMock
 import pytest
 from mutagen.flac import FLAC
 from mutagen.id3 import ID3, USLT
+from ultra_core.letras.engine import LyricsEngine as CoreLyricsEngine
 
 from qobuz_dl import retro_tagger as rt
 from qobuz_dl.config_padroes import CONFIG_PADROES, TABELA
@@ -573,6 +574,62 @@ def test_humana_vence_automatica_e_humana_gravada_nao_sai():
     assert not engine._candidata_final_melhor(automatica, 3, "humana")
     mono = LyricsCandidate(MONO, "Qobuz", True, language="en")
     assert not engine._candidata_final_melhor(mono, 3, "humana")
+
+
+def test_hooks_aceitam_assinaturas_antigas_do_ultra_core(monkeypatch):
+    chamadas = []
+
+    def provedor_antigo(self, provider_name, better_than, tipo_atual):
+        chamadas.append(("provedor", provider_name, better_than, tipo_atual))
+        return True
+
+    def candidata_antiga(self, candidate, provider_name, better_than, tipo_atual):
+        chamadas.append(("candidata", provider_name, better_than, tipo_atual))
+        return True
+
+    def final_antiga(self, candidate, better_than, tipo_atual):
+        chamadas.append(("final", better_than, tipo_atual))
+        return True
+
+    monkeypatch.setattr(CoreLyricsEngine, "_provedor_pode_melhorar", provedor_antigo)
+    monkeypatch.setattr(CoreLyricsEngine, "_candidata_melhor", candidata_antiga)
+    monkeypatch.setattr(CoreLyricsEngine, "_candidata_final_melhor", final_antiga)
+    engine = _engine()
+    candidata = SimpleNamespace(synchronized=False, bilingual=False)
+
+    assert engine._provedor_pode_melhorar("_provider_test", 2, "nenhuma", True)
+    assert engine._candidata_melhor(candidata, "_provider_test", 2, "nenhuma", True)
+    assert engine._candidata_final_melhor(candidata, 2, "nenhuma", True)
+    assert [chamada[0] for chamada in chamadas] == ["provedor", "candidata", "final"]
+
+
+def test_hooks_preservam_forcar_quando_o_ultra_core_suporta(monkeypatch):
+    chamadas = []
+
+    def provedor_novo(self, provider_name, better_than, tipo_atual, forcar=False):
+        chamadas.append(("provedor", forcar))
+        return True
+
+    def candidata_nova(
+        self, candidate, provider_name, better_than, tipo_atual, forcar=False
+    ):
+        chamadas.append(("candidata", forcar))
+        return True
+
+    def final_nova(self, candidate, better_than, tipo_atual, forcar=False):
+        chamadas.append(("final", forcar))
+        return True
+
+    monkeypatch.setattr(CoreLyricsEngine, "_provedor_pode_melhorar", provedor_novo)
+    monkeypatch.setattr(CoreLyricsEngine, "_candidata_melhor", candidata_nova)
+    monkeypatch.setattr(CoreLyricsEngine, "_candidata_final_melhor", final_nova)
+    engine = _engine()
+    candidata = SimpleNamespace(synchronized=False, bilingual=False)
+
+    assert engine._provedor_pode_melhorar("_provider_test", 2, "nenhuma", True)
+    assert engine._candidata_melhor(candidata, "_provider_test", None, "nenhuma", True)
+    assert engine._candidata_final_melhor(candidata, None, "nenhuma", True)
+    assert chamadas == [("provedor", True), ("candidata", True), ("final", True)]
 
 
 # ------------------------------------------------------------------ retroativo

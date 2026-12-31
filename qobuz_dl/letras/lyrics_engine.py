@@ -22,6 +22,7 @@ numa versão futura, quando os imports apontarem direto para
 
 from __future__ import annotations
 
+import inspect as _inspect
 import re as _re
 import sys as _sys
 import types as _types
@@ -504,6 +505,22 @@ class LyricsEngine(_nucleo.LyricsEngine):
             return False
         return penalidade[self._tipo_candidata(candidate, assumido=assumido)] < atual
 
+    def _super_com_forcar(self, nome: str, *args: Any, forcar: bool = False) -> Any:
+        """Chama hooks do núcleo 0.10.6+ sem passar kwargs não suportados."""
+        metodo = getattr(super(), nome)
+        try:
+            parametros = _inspect.signature(metodo).parameters.values()
+            aceita_forcar = any(
+                parametro.name == "forcar"
+                or parametro.kind is _inspect.Parameter.VAR_KEYWORD
+                for parametro in parametros
+            )
+        except (TypeError, ValueError):
+            aceita_forcar = False
+        if aceita_forcar:
+            return metodo(*args, forcar=forcar)
+        return metodo(*args)
+
     def _provedor_pode_melhorar(
         self,
         provider_name: str,
@@ -511,8 +528,12 @@ class LyricsEngine(_nucleo.LyricsEngine):
         tipo_atual: str,
         forcar: bool = False,
     ) -> bool:
-        if super()._provedor_pode_melhorar(
-            provider_name, better_than, tipo_atual, forcar
+        if self._super_com_forcar(
+            "_provedor_pode_melhorar",
+            provider_name,
+            better_than,
+            tipo_atual,
+            forcar=forcar,
         ):
             return True
         # Fonte que pode traduzir vale consultar p/ subir a existente
@@ -540,8 +561,13 @@ class LyricsEngine(_nucleo.LyricsEngine):
     ) -> bool:
         if self._traducao_vence(candidate, tipo_atual):
             return True
-        return super()._candidata_melhor(
-            candidate, provider_name, better_than, tipo_atual, forcar
+        return self._super_com_forcar(
+            "_candidata_melhor",
+            candidate,
+            provider_name,
+            better_than,
+            tipo_atual,
+            forcar=forcar,
         )
 
     def _candidata_final_melhor(
@@ -549,8 +575,12 @@ class LyricsEngine(_nucleo.LyricsEngine):
     ) -> bool:
         if self._traducao_vence(candidate, tipo_atual, assumido=False):
             return True
-        return super()._candidata_final_melhor(
-            candidate, better_than, tipo_atual, forcar
+        return self._super_com_forcar(
+            "_candidata_final_melhor",
+            candidate,
+            better_than,
+            tipo_atual,
+            forcar=forcar,
         )
 
     def extract_qobuz_lyrics(
