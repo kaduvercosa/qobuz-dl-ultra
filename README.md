@@ -90,10 +90,10 @@ Pelo **PyPI** use `pip install "qobuz-dl-ultra[extra]"`. Pelo **código-fonte** 
 | Extra | O que instala | Para quê | Comando (PyPI) |
 | :--- | :--- | :--- | :--- |
 | *(nenhum)* | núcleo | baixar, etiquetar e organizar (proxy `socks5://` já vem no `httpx[http2,socks]`); login em `credentials.json` 0600 | `pip install qobuz-dl-ultra` |
-| `crypto` | cryptography | sessão/download segmentado cifrado; sem ele o resto baixa normal e o caminho cifrado avisa claro | `pip install "qobuz-dl-ultra[crypto]"` |
+| `crypto` | cryptography (<52, sem piso) | sessão/download segmentado cifrado; sem ele o resto baixa normal e o caminho cifrado avisa claro | `pip install "qobuz-dl-ultra[crypto]"` |
 | `keyring` | keyring | login no cofre de senhas do sistema; sem ele fica em `credentials.json` 0600, com aviso | `pip install "qobuz-dl-ultra[keyring]"` |
 | `speed` | rapidfuzz, brotli (fora do iOS; no a-Shell não instala e o fuzzy usa o `difflib`) | comparação fuzzy mais rápida e respostas HTTP comprimidas | `pip install "qobuz-dl-ultra[speed]"` |
-| `covers` | Pillow | recompactar capas acima do limite de 16 MB do FLAC | `pip install "qobuz-dl-ultra[covers]"` |
+| `covers` | Pillow (<14, sem piso) | recompactar capas acima do limite de 16 MB do FLAC | `pip install "qobuz-dl-ultra[covers]"` |
 | `watch` | watchdog | `qobuz-dl watch` e `--watch` (injeta letras em arquivos novos) | `pip install "qobuz-dl-ultra[watch]"` |
 | `duplicates` | pyacoustid | detecção por impressão digital de áudio na flag `--find-duplicates` (precisa também do programa `fpcalc`) | `pip install "qobuz-dl-ultra[duplicates]"` |
 | `genius` | lyricsgenius | letras via Genius | `pip install "qobuz-dl-ultra[genius]"` |

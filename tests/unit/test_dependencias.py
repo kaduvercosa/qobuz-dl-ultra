@@ -121,8 +121,8 @@ class TestNucleoInstalavelEmAmbienteRestrito:
             d for d in meta["dependencies"] if d.lower().startswith("cryptography")
         ], "cryptography voltou pro nucleo: ele e o extra `crypto`"
         decl = meta["optional-dependencies"]["crypto"]
-        assert decl == ["cryptography"], (
-            f"cryptography ganhou um especificador de versao: {decl}. "
+        assert decl == ["cryptography<52"], (
+            f"cryptography ganhou piso ou perdeu o teto <52: {decl}. "
             "Ver o comentario no pyproject.toml antes de mudar isso."
         )
 
@@ -132,7 +132,7 @@ class TestNucleoInstalavelEmAmbienteRestrito:
             "keyring voltou pro nucleo: ele e extra opcional (igual ao tidal)"
         )
         assert meta["optional-dependencies"]["keyring"] == ["keyring"]
-        assert "httpx[http2,socks]" in nucleo, (
+        assert "httpx[http2,socks]>=0.29,<1" in nucleo, (
             "proxy socks5 precisa do socksio ja no nucleo (httpx[http2,socks])"
         )
         # Pin do nucleo: faixa estreita do minor publicado; piso
@@ -175,6 +175,20 @@ class TestExtras:
         (fixado) nem pip-audit. Quem desenvolve usa `[all,dev-full]`."""
         declarado = meta["optional-dependencies"]["all"][0]
         assert "dev" not in declarado
+
+    def test_limites_seguros_de_dependencias(self, meta):
+        """Auditoria 2026-12-31: major nova não entra sem prova.
+
+        httpx/pytest/setuptools ganham faixa da major provada;
+        cryptography/Pillow seguem SEM piso (a-Shell usa o embutido),
+        só com teto; vulture idem no dev-full."""
+        extras = meta["optional-dependencies"]
+        assert extras["covers"] == ["Pillow<14"]
+        assert "pytest>=9,<10" in extras["dev"]
+        assert "vulture>=2.11,<3" in extras["dev-full"]
+        with PYPROJECT.open("rb") as f:
+            build = tomllib.load(f)["build-system"]["requires"]
+        assert "setuptools>=77,<85" in build
 
     def test_speed_nao_instala_compilado_no_ios(self, meta):
         """rapidfuzz/brotli nao tem wheel iOS: sem marcador, o pip do

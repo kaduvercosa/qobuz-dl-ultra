@@ -14,7 +14,7 @@ incluindo `changelog.yml` com artifact, `publicar-wiki.yml`,
 `dependabot-auto-merge.yml` os canários `tests-python-novo.yml`
 3.15t/3.16-dev e `arm64-semanal.yml` e o chamador
 `auditoria-semanal.yml` da auditoria compartilhada do ultra-core
-(foco em assincronicidade, reutilizável fixado por SHA)). Nenhum modelo aguardando
+(foco em assincronicidade + novidades deduplicadas em issue única, reutilizável fixado por SHA)). Nenhum modelo aguardando
 colagem nesta conferência. Em 2026-12-28 o PR #144 do Dependabot
 subiu `dawidd6/action-send-mail` v24 -> v25 só nos ativos
 (`canary.yaml` 1x, `tests.yml` 4x) e os modelos ficaram em v24;
