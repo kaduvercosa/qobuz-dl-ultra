@@ -508,6 +508,35 @@ def test_reverter_derivados_nao_apaga_humana_do_outro_formato(tmp_path):
     assert "ola humana" in lrc.read_text(encoding="utf-8")
 
 
+def test_undo_usa_hash_final_apos_reversao_parcial_de_derivados(tmp_path):
+    from qobuz_dl import lyrics_journal as lj
+
+    caminho = tmp_path / "Faixa.flac"
+    original = _flac_minimo(b"LYRICS=word sync")
+    caminho.write_bytes(original)
+    lrc = tmp_path / "Faixa.lrc"
+    lrc.write_bytes(b"original\n")
+    config = str(tmp_path / "config")
+    diario = lj.LyricsJournal.create(config, str(tmp_path))
+
+    antes = diario.snapshot(str(caminho))
+    caminho.write_bytes(_flac_minimo(b"LYRICS=derivada"))
+    lrc.write_bytes(b"derivada\n")
+    diario.record(str(caminho), antes)
+
+    # A rejeição remove os derivados, mas mantém a normalização local.
+    caminho.write_bytes(_flac_minimo(b"LYRICS=normalizada"))
+    lrc.write_bytes(b"normalizada\n")
+    assert diario.refresh_after(str(caminho))
+
+    resultado = lj.undo(config, run_id=diario.run_id)
+    assert resultado is not None
+    assert resultado["restored"] == 1 and resultado["changed_since"] == 0
+    assert resultado["lrc_restored"] == 1
+    assert caminho.read_bytes() == original
+    assert lrc.read_bytes() == b"original\n"
+
+
 def test_derivados_com_snapshots_roda_sob_a_trava_do_lrc(tmp_path, monkeypatch):
     # A normalização local fica como base; os derivados provisórios são
     # revertidos sem desfazer a normalização. Tudo ocorre sob a trava do .lrc.

@@ -2370,6 +2370,9 @@ async def process_retroactive_lyrics_async(
                             else snap_local,
                         )
                         if snap_pre_derivados is not None:
+                            atualizar_diario = getattr(journal, "refresh_after", None)
+                            if callable(atualizar_diario):
+                                atualizar_diario(file_path)
                             # Derivados desfeitos junto: o bloco não
                             # anuncia destino completado que não ficou.
                             derivados_alterou = False

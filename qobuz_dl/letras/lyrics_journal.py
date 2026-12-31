@@ -157,6 +157,28 @@ class LyricsJournal:
                 changed = True
         return changed
 
+    def refresh_after(self, audio_path: str) -> bool:
+        """Sincroniza o hash final depois de reverter só derivados provisórios."""
+        changed = self.journal.refresh_after(audio_path)
+        alvos = {os.path.abspath(path) for path in _sidecar_paths(audio_path)}
+        with self._lock:
+            entries = _read_entries(self.journal.run_dir)
+            for entry in reversed(entries):
+                if os.path.abspath(str(entry.get("path") or "")) not in alvos:
+                    continue
+                atual = _read_lrc(entry["path"])
+                if atual is None:
+                    continue
+                entry["after_hash"] = _sha(atual[1] if atual[0] else None)
+                texto = "".join(
+                    json.dumps(evento, ensure_ascii=False) + "\n" for evento in entries
+                )
+                _gravar_jsonl_atomico(
+                    os.path.join(self.journal.run_dir, LRC_LOG), texto
+                )
+                changed = True
+        return changed
+
     def _commit_lrc(self, lrc_path: str, before: _Lrc, after: _Lrc) -> None:
         existed, before_data = before
         entry = {
@@ -171,6 +193,21 @@ class LyricsJournal:
                 json.dumps(entry, ensure_ascii=False),
             )
             self.lrc_recorded += 1
+
+
+def _gravar_jsonl_atomico(path: str, texto: str) -> None:
+    pasta = os.path.dirname(path)
+    fd, temporario = tempfile.mkstemp(dir=pasta, prefix=".~lyrics_")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(texto)
+        replace_atomic(temporario, path)
+    except BaseException:
+        try:
+            os.remove(temporario)
+        except OSError:
+            pass
+        raise
 
 
 def _read_entries(run_dir: str) -> list[dict[str, Any]]:

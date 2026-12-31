@@ -464,6 +464,29 @@ class Journal:
         self._commit(os.path.abspath(path), pre, current)
         return True
 
+    def refresh_after(self, path: str) -> bool:
+        """Atualiza o hash final após uma reversão parcial do mesmo comando."""
+        current = read_head(path)
+        if current is None:
+            return False
+        chave = os.path.abspath(path)
+        with self._lock:
+            entries = ler_eventos(self.journal_path)
+            for entry in reversed(entries):
+                if os.path.abspath(str(entry.get("path") or "")) != chave:
+                    continue
+                entry["after_hash"] = current.digest
+                if current.rodape is not None:
+                    entry["after_rodape"] = _b64(current.rodape)
+                else:
+                    entry.pop("after_rodape", None)
+                texto = "".join(
+                    json.dumps(evento, ensure_ascii=False) + "\n" for evento in entries
+                )
+                _atomic_write_text(self.journal_path, texto)
+                return True
+        return False
+
     def _clear_pending(self, path: Optional[str] = None) -> None:
         alvos = [self._pending_path_for(path)] if path else self.pending_paths()
         for alvo in alvos:
@@ -492,8 +515,8 @@ class Journal:
             "mtime_ns": pre.mtime_ns,
             "atime_ns": pre.atime_ns,
         }
-        append_line(self.journal_path, json.dumps(entry, ensure_ascii=False))
         with self._lock:
+            append_line(self.journal_path, json.dumps(entry, ensure_ascii=False))
             self.recorded += 1
 
 
