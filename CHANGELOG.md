@@ -15,6 +15,28 @@ publicar, renomeie a seção para a nova versão e a data.
 
 ## Não lançado
 
+- **Dependências com limites seguros (sem publicar):** `httpx[http2,socks]>=0.29,<1`
+  no núcleo (constraint do a-Shell em `httpx==0.29.0`, Python puro),
+  `pytest>=9,<10` no extra `dev`, `setuptools>=77,<85` no build e
+  `vulture>=2.11,<3` no `dev-full`/workflow de qualidade;
+  `cryptography<52` e `Pillow<14` só com teto, sem piso, para o
+  a-Shell seguir usando o que já vem instalado. `rapidfuzz`/`brotli`
+  já estavam fora do iOS (`sys_platform != 'ios'`) e assim ficam.
+  `pypa/gh-action-pypi-publish` pinado no SHA
+  `7245906fb61fa33a13554f9d5fb856fe61758086` (release/v1), ativo e
+  modelo colável juntos. O `pytest-httpx` saiu do extra `dev`
+  (0.36.x exige httpx 0.28.*, 1.0 exige Python >= 3.11): a fixture
+  `httpx_mock` dos testes de rede é local, sobre o respx já presente,
+  valendo no Python 3.10 e no a-Shell. O workflow de changelog é deste
+  repositório (dono), sem pin de consumidor atrasado aqui.
+- **Auditoria semanal: novidades deduplicadas (sem publicar):**
+  chamador atualizado p/ o reutilizável do ultra-core com relatório
+  de novidades em issue única (PyPI/OSV, Python/EOL, Actions,
+  a-Shell; streaming sem fonte oficial automatizável registrado
+  como limitação), atualizado só quando o fingerprint muda, sem
+  auto-update; manual com `somente-relatorio` é dry-run. Ruff
+  seguro/PR `auditoria/semanal` preservados, nunca merge automático.
+
 ### Adicionado
 - **Atalho: vigia fecha o banner pela thread principal (sem
   publicar):** download direto travado, o fechamento forçado do

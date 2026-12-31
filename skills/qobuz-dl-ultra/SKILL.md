@@ -78,7 +78,7 @@ no PyPI e o que a `master` tem além da tag (na última sincronização,
   lançada (PyPI 2.8.3 segue como estava).
 - **Extras opcionais** (`rapidfuzz`, `Pillow`, `numpy`, `cryptography`,
   `keyring`) degradam com aviso claro para o núcleo instalar no a-Shell só
-  com Python puro; `cryptography`/`Pillow` sem piso de propósito e marker
+  com Python puro; `cryptography`/`Pillow` sem piso de propósito (só teto <52/<14) e marker
   `sys_platform != 'ios'` onde a roda nova só vem como fonte no iOS.
   Subir piso/major exige provar instalação no a-Shell antes da tag.
 - **Docker/NAS** é superfície real deste programa (`Dockerfile`,

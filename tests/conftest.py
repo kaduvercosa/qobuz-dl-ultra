@@ -58,7 +58,7 @@ os.path.expanduser = _expanduser_com_home
 os.environ.pop("QOBUZ_DL_IOS_HOME", None)
 # Proxy do ambiente nao pode vazar p/ a suite: cliente criado sem sessao
 # externa respeita trust_env e contornaria o transporte mockado
-# (pytest-httpx), tentando rede real (auditoria 2026-12-24, MusicBrainz
+# (respx), tentando rede real (auditoria 2026-12-24, MusicBrainz
 # 8 falhas + 10 erros com proxy definido). Testes de proxy definem as
 # variaveis explicitamente via monkeypatch.
 for _var_proxy in (

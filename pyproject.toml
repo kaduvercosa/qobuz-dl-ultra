@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=77", "wheel"]
+requires = ["setuptools>=77,<85", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -54,7 +54,7 @@ dependencies = [
     "pathvalidate",
     # http2 (h2) + socks (socksio, Python puro): proxy socks5:// funciona
     # sem instalar nada a mais, inclusive no a-Shell.
-    "httpx[http2,socks]",
+    "httpx[http2,socks]>=0.29,<1",
     "aiosqlite",
     "send2trash",
     "humanize",
@@ -76,9 +76,10 @@ dependencies = [
 # onde é o extra `video`): só a sessão/download segmentado cifrado
 # precisa dele; sem ele o resto baixa normal e o caminho cifrado falha
 # com aviso claro. Sem piso de versão DE PROPÓSITO: no a-Shell o
-# cryptography já vem instalado (3.4.8) e deve ser usado como está.
+# cryptography já vem instalado (3.4.8) e deve ser usado como está:
+# sem piso, só o teto da próxima major ainda não provada (<52).
 crypto = [
-    "cryptography",
+    "cryptography<52",
 ]
 # Cofre de senhas do sistema (mesmo nome do tidal): sem ele o login
 # mora em credentials.json 0600, com aviso; no a-Shell o padrão já é o
@@ -97,8 +98,9 @@ speed = [
 ]
 covers = [
     # Sem piso de versao DE PROPOSITO (como o cryptography): no a-Shell o Pillow
-    # ja vem instalado e deve ser usado como esta, sem upgrade forcado.
-    "Pillow",
+    # ja vem instalado e deve ser usado como esta, sem upgrade forcado;
+    # só o teto da próxima major ainda não provada (<14).
+    "Pillow<14",
 ]
 watch = [
     "watchdog",
@@ -125,12 +127,11 @@ all = [
     "qobuz-dl-ultra[crypto,keyring,speed,covers,watch,duplicates,genius,analyze,enhanced]",
 ]
 dev = [
-    "pytest>=8",
+    "pytest>=9,<10",
     # 3.16 removeu get/set_event_loop_policy: so o pytest-asyncio
     # 2.0.0a1+ roda nele (e ele largou o Python 3.10, dai o marcador).
     "pytest-asyncio>=0.24; python_version < '3.16'",
     "pytest-asyncio>=2.0.0a1; python_version >= '3.16'",
-    "pytest-httpx>=0.30",
     "types-aiofiles",
     # tests/network/test_qopy_respx.py faz `import respx` no topo: sem ele a
     # coleta falha e o pytest inteiro e interrompido (por isso fica no `dev`,
@@ -161,7 +162,7 @@ dev-full = [
     "types-aiofiles",
     "mypy-baseline>=0.7",
     # Qualidade (workflow qualidade.yml): codigo sem uso e vulnerabilidades.
-    "vulture>=2.11",
+    "vulture>=2.11,<3",
     "pip-audit>=2.7",
 ]
 [project.urls]
@@ -213,7 +214,7 @@ markers = [
     # `pytest -m ui` / `pytest -m network` etc. além de já separar
     # visualmente na coleta (tests/unit/..., tests/network/...).
     "unit: logica pura, sem rede/subprocess/arquivo -- deve rodar em milissegundos",
-    "network: exercita a camada HTTP via pytest-httpx (mockado, nunca toca rede real)",
+    "network: exercita a camada HTTP via respx (mockado, nunca toca rede real)",
     "ui: saida de terminal -- quebra de linha, largura, concorrencia entre logging e tqdm",
     "regression: trava um bug historico especifico (ver a docstring do arquivo)",
     "lyrics: busca/processamento/formatacao de letras (Qobuz e Genius)",

@@ -118,8 +118,8 @@ alerta por issue para afirmar. O estado de cada modelo está em
   o resto baixa normal e só a sessão/download segmentado cifrado pede
   `pip install "qobuz-dl-ultra[crypto]"`; sem `keyring` o login fica
   em `credentials.json` 0600, com aviso. No a-Shell o cryptography já
-  vem instalado e é usado como está (sem piso de versão).
-- O núcleo traz `httpx[http2,socks]`: proxy `socks5://` funciona sem
+  vem instalado e é usado como está (sem piso de versão, só teto `cryptography<52`).
+- O núcleo traz `httpx[http2,socks]>=0.29,<1`: proxy `socks5://` funciona sem
   instalar nada a mais.
 - aiolimiter/filelock/wcwidth chegam pela ponte
   `qobuz_dl/auxiliares/utilidades.py`: primitiva do ultra-core quando
