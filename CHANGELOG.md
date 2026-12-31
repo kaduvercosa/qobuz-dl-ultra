@@ -16,6 +16,20 @@ publicar, renomeie a seção para a nova versão e a data.
 ## Não lançado
 
 ### Adicionado
+- **Atalho: vigia fecha o banner pela thread principal (sem
+  publicar):** download direto travado, o fechamento forçado do
+  vigia (thread de fundo) mandava `progress --done` da thread
+  errada -- o ios_system só registra a primeira e o banner ficava
+  pendurado, com `os._exit` pulando a limpeza principal. Agora o
+  pedido acorda a principal (sinal dirigido a ela; `raise_signal`
+  da thread de fundo iria p/ ela mesma) e o tique do emissor
+  também consome o pedido com o laço vivo: `--done` sai da
+  principal antes de sair, uma vez, respeitando canal/SEM_DONE
+  (banner do pai quem fecha é o pai). Só sem resposta da
+  principal na graça curta é que sai direto, como antes.
+  Cancelamento auditado: `finalizar(interrompida=True)` já não
+  drenava com espera nem fechava o anel em 100% (regressão nova).
+
 - **Atalho: banner aberto sempre fecha, exatamente uma vez (sem
   publicar):** posse do banner sobrevive à transferência p/ o
   emissor; qualquer saída -- erro de sintaxe/validação, dry-run/

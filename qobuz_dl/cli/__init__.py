@@ -4008,8 +4008,10 @@ async def _async_main_sem_vigia() -> None:
     modo_atalho = _atalho.aplicavel(arguments)  # --atalho ou QOBUZ_DL_ATALHO=1
     from qobuz_dl import _partida
 
-    if modo_atalho and not getattr(arguments, "dry_run", False) and not getattr(
-        arguments, "simular", False
+    if (
+        modo_atalho
+        and not getattr(arguments, "dry_run", False)
+        and not getattr(arguments, "simular", False)
     ):
         # Avisa o iOS desde já (o login pode demorar e o Long Command é
         # cancelado se ficar muito tempo sem progresso); o `--atalho` na linha
