@@ -1,5 +1,5 @@
 """Testa qobuz_dl/musicbrainz.py: lookup por ISRC contra a API pública do
-MusicBrainz, via pytest-httpx (nunca toca rede real).
+MusicBrainz, via respx (nunca toca rede real).
 
 POR QUE ESTE ARQUIVO EXISTE
 ---------------------------
@@ -118,7 +118,7 @@ class TestSessaoExterna:
 class TestEntradaInvalida:
     async def test_isrc_vazio_nao_faz_requisicao(self, httpx_mock):
         # Nenhum httpx_mock.add_response() registrado: se o código tentar
-        # QUALQUER requisição, pytest-httpx falha o teste sozinho.
+        # QUALQUER requisição, a fixture falha o teste sozinha.
         resultado = await musicbrainz.lookup_by_isrc("")
         assert resultado == (None, None, None)
 
@@ -153,7 +153,7 @@ class TestCache:
         )
 
         primeira = await musicbrainz.lookup_by_isrc("GBAYE0000001")
-        # Se a segunda chamada tentasse uma requisição nova, pytest-httpx
+        # Se a segunda chamada tentasse uma requisição nova, a fixture
         # falharia por não ter uma segunda resposta registrada.
         segunda = await musicbrainz.lookup_by_isrc("GBAYE0000001")
 
@@ -256,7 +256,7 @@ class TestFalhasNaoSaoCacheadasPermanentemente:
 
         # Se o 503 tivesse sido cacheado, esta segunda chamada devolveria
         # (None, None, None) direto do cache, sem nem tentar a segunda
-        # resposta registrada -- e pytest-httpx sobraria uma resposta não
+        # resposta registrada -- e sobraria uma resposta não
         # usada no fim do teste (falha automática de "responses not used").
         segunda = await musicbrainz.lookup_by_isrc("GBAYE0000006")
         assert segunda == ("track-mbid-123", "album-mbid-456", "artist-mbid-789")

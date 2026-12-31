@@ -33,7 +33,7 @@ jobs:
           cache-dependency-path: pyproject.toml
 
       - name: Instala o Vulture
-        run: pip install "vulture>=2.11"
+        run: pip install "vulture>=2.11,<3"
 
       # Bloqueia: código sem uso novo derruba o CI, igual a testes,
       # cobertura, mypy e Ruff. O Vulture está limpo na confiança 80

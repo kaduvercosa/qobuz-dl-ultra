@@ -1,5 +1,5 @@
 # Instala o projeto em modo editavel (-e) JA COM tudo o que o pytest precisa
-# (extra `dev`: pytest, pytest-asyncio, pytest-httpx, pytest-cov, pytest-randomly,
+# (extra `dev`: pytest, pytest-asyncio, pytest-cov, pytest-randomly,
 # pytest-xdist, respx). Um comando so':
 #
 #   pip install -r requirements-dev.txt

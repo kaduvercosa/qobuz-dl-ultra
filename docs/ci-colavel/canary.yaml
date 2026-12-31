@@ -36,7 +36,7 @@ jobs:
           cache-dependency-path: pyproject.toml
 
       - name: Instala só o necessário (httpx) -- sem precisar do projeto inteiro
-        run: pip install httpx
+        run: pip install "httpx>=0.29,<1"
 
       - name: Roda o health-check da extração de app_id/secrets
         id: canario
