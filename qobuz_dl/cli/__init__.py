@@ -246,56 +246,6 @@ def _saida_valor_unico(argv: list) -> bool:
     return False
 
 
-_COMANDOS_BAIXA_BOOT = frozenset(
-    {
-        "dl",
-        "lucky",
-        "search",
-        "interactive",
-        "i",
-        "fun",
-        "sync-playlist",
-        "sp",
-        "import-playlist",
-        "ip",
-        "sync-favorites",
-        "sf",
-        "retry",
-    }
-)
-
-_COMANDOS_SEM_DOWNLOAD_BOOT = frozenset(
-    {
-        "adicionar",
-        "add",
-        "artists",
-        "auth",
-        "cleanup",
-        "completion",
-        "config",
-        "cfg",
-        "doctor",
-        "duplicates",
-        "export-playlist",
-        "hooks",
-        "inspect",
-        "library",
-        "login",
-        "logout",
-        "lyrics",
-        "organize",
-        "scan",
-        "stats",
-        "sync-db",
-        "tags",
-        "tidal-login",
-        "tidal-logout",
-        "update",
-        "watch",
-    }
-)
-
-
 def _atalho_so_resumo_boot(argv: list) -> bool:
     """Atalho ligado E comando que baixa, antes do argparse.
 
@@ -310,24 +260,12 @@ def _atalho_so_resumo_boot(argv: list) -> bool:
     ).strip().lower() in {"1", "true", "yes", "on", "sim", "s"}
     if not ligado:
         return False
-    tokens = [a for a in argv if not a.startswith("-")]
-    if not tokens:
-        return True
-    # Valor de flag global (`--perfil casa dl ...`) não é comando:
-    # procura o comando conhecido em qualquer posição inicial.
-    for indice, token in enumerate(tokens):
-        if token in _COMANDOS_BAIXA_BOOT:
-            return True
-        if token in _COMANDOS_SEM_DOWNLOAD_BOOT:
-            return False
-        if token == "fila":
-            return indice + 1 < len(tokens) and tokens[indice + 1] in (
-                "baixar",
-                "retry",
-            )
-        if "://" in token or token.startswith(("www.", "play.qobuz")):
-            return True  # link solto: download padrão
-    return False
+    # Mesmo filtro leve da partida: valor de opção global
+    # (`--ui compact dl`, `--perfil stats dl`) não é comando, e
+    # `--simular` é só leitura (saída da simulação não é resumo).
+    from qobuz_dl.auxiliares import _partida
+
+    return _partida.comando_baixa(list(argv))
 
 
 def _bootstrap_ui() -> None:
@@ -2650,6 +2588,7 @@ async def _retry_fila(qobuz: Any, arguments: Any) -> int:
                     total,
                     fila_obj.dir,
                     sessao_atalho=True,
+                    dono_banner=modo is not None,
                     modo=_fila.MODO_RETRY,
                     extra_flags=extras_retry,
                     anel_base=anel_base,
@@ -3045,7 +2984,19 @@ async def _initial_checks() -> None:
 
 
 _FLAGS_COM_VALOR_GLOBAIS = frozenset(
-    {"--perfil", "--profile", "--proxy", "--limit-rate"}
+    {
+        "--perfil",
+        "--profile",
+        "--proxy",
+        "--limit-rate",
+        "--ui",
+        "--layout",
+        "--interactive-layout",
+        "--log-level",
+        "--sync-db",
+        "--find-duplicates",
+        "--watch",
+    }
 )
 
 
@@ -3064,8 +3015,8 @@ def _find_command(argv: list) -> str | None:
         if pula:
             pula = False
             continue
-        if arg in _FLAGS_COM_VALOR_GLOBAIS:
-            pula = True
+        if arg.partition("=")[0] in _FLAGS_COM_VALOR_GLOBAIS:
+            pula = "=" not in arg
             continue
         if arg in names:
             return arg
@@ -3278,6 +3229,8 @@ def _atalho_pedido(argv: list[str]) -> bool:
     """O modo Atalho foi pedido (flag ou ambiente) para um comando que baixa?"""
     from qobuz_dl import atalho as _atalho
 
+    if "--simular" in argv:
+        return False  # simulação é só leitura: sem banner/andamento
     pedido = _atalho.ligado(argparse.Namespace(atalho="--atalho" in argv))
     comando = _find_command(argv)
     if comando == "fila":
@@ -3295,6 +3248,9 @@ def _partida_antecipada() -> None:
     from qobuz_dl import _partida
 
     argv = sys.argv[1:]
+    if "--simular" in argv:
+        _partida.parar()  # simulação não grava andamento nem banner
+        return
     if not _partida.ligado():
         if not _atalho_pedido(argv):
             return

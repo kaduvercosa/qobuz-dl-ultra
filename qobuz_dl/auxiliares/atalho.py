@@ -63,7 +63,8 @@
 #   desliga o avanço de 8 s.
 #
 # Regras de segurança do download
-#   * Só o iOS chama `progress` (sys.platform == "ios"); em outros sistemas o
+#   * Só o iOS chama `progress` (critério `eh_ios` da partida: `ios` ou
+#     a-Shell `darwin` com HOME no container; macOS comum não); fora dele o
 #     modo só muda o texto final, o que ajuda a testar fora do iPhone.
 #   * `progress` só é chamado pela thread do laço de eventos (nunca por thread
 #     de download): o ios_system guarda diretório e pid do processo inteiro.
@@ -220,6 +221,8 @@ def modo_sessao_externa(ambiente: Mapping[str, str] | None = None) -> str:
 def aplicavel(arguments: Any, ambiente: Mapping[str, str] | None = None) -> bool:
     """Ligado E num comando que baixa (um `stats` nunca fica mudo por causa do
     ambiente)."""
+    if getattr(arguments, "simular", False):
+        return False  # simulação é só leitura: sem banner/andamento
     comando = getattr(arguments, "command", None)
     if comando == "fila":
         # Só baixar/retry baixam; listar/adicionar nunca ficam mudos.
@@ -618,6 +621,22 @@ def etiqueta(tipo: str) -> str:
     return f"[ {' '.join(str(tipo).split()).upper()} ]"
 
 
+def _consumidor_fecha_banner() -> bool:
+    """O consumidor é dono do banner e fecha só no fim da rodada?
+
+    `ULTRA_DL_FILA_SEM_DONE=1` é o coordenador novo (consumidor
+    qobuz/tidal/deezer/ultra em modo Atalho, sem canal de arquivo):
+    o delegado não manda `--done` no meio da rodada. Sem ele vale o
+    comportamento antigo (sessão externa do qobuz nunca fecha aqui;
+    direto fecha).
+    """
+    return os.environ.get("ULTRA_DL_FILA_SEM_DONE", "").strip().lower() in {
+        "1",
+        "true",
+        "sim",
+    }
+
+
 def _executar_progress(comando: str) -> int:
     """Roda um comando nativo do a-Shell (o iOS não abre processos).
 
@@ -849,9 +868,11 @@ class Atalho:
         self._t0 = self._inicio if inicio_processo is None else inicio_processo
         self.fase = "lendo o link"  # etapa mostrada até o 1º lançamento
         # Fora do iOS não há `progress`: o modo só muda o texto.
+        # Mesmo critério da partida (`eh_ios`): a-Shell `darwin` com
+        # HOME no container também emite, senão o banner congelava
+        # depois da partida (devin); macOS comum não emite.
         if executar is None and (
-            sys.platform == "ios"
-            or os.environ.get("ULTRA_DL_FILA_PROGRESSO", "").strip()
+            _partida.eh_ios() or os.environ.get("ULTRA_DL_FILA_PROGRESSO", "").strip()
         ):
             executar = _executar_progress
         self._executar = executar
@@ -2738,7 +2759,11 @@ class Atalho:
             logger.debug("atalho: último envio falhou (%s)", exc, exc_info=True)
         encerrar_andamento()
         if self.sem_resumo and not interrompida:
-            if self._executar is not None and self.sessao_fila is None:
+            if (
+                self._executar is not None
+                and self.sessao_fila is None
+                and not _consumidor_fecha_banner()
+            ):
                 try:
                     self._executar("progress --done")
                 except Exception as exc:
@@ -2771,7 +2796,11 @@ class Atalho:
                 ui.emit_always(texto)
         if self.silenciar_saida:
             ui.encerrar_saida_atalho()
-        if self._executar is not None and self.sessao_fila is None:
+        if (
+            self._executar is not None
+            and self.sessao_fila is None
+            and not _consumidor_fecha_banner()
+        ):
             try:
                 self._executar("progress --done")
             except Exception as exc:
@@ -3892,7 +3921,7 @@ def main(argv: list[str] | None = None) -> int:
         help="segundos entre as etapas simuladas (padrão: 1)",
     )
     argumentos = parser.parse_args(argv)
-    if sys.platform != "ios":
+    if not _partida.eh_ios():
         print(
             "Fora do iOS não há banner (`progress`): só o texto final aparece.",
             file=sys.stderr,

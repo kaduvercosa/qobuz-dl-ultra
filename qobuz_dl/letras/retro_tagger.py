@@ -977,6 +977,50 @@ def _aplicar_derivados_da_letra(
         return False, ""
 
 
+def _restaurar_snapshot_letra(file_path: str, snap: Any) -> None:
+    """Restaura áudio/.lrc/.ttml do snapshot, byte a byte, só no que mudou.
+
+    Link simbólico: restaura no arquivo real (no caminho do link
+    trocaria o link por cópia e deixaria a letra recusada no alvo).
+    O que não mudou não é tocado -- em especial o `.lrc`
+    compartilhado com o outro formato da mesma faixa.
+    """
+    from qobuz_dl import lyrics_journal as _lj
+    from qobuz_dl import tags_journal as _tj
+
+    if snap is None:
+        return
+    if snap.head is not None:
+        caminho_real = os.path.realpath(file_path)
+        # ID3v2 empilhado: derivados criaram um bloco e a candidata
+        # recusada prependeu outro; remover só o primeiro deixava o
+        # dos derivados. Repete até o cabeçalho voltar ao snapshot.
+        for _ in range(4):
+            atual = _tj.read_head(caminho_real)
+            if atual is None or atual.mesmo_estado(snap.head):
+                break
+            _tj._write_with_new_head(
+                caminho_real,
+                snap.head.data,
+                len(atual.data),
+                snap.head.rodape,
+            )
+            if snap.head.data:
+                break
+    for caminho_sidecar, estado_sidecar in (
+        (_lj._lrc_path(file_path), snap.lrc),
+        (_lj._ttml_path(file_path), snap.ttml),
+    ):
+        if estado_sidecar is None:
+            continue
+        if _lj._read_lrc(caminho_sidecar) != estado_sidecar:
+            existia, conteudo = estado_sidecar
+            if existia and conteudo is not None:
+                _lj._write_bytes_atomic(os.path.realpath(caminho_sidecar), conteudo)
+            elif not existia and os.path.exists(caminho_sidecar):
+                os.remove(caminho_sidecar)
+
+
 def _chave_idioma(valor: Any) -> str:
     """Identidade p/ comparar idiomas: base + escrita, sem região.
 
@@ -1595,12 +1639,32 @@ async def process_retroactive_lyrics_async(
             # sem rede o que falta (campo/TTML/sidecar), sem apagar
             # nada. --force/--refazer-pausas têm fluxo próprio.
             derivados_alterou, derivados_texto = False, ""
+            # Snapshot ANTES dos derivados: completar destino da letra
+            # automática pode criar o ID3v2 num MP3 só ID3v1, e a
+            # reversão de candidata recusada (automática só sai por
+            # humana) restaurava p/ o estado pós-derivados -- o ID3v2
+            # criado no caminho sobrava (devin). Recusa/adiado volta
+            # ao original byte a byte; aceita/consulta encerrada
+            # mantém os derivados.
+            snap_pre_derivados = None
             if (
                 not refazer_pausas
                 and not force
                 and has_lyrics
                 and lyrics_state.get("is_synced")
             ):
+                if not dry_run:
+                    try:
+                        from qobuz_dl import lyrics_journal as _lj_pre
+                        from qobuz_dl import tags_journal as _tj_pre
+
+                        snap_pre_derivados = _lj_pre.Snapshot(
+                            _tj_pre.read_head(file_path),
+                            _lj_pre._read_lrc(_lj_pre._lrc_path(file_path)),
+                            _lj_pre._read_lrc(_lj_pre._ttml_path(file_path)),
+                        )
+                    except Exception:
+                        snap_pre_derivados = None
                 derivados_alterou, derivados_texto = await rodar(
                     "escrita",
                     _aplicar_derivados_da_letra,
@@ -1839,6 +1903,13 @@ async def process_retroactive_lyrics_async(
                 _QOBUZ_FALHAS.reset(token_falhas)
 
             if falhas_qobuz["limite"] or falhas_qobuz["indisponivel"]:
+                if snap_pre_derivados is not None and derivados_alterou:
+                    await rodar(
+                        "escrita",
+                        _restaurar_snapshot_letra,
+                        file_path,
+                        snap_pre_derivados,
+                    )
                 # Não mexe no arquivo: gravar agora uma letra de fonte inferior
                 # (ou trocar uma letra boa) só porque o Qobuz não respondeu.
                 stats["deferred"] += 1
@@ -1881,7 +1952,7 @@ async def process_retroactive_lyrics_async(
                 recusada restaura áudio/.lrc do snapshot. Vale igual no
                 --dry-run (só não grava).
                 """
-                nonlocal resultado
+                nonlocal resultado, derivados_alterou
                 if destino_nenhum:
                     resultado = {"success": False}
                     return resultado
@@ -2029,47 +2100,21 @@ async def process_retroactive_lyrics_async(
                     if (
                         exigir_humana or exigir_traducao or rank_maximo is not None
                     ) and not _aceita(res, suporta_tipo):
-                        if snap_local is not None:
-                            # Restaura SÓ o que esta chamada alterou
-                            # (mesmo se o motor devolveu success=False
-                            # depois de gravar): metadados e .lrc de
-                            # antes, byte a byte. O que não mudou não é
-                            # tocado -- em especial o .lrc compartilhado
-                            # com o outro formato da mesma faixa, que a
-                            # trava do .lrc mantém estável aqui dentro.
-                            if snap_local.head is not None:
-                                # Link simbólico: o motor gravou no alvo;
-                                # restaurar no caminho do link trocaria o
-                                # link por cópia e deixaria a letra recusada
-                                # no alvo. Restaura sempre no arquivo real.
-                                caminho_real = os.path.realpath(file_path)
-                                atual = _tj.read_head(caminho_real)
-                                if atual is not None and not atual.mesmo_estado(
-                                    snap_local.head
-                                ):
-                                    _tj._write_with_new_head(
-                                        caminho_real,
-                                        snap_local.head.data,
-                                        len(atual.data),
-                                        snap_local.head.rodape,
-                                    )
-                            for caminho_sidecar, estado_sidecar in (
-                                (_lj._lrc_path(file_path), snap_local.lrc),
-                                (_lj._ttml_path(file_path), snap_local.ttml),
-                            ):
-                                if estado_sidecar is None:
-                                    continue
-                                if _lj._read_lrc(caminho_sidecar) != estado_sidecar:
-                                    existia, conteudo = estado_sidecar
-                                    if existia and conteudo is not None:
-                                        _lj._write_bytes_atomic(
-                                            os.path.realpath(caminho_sidecar),
-                                            conteudo,
-                                        )
-                                    elif not existia and os.path.exists(
-                                        caminho_sidecar
-                                    ):
-                                        os.remove(caminho_sidecar)
+                        # Restaura o estado de ANTES dos derivados
+                        # quando eles rodaram (senão o snapshot desta
+                        # chamada): candidata recusada não deixa nem
+                        # a letra nova nem o ID3v2 que completar
+                        # destino da automática criou no caminho.
+                        _restaurar_snapshot_letra(
+                            file_path,
+                            snap_pre_derivados
+                            if snap_pre_derivados is not None
+                            else snap_local,
+                        )
+                        if snap_pre_derivados is not None:
+                            # Derivados desfeitos junto: o bloco não
+                            # anuncia destino completado que não ficou.
+                            derivados_alterou = False
                         return dict(res, success=False)
                     if diario and snap is not None:
                         diario.record(file_path, snap)
