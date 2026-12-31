@@ -155,6 +155,67 @@ def test_normalizar_bilingue_recusa_pares_sem_evidencia_temporal():
     assert conversao_lrc.normalizar_bilingue(linhas) is None
 
 
+def test_alinhar_bilingue_preserva_pares_novos_e_nao_confunde_texto_igual():
+    original = [(1000, "First verse"), (6000, "Third verse")]
+    candidata = (
+        "[00:02.00]First verse\n[00:02.00]Third verse\n"
+        "[00:04.00]New verse\n[00:04.00]New translation\n"
+        "[00:07.00]Third verse\n[00:07.00]Third translation\n"
+    )
+
+    alinhada = conversao_lrc._alinhar_bilingue_a_original(
+        candidata, original, word_sync=False
+    )
+
+    assert conversao_lrc.linhas_lrc(alinhada) == [
+        (1000, "First verse"),
+        (1000, "Third verse"),
+        (4000, "New verse"),
+        (4000, "New translation"),
+        (6000, "Third verse"),
+        (6000, "Third translation"),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("tempo_original", "tempo_candidato", "tempo_alinhado"),
+    [(1000, 2000, 1000), (2500, 2000, 2500)],
+)
+def test_alinhar_bilingue_desloca_marcas_word_sync_com_o_verso(
+    tempo_original, tempo_candidato, tempo_alinhado
+):
+    original = conversao_lrc.linhas_lrc(
+        f"[{tempo_original // 60000:02d}:{(tempo_original % 60000) / 1000:05.2f}]"
+        f"<{tempo_original // 60000:02d}:{(tempo_original % 60000) / 1000:05.2f}>First "
+        f"<{(tempo_original + 500) // 60000:02d}:"
+        f"{((tempo_original + 500) % 60000) / 1000:05.2f}>verse",
+        word_sync=True,
+    )
+    candidata = (
+        f"[{tempo_candidato // 60000:02d}:{(tempo_candidato % 60000) / 1000:05.2f}]"
+        f"<{tempo_candidato // 60000:02d}:"
+        f"{(tempo_candidato % 60000) / 1000:05.2f}>First "
+        f"<{(tempo_candidato + 500) // 60000:02d}:"
+        f"{((tempo_candidato + 500) % 60000) / 1000:05.2f}>verse\n"
+        f"[{tempo_candidato // 60000:02d}:{(tempo_candidato % 60000) / 1000:05.2f}]"
+        f"<{tempo_candidato // 60000:02d}:"
+        f"{(tempo_candidato % 60000) / 1000:05.2f}>Primeiro "
+        f"<{(tempo_candidato + 500) // 60000:02d}:"
+        f"{((tempo_candidato + 500) % 60000) / 1000:05.2f}>verso"
+    )
+
+    alinhada = conversao_lrc._alinhar_bilingue_a_original(
+        candidata, original, word_sync=True
+    )
+
+    tempo_txt = f"{tempo_alinhado / 1000:05.2f}"
+    palavra_txt = f"{(tempo_alinhado + 500) / 1000:05.2f}"
+    assert alinhada == (
+        f"[00:{tempo_txt}]<00:{tempo_txt}>First <00:{palavra_txt}>verse\n"
+        f"[00:{tempo_txt}]<00:{tempo_txt}>Primeiro <00:{palavra_txt}>verso"
+    )
+
+
 # ------------------------------------------------------------------ conversão
 def test_campo_separado_sobe_principal_sem_apagar_campo(tmp_path):
     caminho = _flac(
@@ -779,6 +840,32 @@ def test_lrc_alinhado_preserva_verso_extra_da_principal_parcial(tmp_path):
 
     assert alterou is True
     assert _principal(caminho) == (BILINGUE.strip() + "\n[00:09.00]Third line")
+
+
+def test_exporta_sidecar_com_pares_alinhados_da_letra_em_blocos(tmp_path):
+    em_blocos = (
+        "[00:01.00]Hello world\n[00:05.00]Second line\n"
+        "[00:02.00]Olá mundo\n[00:06.00]Segunda linha\n"
+    )
+    caminho = _flac(
+        tmp_path,
+        {"LYRICS": em_blocos, "LYRICS_LANG": "en+pt", "LYRICS_BILINGUAL": "1"},
+    )
+    sidecar = os.path.splitext(caminho)[0] + ".lrc"
+
+    alterou, _texto = conversao_lrc.converter_letra_existente(
+        caminho, formato="lrc", local="arquivo"
+    )
+
+    assert alterou is True
+    with open(sidecar, encoding="utf-8") as arquivo:
+        linhas = conversao_lrc.linhas_lrc(arquivo.read())
+    assert linhas == [
+        (1000, "Hello world"),
+        (1000, "Olá mundo"),
+        (5000, "Second line"),
+        (5000, "Segunda linha"),
+    ]
 
 
 def test_offset_aplica_ao_verso_e_as_marcas_word_sync(tmp_path):

@@ -206,6 +206,14 @@ def _completar_lrc(
     return sorted(saida, key=lambda linha: linha[0])
 
 
+def _deslocar_marcas_palavra(texto: str, deslocamento: int) -> str:
+    def mover(marca: re.Match[str]) -> str:
+        ms = _ms(marca.group(1), marca.group(2), marca.group(3))
+        return _marca_palavra(ms + deslocamento)
+
+    return _PALAVRA_RE.sub(mover, texto)
+
+
 def _alinhar_bilingue_a_original(
     candidata: str,
     original: list[tuple[int, str]],
@@ -218,26 +226,41 @@ def _alinhar_bilingue_a_original(
         return candidata
     if original_bilingue:
         original = _alinhar_pares_lrc(original, word_sync=word_sync)
-    tempos_por_texto: dict[str, list[int]] = {}
-    for ms, texto in original:
-        chave = _chave_texto_lrc(texto)
-        if chave:
-            tempos_por_texto.setdefault(chave, []).append(ms)
+    referencia = [
+        (_chave_texto_lrc(texto), ms)
+        for ms, texto in original
+        if _chave_texto_lrc(texto)
+    ]
+    linhas_candidatas = linhas_lrc(candidata, word_sync=word_sync)
+    grupos: list[list[tuple[int, str]]] = []
+    for linha in linhas_candidatas:
+        if grupos and grupos[-1][-1][0] == linha[0]:
+            grupos[-1].append(linha)
+        else:
+            grupos.append([linha])
 
-    usados: dict[str, int] = {}
-    tempo_original_atual: int | None = None
+    indice_referencia = 0
     alinhadas: list[tuple[int, str]] = []
-    for ms, texto in linhas_lrc(candidata, word_sync=word_sync):
-        chave = _chave_texto_lrc(texto)
-        tempos = tempos_por_texto.get(chave, [])
-        indice = usados.get(chave, 0)
-        if indice < len(tempos):
-            tempo_original_atual = tempos[indice]
-            usados[chave] = indice + 1
-            ms = tempo_original_atual
-        elif tempo_original_atual is not None:
-            ms = tempo_original_atual
-        alinhadas.append((ms, texto))
+    for grupo in grupos:
+        chave_original = _chave_texto_lrc(grupo[0][1])
+        correspondencia = next(
+            (
+                indice
+                for indice in range(indice_referencia, len(referencia))
+                if referencia[indice][0] == chave_original
+            ),
+            None,
+        )
+        if correspondencia is None:
+            alinhadas.extend(grupo)
+            continue
+        tempo_novo = referencia[correspondencia][1]
+        indice_referencia = correspondencia + 1
+        deslocamento = tempo_novo - grupo[0][0]
+        for ms, texto in grupo:
+            if deslocamento and word_sync:
+                texto = _deslocar_marcas_palavra(texto, deslocamento)
+            alinhadas.append((ms + deslocamento, texto))
     return _texto_linhas(alinhadas)
 
 
@@ -901,18 +924,20 @@ def converter_letra_existente(
             bilingue=bool(bilingue),
             mono_explicito=not bilingue and offset_colapsou_origem,
         )
+        fonte_tempos_sidecar = do_sidecar or principal
+        fonte_sidecar_bilingue = (
+            bilingue_marcado_sidecar
+            or (sidecar_pode_inferir_bilingue and tem_timestamps_iguais(do_sidecar))
+            if do_sidecar
+            else bilingue_marcado_principal
+            or (principal_pode_inferir_bilingue and tem_timestamps_iguais(principal))
+        )
         lrc_sidecar = (
             _alinhar_bilingue_a_original(
                 bilingue,
-                do_sidecar or principal,
+                fonte_tempos_sidecar,
                 word_sync=word_sync,
-                original_bilingue=(
-                    bilingue_marcado_sidecar
-                    or (
-                        sidecar_pode_inferir_bilingue
-                        and tem_timestamps_iguais(do_sidecar)
-                    )
-                ),
+                original_bilingue=fonte_sidecar_bilingue,
             )
             if bilingue
             else melhor_lrc
