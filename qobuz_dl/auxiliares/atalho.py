@@ -2608,6 +2608,8 @@ class Atalho:
 
     def _enviar(self, forcar: bool = False) -> None:
         """Manda ao `progress` só o que mudou. Chamar só da thread do laço."""
+        if not self.banner:
+            return  # dry-run/simulação/coletor: sem telas nem andamento
         with self._trava:
             if self._banner_pausado and not forcar:
                 return  # o delegado é o dono do banner agora
@@ -2779,7 +2781,11 @@ class Atalho:
             logger.debug("atalho: último envio falhou (%s)", exc, exc_info=True)
         encerrar_andamento()
         if self.sem_resumo and not interrompida:
-            if self._executar is not None and not _consumidor_fecha_banner():
+            if (
+                self.banner
+                and self._executar is not None
+                and not _consumidor_fecha_banner()
+            ):
                 try:
                     self._executar("progress --done")
                 except Exception as exc:
@@ -2812,7 +2818,11 @@ class Atalho:
                 ui.emit_always(texto)
         if self.silenciar_saida:
             ui.encerrar_saida_atalho()
-        if self._executar is not None and not _consumidor_fecha_banner():
+        if (
+            self.banner
+            and self._executar is not None
+            and not _consumidor_fecha_banner()
+        ):
             try:
                 self._executar("progress --done")
             except Exception as exc:
@@ -3738,6 +3748,11 @@ def preparar(
         # Delegado de terminal (só arquivo de resultado, sem --atalho)
         # mantém a saída ao vivo; Atalho de verdade devolve só o resumo.
         silenciar_saida=aplicavel(arguments, ambiente),
+        # Dry-run/simulação: resumo preservado, sem banner, telas,
+        # andamento nem --done (a partida nem ligou).
+        banner=aplicavel(arguments, ambiente)
+        and not getattr(arguments, "dry_run", False)
+        and not getattr(arguments, "simular", False),
     )
     if not automacao_ativa:
         events.reiniciar()

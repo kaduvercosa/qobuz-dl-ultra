@@ -508,7 +508,9 @@ def test_derivados_com_snapshots_roda_sob_a_trava_do_lrc(tmp_path, monkeypatch):
     flac = tmp_path / "Faixa.flac"
     flac.write_bytes(_flac_minimo())
     lrc = tmp_path / "Faixa.lrc"
-    lrc.write_text("automatica\n", encoding="utf-8")
+    # Bytes, não texto: no Windows write_text traduz \n p/ \r\n e o
+    # snapshot (bytes) divergia do esperado byte a byte (CI 3.13).
+    lrc.write_bytes(b"automatica\n")
     trava_livre_durante = []
 
     def derivados_falsos(file_path, settings, journal=None):
@@ -517,7 +519,7 @@ def test_derivados_com_snapshots_roda_sob_a_trava_do_lrc(tmp_path, monkeypatch):
         trava_livre_durante.append(livre)
         if livre:
             trava.release()
-        lrc.write_text("derivados\n", encoding="utf-8")
+        lrc.write_bytes(b"derivados\n")
         return True, "arquivo .lrc"
 
     monkeypatch.setattr(rt, "_aplicar_derivados_sem_trava", derivados_falsos)

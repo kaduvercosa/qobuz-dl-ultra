@@ -3227,16 +3227,18 @@ def _load_cli_config(
 
 
 def _atalho_pedido(argv: list[str]) -> bool:
-    """O modo Atalho foi pedido (flag ou ambiente) para um comando que baixa?"""
+    """O modo Atalho foi pedido (flag ou ambiente) para um comando que baixa?
+
+    Mesmo filtro leve da partida (`_partida.comando_baixa`, alinhado
+    ao parser real): referência pelada sem subcomando, `--` antes
+    dele, fila que o parser rejeita e simulação
+    (`--simular`/`--dry-run` antes do `--`) não ligam banner.
+    """
+    from qobuz_dl import _partida
     from qobuz_dl import atalho as _atalho
 
-    if "--simular" in argv:
-        return False  # simulação é só leitura: sem banner/andamento
     pedido = _atalho.ligado(argparse.Namespace(atalho="--atalho" in argv))
-    comando = _find_command(argv)
-    if comando == "fila":
-        return pedido and any(a in ("baixar", "retry") for a in argv)
-    return pedido and comando in _atalho.COMANDOS_DE_DOWNLOAD
+    return pedido and _partida.comando_baixa(argv)
 
 
 def _partida_antecipada() -> None:
@@ -3245,16 +3247,16 @@ def _partida_antecipada() -> None:
     Sem isto o título ficava em "carregando" até a leitura do config terminar
     (o batimento só nascia mais adiante). Vale também para `QOBUZ_DL_ATALHO=1`
     sem `--atalho` na linha de comando (o aviso da importação só ouve a flag).
+    Comando que não baixa/simulação fecha o banner que a importação
+    possa ter aberto, em vez de pendurar.
     """
     from qobuz_dl import _partida
 
     argv = sys.argv[1:]
-    if "--simular" in argv:
-        _partida.parar()  # simulação não grava andamento nem banner
+    if not _atalho_pedido(argv):
+        _partida.fechar()
         return
     if not _partida.ligado():
-        if not _atalho_pedido(argv):
-            return
         _partida.ligar()
     _partida.fase("lendo a configuração")
     _partida.iniciar_batimento()
@@ -4889,6 +4891,10 @@ def main() -> None:
         except Exception as exc:
             exit_code = 1
             captured_err.write(str(exc))
+        finally:
+            from qobuz_dl import _partida as _partida_checklist
+
+            _partida_checklist.fechar()
 
         payload = _extract_checklist_json(captured_out.getvalue())
         if payload is None:
@@ -4922,6 +4928,11 @@ def main() -> None:
         # Atalho: com resumo, intermediário guardado some; sem resumo
         # (erro fatal/login/uso), o guardado é o resultado.
         ui.encerrar_saida_atalho()
+        # Erro inicial depois da partida fecha o banner (idempotente;
+        # delegado com canal/SEM_DONE não fecha no meio da rodada).
+        from qobuz_dl import _partida as _partida_main
+
+        _partida_main.fechar()
         _armar_saida_do_atalho(codigo)
 
 
