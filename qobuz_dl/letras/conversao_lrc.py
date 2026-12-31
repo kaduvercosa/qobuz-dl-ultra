@@ -206,6 +206,90 @@ def _completar_lrc(
     return sorted(saida, key=lambda linha: linha[0])
 
 
+def _alinhar_bilingue_a_original(
+    candidata: str,
+    original: list[tuple[int, str]],
+    *,
+    word_sync: bool,
+    original_bilingue: bool = False,
+) -> str:
+    """Mantém o relógio da letra atual e encaixa traduções nos versos."""
+    if not candidata or not original:
+        return candidata
+    if original_bilingue:
+        original = _alinhar_pares_lrc(original, word_sync=word_sync)
+    tempos_por_texto: dict[str, list[int]] = {}
+    for ms, texto in original:
+        chave = _chave_texto_lrc(texto)
+        if chave:
+            tempos_por_texto.setdefault(chave, []).append(ms)
+
+    usados: dict[str, int] = {}
+    tempo_original_atual: int | None = None
+    alinhadas: list[tuple[int, str]] = []
+    for ms, texto in linhas_lrc(candidata, word_sync=word_sync):
+        chave = _chave_texto_lrc(texto)
+        tempos = tempos_por_texto.get(chave, [])
+        indice = usados.get(chave, 0)
+        if indice < len(tempos):
+            tempo_original_atual = tempos[indice]
+            usados[chave] = indice + 1
+            ms = tempo_original_atual
+        elif tempo_original_atual is not None:
+            ms = tempo_original_atual
+        alinhadas.append((ms, texto))
+    return _texto_linhas(alinhadas)
+
+
+def _cabecalho_sidecar_lrc(
+    texto_existente: str,
+    *,
+    fonte: str,
+    idioma: str,
+    bilingue: bool,
+    mono_explicito: bool = False,
+) -> list[str]:
+    """Preserva os metadados do .lrc e atualiza apenas idioma/marca."""
+    cabecalho: list[str] = []
+    chaves: set[str] = set()
+    idioma_existente = ""
+    bilingue_existente = ""
+    for linha in texto_existente.splitlines():
+        linha = linha.strip()
+        if not _META_RE.match(linha) or _OFFSET_RE.match(linha):
+            continue
+        chave, _, valor = linha[1:-1].partition(":")
+        chave = chave.lower()
+        valor = valor.strip()
+        if chave == "la":
+            idioma_existente = valor
+            continue
+        if chave == "lyrics_bilingual":
+            bilingue_existente = valor
+            continue
+        if chave in chaves:
+            continue
+        cabecalho.append(linha)
+        chaves.add(chave)
+
+    if "by" not in chaves and fonte:
+        cabecalho.append(f"[by:{fonte}]")
+    idioma_final = idioma or idioma_existente
+    if idioma_final:
+        cabecalho.append(f"[la:{idioma_final}]")
+    if mono_explicito:
+        marcador = "0"
+    elif bilingue and bilingue_existente in ("0", "1"):
+        marcador = "1"
+    elif bilingue_existente in ("0", "1"):
+        marcador = bilingue_existente
+    else:
+        marcador = ""
+    if marcador:
+        cabecalho.append(f"[lyrics_bilingual:{marcador}]")
+    return cabecalho
+
+
 def tem_timestamps_iguais(linhas: list[tuple[int, str]]) -> bool:
     """Dois versos diferentes no mesmo timestamp (bilíngue intercalado)."""
     vistos: dict[int, str] = {}
@@ -738,6 +822,14 @@ def converter_letra_existente(
     melhor_lrc = bilingue or monolingue
     if not melhor_lrc:
         return False, ""
+    if bilingue and principal:
+        melhor_lrc = _alinhar_bilingue_a_original(
+            bilingue,
+            principal,
+            word_sync=word_sync,
+            original_bilingue=bilingue_marcado_principal
+            or (principal_pode_inferir_bilingue and tem_timestamps_iguais(principal)),
+        )
 
     alteracoes: list[str] = []
     novas_tags: dict[str, str] = {}
@@ -801,15 +893,31 @@ def converter_letra_existente(
     if quer_lrc_arq and _precisa_subir(
         do_sidecar, marcado_bilingue=bilingue_marcado_sidecar
     ):
-        cabecalho = []
-        if gravada["fonte"]:
-            cabecalho.append(f"[by:{gravada['fonte']}]")
         idioma_arquivo = idioma_bilingue if bilingue else gravada["idioma"]
-        if idioma_arquivo:
-            cabecalho.append(f"[la:{idioma_arquivo}]")
-        if not bilingue and offset_colapsou_origem:
-            cabecalho.append("[lyrics_bilingual:0]")
-        texto_arquivo = "\n".join([*cabecalho, melhor_lrc]) + "\n"
+        cabecalho = _cabecalho_sidecar_lrc(
+            sidecar_lrc,
+            fonte=gravada["fonte"],
+            idioma=idioma_arquivo,
+            bilingue=bool(bilingue),
+            mono_explicito=not bilingue and offset_colapsou_origem,
+        )
+        lrc_sidecar = (
+            _alinhar_bilingue_a_original(
+                bilingue,
+                do_sidecar or principal,
+                word_sync=word_sync,
+                original_bilingue=(
+                    bilingue_marcado_sidecar
+                    or (
+                        sidecar_pode_inferir_bilingue
+                        and tem_timestamps_iguais(do_sidecar)
+                    )
+                ),
+            )
+            if bilingue
+            else melhor_lrc
+        )
+        texto_arquivo = "\n".join([*cabecalho, lrc_sidecar]) + "\n"
         if _gravar_sidecar(caminho_lrc, texto_arquivo):
             alteracoes.append(
                 "arquivo .lrc bilíngue (timestamps iguais)"

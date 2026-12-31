@@ -852,13 +852,19 @@ def _corrigir_ttml_derivado(file_path: str, resultado: Any) -> None:
         )
         if raiz_pt and not tem_traducao:
             cabeca, sep, resto = texto.partition("<head>")
-            cabeca = re.sub(
-                r"xml:lang=([\"'])[^\"']*\1",
-                r"xml:lang=\1pt-BR\1",
-                cabeca,
-                count=1,
-            )
-            if not re.search(r"xml:lang=([\"'])pt-BR\1", cabeca):
+            idioma_raiz = re.search(r"xml:lang=([\"'])([^\"']*)\1", cabeca)
+            if idioma_raiz and idioma_raiz.group(2).strip().lower() in (
+                "en",
+                "pt",
+                "pt-br",
+            ):
+                cabeca = re.sub(
+                    r"xml:lang=([\"'])[^\"']*\1",
+                    r"xml:lang=\1pt-BR\1",
+                    cabeca,
+                    count=1,
+                )
+            elif not idioma_raiz:
                 cabeca = cabeca.replace("<tt ", '<tt xml:lang="pt-BR" ', 1)
             texto = cabeca + sep + resto
         return texto

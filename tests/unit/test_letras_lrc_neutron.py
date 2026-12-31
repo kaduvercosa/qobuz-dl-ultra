@@ -257,6 +257,67 @@ def test_ambos_completa_lrc_e_preserva_ttml(tmp_path):
         assert "Olá mundo" in arquivo.read()
 
 
+def test_ttml_bilingue_preserva_tempos_da_lrc_original(tmp_path):
+    ttml_com_outros_tempos = TTML_BILINGUE.replace(
+        'begin="00:01.000" end="00:04.000"',
+        'begin="00:02.000" end="00:04.000"',
+    ).replace(
+        'begin="00:05.000" end="00:08.000"',
+        'begin="00:06.000" end="00:08.000"',
+    )
+    caminho = _flac(
+        tmp_path,
+        {
+            "LYRICS": MONO,
+            "LYRICS_LANG": "en",
+            "LYRICS_TTML": ttml_com_outros_tempos,
+        },
+    )
+
+    alterou, _texto = rt._aplicar_derivados_da_letra(caminho, QobuzDLSettings())
+
+    assert alterou is True
+    assert _principal(caminho) == BILINGUE.strip()
+
+
+def test_sidecar_lrc_alinhado_preserva_titulo_artista_e_credito(tmp_path):
+    principal_separada = (
+        "[00:01.00]Hello world\n[00:01.40]Olá mundo\n"
+        "[00:05.00]Second line\n[00:05.40]Segunda linha\n"
+    )
+    caminho = _flac(
+        tmp_path,
+        {
+            "LYRICS": principal_separada,
+            "LYRICS_LANG": "en+pt",
+            "LYRICS_BILINGUAL": "1",
+            "LYRICS_SOURCE": "Fonte embutida",
+        },
+    )
+    sidecar = os.path.splitext(caminho)[0] + ".lrc"
+    with open(sidecar, "w", encoding="utf-8") as arquivo:
+        arquivo.write(
+            "[ti:Título preservado]\n[ar:Artista preservado]\n"
+            "[by:Crédito do sidecar]\n[la:en+pt]\n"
+            "[00:01.00]Hello world\n[00:01.40]Olá mundo\n"
+            "[00:05.00]Second line\n[00:05.40]Segunda linha\n"
+        )
+
+    alterou, _texto = conversao_lrc.converter_letra_existente(
+        caminho, formato="lrc", local="arquivo"
+    )
+
+    with open(sidecar, encoding="utf-8") as arquivo:
+        texto_sidecar = arquivo.read()
+    assert alterou is True
+    assert "[ti:Título preservado]" in texto_sidecar
+    assert "[ar:Artista preservado]" in texto_sidecar
+    assert "[by:Crédito do sidecar]" in texto_sidecar
+    assert "[by:Fonte embutida]" not in texto_sidecar
+    assert "[00:01.00]Hello world\n[00:01.00]Olá mundo" in texto_sidecar
+    assert "[00:05.00]Second line\n[00:05.00]Segunda linha" in texto_sidecar
+
+
 def test_sidecar_bilingue_usado_e_fora_da_escolha_intocado(tmp_path):
     caminho = _flac(tmp_path, {"LYRICS": MONO, "LYRICS_LANG": "en"})
     sidecar = os.path.splitext(caminho)[0] + ".lrc"
@@ -855,6 +916,33 @@ def test_ttml_copiado_de_sidecar_preserva_idioma_proprio(tmp_path):
     ttml = FLAC(caminho)["LYRICS_TTML"][0]
     assert 'xml:lang="en"' in ttml
     assert 'xml:lang="pt-BR"' in ttml
+
+
+def test_ttml_pt_pt_copiado_de_sidecar_nao_vira_pt_br(tmp_path):
+    ttml_pt_pt = """<?xml version="1.0" encoding="UTF-8"?>
+<tt xmlns="http://www.w3.org/ns/ttml" xml:lang="pt-PT">
+<head></head><body><div><p begin="00:01.000" end="00:04.000">Olá mundo</p>
+<p begin="00:05.000" end="00:08.000">Segunda linha</p></div></body></tt>
+"""
+    caminho = _flac(
+        tmp_path,
+        {
+            "LYRICS": "[00:01.00]Olá mundo\n[00:05.00]Segunda linha\n",
+            "LYRICS_LANG": "pt",
+        },
+    )
+    sidecar = tmp_path / "faixa.ttml"
+    sidecar.write_text(ttml_pt_pt, encoding="utf-8")
+
+    alterou, _texto = rt._aplicar_derivados_da_letra(
+        caminho,
+        QobuzDLSettings(lyrics_format="ttml", lyrics_location="embutida"),
+    )
+
+    assert alterou is True
+    ttml = FLAC(caminho)["LYRICS_TTML"][0]
+    assert 'xml:lang="pt-PT"' in ttml
+    assert 'xml:lang="pt-BR"' not in ttml
 
 
 def test_sidecar_bilingue_parcial_nao_descarta_traducao_embutida_completa(tmp_path):
