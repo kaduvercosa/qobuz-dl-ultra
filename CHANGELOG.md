@@ -24,7 +24,10 @@ publicar, renomeie a seção para a nova versão e a data.
   já estavam fora do iOS (`sys_platform != 'ios'`) e assim ficam.
   `pypa/gh-action-pypi-publish` pinado no SHA
   `7245906fb61fa33a13554f9d5fb856fe61758086` (release/v1), ativo e
-  modelo colável juntos; o workflow de changelog é deste
+  modelo colável juntos. O `pytest-httpx` saiu do extra `dev`
+  (0.36.x exige httpx 0.28.*, 1.0 exige Python >= 3.11): a fixture
+  `httpx_mock` dos testes de rede é local, sobre o respx já presente,
+  valendo no Python 3.10 e no a-Shell. O workflow de changelog é deste
   repositório (dono), sem pin de consumidor atrasado aqui.
 - **Auditoria semanal: novidades deduplicadas (sem publicar):**
   chamador atualizado p/ o reutilizável do ultra-core com relatório

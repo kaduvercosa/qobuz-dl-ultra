@@ -30,7 +30,7 @@ python -m tests.manual.verificar_letras
 pip install -e ".[dev]"
 pytest                       # tudo
 pytest -m "not slow"         # pula os que abrem subprocesso
-pytest tests/test_rede.py -v # só a camada de rede (offline, via pytest-httpx)
+pytest tests/test_rede.py -v # só a camada de rede (offline, via respx)
 ```
 
 ## Tradução do Musixmatch

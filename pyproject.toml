@@ -132,7 +132,6 @@ dev = [
     # 2.0.0a1+ roda nele (e ele largou o Python 3.10, dai o marcador).
     "pytest-asyncio>=0.24; python_version < '3.16'",
     "pytest-asyncio>=2.0.0a1; python_version >= '3.16'",
-    "pytest-httpx>=0.30",
     "types-aiofiles",
     # tests/network/test_qopy_respx.py faz `import respx` no topo: sem ele a
     # coleta falha e o pytest inteiro e interrompido (por isso fica no `dev`,
@@ -215,7 +214,7 @@ markers = [
     # `pytest -m ui` / `pytest -m network` etc. além de já separar
     # visualmente na coleta (tests/unit/..., tests/network/...).
     "unit: logica pura, sem rede/subprocess/arquivo -- deve rodar em milissegundos",
-    "network: exercita a camada HTTP via pytest-httpx (mockado, nunca toca rede real)",
+    "network: exercita a camada HTTP via respx (mockado, nunca toca rede real)",
     "ui: saida de terminal -- quebra de linha, largura, concorrencia entre logging e tqdm",
     "regression: trava um bug historico especifico (ver a docstring do arquivo)",
     "lyrics: busca/processamento/formatacao de letras (Qobuz e Genius)",
