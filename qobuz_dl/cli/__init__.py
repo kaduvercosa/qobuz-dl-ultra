@@ -4008,10 +4008,15 @@ async def _async_main_sem_vigia() -> None:
     modo_atalho = _atalho.aplicavel(arguments)  # --atalho ou QOBUZ_DL_ATALHO=1
     from qobuz_dl import _partida
 
-    if modo_atalho:
+    if modo_atalho and not getattr(arguments, "dry_run", False) and not getattr(
+        arguments, "simular", False
+    ):
         # Avisa o iOS desde já (o login pode demorar e o Long Command é
         # cancelado se ficar muito tempo sem progresso); o `--atalho` na linha
-        # de comando já ligou isto na importação do pacote.
+        # de comando já ligou isto na importação do pacote. Dry-run/
+        # simulação detectável aqui não abre banner (resumo preservado,
+        # sem telas); se a partida já abriu, o fechamento final manda
+        # o --done exatamente uma vez.
         _partida.ligar()
         _partida.fase("preparando")
         _partida.iniciar_batimento()

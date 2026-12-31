@@ -876,6 +876,7 @@ class Atalho:
         # Coletor de terminal (sem --atalho) não tem banner: drenar
         # telas invisíveis com pausa só atrasaria a fila.
         self.banner = banner
+        self._finalizado = False  # finalizar() idempotente (resumo/--done 1x)
         self.esperados = max(0, int(esperados))  # lançamentos prometidos pelos links
         self.faixas_esperadas = max(0, int(faixas_esperadas))
         self.com_json = com_json
@@ -2771,8 +2772,29 @@ class Atalho:
             pendentes = self._coletar_dreno_locked()
         self._enviar_dreno(pendentes)
 
+    def _fechar_banner(self) -> None:
+        """Manda o --done (se dono) e confirma a posse p/ a partida.
+
+        Banner desligado (dry-run/simulação) NÃO confirma: se a
+        partida abriu antes da detecção, quem fecha é o fechamento
+        final (`main`/`atexit`), exatamente uma vez. Consumidor
+        dono (canal/SEM_DONE) confirma sem mandar --done.
+        """
+        if _consumidor_fecha_banner():
+            _partida.confirmar_fechado()
+            return
+        if self.banner and self._executar is not None:
+            try:
+                self._executar("progress --done")
+            except Exception as exc:
+                logger.debug("atalho: progress --done falhou: %s", exc)
+            _partida.confirmar_fechado()
+
     def finalizar(self, ok: bool, interrompida: bool = False) -> None:
         """Último envio ao banner, resumo em texto e `progress --done`."""
+        if self._finalizado:
+            return
+        self._finalizado = True
         self.parar()
         try:
             self._drenar_terminais_final()
@@ -2781,15 +2803,7 @@ class Atalho:
             logger.debug("atalho: último envio falhou (%s)", exc, exc_info=True)
         encerrar_andamento()
         if self.sem_resumo and not interrompida:
-            if (
-                self.banner
-                and self._executar is not None
-                and not _consumidor_fecha_banner()
-            ):
-                try:
-                    self._executar("progress --done")
-                except Exception as exc:
-                    logger.debug("atalho: progress --done falhou: %s", exc)
+            self._fechar_banner()
             if self.silenciar_saida:
                 # O texto final único já saiu pelo cli (resultado);
                 # intermediário guardado é descartado com ele.
@@ -2818,15 +2832,7 @@ class Atalho:
                 ui.emit_always(texto)
         if self.silenciar_saida:
             ui.encerrar_saida_atalho()
-        if (
-            self.banner
-            and self._executar is not None
-            and not _consumidor_fecha_banner()
-        ):
-            try:
-                self._executar("progress --done")
-            except Exception as exc:
-                logger.debug("atalho: progress --done falhou: %s", exc)
+        self._fechar_banner()
 
     @staticmethod
     def _motivos_sem_evento() -> list[str]:

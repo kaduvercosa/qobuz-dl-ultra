@@ -26,6 +26,7 @@
 from __future__ import annotations
 
 import asyncio
+import atexit
 import os
 import re
 import shlex
@@ -52,6 +53,7 @@ ETAPAS = (
 _estado: dict[str, Any] = {
     "executar": None,
     "ligado": False,
+    "aberto": False,  # banner aberto e ainda sem --done
     "fase": FASE_INICIAL,
     "ultimo": None,
     "tarefa": None,
@@ -150,6 +152,34 @@ _FILA_COM_VALOR = frozenset(
 _FILA_SEM_VALOR = frozenset({"--atalho", "--atalho-json"})
 
 
+def _resolver_longa(nome: str, opcoes: frozenset[str]) -> str:
+    """Nome canônico; abreviação longa única do argparse vale.
+
+    O parser usa `allow_abbrev` (padrão): `--per casa dl`,
+    `fila --max 2 baixar`, `dl --dry LINK` são formas válidas
+    que o filtro exato lia como erro/simulação não detectada.
+    Prefixo ambíguo/desconhecido é erro de uso: devolve "".
+    """
+    if nome in opcoes:
+        return nome
+    if not nome.startswith("--"):
+        return ""
+    candidatas = [opcao for opcao in opcoes if opcao.startswith(nome)]
+    return candidatas[0] if len(candidatas) == 1 else ""
+
+
+def _eh_veto(token: str, alvos: tuple[str, ...]) -> bool:
+    nome = token.split("=", 1)[0]
+    if nome in alvos or nome in ("-h",):
+        return True
+    # Só prefixo inequívoco: --dr/--sim/--he/--vers em diante.
+    return any(
+        alvo.startswith(nome) and nome.startswith(alvo[:5] if alvo != "--help" else "--he")
+        for alvo in alvos
+        if alvo.startswith("--")
+    )
+
+
 def _vetado(argv: list[str]) -> bool:
     """Ajuda/versão/simulação é flag (não dado) neste argv?
 
@@ -159,8 +189,8 @@ def _vetado(argv: list[str]) -> bool:
     rejeita `--version` como posicional do `dl`.
     """
     antes = argv[: argv.index("--")] if "--" in argv else argv
-    return any(a in ("-h", "--help", "--version") for a in argv) or any(
-        a in ("--simular", "--dry-run") for a in antes
+    return any(_eh_veto(a, ("--help", "--version")) for a in argv) or any(
+        _eh_veto(a, ("--simular", "--dry-run")) for a in antes
     )
 
 
@@ -191,7 +221,10 @@ def _primeiro_posicional(
                 continue
             return None
         if token.startswith("-") and token != "-":
-            nome = token.split("=", 1)[0]
+            nome = _resolver_longa(
+                token.split("=", 1)[0],
+                _FLAGS_COM_VALOR | _FLAGS_SEM_VALOR | _FLAGS_ACAO_GLOBAL | com_valor_extra | sem_valor_extra | proibidas,
+            ) or token.split("=", 1)[0]
             if (
                 nome in _FLAGS_ACAO_GLOBAL
                 or nome in proibidas
@@ -238,7 +271,14 @@ def _opcoes_da_fila_validas(tokens: list[str], acao: str) -> bool:
             depois_separador = True
             continue
         if not depois_separador and token.startswith("-") and token != "-":
-            nome = token.split("=", 1)[0]
+            nome = _resolver_longa(
+                token.split("=", 1)[0],
+                _FLAGS_COM_VALOR
+                | _FLAGS_SEM_VALOR
+                | _FLAGS_ACAO_GLOBAL
+                | _FILA_COM_VALOR
+                | _FILA_SEM_VALOR,
+            ) or token.split("=", 1)[0]
             if nome in _FLAGS_ACAO_GLOBAL or re.fullmatch(r"-v*[rp]", nome):
                 return False
             if nome in _FLAGS_COM_VALOR or nome in _FILA_COM_VALOR:
@@ -289,19 +329,19 @@ def comando_baixa(argv: list[str]) -> bool:
         # `--` são erro de uso do parser, sem banner.
         if any(t in ("--atalho", "--atalho-json", "--") for t in argv):
             return False
-        if argv and argv[-1] in _FLAGS_COM_VALOR:
+        if argv and _resolver_longa(argv[-1], _FLAGS_COM_VALOR):
             return False  # opção com valor sem valor: erro de uso
-        if any(
-            t.startswith("-") and t.split("=", 1)[0] in _FLAGS_ACAO_GLOBAL for t in argv
-        ):
-            return False
-        if any(
-            t.startswith("-")
-            and t.split("=", 1)[0] not in (_FLAGS_COM_VALOR | _FLAGS_SEM_VALOR)
-            and not re.fullmatch(r"-v+", t)
-            for t in argv
-        ):
-            return False
+        for t in argv:
+            if not t.startswith("-") or re.fullmatch(r"-v+", t):
+                continue
+            nome = _resolver_longa(
+                t.split("=", 1)[0],
+                _FLAGS_COM_VALOR | _FLAGS_SEM_VALOR | _FLAGS_ACAO_GLOBAL,
+            )
+            if nome in _FLAGS_ACAO_GLOBAL or nome not in (
+                _FLAGS_COM_VALOR | _FLAGS_SEM_VALOR
+            ):
+                return False
         return True
     token, indice = achado
     if token in COMANDOS_BAIXA:
@@ -393,6 +433,11 @@ def ligado() -> bool:
     return bool(_estado["ligado"])
 
 
+def aberto() -> bool:
+    """Banner aberto e ainda sem ``--done`` (quem fecha pode ser o pai)."""
+    return bool(_estado.get("aberto"))
+
+
 def ligar(
     executar: Callable[[str], int] | None = None,
     plataforma: str | None = None,
@@ -407,6 +452,11 @@ def ligar(
         executar = _executar_padrao
     _estado["executar"] = executar
     _estado["ligado"] = True
+    _estado["aberto"] = True
+    # Rede sistêmica: qualquer saída (erro de sintaxe/validação,
+    # dry-run tardio, exceção, ajuda tardia, SystemExit) fecha o
+    # banner exatamente uma vez; delegado/SEM_DONE fecha o pai.
+    atexit.register(fechar)
     _estado["ultimo"] = None
     _estado["ultima_fracao"] = None
     _estado["passo"] = 1
@@ -446,11 +496,13 @@ def _enviar() -> None:
                 # aviso em vez de deixar o banner parado em "carregando".
                 if not _estado["funcionou"]:
                     _estado["ligado"] = False
+                    _estado["aberto"] = False
                 return
             _estado["funcionou"] = True
     except Exception:
         if not _estado["funcionou"]:
             _estado["ligado"] = False
+            _estado["aberto"] = False
         return
     _estado["ultimo"] = texto
     _estado["ultima_fracao"] = anel
@@ -480,7 +532,12 @@ def iniciar_batimento() -> None:
 
 
 def parar() -> None:
-    """Encerra os avisos da partida (o modo completo assume, ou não há mais nada)."""
+    """Encerra os avisos da partida (o modo completo assume a barra).
+
+    Não apaga o banner aberto: se o modo completo não mandar o
+    --done (dry-run sem banner, erro, exceção), `fechar()` no fim
+    do `main`/`atexit` ainda fecha exatamente uma vez.
+    """
     tarefa = _estado["tarefa"]
     if tarefa is not None:
         tarefa.cancel()
@@ -517,27 +574,35 @@ def _consumidor_fecha_banner() -> bool:
 
 
 def fechar() -> None:
-    """Fecha o banner da partida (`progress --done`), se ela ligou.
+    """Fecha o banner aberto, exatamente uma vez (só o dono manda --done).
 
-    Erro inicial (uso/validação/login) depois da partida e antes
-    do modo completo não pode pendurar o Long Command: o `main`
-    chama isto no fim, sempre. Idempotente; delegado com canal/
-    SEM_DONE não fecha no meio da rodada (o consumidor fecha).
+    Qualquer saída depois da partida -- erro de sintaxe/validação,
+    dry-run/simulação, exceção, ajuda tardia -- fecha aqui: o
+    `main` chama no `finally` e o `atexit` de `ligar()` cobre a
+    saída sem `finally`. Delegado com canal/SEM_DONE não fecha no
+    meio da rodada (o consumidor/pai fecha no fim).
     """
     executar = _estado["executar"]
-    if _estado["ligado"] and executar is not None and not _consumidor_fecha_banner():
+    if aberto() and executar is not None and not _consumidor_fecha_banner():
         try:
             executar("progress --done")
         except Exception:
             pass
+    _estado["aberto"] = False
     parar()
 
+
+def confirmar_fechado() -> None:
+    """O emissor completo já mandou o --done (ou o pai vai mandar)."""
+    _estado["aberto"] = False
+    parar()
 
 def reiniciar() -> None:
     """Volta ao estado inicial (testes)."""
     parar()
     _estado.update(
         executar=None,
+        aberto=False,
         fase=FASE_INICIAL,
         ultimo=None,
         funcionou=False,
