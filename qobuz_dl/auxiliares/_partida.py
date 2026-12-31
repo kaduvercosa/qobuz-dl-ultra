@@ -60,7 +60,28 @@ _estado: dict[str, Any] = {
 }
 
 
+ENV_PROGRESSO = "ULTRA_DL_FILA_PROGRESSO"
+
+
+def arquivo_progresso() -> str:
+    """Arquivo do consumidor p/ onde as telas vão quando delegado."""
+    return os.environ.get(ENV_PROGRESSO, "").strip()
+
+
 def _executar_padrao(comando: str) -> int:
+    # Delegado pelo udl/irmão: o banner é do pai (primeira thread do
+    # processo no a-Shell; a deste filho não é registrada pelo
+    # ios_system e o `progress` nativo se perderia). Anexa o comando
+    # no arquivo do consumidor, que reemite na thread principal.
+    caminho = arquivo_progresso()
+    if caminho:
+        try:
+            with open(caminho, "a", encoding="utf-8") as arquivo:
+                arquivo.write(comando + "\n")
+                arquivo.flush()
+        except OSError:
+            return 1
+        return 0
     return int(os.system(f"{comando} >/dev/null 2>&1") or 0)
 
 
@@ -131,7 +152,7 @@ def ligar(
     if _estado["ligado"]:
         return True
     if executar is None:
-        if (plataforma or sys.platform) != "ios":
+        if not arquivo_progresso() and (plataforma or sys.platform) != "ios":
             return False
         executar = _executar_padrao
     _estado["executar"] = executar

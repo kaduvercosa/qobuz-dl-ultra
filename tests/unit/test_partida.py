@@ -291,3 +291,22 @@ def test_anel_da_partida_nao_encolhe_na_indexacao_nem_em_fase_nova() -> None:
     aneis = [c for c in g.comandos if c.startswith("progress ") and "/" in c]
     assert aneis == [f"progress {n}/7" for n in range(1, 7)]
     _limpo()
+
+
+def test_delegado_escreve_telas_no_arquivo_do_pai(tmp_path, monkeypatch) -> None:
+    # Rota udl -> qobuz: o banner é do pai (primeira thread);
+    # partida e emissor anexam cada `progress` no arquivo do
+    # consumidor, que reemite na thread principal. Sem arquivo, o
+    # nativo da thread do filho se perdia (0% com timeout).
+    from qobuz_dl.auxiliares.atalho import _executar_progress
+
+    arquivo = tmp_path / "progresso.log"
+    monkeypatch.setenv("ULTRA_DL_FILA_PROGRESSO", str(arquivo))
+    _limpo()
+    assert _partida.ligar() is True  # arquivo herdado liga fora do iOS
+    assert _executar_progress("progress --title '[01/01] Nome - Download'") == 0
+    linhas = arquivo.read_text(encoding="utf-8").splitlines()
+    assert linhas[0].startswith("progress --title 'Qobuz · carregando")
+    assert f"progress 1/{len(_partida.ETAPAS) + 1}" in linhas
+    assert linhas[-1] == "progress --title '[01/01] Nome - Download'"
+    _limpo()
