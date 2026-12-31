@@ -152,9 +152,9 @@ def ambiente_retro(tmp_path, monkeypatch):
 async def test_rejeitada_nao_fica_em_mp3_so_com_id3v1(
     tmp_path, ambiente_retro, monkeypatch
 ):
-    # Isola o rollback da candidata: a conversão local do .lrc existente para
-    # o destino embutido é coberta separadamente e ocorre antes do snapshot.
-    monkeypatch.setattr(rt, "_aplicar_derivados_da_letra", lambda *a, **k: (False, ""))
+    # Isola o rollback da candidata: este caso não executa normalização local
+    # (coberta separadamente), então a rejeição não deve criar um ID3v2.
+    monkeypatch.setattr(rt, "_aplicar_derivados_sem_trava", lambda *a, **k: (False, ""))
     caminho = tmp_path / "Faixa.mp3"
     original = _mp3_so_id3v1()
     caminho.write_bytes(original)
@@ -476,20 +476,21 @@ def test_download_completo_prefere_pasta_confirmada_do_encarte(tmp_path):
 
 
 def test_snapshot_mesclado_preserva_destino_do_outro_formato():
-    # Merge por destino: .lrc que o outro formato gravou depois dos
-    # derivados (humana) fica; .ttml intocado volta ao pré-derivados.
+    # O snapshot base já contém a normalização local. O .lrc que o
+    # outro formato gravou depois (humana) fica; o TTML derivado pelo
+    # núcleo volta ao estado anterior a esse derivado.
     from qobuz_dl import lyrics_journal as lj
 
-    pre = lj.Snapshot(None, (True, b"automatica"), (True, b"ttml antes"))
-    pos = lj.Snapshot(None, (True, b"automatica"), (True, b"ttml derivados"))
-    atual = lj.Snapshot(None, (True, b"humana"), (True, b"ttml derivados"))
-    alvo = rt._snapshot_mesclado(pre, pos, atual)
+    normalizada = lj.Snapshot(None, (True, b"lrc normalizada"), (False, None))
+    pos = lj.Snapshot(None, (True, b"lrc normalizada"), (True, b"ttml derivado"))
+    atual = lj.Snapshot(None, (True, b"humana"), (True, b"ttml derivado"))
+    alvo = rt._snapshot_mesclado(normalizada, pos, atual)
     assert alvo.lrc == (True, b"humana")
-    assert alvo.ttml == (True, b"ttml antes")
+    assert alvo.ttml == (False, None)
     # Sem mexida depois dos derivados: volta tudo ao pré.
-    alvo2 = rt._snapshot_mesclado(pre, pos, pos)
-    assert alvo2.lrc == (True, b"automatica")
-    assert alvo2.ttml == (True, b"ttml antes")
+    alvo2 = rt._snapshot_mesclado(normalizada, pos, pos)
+    assert alvo2.lrc == (True, b"lrc normalizada")
+    assert alvo2.ttml == (False, None)
 
 
 def test_reverter_derivados_nao_apaga_humana_do_outro_formato(tmp_path):
@@ -508,8 +509,8 @@ def test_reverter_derivados_nao_apaga_humana_do_outro_formato(tmp_path):
 
 
 def test_derivados_com_snapshots_roda_sob_a_trava_do_lrc(tmp_path, monkeypatch):
-    # Pré/derivados/pós atômicos: durante os derivados a trava do
-    # .lrc compartilhado está segurada (o outro formato espera).
+    # A normalização local fica como base; os derivados provisórios são
+    # revertidos sem desfazer a normalização. Tudo ocorre sob a trava do .lrc.
     flac = tmp_path / "Faixa.flac"
     flac.write_bytes(_flac_minimo())
     lrc = tmp_path / "Faixa.lrc"
@@ -518,20 +519,27 @@ def test_derivados_com_snapshots_roda_sob_a_trava_do_lrc(tmp_path, monkeypatch):
     lrc.write_bytes(b"automatica\n")
     trava_livre_durante = []
 
-    def derivados_falsos(file_path, settings, journal=None):
+    def derivados_falsos(
+        file_path, settings, journal=None, snapshot_intermediario=None
+    ):
         trava = rt._trava_do_lrc(file_path)
         livre = trava.acquire(blocking=False)
         trava_livre_durante.append(livre)
         if livre:
             trava.release()
+        lrc.write_bytes(b"normalizada\n")
+        if snapshot_intermediario is not None:
+            snapshot_intermediario.append(rt._snapshot_letra(file_path))
         lrc.write_bytes(b"derivados\n")
         return True, "arquivo .lrc"
 
     monkeypatch.setattr(rt, "_aplicar_derivados_sem_trava", derivados_falsos)
-    alterou, _texto, snap_pre, snap_pos = rt._aplicar_derivados_com_snapshots(
+    alterou, _texto, snap_base, snap_pos = rt._aplicar_derivados_com_snapshots(
         str(flac), SimpleNamespace()
     )
     assert alterou
     assert trava_livre_durante == [False]
-    assert snap_pre.lrc == (True, b"automatica\n")
+    assert snap_base.lrc == (True, b"normalizada\n")
     assert snap_pos.lrc == (True, b"derivados\n")
+    rt._reverter_derivados_mesclado(str(flac), snap_base, snap_pos)
+    assert lrc.read_bytes() == b"normalizada\n"

@@ -933,6 +933,7 @@ def _aplicar_derivados_sem_trava(
     *,
     dry_run: bool = False,
     journal: Any = None,
+    snapshot_intermediario: list[Any] | None = None,
 ) -> tuple[bool, str]:
     """Completa destinos formato x local da letra já gravada, sem rede.
 
@@ -1024,6 +1025,13 @@ def _aplicar_derivados_sem_trava(
                     ttml_acrescentado=not ttml_arq_antes and ttml_arq_depois,
                 ),
             )
+        if snapshot_intermediario is not None:
+            # A conversão local da letra existente é uma alteração pedida
+            # pelo usuário e deve sobreviver mesmo se nenhuma fonte oferecer
+            # uma tradução aceitável. O núcleo ainda pode acrescentar
+            # destinos derivados; o snapshot posterior permite revertê-los
+            # sem desfazer esta normalização.
+            snapshot_intermediario.append(_snapshot_letra(caminho))
         partes = [texto_conversao] if texto_conversao else []
         alterou = alterou_conversao
         if aplicar_derivados_letra is not None:
@@ -1162,29 +1170,35 @@ def _snapshot_letra(file_path: str) -> Any:
 def _aplicar_derivados_com_snapshots(
     file_path: str, settings: Any, journal: Any = None
 ) -> tuple[bool, str, Any, Any]:
-    """Derivados + snapshots pré/pós num job só, sob a trava do .lrc.
+    """Normalização/derivados + snapshots num job só, sob a trava do .lrc.
 
     FLAC e MP3 de mesmo nome compartilham o ``.lrc``: snapshot tirado
     fora da trava (ou antes, no fio async) envelhecia enquanto o
     outro formato gravava a tradução humana aceita, e a reversão
     desta faixa repunha o snapshot antigo por cima dela (CI
-    py310/313: "ola humana" virava "automatica"). Pré, derivados e
-    pós atômicos sob a mesma trava; a reversão mescla por destino
-    (``_snapshot_mesclado``).
+    py310/313: "ola humana" virava "automatica"). O primeiro snapshot
+    é após a normalização local e antes dos derivados do núcleo; assim
+    uma candidata recusada não restaura a letra palavra-a-palavra nem
+    apaga uma alteração compartilhada.
     """
     with _trava_do_lrc(file_path):
         try:
             snap_pre = _snapshot_letra(file_path)
         except Exception:
             snap_pre = None
+        intermediarios: list[Any] = []
         alterou, texto = _aplicar_derivados_sem_trava(
-            file_path, settings, journal=journal
+            file_path,
+            settings,
+            journal=journal,
+            snapshot_intermediario=intermediarios,
         )
         try:
             snap_pos = _snapshot_letra(file_path)
         except Exception:
             snap_pos = None
-    return alterou, texto, snap_pre, snap_pos
+    snap_base = intermediarios[0] if intermediarios else snap_pre
+    return alterou, texto, snap_base, snap_pos
 
 
 def _mesmo_destino(snap_a: Any, snap_b: Any, campo: str) -> bool:
@@ -1855,13 +1869,10 @@ async def process_retroactive_lyrics_async(
             # sem rede o que falta (campo/TTML/sidecar), sem apagar
             # nada. --force/--refazer-pausas têm fluxo próprio.
             derivados_alterou, derivados_texto = False, ""
-            # Snapshot ANTES dos derivados: completar destino da letra
-            # automática pode criar o ID3v2 num MP3 só ID3v1, e a
-            # reversão de candidata recusada (automática só sai por
-            # humana) restaurava p/ o estado pós-derivados -- o ID3v2
-            # criado no caminho sobrava (devin). Recusa/adiado volta
-            # ao original byte a byte; aceita/consulta encerrada
-            # mantém os derivados.
+            # Snapshot após normalização local e antes dos derivados do
+            # núcleo: se nenhuma tradução for aceita, removemos só os
+            # destinos derivados da tentativa e preservamos a letra
+            # existente já normalizada.
             snap_pre_derivados = None
             snap_pos_derivados = None
             if (
@@ -2344,15 +2355,12 @@ async def process_retroactive_lyrics_async(
                         or rank_maximo is not None
                         or proteger_bilingue
                     ) and not _aceita(res, suporta_tipo):
-                        # Restaura mesclando por destino: volta ao
-                        # pré-derivados só no destino que ninguém
-                        # mexeu depois dos derivados; destino que o
-                        # outro formato gravou (tradução humana
-                        # aceita no .lrc compartilhado) fica como
-                        # estava antes do motor. Sem derivados,
-                        # vale o snapshot desta chamada. Candidata
-                        # recusada não deixa nem a letra nova nem o
-                        # ID3v2 que completar destino criou.
+                        # Restaura mesclando por destino: volta à
+                        # normalização local (antes dos derivados do
+                        # núcleo) só onde ninguém gravou depois; destino
+                        # compartilhado que mudou fica como estava antes
+                        # do motor. Candidata recusada não deixa a letra
+                        # nova, mas a conversão local permanece.
                         _restaurar_snapshot_letra(
                             file_path,
                             _snapshot_mesclado(
