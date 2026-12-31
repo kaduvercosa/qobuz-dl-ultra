@@ -125,6 +125,7 @@ ENV_FILA_DIR = "ULTRA_DL_FILA_DIR"
 ENVS_FILA_ANTIGAS = ("QOBUZ_DL_FILA_DIR", "TIDAL_DL_FILA_DIR")
 ENV_SESSAO = "ULTRA_DL_FILA_SESSAO"
 ENV_POSICAO = "ULTRA_DL_FILA_POSICAO"
+ENV_EXECUTADOS = "ULTRA_DL_FILA_EXECUTADOS"  # posição na rodada executada
 ENV_MODO = "ULTRA_DL_FILA_MODO"  # "retry": posição é entre os falhos
 MODO_RETRY = "retry"
 SEM_FALHA = "Nenhuma falha para repetir."  # retry sem falho: texto, código 0
@@ -2852,6 +2853,7 @@ def ambiente_delegacao(
     anel_escala: int = 0,
     token_ativo: str = "",
     dono_banner: bool = False,
+    executados: tuple[int, int] | None = None,
 ) -> dict[str, str]:
     """Ambiente da sessão externa: posição na fila + perfil do item.
 
@@ -2869,6 +2871,11 @@ def ambiente_delegacao(
     ambiente["PYTHONIOENCODING"] = "utf-8"
     ambiente[ENV_SESSAO] = "1"
     ambiente[ENV_POSICAO] = f"{indice}/{total}"
+    # Executados: posição na rodada que realmente roda (`retry 1`
+    # com 2 falhos é 1/1, a POSICAO 1/2 é só o título). Dono novo
+    # sem canal/SEM_DONE usa isto p/ decidir o `--done`.
+    exec_indice, exec_total = executados or (indice, total)
+    ambiente[ENV_EXECUTADOS] = f"{exec_indice}/{exec_total}"
     # Consumidor dono do banner (modo Atalho) fecha só no fim da
     # rodada: o delegado não manda `--done` no meio (devin). Sem
     # banner do consumidor, o filho fecha o que ele abriu.
@@ -2956,6 +2963,7 @@ async def delegar_item(
     anel_escala: int = 0,
     token_ativo: str = "",
     dono_banner: bool = False,
+    executados: tuple[int, int] | None = None,
 ) -> dict[str, Any]:
     """Roda o programa dono p/ um item; devolve o JSON dele (ou {}).
 
@@ -2989,6 +2997,7 @@ async def delegar_item(
         anel_escala=anel_escala,
         token_ativo=token_ativo,
         dono_banner=dono_banner,
+        executados=executados,
     )
     try:
         if executar is not None:  # costura de teste

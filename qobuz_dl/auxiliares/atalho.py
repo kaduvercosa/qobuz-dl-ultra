@@ -622,19 +622,39 @@ def etiqueta(tipo: str) -> str:
 
 
 def _consumidor_fecha_banner() -> bool:
-    """O consumidor é dono do banner e fecha só no fim da rodada?
+    """O consumidor fecha o banner só no fim da rodada?
 
-    `ULTRA_DL_FILA_SEM_DONE=1` é o coordenador novo (consumidor
-    qobuz/tidal/deezer/ultra em modo Atalho, sem canal de arquivo):
-    o delegado não manda `--done` no meio da rodada. Sem ele vale o
-    comportamento antigo (sessão externa do qobuz nunca fecha aqui;
-    direto fecha).
+    Canal de progresso (`ULTRA_DL_FILA_PROGRESSO`) ou
+    `ULTRA_DL_FILA_SEM_DONE=1`: o pai é dono do banner e fecha no
+    fim -- o `--done` daqui encerraria no meio da rodada.
+    `ULTRA_DL_FILA_EXECUTADOS=i/N` (consumidor novo) diz a posição
+    na rodada EXECUTADA: `i < N` ainda tem item depois, não fecha.
+    Sem canal/sem-done/sinal é consumidor antigo: a posição
+    `ULTRA_DL_FILA_POSICAO=i/N` dele é ambígua -- `retry 1` com 2
+    falhas manda `1/2` executando um só, igual ao primeiro de uma
+    fila de 2 -- e confiar nela deixava o banner pendurado no
+    retry único (pai antigo também não fecha). Menor dano: fecha
+    aqui; no multi-item antigo o banner fecha entre itens e o
+    próximo reabre com as telas dele (validar no aparelho).
     """
-    return os.environ.get("ULTRA_DL_FILA_SEM_DONE", "").strip().lower() in {
+    if os.environ.get("ULTRA_DL_FILA_PROGRESSO", "").strip():
+        return True
+    if os.environ.get("ULTRA_DL_FILA_SEM_DONE", "").strip().lower() in {
         "1",
         "true",
         "sim",
-    }
+    }:
+        return True
+    if os.environ.get("ULTRA_DL_FILA_SESSAO", "").strip().lower() in {
+        "1",
+        "true",
+        "sim",
+    }:
+        indice, _, total = (
+            os.environ.get("ULTRA_DL_FILA_EXECUTADOS", "").strip().partition("/")
+        )
+        return indice.isdigit() and total.isdigit() and int(indice) < int(total)
+    return False
 
 
 def _executar_progress(comando: str) -> int:
@@ -2759,11 +2779,7 @@ class Atalho:
             logger.debug("atalho: último envio falhou (%s)", exc, exc_info=True)
         encerrar_andamento()
         if self.sem_resumo and not interrompida:
-            if (
-                self._executar is not None
-                and self.sessao_fila is None
-                and not _consumidor_fecha_banner()
-            ):
+            if self._executar is not None and not _consumidor_fecha_banner():
                 try:
                     self._executar("progress --done")
                 except Exception as exc:
@@ -2796,11 +2812,7 @@ class Atalho:
                 ui.emit_always(texto)
         if self.silenciar_saida:
             ui.encerrar_saida_atalho()
-        if (
-            self._executar is not None
-            and self.sessao_fila is None
-            and not _consumidor_fecha_banner()
-        ):
+        if self._executar is not None and not _consumidor_fecha_banner():
             try:
                 self._executar("progress --done")
             except Exception as exc:

@@ -2594,6 +2594,7 @@ async def _retry_fila(qobuz: Any, arguments: Any) -> int:
                     anel_base=anel_base,
                     anel_escala=anel_escala,
                     token_ativo=fila_obj.token_ativo,
+                    executados=(1, 1) if somente is not None else (posicao, total),
                 )
                 detalhe_dono = _fila.detalhe_do_json(dados)
                 if not detalhe_dono["completo"]:

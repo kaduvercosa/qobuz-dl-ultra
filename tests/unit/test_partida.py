@@ -425,6 +425,39 @@ def test_comando_baixa_opcoes_globais_e_simulacao() -> None:
     assert not _partida.comando_baixa(["retry", "--simular"])
     assert not _partida.comando_baixa(["fila", "retry", "--simular", "--atalho"])
     assert not _partida.comando_baixa(["--ui"])  # valor faltando: erro de uso
+    # Verbose repetido/combinado do argparse; com ação global não.
+    assert _partida.comando_baixa(["-vv", "dl", "LINK", "--atalho"])
+    assert _partida.comando_baixa(["-vvv", "--verbose", "-v", "dl", "LINK"])
+    assert not _partida.comando_baixa(["-vr", "dl", "LINK"])
+    assert not _partida.comando_baixa(["-vp", "dl", "LINK"])
+    assert not _partida.comando_baixa(["-vsc"])
+    assert not _partida.comando_baixa(["dl", "LINK", "--dry-run", "--atalho"])
+    # Referência pelada equivalente (host sem esquema/app/prefixo).
+    for ref in (
+        "tidal.com/browse/track/9",
+        "open.tidal.com/track/9",
+        "play.qobuz.com/track/1",
+        "open.qobuz.com/track/1",
+        "qobuz.com/track/1",
+        "open.deezer.com/track/3135556",
+        "deezer.page.link/abc",
+        "deezer://track/3135556",
+        "tidal://track/9",
+        "qobuz:123",
+        "tidal:9",
+        "deezer:3135556",
+        "@fila",
+    ):
+        assert _partida.comando_baixa([ref, "--atalho"]), ref
+    assert not _partida.comando_baixa(["https://example.com/track/1", "--atalho"])
+    # Fila: opção válida antes/depois da ação (parser plano).
+    assert _partida.comando_baixa(["fila", "--max-workers", "2", "baixar", "--atalho"])
+    assert _partida.comando_baixa(["fila", "--atalho", "baixar"])
+    assert _partida.comando_baixa(["fila", "-vv", "retry", "--atalho"])
+    assert not _partida.comando_baixa(["fila", "--force", "baixar"])  # qobuz não tem
+    assert not _partida.comando_baixa(["fila", "baixar", "--force"])
+    assert not _partida.comando_baixa(["fila", "--limit-rate", "1M", "baixar"])
+    assert not _partida.comando_baixa(["fila", "--simular", "baixar", "--atalho"])
 
 
 def test_emissor_darwin_do_ashell_emite_e_macos_comum_nao(monkeypatch) -> None:
@@ -458,4 +491,27 @@ def test_finalizar_sem_done_do_consumidor_nao_fecha_banner(monkeypatch) -> None:
     b = atalho_mod.Atalho(executar=lambda c: comandos.append(c) or 0)
     b.sem_resumo = True
     b.finalizar(True)
+    assert "progress --done" in comandos
+    # Sessão de consumidor antigo, posição ambígua 1/2 sem sinal:
+    # fecha aqui (retry único não pendura). Com EXECUTADOS 1/3
+    # ainda tem item depois: não fecha. EXECUTADOS 1/1 fecha.
+    monkeypatch.setenv("ULTRA_DL_FILA_SESSAO", "1")
+    monkeypatch.setenv("ULTRA_DL_FILA_POSICAO", "1/2")
+    monkeypatch.delenv("ULTRA_DL_FILA_EXECUTADOS", raising=False)
+    comandos.clear()
+    c = atalho_mod.Atalho(executar=lambda c_: comandos.append(c_) or 0)
+    c.sem_resumo = True
+    c.finalizar(True)
+    assert "progress --done" in comandos
+    monkeypatch.setenv("ULTRA_DL_FILA_EXECUTADOS", "1/3")
+    comandos.clear()
+    d = atalho_mod.Atalho(executar=lambda c_: comandos.append(c_) or 0)
+    d.sem_resumo = True
+    d.finalizar(True)
+    assert "progress --done" not in comandos
+    monkeypatch.setenv("ULTRA_DL_FILA_EXECUTADOS", "1/1")
+    comandos.clear()
+    e = atalho_mod.Atalho(executar=lambda c_: comandos.append(c_) or 0)
+    e.sem_resumo = True
+    e.finalizar(True)
     assert "progress --done" in comandos

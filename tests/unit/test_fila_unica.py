@@ -375,7 +375,14 @@ def test_item_antigo_so_link_continua_lido(tmp_path):
 
 
 # --- sessão externa e resumo único ---------------------------------------------
-def test_sessao_externa_prefixo_json_sem_done():
+def test_sessao_externa_prefixo_json_sem_done(monkeypatch):
+    # Consumidor novo sinaliza a rodada executada (2/5): o dono não
+    # fecha no meio. Sem sinal (consumidor antigo, posição ambígua)
+    # fecha aqui p/ o retry único não pendurar o banner.
+    monkeypatch.setenv("ULTRA_DL_FILA_SESSAO", "1")
+    monkeypatch.setenv("ULTRA_DL_FILA_EXECUTADOS", "2/5")
+    monkeypatch.delenv("ULTRA_DL_FILA_SEM_DONE", raising=False)
+    monkeypatch.delenv("ULTRA_DL_FILA_PROGRESSO", raising=False)
     events.reiniciar()
     comandos: list[str] = []
     a = atalho.Atalho(executar=lambda c: comandos.append(c) or 0, sessao_fila=(2, 5))
@@ -394,6 +401,11 @@ def test_sessao_externa_prefixo_json_sem_done():
     assert dados["novas"] == 2
     a.finalizar(ok=True)
     assert not any("--done" in c for c in comandos)
+    monkeypatch.delenv("ULTRA_DL_FILA_EXECUTADOS", raising=False)
+    b = atalho.Atalho(executar=lambda c: comandos.append(c) or 0, sessao_fila=(2, 5))
+    b.sem_resumo = True
+    b.finalizar(ok=True)
+    assert any("--done" in c for c in comandos)
 
 
 def test_resumo_unico_programa_por_item_e_anel_cumulativo():
