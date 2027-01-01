@@ -921,3 +921,34 @@ def test_devin167_refrao_multimarcas_sincroniza_campo(tmp_path):
     assert "[00:01.00]repete" in campo
     assert "[00:05.00]verso" in campo
     assert "[00:09.00]repete de novo" in campo
+
+
+def test_devin167_refrao_omitido_horario_exato(tmp_path):
+    ttml = (
+        '<tt xmlns="http://www.w3.org/ns/ttml" '
+        'xmlns:itunes="http://music.apple.com/lyric-ttml-internal" xml:lang="en">'
+        "<head><metadata>"
+        '<iTunesMetadata xmlns="http://music.apple.com/lyric-ttml-internal">'
+        '<translations><translation type="subtitle" xml:lang="pt-BR">'
+        '<text for="L1">repete</text><text for="L2">verso</text>'
+        '<text for="L3">repete final</text></translation></translations>'
+        "</iTunesMetadata></metadata></head><body><div>"
+        '<p begin="1.000" end="3.000" itunes:key="L1">Repeat</p>'
+        '<p begin="5.000" end="7.000" itunes:key="L2">Verse</p>'
+        '<p begin="13.000" end="15.000" itunes:key="L3">Repeat</p>'
+        "</div></body></tt>"
+    )
+    caminho = _flac(
+        tmp_path,
+        {
+            "LYRICS": "[00:01.00][00:09.00][00:13.00]Repeat\n[00:05.00]Verse",
+            "LYRICS_TTML": ttml,
+            "LYRICS-PT": "repete",
+        },
+    )
+    conversao_lrc.converter_letra_existente(
+        str(caminho), formato="lrc", local="embutida", idioma_alvo="pt"
+    )
+    campo = FLAC(str(caminho))["LYRICS-PT"][0]
+    assert "[00:13.00]repete final" in campo
+    assert "[00:09.00]repete final" not in campo
