@@ -2442,6 +2442,13 @@ def _rollback_moves_inner(
     registradas = {
         str(item) for item in (journal.get("referencias_aplicadas_arquivos") or [])
     }
+    # Estado do movimento de cada arquivo (playlist inclusa): já
+    # restaurado = mora na origem; senão, no destino do organize.
+    estado_movimento = {
+        str(entry.get("destination") or ""): str(entry.get("undo_state") or "")
+        for entry in moves
+        if entry.get("destination")
+    }
 
     def _referencia_aplicada(item: dict[str, Any]) -> bool:
         # Conteúdo atual exatamente o de antes (hash no diário):
@@ -2451,16 +2458,24 @@ def _rollback_moves_inner(
         # inverso trocaria as entradas de novo (troca de nomes).
         arquivo = str(item["arquivo"])
         destino = str(item.get("arquivo_destino") or arquivo)
+        # Hash só no caminho atual da própria playlist: numa troca
+        # de pastas, o destino anterior já contém a playlist do
+        # outro álbum, cujo conteúdo pode coincidir com o antes
+        # desta -- comparar lá pula a correção e quebra as duas.
+        atual = (
+            arquivo
+            if arquivo == destino or estado_movimento.get(destino) == "undone"
+            else destino
+        )
         antes_hash = item.get("antes_sha256")
         depois_hash = item.get("depois_sha256")
         if antes_hash and antes_hash != depois_hash:
-            for caminho in (arquivo, destino):
-                try:
-                    with open(caminho, "rb") as handle:
-                        if hashlib.sha256(handle.read()).hexdigest() == antes_hash:
-                            return False
-                except OSError:
-                    continue
+            try:
+                with open(atual, "rb") as handle:
+                    if hashlib.sha256(handle.read()).hexdigest() == antes_hash:
+                        return False
+            except OSError:
+                pass
         # Lote concluído: todas. Interrompido no meio: só as
         # registradas a cada gravação ou cujo conteúdo atual é
         # exatamente o depois planejado (hash no diário) -- as
@@ -2471,13 +2486,12 @@ def _rollback_moves_inner(
         if arquivo in registradas or destino in registradas:
             return True
         if depois_hash:
-            for caminho in (arquivo, destino):
-                try:
-                    with open(caminho, "rb") as handle:
-                        if hashlib.sha256(handle.read()).hexdigest() == depois_hash:
-                            return True
-                except OSError:
-                    continue
+            try:
+                with open(atual, "rb") as handle:
+                    if hashlib.sha256(handle.read()).hexdigest() == depois_hash:
+                        return True
+            except OSError:
+                pass
         return False
 
     referencias_aplicadas_journal = [

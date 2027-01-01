@@ -2042,3 +2042,73 @@ class TestDevin171Novos:
         assert "[01] Faixa (Remix) 🅴" in texto
         assert "[02] Limpa" in texto
         assert "[E]" not in texto
+
+    def test_undo_troca_pastas_playlists_mesmo_nome(self, tmp_path):
+        root = tmp_path / "music"
+        # Álbum A mora na pasta B e vice-versa: organize troca as
+        # pastas e os nomes (explícita ganha 🅴, limpa perde).
+        pasta_b = root / "Artista" / "B"
+        pasta_a = root / "Artista" / "A"
+        pasta_b.mkdir(parents=True)
+        pasta_a.mkdir(parents=True)
+        base = {"ARTIST": "Artista", "ALBUMARTIST": "Artista", "TRACKNUMBER": "1"}
+        _flac_com_tags(
+            pasta_b / "01. Intro.flac",
+            {**base, "TITLE": "Intro", "ALBUM": "A", "RATING": "Explicit"},
+        )
+        _flac_com_tags(
+            pasta_a / "01. Intro 🅴.flac",
+            {**base, "TITLE": "Intro", "ALBUM": "B", "EXPLICIT": "0"},
+        )
+        (pasta_b / "Mix.m3u8").write_text("#EXTM3U\n01. Intro.flac\n", encoding="utf-8")
+        (pasta_a / "Mix.m3u8").write_text(
+            "#EXTM3U\n01. Intro 🅴.flac\n", encoding="utf-8"
+        )
+        config = tmp_path / "config"
+
+        resultado = self._organizar_explicita(root, config)
+
+        assert resultado["errors"] == 0
+        assert (pasta_a / "01. Intro 🅴.flac").exists()
+        assert (pasta_b / "01. Intro.flac").exists()
+        assert "01. Intro 🅴.flac" in (pasta_a / "Mix.m3u8").read_text(encoding="utf-8")
+        assert "01. Intro.flac" in (pasta_b / "Mix.m3u8").read_text(encoding="utf-8")
+
+        organizer.undo_run(str(config))
+
+        assert (pasta_b / "01. Intro.flac").exists()
+        assert (pasta_a / "01. Intro 🅴.flac").exists()
+        assert (pasta_b / "Mix.m3u8").read_text(encoding="utf-8") == (
+            "#EXTM3U\n01. Intro.flac\n"
+        )
+        assert (pasta_a / "Mix.m3u8").read_text(encoding="utf-8") == (
+            "#EXTM3U\n01. Intro 🅴.flac\n"
+        )
+
+    def test_uri_streaming_com_espaco_preservada_ao_mover_playlist(self, tmp_path):
+        root = tmp_path / "music"
+        album = root / "Old" / "Album"
+        album.mkdir(parents=True)
+        _flac_com_tags(
+            album / "01. X.flac",
+            {
+                "TITLE": "X",
+                "ALBUM": "Album",
+                "ARTIST": "Artista",
+                "ALBUMARTIST": "Artista",
+                "TRACKNUMBER": "1",
+                "RATING": "Explicit",
+            },
+        )
+        m3u = album / "Mix.m3u8"
+        m3u.write_text(
+            "#EXTM3U\nhttps://radio.example/Live Show.mp3\n01. X.flac\n",
+            encoding="utf-8",
+        )
+
+        resultado = self._organizar_explicita(root, tmp_path / "config")
+
+        assert resultado["errors"] == 0
+        conteudo = (root / "Artista" / "Album" / "Mix.m3u8").read_text(encoding="utf-8")
+        assert "https://radio.example/Live Show.mp3\n" in conteudo
+        assert "https:/radio" not in conteudo.replace("https://", "")

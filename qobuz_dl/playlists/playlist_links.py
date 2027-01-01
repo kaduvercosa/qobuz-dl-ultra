@@ -414,9 +414,37 @@ def _eh_uri_nao_local(valor: str) -> bool:
     texto = str(valor or "").strip()
     if texto.lower().startswith("file:") or _UNIDADE_WINDOWS_RE.match(texto):
         return False
+    # Esquema reconhecível é streaming mesmo com espaço literal
+    # (``https://radio.example/Live Show.mp3``): preservar, nunca
+    # recaucular p/ a pasta nova.
+    if re.match(r"^[A-Za-z][A-Za-z0-9+.-]*://", texto):
+        return True
+    esquema = re.match(r"^([A-Za-z][A-Za-z0-9+.-]*):", texto)
+    if esquema and esquema.group(1).lower() in {
+        "http",
+        "https",
+        "ftp",
+        "ftps",
+        "rtsp",
+        "rtmp",
+        "rtmps",
+        "mms",
+        "mmsh",
+        "udp",
+        "tcp",
+        "srt",
+        "spotify",
+        "magnet",
+        "data",
+        "blob",
+        "qobuz",
+        "tidal",
+        "deezer",
+    }:
+        return True
     # ``C:Faixa.flac`` é caminho relativo à unidade (Windows) e nome
-    # local com dois-pontos+espaço (``Intro: Live.flac``, POSIX) não
-    # é URI válida: URI não leva espaço sem codificar.
+    # local ambíguo com dois-pontos+espaço (``Intro: Live.flac``,
+    # POSIX) só é local pela correspondência com o mapa de faixas.
     if re.match(r"^[A-Za-z]:", texto) or " " in texto:
         return False
     return bool(_URI_RE.match(texto))

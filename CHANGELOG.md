@@ -91,7 +91,10 @@ publicar, renomeie a seção para a nova versão e a data.
   repetir só o reapontamento; playlist já restaurada pelo
   rollback (hash de antes) não é invertida de novo no `--undo`,
   nome local com dois-pontos (`Intro: Live.flac`) reaponta como
-  caminho (streaming `https:`/`spotify:` intacto), a letra anexa
+  caminho (streaming `https:`/`spotify:` intacto, inclusive URL
+  com espaço literal), troca de pastas de álbuns com playlists de
+  mesmo nome desfaz sem confundir o conteúdo da outra (hash só no
+  caminho atual da própria playlist), a letra anexa
   no booklet pelo mesmo nome canônico da geração (`Álbum [E]` →
   `Álbum 🅴 - Tracklist.txt`, legado cru só como reserva) e
   `{album_title_base}`/`{album_version}` do `folder_format`
