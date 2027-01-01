@@ -809,3 +809,45 @@ def test_devin167_identidade_sobrevive_correcao_idioma():
     candidata.artist = "PRISCILLA"  # type: ignore[attr-defined]
     candidata.duration = 148  # type: ignore[attr-defined]
     assert _validar_candidata(candidata, _query()) is not None
+
+
+def test_devin167_word_traducao_parcial_preserva_tempos(tmp_path):
+    caminho = _flac(
+        tmp_path,
+        {
+            "LYRICS": "[00:01.00]one\n[00:10.00]ten\n[00:11.00]eleven\n[00:20.00]twenty",
+            "LYRICS_LANG": "en",
+            "LYRICS-PT": "[00:01.00]um",
+        },
+    )
+    (tmp_path / "faixa.lrc").write_text(
+        "[la:en+pt]\n[00:01.00]<00:01.00>one\n[00:01.00]um\n"
+        "[00:10.00]<00:10.00>ten\n[00:11.00]<00:11.00>eleven\n"
+        "[00:20.00]<00:20.00>twenty\n",
+        encoding="utf-8",
+    )
+    conversao_lrc.converter_letra_existente(
+        str(caminho),
+        formato="lrc",
+        local="embutida",
+        word_sync=True,
+        idioma_alvo="pt",
+    )
+    letra = FLAC(str(caminho))["LYRICS"][0]
+    assert "[00:11.00]" in letra and "[00:10.00]<00:10.00>eleven" not in letra
+
+
+def test_devin167_campo_simultaneo_nao_recebe_original(tmp_path):
+    ttml = TTML_SYNC.replace('begin="5.000"', 'begin="1.000"').replace(
+        'end="8.000"', 'end="4.000"'
+    )
+    caminho = _flac(
+        tmp_path,
+        {"LYRICS": SYNC, "LYRICS_TTML": ttml, "LYRICS-PT": "Olá mundo"},
+    )
+    conversao_lrc.converter_letra_existente(
+        str(caminho), formato="lrc", local="embutida", idioma_alvo="pt"
+    )
+    campo = FLAC(str(caminho))["LYRICS-PT"][0]
+    assert "Second line" not in campo
+    assert "Olá mundo" in campo and "Segunda linha" in campo

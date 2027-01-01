@@ -1548,7 +1548,10 @@ def converter_letra_existente(
                 candidata_word,
                 linhas_lrc(melhor_lrc, word_sync=True),
                 word_sync=True,
-                original_bilingue=bool(bilingue),
+                # Referência já normalizada: não reaplicar a
+                # heurística de pares (verso sem tradução próximo
+                # de outro original não vira tradução dele).
+                original_bilingue=False,
             )
             cobertura_word = _cobertura_textos(
                 linhas_lrc(candidata_word, word_sync=True)
@@ -1878,15 +1881,20 @@ def converter_letra_existente(
                 # do TTML: pares finais alinhados vencem; sem par
                 # inequívoco p/ cada verso, o campo plain fica.
                 linhas_traducao = []
-                if bilingue:
+                if bilingue and not principal:
                     finais = linhas_lrc(melhor_lrc, word_sync=word_sync)
-                    linhas_traducao = [
-                        f"{_marca(ms)}{_PALAVRA_RE.sub('', texto).strip()}"
-                        for (ms_ant, _orig), (ms, texto) in zip(
-                            finais, finais[1:], strict=False
-                        )
-                        if ms == ms_ant and texto.strip()
-                    ]
+                    tempos_finais = [ms for ms, _texto in finais]
+                    # Dois originais simultâneos: igualdade de tempo
+                    # não identifica tradução; sem vínculo explícito
+                    # da estruturada, o campo plain fica.
+                    if all(tempos_finais.count(ms) <= 2 for ms in set(tempos_finais)):
+                        linhas_traducao = [
+                            f"{_marca(ms)}{_PALAVRA_RE.sub('', texto).strip()}"
+                            for (ms_ant, _orig), (ms, texto) in zip(
+                                finais, finais[1:], strict=False
+                            )
+                            if ms == ms_ant and texto.strip()
+                        ]
                 if not linhas_traducao and principal:
                     tempos_principal: dict[str, list[int]] = {}
                     for ms, texto in principal:
