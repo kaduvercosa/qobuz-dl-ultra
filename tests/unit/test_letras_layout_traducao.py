@@ -609,3 +609,19 @@ def test_completar_real_nao_troca_separadas_da_compat(tmp_path):
         cfg.read(arquivo, encoding="utf-8")
         assert _completar(str(arquivo), cfg, True) == 0
         assert "lyrics_translation_layout" not in arquivo.read_text(encoding="utf-8")
+
+
+def test_juntas_force_outro_idioma_mesmo_verso_preserva(tmp_path):
+    caminho = _flac(
+        tmp_path,
+        {
+            "LYRICS": JUNTAS,
+            "LYRICS_LANG": "en+pt",
+            "LYRICS-PT": TRADUCAO,
+            "LYRICS-ES": TRADUCAO,
+        },
+    )
+    _converter(caminho, forcar=True)
+    tags = _tags(caminho)
+    assert "LYRICS-PT" not in tags
+    assert tags["LYRICS-ES"] == [TRADUCAO]

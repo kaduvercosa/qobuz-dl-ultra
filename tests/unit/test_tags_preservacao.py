@@ -399,10 +399,10 @@ class TestUnsyncedLyricsPreservado:
         letras = {frame.desc: frame.text for frame in id3.ID3(origem).getall("USLT")}
         assert letras["UNSYNCEDLYRICS"] == "letra antiga"
 
-    def test_gravar_letra_sincronizada_remove_unsynced_plain(self, tmp_path):
-        # Upgrade seguro: sincronizada entrou no destino embutido,
-        # o duplicado plain UNSYNCEDLYRICS sai. Sem sincronizada
-        # (tag_mp3/offline acima), plain existente é preservada.
+    def test_gravar_letra_sincronizada_preserva_unsynced_nao_coberto(self, tmp_path):
+        # Upgrade seguro só apaga UNSYNCEDLYRICS coberto verso a
+        # verso pela sincronizada gravada; texto diferente (pode
+        # ser tradução exclusiva) fica.
         from qobuz_dl.lyrics_engine import LyricsEngine
 
         origem = self._mp3_com_letras(tmp_path)
@@ -412,6 +412,6 @@ class TestUnsyncedLyricsPreservado:
             origem, "[00:01.000]Letra nova", source="Qobuz", language="pt"
         )
         letras = {frame.desc: frame.text for frame in id3.ID3(origem).getall("USLT")}
-        assert "UNSYNCEDLYRICS" not in letras
+        assert letras["UNSYNCEDLYRICS"] == "letra antiga"
         assert "[00:01.000]Letra nova" in letras.values()
         assert "letra sincronizada" not in letras.values()

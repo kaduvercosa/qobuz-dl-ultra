@@ -1449,6 +1449,7 @@ def _aplicar_derivados_sem_trava(
                     kwargs_derivados["campo_traducao_padrao"] = layout == "separadas"
                 if "forcar" in parametros:
                     kwargs_derivados["forcar"] = forcar
+                principal_antes_derivados = ler_letra_gravada(caminho)["principal"]
                 resultado = aplicar_derivados_letra(caminho, **kwargs_derivados)
                 if not ttml_emb_antes or not ttml_arq_antes:
                     _corrigir_ttml_derivado(
@@ -1469,9 +1470,15 @@ def _aplicar_derivados_sem_trava(
                         ),
                     )
                 alterou = alterou or bool(resultado.alterou)
-                if layout == "separadas" and (
-                    "lyrics_separate_translation" not in parametros
+                if (
+                    layout == "separadas"
+                    and "lyrics_separate_translation" not in parametros
+                    and ler_letra_gravada(caminho)["principal"]
+                    != principal_antes_derivados
                 ):
+                    # Só se o núcleo acabou de regravar a principal
+                    # juntas; sem escrita dele, existente sem
+                    # --force não migra.
                     # Núcleo anterior ao #123 deriva a principal
                     # juntas de novo; a conversão local reaplica
                     # separadas (principal só original, campo só

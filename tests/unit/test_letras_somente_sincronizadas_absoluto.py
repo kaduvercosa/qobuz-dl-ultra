@@ -988,3 +988,52 @@ def test_devin167_refrao_completo_arredondamento_ms(tmp_path):
     campo = FLAC(str(caminho))["LYRICS-PT"][0]
     assert "[00:01.00]repete" in campo
     assert "[00:05.00]repete de novo" in campo
+
+
+def test_devin167_unsynced_traducao_exclusiva_preservada(tmp_path):
+    caminho = _flac(
+        tmp_path,
+        {
+            "LYRICS": "Hello, world",
+            "UNSYNCEDLYRICS": "Hello, world\nOlá, mundo",
+        },
+    )
+    (tmp_path / "faixa.lrc").write_text("[00:01.000]Hello, world\n", encoding="utf-8")
+    conversao_lrc.converter_letra_existente(
+        str(caminho), formato="lrc", local="embutida", idioma_alvo="pt"
+    )
+    audio = FLAC(str(caminho))
+    assert audio["LYRICS"][0] == "[00:01.00]Hello, world"
+    assert audio["UNSYNCEDLYRICS"][0] == "Hello, world\nOlá, mundo"
+
+
+def test_devin167_unsynced_sai_na_normalizacao_por_linha(tmp_path):
+    ttml_parcial = (
+        '<tt xmlns="http://www.w3.org/ns/ttml" '
+        'xmlns:itunes="http://music.apple.com/lyric-ttml-internal" xml:lang="en">'
+        "<head><metadata>"
+        '<iTunesMetadata xmlns="http://music.apple.com/lyric-ttml-internal">'
+        '<translations><translation type="subtitle" xml:lang="pt-BR">'
+        '<text for="L1">Olá</text></translation></translations>'
+        "</iTunesMetadata></metadata></head><body><div>"
+        '<p begin="1.000" end="3.000" itunes:key="L1">Hello</p>'
+        "</div></body></tt>"
+    )
+    caminho = _flac(
+        tmp_path,
+        {
+            "LYRICS": "[00:01.00]<00:01.00>Hello\n[00:05.00]<00:05.00>Goodbye",
+            "LYRICS_TTML": ttml_parcial,
+            "UNSYNCEDLYRICS": "Hello\nGoodbye",
+        },
+    )
+    conversao_lrc.converter_letra_existente(
+        str(caminho),
+        formato="lrc",
+        local="embutida",
+        word_sync=False,
+        idioma_alvo="pt",
+    )
+    audio = FLAC(str(caminho))
+    assert "<00:" not in audio["LYRICS"][0]
+    assert "UNSYNCEDLYRICS" not in audio

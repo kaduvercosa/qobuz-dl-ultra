@@ -704,7 +704,7 @@ def _gravar_tags_letra(file_path: str, novas: dict[str, str | None]) -> bool:
     return False
 
 
-def remover_unsynced_plain(file_path: str, *, substituta_gravada: bool = False) -> bool:
+def remover_unsynced_plain(file_path: str) -> bool:
     """Tira ``UNSYNCEDLYRICS`` plain se já há principal sincronizada.
 
     Sem sincronizada embutida, nada é apagado (plain existente é
@@ -714,24 +714,20 @@ def remover_unsynced_plain(file_path: str, *, substituta_gravada: bool = False) 
     gravada = ler_letra_gravada(file_path)
     if not gravada.get("unsynced") or not _tem_sincronia(gravada.get("principal", "")):
         return False
-    # Só sai quando a principal sincronizada foi gravada NESTA
-    # operação (substituta escolhida) ou cobre todos os versos do
-    # plain; TTML só, sem principal nova, não apaga tradução
-    # exclusiva guardada em UNSYNCEDLYRICS.
-    if not substituta_gravada:
-        cobertura = _cobertura_textos(linhas_lrc(gravada["principal"]))
-        plain = [
-            (0, linha.strip())
-            for linha in gravada["unsynced"].splitlines()
-            if linha.strip()
-            and not linhas_lrc(linha)
-            and not _META_RE.match(linha.strip())
-        ]
-        if not all(
-            cobertura[texto] >= quantidade
-            for texto, quantidade in _cobertura_textos(plain).items()
-        ):
-            return False
+    # Só sai se a principal sincronizada cobre todos os versos do
+    # plain, incluindo repetições: tradução exclusiva guardada em
+    # UNSYNCEDLYRICS nunca é apagada por monolíngue/TTML.
+    cobertura = _cobertura_textos(linhas_lrc(gravada["principal"]))
+    plain = [
+        (0, linha.strip())
+        for linha in gravada["unsynced"].splitlines()
+        if linha.strip() and not linhas_lrc(linha) and not _META_RE.match(linha.strip())
+    ]
+    if not all(
+        cobertura[texto] >= quantidade
+        for texto, quantidade in _cobertura_textos(plain).items()
+    ):
+        return False
     return _gravar_tags_letra(file_path, {"UNSYNCEDLYRICS": None})
 
 
@@ -1091,6 +1087,27 @@ def _campo_exato(texto_campo: str, traducao: list[tuple[int, str]]) -> bool:
     return linhas_lrc(texto_campo, word_sync=True) == traducao
 
 
+def _campos_do_idioma(
+    valores: dict[str, list[str]], idioma: str
+) -> dict[str, list[str]]:
+    """Só campos compatíveis com o idioma da tradução principal.
+
+    Outro idioma com o mesmo verso não é duplicata. Sem idioma
+    gravado, só o campo único é identificável.
+    """
+    partes = str(idioma or "").lower().split("+")
+    trad = partes[1] if len(partes) > 1 and partes[1] else ""
+    if not trad:
+        return valores if len(valores) == 1 else {}
+    sub = trad.split("-")
+    sufixo = trad.upper() if len(sub) > 1 and len(sub[1]) == 4 else sub[0].upper()
+    return (
+        {f"LYRICS-{sufixo}": valores[f"LYRICS-{sufixo}"]}
+        if (f"LYRICS-{sufixo}" in valores)
+        else {}
+    )
+
+
 def _remover_campo_exato(file_path: str, *, word_sync: bool) -> bool:
     """Remove só a duplicata exata do campo (juntas + ``--force``).
 
@@ -1149,7 +1166,9 @@ def _remover_campo_exato(file_path: str, *, word_sync: bool) -> bool:
                 # principal e regrava os restantes (multivalor
                 # incluso), sem tocar outro campo/idioma.
                 novas_locais: dict[str, Any] = {}
-                for nome, lista in valores.items():
+                for nome, lista in _campos_do_idioma(
+                    valores, gravada["idioma"]
+                ).items():
                     restantes = [v for v in lista if not _campo_exato(v, traducao)]
                     if len(restantes) != len(lista):
                         novas_locais[nome] = restantes or None
@@ -1189,7 +1208,7 @@ def _remover_campo_exato(file_path: str, *, word_sync: bool) -> bool:
     # Ponte local (núcleo antigo): filtra só os valores
     # exatamente iguais e regrava os restantes.
     novas_locais = {}
-    for nome, lista in valores.items():
+    for nome, lista in _campos_do_idioma(valores, gravada["idioma"]).items():
         restantes = [v for v in lista if not _campo_exato(v, traducao)]
         if len(restantes) != len(lista):
             novas_locais[nome] = restantes or None
@@ -2168,7 +2187,21 @@ def converter_letra_existente(
                         else "arquivo .ttml"
                     )
 
-    if quer_lrc_emb and gravada.get("unsynced") and "LYRICS" in novas_tags:
+    unsynced_plain = [
+        (0, linha.strip())
+        for linha in str(gravada.get("unsynced") or "").splitlines()
+        if linha.strip() and not linhas_lrc(linha) and not _META_RE.match(linha.strip())
+    ]
+    if (
+        quer_lrc_emb
+        and gravada.get("unsynced")
+        and "LYRICS" in novas_tags
+        and all(
+            _cobertura_textos(linhas_lrc(str(novas_tags["LYRICS"])))[texto]
+            >= quantidade
+            for texto, quantidade in _cobertura_textos(unsynced_plain).items()
+        )
+    ):
         # Upgrade seguro: a sincronizada entrou NESTA operação no
         # destino embutido escolhido e cobre o plain; só então o
         # duplicado UNSYNCED sai (formato TTML não apaga LRC).
