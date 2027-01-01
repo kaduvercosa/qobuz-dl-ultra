@@ -36,6 +36,12 @@ import re
 import threading
 from typing import Callable, Iterable, Optional
 
+from qobuz_dl.auxiliares.marcador_explicito import (
+    mesmo_stem_sem_marcador,
+    normalizar_isrc,
+    renomear_para_destino,
+)
+
 logger = logging.getLogger(__name__)
 
 # Estados devolvidos por resolve_output_path.
@@ -171,6 +177,96 @@ def resolve_output_path(
                 )
                 return alternative, STATE_NEW
             suffix += 1
+
+
+def read_isrc(path: str) -> str:
+    """ISRC gravado nas tags (normalizado); vazio se ausente/ilegível."""
+    try:
+        lower = path.lower()
+        if lower.endswith(".flac"):
+            from mutagen.flac import FLAC
+
+            valores = FLAC(path).get("isrc") or []
+            return normalizar_isrc(valores[0]) if valores else ""
+        if lower.endswith(".mp3"):
+            from mutagen.id3 import ID3
+
+            frame = ID3(path).get("TSRC")
+            return normalizar_isrc(frame.text[0]) if frame and frame.text else ""
+    except Exception as exc:
+        logger.debug("Não foi possível ler o ISRC em %s: %s", path, exc)
+    return ""
+
+
+def _prova_forte(path: str, track_id: str, isrc: str) -> bool:
+    """Mesma faixa provada: ID igual, ou ISRC igual sem ID contrário."""
+    id_tag = read_track_id(path)
+    if id_tag:
+        return bool(track_id) and id_tag == track_id
+    isrc_norm = normalizar_isrc(isrc)
+    return len(isrc_norm) == 12 and read_isrc(path) == isrc_norm
+
+
+def adotar_existente_variante_marcador(
+    destinos: list[str],
+    track_id: str,
+    isrc: str = "",
+    claimed: Optional[list[str]] = None,
+) -> Optional[str]:
+    """Existente cujo nome difere só pelo marcador 🅴, sem duplicar.
+
+    Procura na pasta de cada destino um arquivo de mesma extensão e
+    stem igual a menos do marcador final (ex.: destino
+    ``01. X 🅴.flac``, existente ``01. X.flac``) e só adota com
+    prova forte de ser a mesma faixa (ID Qobuz igual, ou ISRC igual
+    sem ID contrário nas tags). Adotado, renomeia p/ o destino
+    canônico correspondente (sidecars junto, proteções de
+    ``renomear_para_destino``); se a renomeação for recusada, devolve
+    o caminho existente mesmo assim -- baixar de novo duplicaria.
+    Sem prova, devolve ``None`` e o download segue normal.
+    """
+    track_id = str(track_id or "").strip()
+    if not destinos or (not track_id and len(normalizar_isrc(isrc)) != 12):
+        return None
+    with _claims_lock:
+        for destino in destinos:
+            pasta = os.path.dirname(destino) or "."
+            stem_destino = os.path.splitext(os.path.basename(destino))[0]
+            extensao = os.path.splitext(destino)[1].lower()
+            try:
+                nomes = sorted(os.listdir(pasta))
+            except OSError:
+                continue
+            for nome in nomes:
+                if os.path.splitext(nome)[1].lower() != extensao:
+                    continue
+                candidato = os.path.join(pasta, nome)
+                if _norm(candidato) == _norm(destino):
+                    continue
+                if not mesmo_stem_sem_marcador(os.path.splitext(nome)[0], stem_destino):
+                    continue
+                if os.path.islink(candidato) or not os.path.isfile(candidato):
+                    continue
+                dono = _claims.get(_norm(candidato))
+                if dono is not None and dono != track_id:
+                    continue
+                if not _prova_forte(candidato, track_id, isrc):
+                    continue
+                # Prova forte: adota. Renomeia p/ o canônico se livre;
+                # recusado, o existente vale como está (sem duplicar).
+                adotado = candidato
+                if not os.path.lexists(destino):
+                    renomeado, _relacionados, _motivo = renomear_para_destino(
+                        candidato, destino
+                    )
+                    if renomeado:
+                        adotado = renomeado
+                if track_id:
+                    _claims[_norm(adotado)] = track_id
+                    if claimed is not None and adotado not in claimed:
+                        claimed.append(adotado)
+                return adotado
+    return None
 
 
 def release_claims(claimed: Iterable[str]) -> None:

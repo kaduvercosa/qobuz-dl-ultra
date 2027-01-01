@@ -141,11 +141,11 @@ O Qobuz-DL Ultra permite profunda personalização da estrutura da sua bibliotec
 ```
 
 - **Tag Explícita (`{explicit}` ou `{ExplicitFlag}`):**  
-  Adiciona automaticamente uma tag `[E]` se a faixa ou álbum tiver aviso parental no Qobuz. Se o conteúdo for limpo, a variável permanece vazia sem deixar espaços finais indesejados. **Você pode aplicar isso permanentemente adicionando as variáveis ao seu arquivo `config.ini`, ou temporariamente via CLI usando as flags `-ff` e `-tf`.**
+  `🅴` se a faixa tiver aviso parental no Qobuz; limpa fica vazia. Nome do arquivo (álbum, faixa, playlist e multi-disco) e `TITLE`/`TITLESORT` levam exatamente um `🅴` final se explícita e nenhum se limpa, mesmo com `🅴`/`[E]` no título da API; `organize` é idempotente, o `tags` online renomeia só o marcador (sidecars junto, `--dry-run` mostra, `--undo` devolve nome e tags), o `tags --offline` reconcilia TITLE×advisory do próprio arquivo sem inventar nem rebaixar, e arquivo existente sem marcador com ID/ISRC conferido não baixa duplicado. **Você pode aplicar isso permanentemente adicionando as variáveis ao seu arquivo `config.ini`, ou temporariamente via CLI usando as flags `-ff` e `-tf`.**
 
 ```bash
   *Exemplo de Pasta:* `folder_format = {artist} - {album} {ExplicitFlag}` ➔ `Eminem - The Eminem Show [E]`
-  *Exemplo de Faixa:* `track_format = {track_number} - {track_title} {ExplicitFlag}` ➔ `02 - Without Me [E].flac`
+  *Exemplo de Faixa:* `track_format = {track_number} - {track_title} {ExplicitFlag}` ➔ `02 - Without Me 🅴.flac`
 ```
  
 - **Tag de Versão do Álbum (`{version_tag}`):**  

@@ -15,6 +15,23 @@ publicar, renomeie a seção para a nova versão e a data.
 
 ## Não lançado
 
+- **Marcador 🅴 único (sem publicar):** faixa explícita leva
+  exatamente um `🅴` final no nome do arquivo e no
+  `TITLE`/`TITLESORT` — álbum, faixa avulsa, playlist e multi-disco
+  (padrão novo com `{explicit}`; template salvo antigo também ganha
+  um só) — e faixa limpa não mantém `🅴`/`[E]` final vindo do título
+  da API, sem duplicar quando ele já vem marcado. `organize`
+  idempotente (`01. X 🅴` nunca vira `01. X 🅴 🅴`) e sem perder o
+  marcador quando só há `RATING=Explicit` ou só o `🅴` no `TITLE`;
+  `tags` online reconcilia e renomeia só o marcador (sidecars
+  junto, proteções contra destino ocupado/symlink, `--dry-run`
+  mostra e `--undo` devolve nome e tags), `tags --offline`
+  reconcilia TITLE×advisory do próprio arquivo sem inventar nem
+  rebaixar; existente sem marcador com prova forte de ID/ISRC é
+  adotado/renomeado em vez de baixar duplicado, e duplicatas/sync
+  tratam título com e sem marcador como o mesmo. Busca/tracklist
+  seguem com `[E]`; pasta e COMMENT não mudam.
+
 - **Linha viva única da demora/etapa (sem publicar):** o vigia do
   núcleo não escreve mais direto no terminal disputando a linha com
   o vigia local (um apagava a linha do outro e a permanente saía

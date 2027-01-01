@@ -660,7 +660,7 @@ Você pode personalizar profundamente seu `config.ini` ou usar as flags CLI `-ff
 | `{format}` | O formato de arquivo baixado. | `FLAC` |
 | **Metadata & IDs** | | |
 | `{release_type}` | Classificação do tipo de lançamento inteligente (`Álbum`, `EP`, `Single`). | `Album` |
-| `{explicit}` / `{ExplicitFlag}` | Adiciona uma tag `[E]` se o aviso dos pais estiver ativo (vazio se estiver limpo). | `[E]` |
+| `{explicit}` / `{ExplicitFlag}` | `🅴` se a faixa tem aviso parental (vazio se limpa). Nome do arquivo e `TITLE`/`TITLESORT` levam exatamente um `🅴` final se explícita — playlist e multi-disco inclusos — e nenhum se limpa, mesmo com `🅴`/`[E]` vindo no título da API. | `🅴` |
 | `{album_genre}` | Gênero principal do lançamento. | `Electronic` |
 | `{label}` | O nome da gravadora. | `Columbia` |
 | `{copyright}` | String de direitos autorais. | `℗ 2013 Daft Life` |

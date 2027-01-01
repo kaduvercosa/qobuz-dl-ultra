@@ -11,7 +11,7 @@ mais exemplos; aqui está a lista completa e as regras.
 | `folder_format` | `-ff`, `--folder-format` | `{release_type}/{album_artist} - {album_title} ({year}) [{quality_tag}]` | caminho da pasta do álbum |
 | `track_format` | `-tf`, `--track-format` | `{track_number}. {track_title_base} {explicit}` | nome do arquivo |
 | `fallback_folder_format` | `-fbff`, `--fallback-folder-format` | mesmo padrão do `folder_format` | usado quando o principal falha |
-| `multiple_disc_track_format` | `--multiple-disc-track-format` | `{disc_number}.{track_number} - {track_title_base}` | nome do arquivo com `multiple_disc_one_dir` |
+| `multiple_disc_track_format` | `--multiple-disc-track-format` | `{disc_number}.{track_number} - {track_title_base} {explicit}` | nome do arquivo com `multiple_disc_one_dir` |
 
 Para reaplicar os formatos a arquivos que já estão no disco, sem baixar de novo:
 `qobuz-dl organize` (veja `--dry-run` primeiro).
@@ -69,8 +69,8 @@ arquivo (`track_format`), os artistas continuam todos, como nas tags.
 |:--- |:--- |
 | `{track_number}` | `01`, `02`... (por disco, a menos que `continuous_track_numbers` mude as tags; o nome do arquivo continua por disco) |
 | `{disc_number}` | `01`, `02`... |
-| `{track_title}` | título com a versão: `Faixa (Remix)` |
-| `{track_title_base}` | título sem a versão |
+| `{track_title}` | título com a versão e, se explícita, um `🅴` final: `Faixa (Remix) 🅴` |
+| `{track_title_base}` | título sem a versão e sem marcador final (some com `{explicit}` sem duplicar) |
 | `{tracktitle}` | o mesmo que `{track_title}` |
 | `{version}` | versão da faixa ou vazio |
 | `{track_artist}`, `{artist}` | artista da faixa |
@@ -102,13 +102,17 @@ track_format = {track_number}. {track_title_base} - {track_artist}
 track_format = {track_number} - {track_title} [{isrc}]
 
 # Vários discos numa pasta só (com multiple_disc_one_dir = true)
-multiple_disc_track_format = {disc_number}.{track_number} - {track_title_base}
+multiple_disc_track_format = {disc_number}.{track_number} - {track_title_base} {explicit}
 ```
 
 ## Pegadinhas conhecidas
 
-- O `README.md` mostra o marcador de conteúdo explícito como `[E]`, mas o código
-  grava `🅴`. Vale o código.
+- O marcador de conteúdo explícito no nome do arquivo e no `TITLE` é `🅴`
+  (exatamente um, no fim, se a faixa é explícita; nenhum se limpa, mesmo com
+  `🅴`/`[E]` vindo no título da API). Playlist e multi-disco não perdem o
+  marcador, template salvo antigo sem `{explicit}` também ganha um só, e o
+  `organize` é idempotente (`01. X 🅴` nunca vira `01. X 🅴 🅴`). Busca e
+  tracklist continuam mostrando `[E]`.
 - Em `track_format`, `{albumartist}` funciona, mas o aviso de configuração da
   inicialização o chama de "desconhecido" (a lista de nomes aceitos em
   `cli.validate_config_formats` não o tem). É só o aviso; o nome sai certo.

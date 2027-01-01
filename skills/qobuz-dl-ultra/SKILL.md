@@ -86,6 +86,16 @@ no PyPI e o que a `master` tem além da tag (na última sincronização,
   título removendo o sort junto. `ARTISTSORT`/`ALBUMARTISTSORT`
   seguem com nome de ordenação do artista. Na `master` ainda não
   lançada (PyPI 2.8.3 segue como estava).
+- **Marcador 🅴 único**: explícita leva exatamente um `🅴` final no
+  nome do arquivo e no `TITLE`/`TITLESORT` (álbum/faixa/playlist/
+  multi-disco, template salvo antigo incluso); limpa não mantém
+  `🅴`/`[E]` da API. `organize` idempotente e sem perder com só
+  `RATING` ou só `🅴` no `TITLE`; `tags` online renomeia só o
+  marcador (proteções, dry-run, undo com nome), offline reconcilia
+  do arquivo sem inventar/rebaixar; existente sem marcador só é
+  adotado com prova forte de ID/ISRC. Busca/tracklist seguem `[E]`;
+  pasta/COMMENT intactos. Helper local fino em
+  `auxiliares/marcador_explicito.py` até o núcleo ganhá-lo.
 - **Extras opcionais** (`rapidfuzz`, `Pillow`, `numpy`, `cryptography`,
   `keyring`) degradam com aviso claro para o núcleo instalar no a-Shell só
   com Python puro; `cryptography`/`Pillow` sem piso de propósito (só teto <52/<14) e marker

@@ -31,6 +31,8 @@ from collections import defaultdict
 from dataclasses import dataclass
 from typing import Any, Callable, Iterable
 
+from qobuz_dl.auxiliares.marcador_explicito import sem_marcador_final
+
 EXTENSOES = (".flac", ".mp3")
 _ISRC_VALIDO = re.compile(r"^[A-Z]{2}[A-Z0-9]{3}\d{7}$")
 
@@ -77,8 +79,12 @@ class LeituraFaixa:
 
 # ---------------------------------------------------------------- normalização
 def chave_texto(texto: Any) -> str:
-    """Minúsculas, sem acentos nem pontuação: 'Beyoncé - Halo!' == 'beyoncehalo'."""
-    base = unicodedata.normalize("NFKD", str(texto or ""))
+    """Minúsculas, sem acentos nem pontuação: 'Beyoncé - Halo!' == 'beyoncehalo'.
+
+    Marcador final 🅴/[E] sai antes: título com e sem marcador é a
+    mesma chave (sync de playlist/duplicatas não tratam como outra).
+    """
+    base = unicodedata.normalize("NFKD", sem_marcador_final(texto))
     sem_acento = "".join(c for c in base if not unicodedata.combining(c))
     return re.sub(r"[\W_]+", "", sem_acento.casefold())
 
@@ -114,7 +120,9 @@ def separar_titulo(titulo: Any) -> tuple[str, set[str]]:
         achados.update(marcas)
         return " " if marcas else m.group(0)
 
-    texto_limpo = _PARENTESES.sub(_trocar, str(titulo or ""))
+    # Marcador final 🅴/[E] não é outra versão: "X 🅴", "X [E]" e "X"
+    # são o mesmo título-base p/ agrupar duplicatas/versões.
+    texto_limpo = _PARENTESES.sub(_trocar, sem_marcador_final(titulo))
     partes = re.split(r"\s+[-–—]\s+", texto_limpo, maxsplit=1)
     if len(partes) == 2:
         marcas = _qualificadores_em(partes[1])

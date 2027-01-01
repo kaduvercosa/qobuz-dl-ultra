@@ -502,6 +502,52 @@ class Journal:
                 return True
         return False
 
+    def record_rename(
+        self,
+        old_path: str,
+        new_path: str,
+        sidecars: Any = (),
+    ) -> bool:
+        """Registra renomeação só de marcador feita DEPOIS da gravação.
+
+        A linha do arquivo (criada pelo ``finish`` quando as tags
+        mudaram) ganha ``renamed_to``/``renamed_sidecars`` para o
+        ``--undo`` achar o arquivo pelo nome novo, restaurar as tags
+        e devolver o nome antigo. Renomeação sem mudança de tag cria
+        a linha com antes=depois (só o nome volta no undo).
+        """
+        antigo = os.path.abspath(old_path)
+        novo = os.path.abspath(new_path)
+        pares = [
+            [os.path.abspath(str(origem)), os.path.abspath(str(destino))]
+            for origem, destino in sidecars or ()
+        ]
+
+        def _anotar() -> bool:
+            with self._lock:
+                entries = ler_eventos(self.journal_path)
+                for entry in reversed(entries):
+                    if os.path.abspath(str(entry.get("path") or "")) != antigo:
+                        continue
+                    entry["renamed_to"] = novo
+                    if pares:
+                        entry["renamed_sidecars"] = pares
+                    texto = "".join(
+                        json.dumps(evento, ensure_ascii=False) + "\n"
+                        for evento in entries
+                    )
+                    _atomic_write_text(self.journal_path, texto)
+                    return True
+            return False
+
+        if _anotar():
+            return True
+        head = read_head(novo)
+        if head is None:
+            return False
+        self._commit(antigo, head, head)
+        return _anotar()
+
     def _clear_pending(self, path: Optional[str] = None) -> None:
         alvos = [self._pending_path_for(path)] if path else self.pending_paths()
         for alvo in alvos:
@@ -798,8 +844,15 @@ def undo_run(
 
     for entry in reversed(entries):
         path = entry["path"]
+        # Renomeação só de marcador: o arquivo mora no nome novo; as
+        # tags restauram lá e o nome antigo volta no fim (sidecars
+        # junto), sem sobrescrever quem ocupou o caminho antigo.
+        renamed_to = str(entry.get("renamed_to") or "")
+        caminho_atual = (
+            renamed_to if renamed_to and os.path.isfile(renamed_to) else path
+        )
         try:
-            current = read_head(path)
+            current = read_head(caminho_atual)
             if current is None:
                 result["missing"] += 1
                 report("missing", path)
@@ -826,35 +879,57 @@ def undo_run(
                 result["changed_since"] += 1
                 report("changed_since", path)
                 continue
-            if current.digest == entry["before_hash"] and (
+            ja_como_antes = current.digest == entry["before_hash"] and (
                 rodape_antes is None or current.rodape == rodape_antes
-            ):
+            )
+            if ja_como_antes and caminho_atual == path:
                 continue  # já está como antes
             if dry_run:
                 result["would_restore"] += 1
                 report("would_restore", path)
                 continue
-            _write_with_new_head(
-                path,
-                _rebuild_head(entry, blobs_dir),
-                len(current.data),
-                rodape_antes,
-            )
-            try:
-                os.utime(path, ns=(entry["atime_ns"], entry["mtime_ns"]))
-            except OSError:
-                logger.debug("Não restaurou as datas de %s", path, exc_info=True)
-            restored = read_head(path)
-            if (
-                restored is None
-                or restored.digest != entry["before_hash"]
-                or (rodape_antes is not None and restored.rodape != rodape_antes)
-            ):
-                result["verify_failed"] += 1
-                report("verify_failed", path)
-            else:
-                result["restored"] += 1
-                report("restored", path)
+            if not ja_como_antes:
+                _write_with_new_head(
+                    caminho_atual,
+                    _rebuild_head(entry, blobs_dir),
+                    len(current.data),
+                    rodape_antes,
+                )
+                try:
+                    os.utime(caminho_atual, ns=(entry["atime_ns"], entry["mtime_ns"]))
+                except OSError:
+                    logger.debug(
+                        "Não restaurou as datas de %s", caminho_atual, exc_info=True
+                    )
+                restored = read_head(caminho_atual)
+                if (
+                    restored is None
+                    or restored.digest != entry["before_hash"]
+                    or (rodape_antes is not None and restored.rodape != rodape_antes)
+                ):
+                    result["verify_failed"] += 1
+                    report("verify_failed", path)
+                    continue
+            if caminho_atual != path:
+                # Devolve o nome antigo (e os sidecars) só se o
+                # caminho estiver livre; ocupado = erro relatado,
+                # tags já restauradas ficam no nome novo.
+                pares = [
+                    (str(destino), str(origem))
+                    for origem, destino in entry.get("renamed_sidecars") or []
+                    if os.path.isfile(str(destino))
+                ]
+                if os.path.lexists(path) or any(
+                    os.path.lexists(origem) for _destino, origem in pares
+                ):
+                    result["errors"] += 1
+                    report("error", path)
+                    continue
+                for destino, origem in pares:
+                    os.rename(destino, origem)
+                os.rename(caminho_atual, path)
+            result["restored"] += 1
+            report("restored", path)
         except Exception as exc:  # noqa: BLE001 -- um arquivo ruim não para os outros
             logger.debug("Falha ao restaurar %s: %s", path, exc, exc_info=True)
             result["errors"] += 1
