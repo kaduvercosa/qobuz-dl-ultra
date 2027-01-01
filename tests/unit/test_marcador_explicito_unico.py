@@ -2188,3 +2188,46 @@ class TestDevin171Novos:
         assert m3u.read_text(encoding="utf-8") == original
         assert not destino_m3u.exists()
         assert organizer.list_runs(str(config))[0]["status"] == "desfeita"
+
+    def test_undo_retry_nao_reverte_playlist_ja_restaurada(self, tmp_path):
+        root = tmp_path / "music"
+        album = root / "Old" / "Album"
+        album.mkdir(parents=True)
+        _flac_com_tags(
+            album / "01. X.flac",
+            {
+                "TITLE": "X",
+                "ALBUM": "Album",
+                "ARTIST": "Artista",
+                "ALBUMARTIST": "Artista",
+                "TRACKNUMBER": "1",
+                "RATING": "Explicit",
+            },
+        )
+        mix = album / "Mix.m3u8"
+        mix.write_text("#EXTM3U\n01. X.flac\n", encoding="utf-8")
+        favoritas = album / "Favoritas.m3u8"
+        favoritas.write_text("#EXTM3U\n./01. X.flac\n", encoding="utf-8")
+        config = tmp_path / "config"
+        self._organizar_explicita(root, config)
+        destino = root / "Artista" / "Album"
+        assert (destino / "Mix.m3u8").exists()
+        assert (destino / "Favoritas.m3u8").exists()
+        # Cópia na origem bloqueia só a Mix no primeiro undo.
+        album.mkdir(parents=True, exist_ok=True)
+        mix.write_text("#EXTM3U\n01. X.flac\n", encoding="utf-8")
+
+        desfeito = organizer.undo_run(str(config))
+
+        assert desfeito.get("referencias_erro") == 1
+        assert favoritas.read_text(encoding="utf-8") == "#EXTM3U\n01. X.flac\n"
+        assert mix.read_text(encoding="utf-8") == "#EXTM3U\n01. X.flac\n"
+
+        mix.unlink()
+        repetido = organizer.undo_run(str(config))
+
+        assert repetido.get("referencias_erro", 0) == 0
+        # Favoritas já revertida não é recalculada da pasta errada.
+        assert favoritas.read_text(encoding="utf-8") == "#EXTM3U\n01. X.flac\n"
+        assert mix.read_text(encoding="utf-8") == "#EXTM3U\n01. X.flac\n"
+        assert organizer.list_runs(str(config))[0]["status"] == "desfeita"

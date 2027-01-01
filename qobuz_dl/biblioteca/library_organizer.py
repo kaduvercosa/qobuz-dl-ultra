@@ -2078,6 +2078,7 @@ class _JournalAppendOnly:
             "referencias_aplicadas",
             "referencias_aplicadas_arquivos",
             "referencias_desfeitas_para",
+            "referencias_revertidas_arquivos",
             "referencias_erro",
         ):
             if campo in journal:
@@ -2151,6 +2152,7 @@ def _ler_journal(run_dir: str) -> dict[str, Any]:
                 "referencias_aplicadas",
                 "referencias_aplicadas_arquivos",
                 "referencias_desfeitas_para",
+                "referencias_revertidas_arquivos",
                 "referencias_erro",
             ):
                 if campo in registro:
@@ -2506,10 +2508,19 @@ def _rollback_moves_inner(
         and str(item.get("arquivo_destino") or "") in estado_movimento
         and estado_movimento[str(item.get("arquivo_destino") or "")] != "undone"
     ]
+    # Progresso por playlist: a já revertida numa tentativa
+    # anterior (outra ficou bloqueada) não reaplica o inverso --
+    # conteúdo restaurado pode diferir do original só na grafia
+    # (``./01. X.flac`` -> ``01. X.flac``) e o hash não protege.
+    ja_revertidas = {
+        str(item) for item in (journal.get("referencias_revertidas_arquivos") or [])
+    }
     referencias_aplicadas_journal = [
         item
         for item in referencias_journal
-        if _referencia_aplicada(item) and item not in referencias_pendentes
+        if _referencia_aplicada(item)
+        and item not in referencias_pendentes
+        and str(item["arquivo"]) not in ja_revertidas
     ]
     if referencias_aplicadas_journal and restauradas:
         with trava_referencias_playlist():
@@ -2541,6 +2552,12 @@ def _rollback_moves_inner(
                 )
             else:
                 counts["referencias_playlist"] = len(plano_refs)
+                journal["referencias_revertidas_arquivos"] = sorted(
+                    ja_revertidas
+                    | {str(item["arquivo"]) for item in referencias_aplicadas_journal}
+                )
+                if escritor is not None:
+                    escritor.cabecalho(journal)
                 if not referencias_pendentes:
                     journal["referencias_erro"] = ""
                     journal["referencias_desfeitas_para"] = sorted(
@@ -2715,6 +2732,7 @@ def organize_directory(
         "referencias_aplicadas": False,
         "referencias_aplicadas_arquivos": [],
         "referencias_desfeitas_para": [],
+        "referencias_revertidas_arquivos": [],
         "referencias_erro": "",
     }
     moved = 0

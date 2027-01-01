@@ -95,7 +95,8 @@ publicar, renomeie a seção para a nova versão e a data.
   com espaço literal; arquivo local ambíguo existente fora do
   mapa, `Data: Live.wav`, recalcula p/ a pasta nova), playlist
   movida bloqueada no `--undo` por cópia na origem fica pendente
-  sem corromper a cópia, troca de pastas de álbuns com playlists de
+  sem corromper a cópia e o progresso por playlist fica no
+  diário p/ a nova tentativa não reverter a já restaurada, troca de pastas de álbuns com playlists de
   mesmo nome desfaz sem confundir o conteúdo da outra (hash só no
   caminho atual da própria playlist), a letra anexa
   no booklet pelo mesmo nome canônico da geração (`Álbum [E]` →
