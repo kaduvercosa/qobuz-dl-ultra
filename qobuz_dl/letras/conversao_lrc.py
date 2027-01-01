@@ -779,7 +779,7 @@ def _filtrar_ttml_sincronizado(texto_ttml: str) -> str:
 
 
 def _mesclar_traducao_ttml(
-    texto_ttml: str, pares: list[tuple[str, str]], idioma_traducao: str
+    texto_ttml: str, pares: list[tuple[int, str, str]], idioma_traducao: str
 ) -> str:
     """TTML filtrado + tradução do LRC, preservando spans de palavra."""
     filtrado = _filtrar_ttml_sincronizado(texto_ttml)
@@ -810,7 +810,10 @@ def _mesclar_traducao_ttml(
             filho = ET.SubElement(pai, f"{{{namespace}}}{nome}")
         return filho
 
-    head = _criar(raiz, "head")
+    head = _achar(raiz, "head")
+    if head is None:
+        head = ET.Element(f"{{{ns}}}head")
+        raiz.insert(0, head)
     metadata = _criar(head, "metadata")
     itunes_meta = _criar(metadata, "iTunesMetadata", ns_itunes)
     translations = _criar(itunes_meta, "translations", ns_itunes)
@@ -831,26 +834,54 @@ def _mesclar_traducao_ttml(
         for elemento in raiz.iter()
         if _local(elemento.tag) == "p" and elemento.get("begin")
     ]
+
+    def _begin_ms(valor: str) -> int | None:
+        partes = valor.strip().split(":")
+        try:
+            if len(partes) == 1:
+                return int(float(partes[0].removesuffix("s")) * 1000)
+            segundos = float(partes[-1])
+            minutos = int(partes[-2])
+            horas = int(partes[-3]) if len(partes) > 2 else 0
+            return int(((horas * 60 + minutos) * 60 + segundos) * 1000)
+        except ValueError:
+            return None
+
+    def _chave(verso: Any) -> str:
+        return (
+            verso.get(f"{{{ns_itunes}}}key")
+            or verso.get("{http://www.w3.org/XML/1998/namespace}id")
+            or verso.get("key")
+            or ""
+        )
+
+    reservadas = {_chave(verso) for verso in versos if _chave(verso)}
     usados: set[int] = set()
-    for original, traducao in pares:
-        alvo = None
+    for ms_par, original, traducao in pares:
+        candidatos = []
         for indice, verso in enumerate(versos):
             if indice in usados:
                 continue
             texto_verso = " ".join("".join(verso.itertext()).split())
-            if texto_verso == " ".join(original.split()):
-                alvo = verso
-                usados.add(indice)
-                break
-        if alvo is None:
-            continue
-        chave = (
-            alvo.get(f"{{{ns_itunes}}}key")
-            or alvo.get("{http://www.w3.org/XML/1998/namespace}id")
-            or alvo.get("key")
-        )
+            if texto_verso != " ".join(original.split()):
+                continue
+            begin = _begin_ms(str(verso.get("begin") or ""))
+            distancia = abs(begin - ms_par) if begin is not None else 10**9
+            candidatos.append((distancia, indice, verso))
+        if not candidatos:
+            return ""
+        candidatos.sort(key=lambda item: item[0])
+        if len(candidatos) > 1 and candidatos[0][0] == candidatos[1][0]:
+            return ""
+        _distancia, indice, alvo = candidatos[0]
+        usados.add(indice)
+        chave = _chave(alvo)
         if not chave:
-            chave = f"L{len(usados)}"
+            numero = 1
+            while f"L{numero}" in reservadas:
+                numero += 1
+            chave = f"L{numero}"
+            reservadas.add(chave)
             alvo.set("{http://www.w3.org/XML/1998/namespace}id", chave)
         if any(
             _local(filho.tag) == "text" and filho.get("for") == chave
@@ -1453,6 +1484,7 @@ def converter_letra_existente(
             linhas_pares = linhas_lrc(melhor_lrc, word_sync=word_sync)
             pares_texto = [
                 (
+                    ms,
                     _PALAVRA_RE.sub("", original).strip(),
                     _PALAVRA_RE.sub("", traducao).strip(),
                 )

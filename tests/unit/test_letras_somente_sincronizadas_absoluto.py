@@ -612,3 +612,25 @@ def test_ttml_misto_mono_mantem_palavra_e_ganha_traducao(tmp_path):
     assert "Olá mundo" in gravado
     assert '<span begin="1.000"' in gravado
     assert "verso sem tempo" not in gravado
+
+
+def test_mesclar_ttml_cobertura_ocorrencia_e_ids():
+    from qobuz_dl.letras.conversao_lrc import _mesclar_traducao_ttml
+
+    base = (
+        '<tt xmlns="http://www.w3.org/ns/ttml" xml:lang="en"><body><div>'
+        '<p begin="10.000" end="12.000" xml:id="L2">Stay</p>'
+        '<p begin="40.000" end="42.000">Stay</p>'
+        "<p>sem tempo</p></div></body></tt>"
+    )
+    gravado = _mesclar_traducao_ttml(base, [(40000, "Stay", "Fique")], "pt")
+    assert gravado.index("<head>") < gravado.index("<body>")
+    assert 'for="L1"' in gravado  # 2ª ocorrência, id livre (L2 reservado)
+    assert "Fique" in gravado
+    # Cobertura incompleta devolve vazio p/ derivar do LRC inteiro.
+    assert (
+        _mesclar_traducao_ttml(
+            base, [(10000, "Stay", "Fique"), (5000, "Gone", "Foi")], "pt"
+        )
+        == ""
+    )
