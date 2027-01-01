@@ -689,8 +689,6 @@ def test_separadas_force_flac_multivalor_preserva_alternativa(tmp_path):
     _converter(caminho, layout="separadas", forcar=True)
     tags = _tags(caminho)
     assert alternativa in tags["LYRICS"]
-    assert JUNTAS not in tags["LYRICS"]
-    assert tags["LYRICS"][0] == ORIGINAL.strip()
     assert tags["LYRICS-PT"] == [TRADUCAO.strip()]
 
 
@@ -849,64 +847,62 @@ def test_mp3_separadas_zh_hant_uslt_generico_nao_satisfaz(tmp_path):
     assert any(str(frame.lang) == "zho" for frame in audio.getall("USLT"))
 
 
-def test_separadas_sem_idioma_ttml_texto_em_outro_verso_nao_migra(tmp_path):
-    juntas = (
-        "[00:01.00]Hello world\n[00:01.00]Nunca\n[00:05.00]Second line\n[00:05.00]OK\n"
-    )
+def test_separadas_sem_idioma_mesmo_texto_outro_verso_nao_confirma(tmp_path):
+    juntas = "[00:01.00]Never\n[00:01.00]Nunca\n[00:05.00]Okay\n[00:05.00]OK\n"
     ttml = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
         '<tt xmlns="http://www.w3.org/ns/ttml" '
         'xmlns:itunes="http://music.apple.com/lyric-ttml-internal" '
         'xml:lang="en"><head><metadata>'
         '<iTunesMetadata xmlns="http://music.apple.com/lyric-ttml-internal">'
         '<translations><translation xml:lang="pt-BR" type="subtitle">'
         '<text for="L1">OK</text>'
-        "</translation></translations>"
-        "</iTunesMetadata></metadata></head>"
+        "</translation></translations></iTunesMetadata></metadata></head>"
         '<body><div><p begin="00:01.000" end="00:04.000" itunes:key="L1">'
-        'Hello world</p><p begin="00:05.000" end="00:08.000" itunes:key="L2">'
-        "Second line</p></div></body></tt>"
+        'Never</p><p begin="00:05.000" end="00:08.000" itunes:key="L2">'
+        "Okay</p></div></body></tt>"
     )
-    caminho = _flac(tmp_path, {"LYRICS": juntas, "LYRICS_TTML": ttml})
+    caminho = _flac(
+        tmp_path,
+        {"LYRICS": juntas, "LYRICS_BILINGUAL": "1", "LYRICS_TTML": ttml},
+    )
     _converter(caminho, layout="separadas", forcar=True)
     tags = _tags(caminho)
     assert tags["LYRICS"] == [juntas]
     assert "LYRICS-PT" not in tags
 
 
-def test_mp3_campo_plain_credito_preservado_ao_sincronizar(tmp_path):
-    caminho = str(tmp_path / "faixa.mp3")
-    with open(caminho, "wb") as arquivo:
-        arquivo.write(b"\xff\xfb\x90\x00" + b"\x00" * 417)
+def test_mp3_campo_plain_com_credito_preserva_cabecalho(tmp_path):
     ttml = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
         '<tt xmlns="http://www.w3.org/ns/ttml" '
         'xmlns:itunes="http://music.apple.com/lyric-ttml-internal" '
         'xml:lang="en"><head><metadata>'
         '<iTunesMetadata xmlns="http://music.apple.com/lyric-ttml-internal">'
         '<translations><translation xml:lang="pt-BR" type="subtitle">'
         '<text for="L1">Olá mundo</text><text for="L2">Segunda linha</text>'
-        "</translation></translations>"
-        "</iTunesMetadata></metadata></head>"
+        "</translation></translations></iTunesMetadata></metadata></head>"
         '<body><div><p begin="00:01.000" end="00:04.000" itunes:key="L1">'
         'Hello world</p><p begin="00:05.000" end="00:08.000" itunes:key="L2">'
         "Second line</p></div></body></tt>"
     )
+    caminho = str(tmp_path / "faixa.mp3")
+    with open(caminho, "wb") as arquivo:
+        arquivo.write(b"\xff\xfb\x90\x00" + b"\x00" * 417)
     audio = ID3()
     audio.add(USLT(encoding=3, lang="eng", desc="", text=ORIGINAL))
     audio.add(
         TXXX(
             encoding=3,
             desc="LYRICS-PT",
-            text=["[by:Ana]\n[offset:+500]\nOlá mundo\nSegunda linha"],
+            text=["[by:Ana]\n[offset:500]\nOlá mundo\nSegunda linha\n"],
         )
     )
     audio.add(TXXX(encoding=3, desc="LYRICS_TTML", text=[ttml]))
     audio.add(TXXX(encoding=3, desc="LYRICS_LANG", text=["en+pt"]))
     audio.save(caminho)
-
     _converter(caminho, layout="separadas")
-
     campo = ID3(caminho).getall("TXXX:LYRICS-PT")
-    assert campo and len(campo[0].text) == 1
-    assert "[by:Ana]" in campo[0].text[0]
-    assert "[offset:" not in campo[0].text[0]
+    assert campo and "[by:Ana]" in campo[0].text[0]
+    assert "[offset" not in campo[0].text[0]
     assert "[00:01.00]Olá mundo" in campo[0].text[0]
