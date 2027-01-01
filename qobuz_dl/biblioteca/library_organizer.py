@@ -2583,14 +2583,8 @@ def _rollback_moves_inner(
                 # conteúdo dela -- nunca o produto playlist x todas
                 # as faixas (diário inflado sem conflito nenhum).
                 for plano_arquivo in plano_item:
-                    antes_bytes = plano_arquivo.get("antes") or b""
-                    for destino, _origem in pendentes_item:
-                        if (
-                            os.path.basename(destino).encode("utf-8", "surrogateescape")
-                            in antes_bytes
-                            or destino.encode("utf-8", "surrogateescape") in antes_bytes
-                        ):
-                            pares_novos.add((arquivo_item, destino))
+                    for destino in plano_arquivo.get("movimentos") or []:
+                        pares_novos.add((arquivo_item, str(destino)))
             if not motivo_refs:
                 motivo_refs = aplicar_plano_referencias(plano_refs)
             if motivo_refs:

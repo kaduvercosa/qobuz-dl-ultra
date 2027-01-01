@@ -2367,3 +2367,57 @@ class TestDevin171Novos:
         run_dir = next(runs.iterdir())
         estado = (run_dir / "state.jsonl").read_text(encoding="utf-8")
         assert '"referencias_revertidas_pares": [[' not in estado
+
+    def test_undo_parcial_troca_uri_file_codificada_outra_bloqueada(self, tmp_path):
+        import urllib.parse
+
+        root = tmp_path / "music"
+        album = root / "Artista" / "Album"
+        album.mkdir(parents=True)
+        base = {"ALBUM": "Album", "ARTIST": "Artista", "ALBUMARTIST": "Artista"}
+        _flac_com_tags(
+            album / "X.flac",
+            {**base, "TITLE": "X", "TRACKNUMBER": "1", "RATING": "Explicit"},
+        )
+        _flac_com_tags(
+            album / "X 🅴.flac",
+            {**base, "TITLE": "X", "TRACKNUMBER": "1", "EXPLICIT": "0"},
+        )
+        favoritas = album / "Favoritas.m3u8"
+        uri = lambda nome: "file://" + urllib.parse.quote(str(album / nome))
+        favoritas.write_text(
+            f"#EXTM3U\n{uri('X.flac')}\n{uri('X 🅴.flac')}\n", encoding="utf-8"
+        )
+        outro = root / "Old" / "Outro"
+        outro.mkdir(parents=True)
+        _flac_com_tags(
+            outro / "01. Z.flac",
+            {
+                "ALBUM": "Outro",
+                "ARTIST": "Artista",
+                "ALBUMARTIST": "Artista",
+                "TITLE": "Z",
+                "TRACKNUMBER": "1",
+                "RATING": "Explicit",
+            },
+        )
+        mix = outro / "Mix.m3u8"
+        mix.write_text("#EXTM3U\n01. Z.flac\n", encoding="utf-8")
+        config = tmp_path / "config"
+        self._organizar_explicita(root, config)
+
+        outro.mkdir(parents=True, exist_ok=True)
+        mix.write_text("#EXTM3U\n01. Z.flac\n", encoding="utf-8")
+        organizer.undo_run(str(config))
+        primeira = favoritas.read_text(encoding="utf-8")
+        assert "X.flac" in primeira
+        assert "%F0%9F%85%B4" in primeira or "🅴" in primeira
+
+        mix.unlink()
+        organizer.undo_run(str(config))
+
+        conteudo = favoritas.read_text(encoding="utf-8")
+        linhas = [linha for linha in conteudo.splitlines() if linha.strip("#EXTM3U")]
+        assert len(linhas) == 2
+        assert linhas[0] != linhas[1]
+        assert mix.read_text(encoding="utf-8") == "#EXTM3U\n01. Z.flac\n"
