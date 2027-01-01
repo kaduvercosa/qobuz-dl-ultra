@@ -2005,7 +2005,7 @@ class LyricsEngine(_nucleo.LyricsEngine):
         # candidata PT com offset gerou TTML só do original): a
         # proteção por destino abaixo decide, não o indicador.
         try:
-            _fp, _embed, _lrc, dry, save_ttml, destinos = destino
+            _fp, _embed, _lrc, dry, save_ttml, destinos, *_extras = destino
         except (TypeError, ValueError):
             return
         ttml_embutida = bool(getattr(destinos, "ttml_embutida", False))
@@ -2160,7 +2160,7 @@ class LyricsEngine(_nucleo.LyricsEngine):
     def _ttml_destinos_textos(self, file_path: Any, destino: Any) -> dict[str, str]:
         """Texto TTML atual por destino (embutida/arquivo)."""
         try:
-            _fp, _embed, _lrc, _dry, save_ttml, destinos = destino
+            _fp, _embed, _lrc, _dry, save_ttml, destinos, *_extras = destino
         except (TypeError, ValueError):
             return {}
         caminho = str(file_path or "")

@@ -1072,6 +1072,13 @@ def _campo_exato(texto_campo: str, traducao: list[tuple[int, str]]) -> bool:
     """
     if not traducao or not _tem_sincronia(texto_campo):
         return False
+    # Todo o conteúdo precisa estar representado: linha plain
+    # exclusiva no campo (sem timestamp) não está na tradução
+    # sincronizada da principal e seria perdida na remoção.
+    for linha in str(texto_campo or "").splitlines():
+        texto = linha.strip()
+        if texto and not _META_RE.match(texto) and not _MARCA_RE.search(texto):
+            return False
     return linhas_lrc(texto_campo, word_sync=True) == traducao
 
 
@@ -1686,7 +1693,27 @@ def converter_letra_existente(
             alternativa = any(
                 not _campo_exato(valor, linhas_traducao_sep) for valor in sincronizados
             )
-            if not alternativa:
+            # Cobertura sem perda: o original novo precisa cobrir
+            # todos os versos sincronizados já na principal
+            # (ocorrências repetidas inclusive); fonte parcial
+            # (TTML incompleto) não substitui a principal completa.
+            if principal_bilingue_existente:
+                normalizada_cov = normalizar_bilingue(principal, word_sync=word_sync)
+                pares_cov = (
+                    _separar_pares(linhas_lrc(normalizada_cov, word_sync=word_sync))
+                    if normalizada_cov
+                    else None
+                )
+                versos_existentes = pares_cov[0] if pares_cov else principal
+            else:
+                versos_existentes = principal
+            cobertura_existente = _cobertura_textos(versos_existentes)
+            cobertura_nova = _cobertura_textos(linhas_original_sep)
+            cobre = all(
+                cobertura_nova[texto] >= quantidade
+                for texto, quantidade in cobertura_existente.items()
+            )
+            if not alternativa and cobre:
                 texto_original = _texto_linhas(linhas_original_sep)
                 if linhas_lrc(texto_original, word_sync=word_sync) != principal:
                     novas_tags["LYRICS"] = texto_original

@@ -365,9 +365,14 @@ def faltando(cfg: configparser.ConfigParser, secao: str) -> dict[str, str]:
     """Opções completáveis ausentes (chave antiga presente conta como presente
     só nas migrações do núcleo, ex.: cover_size cobre os tamanhos de capa)."""
     do_nucleo = _faltando_nucleo(cfg, secao, extras=_EXTRAS_QOBUZ)
-    return {
+    faltam = {
         chave: CONFIG_PADROES[chave] for chave in CONFIG_PADROES if chave in do_nucleo
     }
+    if cfg.has_option(secao, "lyrics_separate_translation"):
+        # Compat já gravada manda na leitura (true=separadas);
+        # completar juntas por cima trocaria o layout sem escolha.
+        faltam.pop("lyrics_translation_layout", None)
+    return faltam
 
 
 def preencher(secao_cfg: configparser.SectionProxy) -> list[str]:

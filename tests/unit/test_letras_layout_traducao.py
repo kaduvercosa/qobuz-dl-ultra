@@ -417,3 +417,73 @@ def test_retro_derivados_layout_e_force(tmp_path):
     tags = _tags(caminho)
     assert "Olá mundo" not in tags["LYRICS"][0]
     assert "Olá mundo" in tags["LYRICS-PT"][0]
+
+
+# ------------------------------------------------------- achados do Devin
+def test_separadas_ttml_parcial_nao_perde_verso(tmp_path):
+    # Principal completa (3 versos) + TTML traduzido parcial (2):
+    # separar não pode gravar original de 2 versos e perder o 3º.
+    principal = ORIGINAL + "[00:09.00]Third line\n"
+    ttml = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<tt xmlns="http://www.w3.org/ns/ttml" '
+        'xmlns:itunes="http://music.apple.com/lyric-ttml-internal" '
+        'xml:lang="en"><head><metadata>'
+        '<iTunesMetadata xmlns="http://music.apple.com/lyric-ttml-internal">'
+        '<translations><translation xml:lang="pt-BR" type="subtitle">'
+        '<text for="L1">Olá mundo</text><text for="L2">Segunda linha</text>'
+        "</translation></translations></iTunesMetadata></metadata></head>"
+        '<body><div><p begin="00:01.000" end="00:04.000" itunes:key="L1">'
+        'Hello world</p><p begin="00:05.000" end="00:08.000" itunes:key="L2">'
+        "Second line</p></div></body></tt>"
+    )
+    caminho = _flac(
+        tmp_path,
+        {"LYRICS": principal, "LYRICS_LANG": "en", "LYRICS_TTML": ttml},
+    )
+    _converter(caminho, layout="separadas")
+    tags = _tags(caminho)
+    assert "Third line" in tags["LYRICS"][0]
+
+
+def test_juntas_force_campo_com_linha_plain_exclusiva_preserva(tmp_path):
+    campo = TRADUCAO + "Verso ainda sem timestamp\n"
+    caminho = _flac(
+        tmp_path,
+        {"LYRICS": JUNTAS, "LYRICS-PT": campo, "LYRICS_LANG": "en+pt"},
+    )
+    _converter(caminho, forcar=True)
+    assert _tags(caminho)["LYRICS-PT"] == [campo]
+
+
+def test_completar_nao_troca_separadas_da_compat(tmp_path):
+    from qobuz_dl.config_padroes import faltando
+
+    cfg = _config({"lyrics_separate_translation": "true"})
+    assert "lyrics_translation_layout" not in faltando(cfg, "qobuz")
+    assert (
+        resolver_lyrics_translation_layout(SimpleNamespace(), cfg, "qobuz")
+        == "separadas"
+    )
+    preencher(cfg["qobuz"])
+    assert (
+        resolver_lyrics_translation_layout(SimpleNamespace(), cfg, "qobuz")
+        == "separadas"
+    )
+
+
+def test_destino_ttml_aceita_seis_e_oito_campos(tmp_path):
+    from qobuz_dl.letras.lyrics_engine import LyricsEngine
+    from qobuz_dl.settings import QobuzDLSettings as _Settings
+
+    caminho = _flac(tmp_path, {"LYRICS_TTML": "<tt>anterior</tt>"})
+    engine = LyricsEngine.__new__(LyricsEngine)
+    engine.settings = _Settings(lyrics_format="ambos", lyrics_location="ambos")
+    destinos = engine.settings.destinos_da_letra()
+    for destino in (
+        (caminho, True, True, False, True, destinos),
+        (caminho, True, True, False, True, destinos, False, False),
+        (caminho, True, True, False, True, destinos, True, True),
+    ):
+        textos = engine._ttml_destinos_textos(caminho, destino)
+        assert textos.get("embutida") == "<tt>anterior</tt>"

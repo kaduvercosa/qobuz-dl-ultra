@@ -1442,6 +1442,11 @@ def _aplicar_derivados_sem_trava(
                     kwargs_derivados["lyrics_separate_translation"] = (
                         layout == "separadas"
                     )
+                elif "campo_traducao_padrao" in parametros:
+                    # Núcleo anterior ao #123: o nome legado das
+                    # separadas. Sem isto ele derivava o campo
+                    # também em juntas, duplicando a tradução.
+                    kwargs_derivados["campo_traducao_padrao"] = layout == "separadas"
                 if "forcar" in parametros:
                     kwargs_derivados["forcar"] = forcar
                 resultado = aplicar_derivados_letra(caminho, **kwargs_derivados)
