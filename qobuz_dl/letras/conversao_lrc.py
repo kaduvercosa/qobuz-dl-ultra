@@ -873,9 +873,11 @@ def _mesclar_traducao_ttml(
             # Pontuação/caixa divergentes não descartam a mesclagem
             # (perderia os tempos por palavra dos versos certos).
             normalizar = lambda texto: re.sub(
-                r"[^0-9a-zà-ÿ]+", " ", texto.lower()
+                r"[^\w]+", " ", texto.lower(), flags=re.UNICODE
             ).strip()
-            if normalizar(texto_verso) != normalizar(original):
+            if not normalizar(original) or normalizar(texto_verso) != normalizar(
+                original
+            ):
                 continue
             begin = _begin_ms(str(verso.get("begin") or ""))
             distancia = abs(begin - ms_par) if begin is not None else 10**9

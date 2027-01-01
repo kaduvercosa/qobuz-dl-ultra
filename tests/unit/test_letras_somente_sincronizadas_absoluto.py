@@ -658,3 +658,19 @@ def test_mesclar_ttml_ids_e_pontuacao():
     assert 'for="L2"' in gravado
     assert '<span begin="1.000"' in gravado
     assert "Segunda" in gravado
+
+
+def test_mesclar_ttml_japones_relogios_diferentes():
+    from qobuz_dl.letras.conversao_lrc import _mesclar_traducao_ttml
+
+    base = (
+        '<tt xmlns="http://www.w3.org/ns/ttml" xml:lang="ja"><body><div>'
+        '<p begin="1.000" end="2.000" xml:id="L1">こう</p>'
+        '<p begin="3.000" end="4.000" xml:id="L2">ろう</p>'
+        "<p>sem tempo</p></div></body></tt>"
+    )
+    gravado = _mesclar_traducao_ttml(
+        base, [(2600, "こう", "assim"), (4600, "ろう", "vamos")], "pt"
+    )
+    assert 'for="L1">assim' in gravado
+    assert 'for="L2">vamos' in gravado
