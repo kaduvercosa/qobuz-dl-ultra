@@ -1101,6 +1101,10 @@ def test_permanente_substitui_viva_na_mesma_linha_capa_salva():
     assert "\033[K\n" not in texto  # nenhum \n extra na transição
 
 
+@pytest.mark.skipif(
+    __import__("sys").platform == "win32",
+    reason="pipe do Windows não tem inode p/ simular o canal do a-Shell",
+)
 def test_pipe_usuario_ashell_nao_recebe_redesenho(monkeypatch):
     """Canal de exibição do a-Shell (stdout/stderr mesmo pipe) ganha
     viva; pipe do usuário p/ outro comando recebe texto limpo."""
@@ -1161,6 +1165,10 @@ def test_rotulo_gigante_tela_estreita_cabe():
     espera.concluir()
 
 
+@pytest.mark.skipif(
+    __import__("sys").platform == "win32",
+    reason="pipe do Windows não tem inode p/ simular o canal do a-Shell",
+)
 def test_redirect_um_fluxo_mantem_viva_no_outro_ashell(monkeypatch, tmp_path):
     """`watch > log`: stderr continua na tela e ganha viva;
     `2> log`: stdout continua na tela (etapa inline segue viva)."""
