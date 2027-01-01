@@ -35,6 +35,7 @@ from __future__ import annotations
 import logging
 import os
 import re
+import xml.etree.ElementTree as ET
 from collections import Counter
 from dataclasses import replace
 from typing import Any
@@ -731,6 +732,51 @@ def _sem_traducao(letra: Any) -> Any:
     )
 
 
+def _filtrar_ttml_sincronizado(texto_ttml: str) -> str:
+    """TTML original só com versos temporizados, traduções intactas.
+
+    Remove ``<p>`` sem ``begin`` e referências de tradução a esses
+    versos; blocos de tradução de todos os idiomas dos versos
+    mantidos ficam (não só o idioma configurado).
+    """
+    try:
+        raiz = ET.fromstring(texto_ttml)
+    except ET.ParseError:
+        return ""
+    for prefixo, uri in (
+        ("", "http://www.w3.org/ns/ttml"),
+        ("itunes", "http://music.apple.com/lyric-ttml-internal"),
+        ("ttm", "http://www.w3.org/ns/ttml#metadata"),
+    ):
+        ET.register_namespace(prefixo, uri)
+    removidas: set[str] = set()
+    mantidos = 0
+    for pai in raiz.iter():
+        for filho in list(pai):
+            if filho.tag.rsplit("}", 1)[-1] != "p":
+                continue
+            if filho.get("begin"):
+                mantidos += 1
+                continue
+            for chave in (
+                "{http://music.apple.com/lyric-ttml-internal}key",
+                "key",
+            ):
+                if filho.get(chave):
+                    removidas.add(str(filho.get(chave)))
+            pai.remove(filho)
+    if not mantidos:
+        return ""
+    if removidas:
+        for pai in raiz.iter():
+            for filho in list(pai):
+                if filho.tag.rsplit("}", 1)[-1] == "text" and (
+                    filho.get("for") in removidas
+                ):
+                    pai.remove(filho)
+    return ET.tostring(raiz, encoding="unicode")
+
+
 def converter_letra_existente(
     file_path: str,
     *,
@@ -774,6 +820,7 @@ def converter_letra_existente(
     sidecar_lrc = _ler_texto(caminho_lrc)
     sidecar_ttml = _ler_texto(caminho_ttml)
     ttml_origem = ""
+    ttml_misto_origem = ""
     offset_colapsou_principal = _offset_colapsou_versos(gravada["principal"])
     offset_colapsou_sidecar = _offset_colapsou_versos(sidecar_lrc)
     bilingue_sidecar = re.search(
@@ -864,12 +911,13 @@ def converter_letra_existente(
         if not candidata.sincronizada:
             # TTML plain nunca é fonte nem origem p/ outro destino.
             continue
-        if not ttml_origem and all(
-            linha.inicio_ms is not None for linha in candidata.linhas
-        ):
-            # Documento misto não é copiado inteiro: verso sem
-            # tempo não entra; renderiza o modelo filtrado.
-            ttml_origem = texto_ttml
+        if all(linha.inicio_ms is not None for linha in candidata.linhas):
+            if not ttml_origem:
+                ttml_origem = texto_ttml
+        elif not ttml_misto_origem:
+            # Misto: filtra o XML original (traduções de todos os
+            # idiomas dos versos mantidos ficam).
+            ttml_misto_origem = texto_ttml
         estruturada = estruturada or candidata
         if estruturada_lrc is None:
             estruturada_lrc = candidata if quer_traducao else _sem_traducao(candidata)
@@ -1193,6 +1241,41 @@ def converter_letra_existente(
     # (ou quando a principal bilíngue sincronizada já carrega a
     # tradução); sem substituta, fica intocado. Word-sync desligado
     # também tira marcas de palavra do campo sincronizado.
+    if quer_lrc_emb and not gravada["campo_nome"] and quer_traducao:
+        # Campo separado ausente nasce dos pares sincronizados
+        # (derivador antigo do núcleo não é chamado sem a
+        # restrição only_synced; a conversão local completa).
+        idioma_trad = (
+            str(getattr(estruturada, "idioma_traducao", "") or "").lower()
+            if estruturada is not None
+            else ""
+        )
+        if (
+            estruturada is not None
+            and estruturada.tem_traducao
+            and idioma_trad
+            and _idioma_compativel(alvo, idioma_trad)
+        ):
+            linhas_traducao = [
+                f"{_marca(max(0, int(linha.inicio_ms)))}"
+                f"{_PALAVRA_RE.sub('', str(linha.traducao)).strip()}"
+                for linha in estruturada.linhas
+                if linha.inicio_ms is not None and linha.traducao
+            ]
+            # Só com cobertura completa ou principal já bilíngue:
+            # tradução incompleta não vira campo como se inteira.
+            if linhas_traducao and (
+                bilingue_marcado_principal
+                or (principal and len(linhas_traducao) >= len(principal))
+            ):
+                partes_idioma = idioma_trad.split("-")
+                sufixo = (
+                    idioma_trad
+                    if len(partes_idioma) > 1 and len(partes_idioma[1]) == 4
+                    else partes_idioma[0]
+                )
+                novas_tags[f"LYRICS-{sufixo.upper()}"] = "\n".join(linhas_traducao)
+                alteracoes.append("campo de tradução sincronizado criado")
     if quer_lrc_emb and gravada["campo_nome"] and gravada["campo_texto"].strip():
         campo_plain = not _tem_sincronia(gravada["campo_texto"])
         if campo_plain:
@@ -1242,7 +1325,7 @@ def converter_letra_existente(
     if (quer_ttml_emb and not ttml_emb_sincronizado) or (
         quer_ttml_arq and not ttml_arq_sincronizado
     ):
-        texto_ttml = ttml_origem
+        texto_ttml = ttml_origem or _filtrar_ttml_sincronizado(ttml_misto_origem)
         if not texto_ttml:
             if estruturada is None or (bilingue and not estruturada.bilingue):
                 try:

@@ -442,3 +442,43 @@ def test_lrcred_fraca_album_correto_vence_duracao():
     candidata = eng._provider_lrcred(_query(isrc=None))
     assert candidata is not None
     assert "album certo" in candidata.text
+
+
+def test_ttml_misto_preserva_traducoes_de_todos_idiomas(tmp_path):
+    caminho = _flac(tmp_path, {"LYRICS_TTML": TTML_PLAIN})
+    misto = """<tt xmlns="http://www.w3.org/ns/ttml"
+     xmlns:itunes="http://music.apple.com/lyric-ttml-internal" xml:lang="en">
+     <head><metadata><iTunesMetadata xmlns="http://music.apple.com/lyric-ttml-internal">
+     <translations>
+     <translation type="subtitle" xml:lang="pt-BR"><text for="L1">Olá mundo</text><text for="L2">sem tempo</text></translation>
+     <translation type="subtitle" xml:lang="es"><text for="L1">Hola mundo</text></translation>
+     </translations></iTunesMetadata></metadata></head>
+     <body><div>
+     <p begin="1.000" end="3.000" itunes:key="L1">Hello world</p>
+     <p itunes:key="L2">verso sem tempo</p>
+     </div></body></tt>"""
+    (tmp_path / "faixa.ttml").write_text(misto, encoding="utf-8")
+    conversao_lrc.converter_letra_existente(
+        str(caminho), formato="ttml", local="embutida"
+    )
+    gravado = FLAC(str(caminho))["LYRICS_TTML"][0]
+    assert "Olá mundo" in gravado
+    assert "Hola mundo" in gravado
+    assert "verso sem tempo" not in gravado
+
+
+def test_campo_traducao_ausente_nasce_dos_pares(tmp_path):
+    caminho = _flac(
+        tmp_path,
+        {
+            "LYRICS": "[00:01.00]Hello world\n[00:01.00]Olá mundo",
+            "LYRICS_LANG": "en+pt",
+            "LYRICS_BILINGUAL": "1",
+            "LYRICS_TTML": TTML_SYNC,
+        },
+    )
+    conversao_lrc.converter_letra_existente(
+        str(caminho), formato="lrc", local="embutida"
+    )
+    campo = FLAC(str(caminho))["LYRICS-PT"][0]
+    assert "[00:01.00]Olá mundo" in campo
