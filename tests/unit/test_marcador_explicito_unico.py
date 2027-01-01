@@ -2269,3 +2269,101 @@ class TestDevin171Novos:
         assert (album / "02. Y.flac").exists()
         assert not (album / "02. Y 🅴.flac").exists()
         assert m3u.read_text(encoding="utf-8") == original
+
+    def test_undo_parcial_playlist_movida_nomes_coincidentes(self, tmp_path):
+        root = tmp_path / "music"
+        album = root / "Album"
+        album.mkdir(parents=True)
+        base = {
+            "ALBUM": "Album",
+            "ARTIST": "Artista",
+            "ALBUMARTIST": "Artista",
+            "TITLE": "X",
+            "TRACKNUMBER": "1",
+        }
+        _flac_com_tags(album / "01. X.flac", {**base, "RATING": "Explicit"})
+        _flac_com_tags(album / "02. Y.flac", {**base, "EXPLICIT": "0"})
+        m3u = album / "Mix.m3u8"
+        original = "#EXTM3U\n01. X.flac\n02. Y.flac\n"
+        m3u.write_text(original, encoding="utf-8")
+        config = tmp_path / "config"
+        self._organizar_explicita(root, config)
+        destino = root / "Artista" / "Album"
+        assert (destino / "01. X 🅴.flac").exists()
+        assert (destino / "01. X.flac").exists()
+
+        album.mkdir(parents=True, exist_ok=True)
+        (album / "02. Y.flac").write_bytes(b"copia")
+        organizer.undo_run(str(config))
+        assert (album / "01. X.flac").exists()
+        assert m3u.exists()
+
+        (album / "02. Y.flac").unlink()
+        organizer.undo_run(str(config))
+
+        assert (album / "02. Y.flac").exists()
+        assert m3u.read_text(encoding="utf-8") == original
+
+    def test_undo_parcial_troca_com_faixa_e_playlist_bloqueadas(self, tmp_path):
+        root = tmp_path / "music"
+        album = root / "Artista" / "Album"
+        album.mkdir(parents=True)
+        base = {"ALBUM": "Album", "ARTIST": "Artista", "ALBUMARTIST": "Artista"}
+        _flac_com_tags(
+            album / "X.flac",
+            {**base, "TITLE": "X", "TRACKNUMBER": "1", "RATING": "Explicit"},
+        )
+        _flac_com_tags(
+            album / "X 🅴.flac",
+            {**base, "TITLE": "X", "TRACKNUMBER": "1", "EXPLICIT": "0"},
+        )
+        _flac_com_tags(
+            album / "02. Y.flac",
+            {**base, "TITLE": "Y", "TRACKNUMBER": "2", "RATING": "Explicit"},
+        )
+        favoritas = album / "Favoritas.m3u8"
+        original_fav = "#EXTM3U\nX.flac\nX 🅴.flac\n"
+        favoritas.write_text(original_fav, encoding="utf-8")
+        outro = root / "Old" / "Outro"
+        outro.mkdir(parents=True)
+        _flac_com_tags(
+            outro / "01. Z.flac",
+            {
+                "ALBUM": "Outro",
+                "ARTIST": "Artista",
+                "ALBUMARTIST": "Artista",
+                "TITLE": "Z",
+                "TRACKNUMBER": "1",
+                "RATING": "Explicit",
+            },
+        )
+        mix = outro / "Mix.m3u8"
+        mix.write_text("#EXTM3U\n01. Z.flac\n", encoding="utf-8")
+        config = tmp_path / "config"
+        self._organizar_explicita(root, config)
+
+        (album / "02. Y.flac").write_bytes(b"copia")
+        outro.mkdir(parents=True, exist_ok=True)
+        mix.write_text("#EXTM3U\n01. Z.flac\n", encoding="utf-8")
+        organizer.undo_run(str(config))
+        assert favoritas.read_text(encoding="utf-8") == original_fav
+
+        (album / "02. Y.flac").unlink()
+        mix.unlink()
+        organizer.undo_run(str(config))
+
+        assert (album / "02. Y.flac").exists()
+        assert favoritas.read_text(encoding="utf-8") == original_fav
+        assert mix.read_text(encoding="utf-8") == "#EXTM3U\n01. Z.flac\n"
+
+    def test_undo_sem_conflito_nao_materializa_pares(self, tmp_path):
+        root = tmp_path / "music"
+        _origem, _album, _m3u = self._album_com_playlist(root)
+        config = tmp_path / "config"
+        self._organizar_explicita(root, config)
+        organizer.undo_run(str(config))
+
+        runs = config / organizer.JOURNAL_DIRNAME
+        run_dir = next(runs.iterdir())
+        estado = (run_dir / "state.jsonl").read_text(encoding="utf-8")
+        assert '"referencias_revertidas_pares": [[' not in estado

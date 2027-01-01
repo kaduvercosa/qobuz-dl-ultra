@@ -2538,28 +2538,59 @@ def _rollback_moves_inner(
     ]
     if referencias_aplicadas_journal and restauradas:
         with trava_referencias_playlist():
-            plano_refs, motivo_refs, _afetada = (
-                planejar_atualizacao_referencias_multiplas(
-                    restauradas,
-                    arquivos=[
-                        str(item["arquivo"]) for item in referencias_aplicadas_journal
-                    ],
-                    pastas_atuais={
-                        str(item["arquivo"]): os.path.dirname(
-                            str(item.get("arquivo_destino") or item["arquivo"])
-                        )
-                        for item in referencias_aplicadas_journal
-                    },
-                    sem_recalculo_fora_do_mapa=[
-                        str(item["arquivo"])
-                        for item in referencias_aplicadas_journal
-                        if any(
-                            arquivo_par == str(item["arquivo"])
-                            for arquivo_par, _destino_par in pares_revertidos
-                        )
-                    ],
+            # Plano por playlist: movimentos já revertidos nela não
+            # reaplicam (troca de nomes), e a base dos relativos é a
+            # pasta de origem se ela já passou pelo reapontamento
+            # parcial (entradas já recalculadas p/ lá), senão a
+            # pasta do organize (conteúdo ainda como gravado lá).
+            plano_refs: list[dict[str, Any]] = []
+            motivo_refs = ""
+            pares_novos: set[tuple[str, str]] = set()
+            for item in referencias_aplicadas_journal:
+                arquivo_item = str(item["arquivo"])
+                pendentes_item = [
+                    (destino, origem)
+                    for destino, origem in restauradas
+                    if (arquivo_item, destino) not in pares_revertidos
+                ]
+                if not pendentes_item:
+                    continue
+                ja_parcial = any(
+                    arquivo_par == arquivo_item
+                    for arquivo_par, _destino_par in pares_revertidos
                 )
-            )
+                pasta_base = os.path.dirname(
+                    arquivo_item
+                    if ja_parcial
+                    else str(item.get("arquivo_destino") or arquivo_item)
+                )
+                plano_item, motivo_item, _afetada = (
+                    planejar_atualizacao_referencias_multiplas(
+                        pendentes_item,
+                        arquivos=[arquivo_item],
+                        pastas_atuais={arquivo_item: pasta_base},
+                        sem_recalculo_fora_do_mapa=(
+                            [arquivo_item] if ja_parcial else []
+                        ),
+                    )
+                )
+                if motivo_item:
+                    motivo_refs = motivo_item
+                    plano_refs = []
+                    break
+                plano_refs.extend(plano_item)
+                # Pares só p/ playlist que mudou e faixa citada no
+                # conteúdo dela -- nunca o produto playlist x todas
+                # as faixas (diário inflado sem conflito nenhum).
+                for plano_arquivo in plano_item:
+                    antes_bytes = plano_arquivo.get("antes") or b""
+                    for destino, _origem in pendentes_item:
+                        if (
+                            os.path.basename(destino).encode("utf-8", "surrogateescape")
+                            in antes_bytes
+                            or destino.encode("utf-8", "surrogateescape") in antes_bytes
+                        ):
+                            pares_novos.add((arquivo_item, destino))
             if not motivo_refs:
                 motivo_refs = aplicar_plano_referencias(plano_refs)
             if motivo_refs:
@@ -2574,15 +2605,14 @@ def _rollback_moves_inner(
                 )
             else:
                 counts["referencias_playlist"] = len(plano_refs)
-                journal["referencias_revertidas_pares"] = sorted(
-                    pares_revertidos
-                    | {
-                        (str(item["arquivo"]), destino)
-                        for item in referencias_aplicadas_journal
-                        for destino, _origem in restauradas
-                    }
-                )
-                if not faixas_pendentes:
+                if faixas_pendentes or referencias_pendentes:
+                    # Só pendente materializa pares (citados); sem
+                    # conflito a playlist é marcada concluída e o
+                    # diário não carrega produto nenhum.
+                    journal["referencias_revertidas_pares"] = sorted(
+                        pares_revertidos | pares_novos
+                    )
+                if not faixas_pendentes and not referencias_pendentes:
                     journal["referencias_revertidas_arquivos"] = sorted(
                         ja_revertidas
                         | {
