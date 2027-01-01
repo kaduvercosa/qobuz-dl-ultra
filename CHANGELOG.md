@@ -88,7 +88,7 @@ publicar, renomeie a seção para a nova versão e a data.
   travar, e o diário do `organize` registra cada playlist
   reapontada (hash antes/depois) p/ interrupção no meio do lote
   reconciliar e `--undo` com falha de referência ficar parcial e
-  repetir só o reapontamento; playlist já restaurada pelo
+  repetir só o reapontamento (undo parcial com faixa bloqueada registra progresso por playlist×faixa e a repetição corrige a referência que faltava, sem recalcular as já corrigidas); playlist já restaurada pelo
   rollback (hash de antes) não é invertida de novo no `--undo`,
   nome local com dois-pontos (`Intro: Live.flac`) reaponta como
   caminho (streaming `https:`/`spotify:` intacto, inclusive URL
