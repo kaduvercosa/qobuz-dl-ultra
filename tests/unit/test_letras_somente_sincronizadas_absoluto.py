@@ -689,3 +689,17 @@ def test_mesclar_ttml_unicode_nfc():
     gravado = _mesclar_traducao_ttml(base, [(1000, decomposto, "obrigado")], "pt")
     assert 'for="L1">obrigado' in gravado
     assert '<span begin="1.000"' in gravado
+
+
+def test_mesclar_ttml_turco_caixa():
+    from qobuz_dl.letras.conversao_lrc import _mesclar_traducao_ttml
+
+    base = (
+        '<tt xmlns="http://www.w3.org/ns/ttml" xml:lang="tr"><body><div>'
+        '<p begin="1.000" end="3.000" xml:id="L1">'
+        '<span begin="1.000" end="2.000">SENİ</span> SEVMEK</p>'
+        "<p>sem tempo</p></div></body></tt>"
+    )
+    gravado = _mesclar_traducao_ttml(base, [(1000, "Seni sevmek", "Amar você")], "pt")
+    assert 'for="L1">Amar você' in gravado
+    assert '<span begin="1.000"' in gravado

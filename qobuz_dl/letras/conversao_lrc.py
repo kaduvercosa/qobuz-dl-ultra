@@ -864,6 +864,21 @@ def _mesclar_traducao_ttml(
         for elemento in raiz.iter()
         if elemento.get("{http://www.w3.org/XML/1998/namespace}id")
     )
+    idioma_ttml = str(
+        raiz.get("{http://www.w3.org/XML/1998/namespace}lang") or ""
+    ).lower()
+
+    def normalizar(texto: str) -> str:
+        texto = unicodedata.normalize("NFC", texto)
+        if idioma_ttml.split("-")[0] in ("tr", "az"):
+            texto = texto.replace("İ", "i").replace("I", "ı")
+        return re.sub(
+            r"[^\w\u0300-\u036f\u3099\u309a]+",
+            " ",
+            texto.lower(),
+            flags=re.UNICODE,
+        ).strip()
+
     usados: set[int] = set()
     for ms_par, original, traducao in pares:
         candidatos = []
@@ -873,12 +888,6 @@ def _mesclar_traducao_ttml(
             texto_verso = " ".join("".join(verso.itertext()).split())
             # Pontuação/caixa divergentes não descartam a mesclagem
             # (perderia os tempos por palavra dos versos certos).
-            normalizar = lambda texto: re.sub(
-                r"[^\w\u0300-\u036f\u3099\u309a]+",
-                " ",
-                unicodedata.normalize("NFC", texto).lower(),
-                flags=re.UNICODE,
-            ).strip()
             if not normalizar(original) or normalizar(texto_verso) != normalizar(
                 original
             ):
