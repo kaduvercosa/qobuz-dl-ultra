@@ -167,11 +167,13 @@ def test_cascata_en_humana_e_reserva_e_pt_entrega():
             == "reserva"
         )
         pt_auto = _candidata("es+pt", "automatica")
-        # PT automática opt-in substitui a reserva EN humana.
+        # PT automática opt-in substitui a reserva EN humana e a
+        # cascata continua (PT humana seguinte ainda pode vencer).
         assert (
             motor._acao_da_candidata(pt_auto, "_provider_binilyrics", True, True)
-            == "entregar"
+            == "reserva"
         )
+        assert estado["reserva"] is pt_auto
         estado["reserva"] = pt_auto
         # EN humana não substitui PT automática opt-in.
         assert (
@@ -221,3 +223,228 @@ def test_tags_sinaliza_letra_fora_do_alvo():
         )
         is None
     )
+
+
+# ------------------------------------------------- cascata real (devin)
+_ES = "[00:01.00]hola mundo\n[00:05.00]segunda linea\n"
+_EN = "[00:01.00]hello world\n[00:05.00]second line\n"
+_PT = "[00:01.00]ola mundo\n[00:05.00]segunda linha\n"
+
+
+def _bil(a, b):
+    return (
+        "\n".join(
+            linha
+            for par in zip(a.strip().split("\n"), b.strip().split("\n"))
+            for linha in par
+        )
+        + "\n"
+    )
+
+
+def _motor_real(provedores):
+    from unittest.mock import MagicMock
+
+    from qobuz_dl.configuracao.settings import QobuzDLSettings
+
+    motor = le.LyricsEngine(
+        session=MagicMock(),
+        settings=QobuzDLSettings(
+            lyrics_translation_lang="pt-BR", lyrics_auto_translation=False
+        ),
+    )
+    motor._inject_metadata = MagicMock(return_value=True)
+    motor._save_lrc_file = MagicMock(return_value=True)
+    motor._inject_instrumental_pauses = lambda texto: texto
+    motor.PROVIDERS = tuple(provedores)
+    for nome, candidata in provedores.items():
+        setattr(motor, nome, lambda query, c=candidata: c)
+    return motor
+
+
+def _cand_real(texto, fonte, idioma, tipo=""):
+    return le.LyricsCandidate(
+        texto,
+        fonte,
+        True,
+        language=idioma,
+        bilingual="+" in idioma,
+        translation_kind=tipo,
+    )
+
+
+def test_reserva_en_do_qobuz_nao_bloqueia_pt_humana_do_binilyrics():
+    # A chave de entrega do núcleo era (tipo, rank): EN humana do
+    # Qobuz (rank 1) de reserva bloqueava a PT humana (rank 3).
+    motor = _motor_real(
+        {
+            "_provider_qobuz": _cand_real(_bil(_ES, _EN), "Qobuz", "es+en", "humana"),
+            "_provider_binilyrics": _cand_real(
+                _bil(_ES, _PT), "BiniLyrics", "es+pt", "humana"
+            ),
+        }
+    )
+    resultado = motor.fetch_and_inject("/m/a.flac", "Art", "Tit", "Alb")
+    assert resultado["success"] is True
+    assert resultado["source"] == "BiniLyrics"
+    assert resultado["language"] == "es+pt"
+
+
+def test_pt_automatica_de_reserva_nao_para_a_cascata():
+    # PT automática que supera a monolíngue de reserva vira a nova
+    # reserva e a fonte seguinte (PT humana) ainda é consultada.
+    consultados = []
+    motor = _motor_real(
+        {
+            "_provider_qobuz": _cand_real(_ES, "Qobuz", "es"),
+            "_provider_binilyrics": _cand_real(
+                _bil(_ES, _PT), "BiniLyrics", "es+pt", "automatica"
+            ),
+            "_provider_musixmatch": _cand_real(
+                _bil(_ES, _PT), "Musixmatch", "es+pt", "humana"
+            ),
+        }
+    )
+    original = motor._provider_musixmatch
+    motor._provider_musixmatch = lambda query: (
+        consultados.append(1),
+        original(query),
+    )[1]
+    resultado = motor.fetch_and_inject("/m/a.flac", "Art", "Tit", "Alb")
+    assert consultados == [1]
+    assert resultado["source"] == "Musixmatch"
+    assert resultado["translation_kind"] == "humana"
+
+
+# ------------------------------------------- retroativo por destino
+def _flac_com_letra(tmp_path, *, lang="es+en", fonte="BiniLyrics", texto=None):
+    from mutagen.flac import FLAC
+
+    from .test_metadata_tagging import _flac_minimo
+
+    caminho = _flac_minimo(tmp_path / "faixa.flac")
+    audio = FLAC(caminho)
+    audio["TITLE"] = ["Faixa"]
+    audio["ARTIST"] = ["Artista"]
+    audio["QOBUZTRACKID"] = ["100"]
+    audio["LYRICS"] = [texto or _bil(_ES, _EN)]
+    audio["LYRICS_LANG"] = [lang]
+    audio["LYRICS_BILINGUAL"] = ["1"]
+    audio["LYRICS_SOURCE"] = [fonte]
+    audio.save()
+    return caminho
+
+
+def _engine_falsa(candidata):
+    """Motor dublê que grava a candidata nos dois destinos."""
+
+    class _Engine:
+        def __init__(self, genius_token=None, settings=None):
+            pass
+
+        def fetch_and_inject(self, current_language="", **kwargs):
+            from mutagen.flac import FLAC
+
+            caminho = kwargs["file_path"]
+            audio = FLAC(caminho)
+            audio["LYRICS"] = [candidata["texto"]]
+            audio["LYRICS_LANG"] = [candidata["language"]]
+            audio["LYRICS_BILINGUAL"] = ["1"]
+            audio["LYRICS_SOURCE"] = [candidata["source"]]
+            audio.save()
+            with open(
+                caminho.rsplit(".", 1)[0] + ".lrc", "w", encoding="utf-8"
+            ) as arquivo:
+                arquivo.write(
+                    f"[by:{candidata['source']}]\n[la:{candidata['language']}]\n"
+                    + candidata["texto"]
+                )
+            return {
+                "success": True,
+                "source": candidata["source"],
+                "language": candidata["language"],
+                "bilingual": True,
+                "synchronized": True,
+                "translation_kind": candidata["translation_kind"],
+            }
+
+        def close(self):
+            pass
+
+    return _Engine
+
+
+async def _rodar_retro(tmp_path, monkeypatch, candidata, *, force=True):
+    async def buscar_letra(cli, tid, language=None):
+        if language:
+            return None
+        return {
+            "original": {
+                "lang": "es",
+                "lines": [
+                    {"start": 1.0, "text": "hola mundo"},
+                    {"start": 5.0, "text": "segunda linea"},
+                ],
+            }
+        }
+
+    monkeypatch.setattr(rt, "fetch_qobuz_lyrics_raw", buscar_letra)
+    monkeypatch.setattr(rt, "LyricsEngine", _engine_falsa(candidata))
+    monkeypatch.setattr(rt.ui, "emit", lambda texto="", end="\n": None)
+    settings = SimpleNamespace(
+        lyrics_translation_lang="pt-BR",
+        lyrics_format="lrc",
+        lyrics_location="ambos",
+        embed_lyrics=True,
+        lrc_files=True,
+        lyrics_auto_translation=True,
+        lyrics_word_sync=False,
+        only_synced_lyrics=True,
+        lyrics_providers=(),
+    )
+    await rt.process_retroactive_lyrics_async(
+        str(tmp_path), None, settings=settings, force=force
+    )
+
+
+async def test_force_melhora_de_idioma_passa_mesmo_de_rank_pior(tmp_path, monkeypatch):
+    # Gravada es+en humana do Qobuz (rank 1); Qobuz só tem o
+    # original e o BiniLyrics (rank 3) tem PT humana: sem --force
+    # sobe, com --force o teto de rank revertia a mesma melhora.
+    from mutagen.flac import FLAC
+
+    caminho = _flac_com_letra(tmp_path, fonte="Qobuz")
+    await _rodar_retro(
+        tmp_path,
+        monkeypatch,
+        {
+            "texto": _bil(_ES, _PT),
+            "source": "BiniLyrics",
+            "language": "es+pt",
+            "translation_kind": "humana",
+        },
+    )
+    assert FLAC(caminho)["LYRICS_LANG"][0] == "es+pt"
+
+
+async def test_lrc_pt_humana_nao_e_sobrescrito_por_pt_automatica(tmp_path, monkeypatch):
+    # Embutida es+en (BiniLyrics) e .lrc es+pt humano (Qobuz):
+    # PT automática melhora a embutida, mas o .lrc fica intacto.
+    from mutagen.flac import FLAC
+
+    caminho = _flac_com_letra(tmp_path)
+    lrc = tmp_path / "faixa.lrc"
+    conteudo_lrc = "[by:Qobuz]\n[la:es+pt]\n" + _bil(_ES, _PT)
+    lrc.write_text(conteudo_lrc, encoding="utf-8")
+    await _rodar_retro(
+        tmp_path,
+        monkeypatch,
+        {
+            "texto": _bil(_ES, _PT),
+            "source": "Qobuz",
+            "language": "es+pt",
+            "translation_kind": "automatica",
+        },
+    )
+    assert FLAC(caminho)["LYRICS_LANG"][0] == "es+pt"
+    assert lrc.read_text(encoding="utf-8") == conteudo_lrc

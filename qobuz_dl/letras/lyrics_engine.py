@@ -27,7 +27,7 @@ import inspect as _inspect
 import re as _re
 import sys as _sys
 import types as _types
-from typing import Any
+from typing import Any, ClassVar
 
 from ultra_core.letras import engine as _nucleo
 from ultra_core.letras.engine import (
@@ -544,6 +544,30 @@ class LyricsEngine(_nucleo.LyricsEngine):
             )
         return self._penalidade(traducao, tipo, original=original)
 
+    # A chave de prioridade da entrega no núcleo publicado é
+    # ``(_PENALIDADE_TIPO[_tipo_assumido(candidata)], rank)``: sem a
+    # classe de idioma nela, uma reserva EN humana do Qobuz (tipo
+    # humana, rank 1) bloqueava a PT humana do BiniLyrics (rank 3)
+    # na entrega e o áudio terminava ``es+en``. Devolver a classe
+    # como "tipo" faz seleção e entrega compartilharem a mesma
+    # chave (classe, rank); os tipos históricos ficam p/ a
+    # comparação com a letra gravada no caminho de reserva do
+    # núcleo. Quando o núcleo igualar a hierarquia, isto vira
+    # desempate monotônico e a ponte pode sair.
+    _PENALIDADE_TIPO: ClassVar[dict[str, int]] = {
+        "humana": 0,
+        "automatica": 1,
+        "nenhuma": 2,
+        "classe0": 0,
+        "classe1": 1,
+        "classe2": 2,
+        "classe3": 3,
+        "classe4": 4,
+    }
+
+    def _tipo_assumido(self, candidate: Any) -> str:
+        return f"classe{self._penalidade_candidata(candidate)}"
+
     def _penalidade_atual(self, tipo_atual: str) -> int | None:
         tipo = str(tipo_atual or "").strip().lower()
         if tipo not in {"humana", "automatica", "nenhuma"}:
@@ -574,10 +598,14 @@ class LyricsEngine(_nucleo.LyricsEngine):
         opt-in, EN humana e outra tradução fora do alvo ficam de
         reserva enquanto fontes seguintes podem trazer algo melhor
         -- a reserva é entregue no fim se nada melhor vier. Com
-        reserva guardada, só candidata de penalidade menor entrega
-        (EN humana não substitui PT automática opt-in; substitui a
-        monolíngue). Monolíngue de fonte que procura tradução segue
-        de reserva, como no núcleo.
+        reserva guardada, candidata de penalidade menor (mas fora
+        do topo) substitui a reserva e a cascata CONTINUA: entregar
+        na hora impedia a fonte seguinte com PT humana de ser
+        consultada (ex.: PT automática do BiniLyrics sobre a
+        monolíngue de reserva escondia a PT humana do Musixmatch).
+        EN humana não substitui PT automática opt-in. Monolíngue
+        de fonte que procura tradução segue de reserva, como no
+        núcleo.
         """
         if not candidate or not getattr(candidate, "text", ""):
             return "seguir"
@@ -588,11 +616,11 @@ class LyricsEngine(_nucleo.LyricsEngine):
         if tem_reserva:
             reserva = (estado or {}).get("reserva")
             if reserva is not None:
-                return (
-                    "entregar"
-                    if penalidade < self._penalidade_candidata(reserva)
-                    else "seguir"
-                )
+                if penalidade < self._penalidade_candidata(reserva):
+                    if estado is not None:
+                        estado["reserva"] = candidate
+                    return "reserva"
+                return "seguir"
             # Reserva do núcleo sem registro local: critério dele.
             metodo = getattr(super(), "_acao_da_candidata", None)
             if callable(metodo):

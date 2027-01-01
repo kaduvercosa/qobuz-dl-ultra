@@ -209,6 +209,7 @@ class TestInspectExistingLyricsFlac:
             "ttml_only": False,
             "campo_traducao": "",
             "language": None,
+            "destinos_letra": {"head": None, "lrc": None, "ttml": None},
         }
 
 
