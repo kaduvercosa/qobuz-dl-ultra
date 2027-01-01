@@ -13,6 +13,7 @@ import json
 import os
 import threading
 import time
+import unicodedata
 
 import pytest
 from mutagen.flac import FLAC
@@ -579,6 +580,35 @@ class TestReferenciasPlaylist:
         assert m3u.read_text(encoding="utf-8") == "#EXTM3U\nFaixa 🅴.flac\n"
         dados = json.loads(links.read_text(encoding="utf-8"))["links"]
         assert dados == {"111": "Faixa 🅴.flac"}
+
+    def test_acento_decomposto_reaponta_como_mesma_entrada(self, tmp_path):
+        # APFS resolve acento decomposto p/ a entrada composta; o
+        # link simbólico com a grafia decomposta simula a mesma
+        # resolução p/ o mesmo inode num volume sensível.
+        nome_composto = unicodedata.normalize("NFC", "Café.flac")
+        nome_decomposto = unicodedata.normalize("NFD", "Café.flac")
+        arquivo = _flac_com_tags(
+            tmp_path / nome_composto,
+            {"TITLE": "Café", "ARTIST": "Artista", "RATING": "Explicit"},
+        )
+        try:
+            os.symlink(arquivo, tmp_path / nome_decomposto)
+        except OSError:
+            pytest.skip("symlink indisponível")
+        m3u = tmp_path / "Mix.m3u8"
+        m3u.write_text(f"#EXTM3U\n{nome_decomposto}\n", encoding="utf-8")
+        settings = QobuzDLSettings(
+            default_folder=str(tmp_path), library_root=str(tmp_path)
+        )
+
+        stats = asyncio.run(
+            retro_tags.retag_directory(str(tmp_path), None, settings, offline=True)
+        )
+
+        assert stats["renamed"] == 1
+        esperado = unicodedata.normalize("NFC", "Café 🅴.flac")
+        assert (tmp_path / esperado).exists()
+        assert m3u.read_text(encoding="utf-8") == f"#EXTM3U\n{esperado}\n"
 
     def test_playlists_em_hardlink_ambas_reapontadas(self, tmp_path):
         arquivo = _flac_com_tags(

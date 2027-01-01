@@ -33,6 +33,7 @@ import os
 import sqlite3
 import tempfile
 import threading
+import unicodedata
 import urllib.parse
 import urllib.request
 from typing import Any, Callable, TypedDict
@@ -246,8 +247,9 @@ def _mesmo_caminho(a: Any, b: Any) -> bool:
     """Mesma entrada de diretório conforme a resolução do sistema.
 
     Grafia exata (``normcase``), grafia alternativa da mesma entrada
-    em volume que ignora maiúsculas (APFS padrão: ``faixa.flac``
-    resolve p/ ``Faixa.flac``) e symlink cujo alvo é a entrada
+    em volume que ignora maiúsculas/normalização Unicode (APFS
+    padrão: ``faixa.flac`` resolve p/ ``Faixa.flac`` e acento
+    decomposto p/ o composto) e symlink cujo alvo é a entrada
     movida contam como o mesmo caminho. Hardlink é entrada
     independente: ``Faixa.flac``/``Arquivo.flac`` (ou ``Mix.m3u8``/
     ``mix.m3u8`` em hardlink) compartilham inode, mas renomear um
@@ -268,15 +270,25 @@ def _mesmo_caminho(a: Any, b: Any) -> bool:
             )
         pasta_a, nome_a = os.path.split(os.path.abspath(caminho_a))
         pasta_b, nome_b = os.path.split(os.path.abspath(caminho_b))
-        if nome_a.casefold() != nome_b.casefold():
+
+        def chave_nome(nome: str) -> str:
+            # NFC + casefold: acento composto/decomposto e caixa são
+            # a mesma grafia p/ comparar; quem prova ser a mesma
+            # entrada é o samefile + a listagem da pasta abaixo.
+            return unicodedata.normalize("NFC", nome).casefold()
+
+        if chave_nome(nome_a) != chave_nome(nome_b):
             return False  # hardlink com outro nome: entrada distinta
         if not os.path.samefile(pasta_a, pasta_b):
             return False  # mesmo nome em pastas distintas: hardlink
         grafias = [
-            nome for nome in os.listdir(pasta_a) if nome.casefold() == nome_a.casefold()
+            nome
+            for nome in os.listdir(pasta_a)
+            if chave_nome(nome) == chave_nome(nome_a)
         ]
-        # Uma grafia só na pasta = mesma entrada com caixa trocada;
-        # duas grafias listadas = hardlinks distintos no mesmo volume.
+        # Uma grafia só na pasta = mesma entrada com caixa/acento em
+        # outra forma; duas grafias listadas = entradas distintas
+        # (hardlinks) no mesmo volume sensível.
         return len(grafias) <= 1
     except (OSError, ValueError):
         # Byte nulo de URI ``file:`` inválida e afins: sem
