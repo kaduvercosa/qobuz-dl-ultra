@@ -617,6 +617,23 @@ class LyricsEngine(_nucleo.LyricsEngine):
             reserva = (estado or {}).get("reserva")
             if reserva is not None:
                 if penalidade < self._penalidade_candidata(reserva):
+                    # Saída com TTML: substituta sem estruturada
+                    # derivável (ex.: LRC com [offset:] não nulo,
+                    # automática presumida) não descarta a reserva
+                    # que gera TTML -- a entrega dela falharia e a
+                    # reserva substituída não volta na retomada.
+                    formato = str(
+                        getattr(getattr(self, "settings", None), "lyrics_format", "")
+                        or ""
+                    ).lower()
+                    estruturada = getattr(super(), "_estruturada_da_candidata", None)
+                    if (
+                        formato in {"ttml", "ambos"}
+                        and callable(estruturada)
+                        and estruturada(candidate) is None
+                        and estruturada(reserva) is not None
+                    ):
+                        return "seguir"
                     if estado is not None:
                         estado["reserva"] = candidate
                     return "reserva"

@@ -489,9 +489,24 @@ def inspect_existing_lyrics(file_path: str) -> dict:
     # podem ser comparados só pelo idioma embutido -- a candidata
     # que melhora um destino rebaixaria o outro. Bilíngue do .lrc
     # sem marca [tr:] conta humana p/ proteção, como no núcleo.
-    def _destino(texto: Any, idioma: Any, fonte: Any, bilingue: bool, tipo: str) -> Any:
+    def _destino(
+        texto: Any,
+        idioma: Any,
+        fonte: Any,
+        bilingue: bool,
+        tipo: str,
+        *,
+        detectar: bool = True,
+    ) -> Any:
         if not str(texto or "").strip():
             return None
+        if detectar and not bilingue:
+            # Tag de idioma errada (diz pt, texto em espanhol) não
+            # pode fingir que o destino já está no alvo: o idioma
+            # detectado do texto monolíngue manda, como no global.
+            detectado = _detectar_idioma(_linhas_sem_tempo(str(texto)))
+            if detectado and _base_idioma(idioma) != detectado:
+                idioma = detectado
         return {
             "has_lyrics": True,
             "is_bilingual": bilingue,
@@ -520,6 +535,7 @@ def inspect_existing_lyrics(file_path: str) -> dict:
             else "humana"
             if head_bilingue or ttml_bilingue
             else "",
+            detectar=bool(embedded),
         ),
         "lrc": _destino(
             file_lyrics,
@@ -534,7 +550,10 @@ def inspect_existing_lyrics(file_path: str) -> dict:
         try:
             with open(ttml_path, encoding="utf-8", errors="ignore") as f:
                 texto_ttml_sidecar = f.read()
-            from qobuz_dl.letras.binilyrics import parse_ttml
+            from qobuz_dl.letras.binilyrics import (
+                parse_ttml,
+                translation_is_automatic,
+            )
 
             documento_sidecar = parse_ttml(texto_ttml_sidecar)
             traducoes_sidecar = [
@@ -545,12 +564,21 @@ def inspect_existing_lyrics(file_path: str) -> dict:
             idioma_ttml = str(documento_sidecar.language or "").strip().lower()
             if traducoes_sidecar and "+" not in idioma_ttml:
                 idioma_ttml = f"{idioma_ttml}+{traducoes_sidecar[0].lower()}"
+            marca_fonte = re.search(
+                r"<!--\s*ultra-core:fonte=(.*?)\s*-->", texto_ttml_sidecar
+            )
             destinos_letra["ttml"] = _destino(
                 texto_ttml_sidecar,
                 idioma_ttml or None,
-                None,
+                marca_fonte.group(1).strip() if marca_fonte else None,
                 bool(traducoes_sidecar),
-                "humana" if traducoes_sidecar else "",
+                "automatica"
+                if traducoes_sidecar
+                and translation_is_automatic(documento_sidecar, traducoes_sidecar[0])
+                else "humana"
+                if traducoes_sidecar
+                else "",
+                detectar=False,
             )
             if destinos_letra["ttml"] is not None:
                 destinos_letra["ttml"]["is_synced"] = any(
@@ -2412,6 +2440,14 @@ async def process_retroactive_lyrics_async(
                             melhora_algum = True  # preencher vazio não rebaixa
                             continue
                         if not estado.get("is_synced"):
+                            # Texto simples bilíngue também é tradução
+                            # a preservar: sincronizada monolíngue
+                            # melhora o outro destino, mas este volta
+                            # do snapshot em vez de perder a tradução.
+                            if estado.get("is_bilingual") and not res.get("bilingual"):
+                                destinos_rebaixados.add(campo)
+                            elif res.get("synchronized"):
+                                melhora_algum = True
                             continue
                         classe = _penalidade_hierarquia(
                             estado.get("language"),

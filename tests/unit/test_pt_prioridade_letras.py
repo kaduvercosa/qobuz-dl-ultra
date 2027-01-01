@@ -349,7 +349,7 @@ def _engine_falsa(candidata):
             audio = FLAC(caminho)
             audio["LYRICS"] = [candidata["texto"]]
             audio["LYRICS_LANG"] = [candidata["language"]]
-            audio["LYRICS_BILINGUAL"] = ["1"]
+            audio["LYRICS_BILINGUAL"] = ["1" if "+" in candidata["language"] else "0"]
             audio["LYRICS_SOURCE"] = [candidata["source"]]
             audio.save()
             with open(
@@ -363,7 +363,7 @@ def _engine_falsa(candidata):
                 "success": True,
                 "source": candidata["source"],
                 "language": candidata["language"],
-                "bilingual": True,
+                "bilingual": "+" in candidata["language"],
                 "synchronized": True,
                 "translation_kind": candidata["translation_kind"],
             }
@@ -374,9 +374,9 @@ def _engine_falsa(candidata):
     return _Engine
 
 
-async def _rodar_retro(tmp_path, monkeypatch, candidata, *, force=True):
+async def _rodar_retro(tmp_path, monkeypatch, candidata, *, force=True, orig=True):
     async def buscar_letra(cli, tid, language=None):
-        if language:
+        if language or not orig:
             return None
         return {
             "original": {
@@ -448,3 +448,108 @@ async def test_lrc_pt_humana_nao_e_sobrescrito_por_pt_automatica(tmp_path, monke
     )
     assert FLAC(caminho)["LYRICS_LANG"][0] == "es+pt"
     assert lrc.read_text(encoding="utf-8") == conteudo_lrc
+
+
+def test_reserva_ttml_valida_nao_e_descartada_por_offset():
+    # Saída com TTML: LRC com [offset:] (sem estruturada derivável)
+    # não substitui a reserva EN humana que gera TTML.
+    motor = _motor(auto=True)
+    motor.settings.lyrics_format = "ttml"
+    reserva = _cand_real(_bil(_ES, _EN), "Qobuz", "es+en", "humana")
+    com_offset = _cand_real("[offset:200]\n" + _ES, "Unison", "es", "")
+    com_offset.bilingual = False
+    estado = {"idioma_atual": "", "reserva": reserva}
+    token = le._CASCATA.set(estado)
+    try:
+        assert (
+            motor._acao_da_candidata(com_offset, "_provider_unison", True, True)
+            == "seguir"
+        )
+        assert estado["reserva"] is reserva
+        # Sem TTML na saída, a automática presumida substitui.
+        motor.settings.lyrics_format = "lrc"
+        assert (
+            motor._acao_da_candidata(com_offset, "_provider_unison", True, True)
+            == "reserva"
+        )
+    finally:
+        le._CASCATA.reset(token)
+
+
+def test_inspetor_ttml_automatica_e_fonte(tmp_path):
+    caminho = _flac_com_letra(tmp_path)
+    (tmp_path / "faixa.ttml").write_text(
+        "<!-- ultra-core:fonte=BiniLyrics -->\n"
+        '<tt xmlns="http://www.w3.org/ns/ttml" '
+        'xmlns:itunes="http://music.apple.com/lyric-ttml-internal" '
+        'xml:lang="es"><head><metadata>'
+        '<iTunesMetadata xmlns="http://music.apple.com/lyric-ttml-internal">'
+        "<translations>"
+        '<translation type="subtitle" automaticallyCreated="true" '
+        'xml:lang="pt-BR"><text for="L1">ola mundo</text></translation>'
+        "</translations></iTunesMetadata></metadata></head>"
+        '<body><div><p begin="00:01.000" end="00:04.000" '
+        'itunes:key="L1">hola mundo</p></div></body></tt>\n',
+        encoding="utf-8",
+    )
+    destino = rt.inspect_existing_lyrics(str(caminho))["destinos_letra"]["ttml"]
+    assert destino["translation_kind"] == "automatica"
+    assert destino["source"] == "BiniLyrics"
+    assert destino["language"] == "es+pt-br"
+
+
+async def test_bilingue_plano_embutido_nao_perde_traducao(tmp_path, monkeypatch):
+    # Embutida bilíngue sem tempos + .lrc PT sincronizado: candidata
+    # monolíngue sincronizada não apaga a tradução embutida.
+    from mutagen.flac import FLAC
+
+    plano = "hola mundo\nola mundo\nsegunda linea\nsegunda linha\n"
+    caminho = _flac_com_letra(tmp_path, lang="es+pt", texto=plano)
+    lrc = tmp_path / "faixa.lrc"
+    conteudo_lrc = "[by:Qobuz]\n[la:pt]\n" + _PT
+    lrc.write_text(conteudo_lrc, encoding="utf-8")
+    await _rodar_retro(
+        tmp_path,
+        monkeypatch,
+        {
+            "texto": _ES,
+            "source": "Qobuz",
+            "language": "es",
+            "translation_kind": "",
+        },
+        orig=False,
+    )
+    assert FLAC(caminho)["LYRICS"][0] == plano
+    assert lrc.read_text(encoding="utf-8") == conteudo_lrc
+
+
+async def test_tag_de_idioma_errada_nao_bloqueia_traducao(tmp_path, monkeypatch):
+    # Embutida sincronizada em espanhol marcada pt: o idioma
+    # detectado manda e a PT humana do BiniLyrics entra.
+    from mutagen.flac import FLAC
+
+    linhas = [
+        "Yo no se lo que hacer sin ti aqui conmigo",
+        "Mi corazon late fuerte cuando te veo llegar",
+        "Y yo se que el amor de mi vida eres tu",
+        "No voy a dejar que te vayas sin decir adios",
+    ]
+    texto_es = (
+        "\n".join(f"[00:{i * 4:02d}.00]{linha}" for i, linha in enumerate(linhas))
+        + "\n"
+    )
+    caminho = _flac_com_letra(tmp_path, lang="pt", fonte="Qobuz", texto=texto_es)
+    audio = FLAC(caminho)
+    audio["LYRICS_BILINGUAL"] = ["0"]
+    audio.save()
+    await _rodar_retro(
+        tmp_path,
+        monkeypatch,
+        {
+            "texto": _bil(_ES, _PT),
+            "source": "BiniLyrics",
+            "language": "es+pt",
+            "translation_kind": "humana",
+        },
+    )
+    assert FLAC(caminho)["LYRICS_LANG"][0] == "es+pt"
