@@ -819,3 +819,62 @@ def test_ambos_ttml_multilingue_pt_segunda_preservado(tmp_path):
     assert resultado["success"] is True
     arquivo_final = (tmp_path / "faixa.ttml").read_text(encoding="utf-8")
     assert "ola mundo" in arquivo_final and "hello" not in arquivo_final
+
+
+def _ttml_multi(traducoes):
+    partes = "".join(
+        f'<translation type="subtitle" xml:lang="{idioma}"'
+        + (' automaticallyCreated="true"' if auto else "")
+        + ">"
+        f'<text for="L1">{texto}</text></translation>'
+        for idioma, texto, auto in traducoes
+    )
+    return (
+        '<tt xmlns="http://www.w3.org/ns/ttml" '
+        'xmlns:itunes="http://music.apple.com/lyric-ttml-internal" '
+        'xml:lang="es"><head><metadata>'
+        '<iTunesMetadata xmlns="http://music.apple.com/lyric-ttml-internal">'
+        f"<translations>{partes}</translations>"
+        "</iTunesMetadata></metadata></head>"
+        '<body><div><p begin="00:01.000" end="00:04.000" '
+        'itunes:key="L1">hola mundo</p></div></body></tt>'
+    )
+
+
+def test_inspecao_ttml_multilingue_respeita_alvo_e_opt_in(tmp_path):
+    caminho = _flac_com_letra(tmp_path, lang="es", fonte="Qobuz", texto=_ES)
+    (tmp_path / "faixa.ttml").write_text(
+        _ttml_multi([("de", "hallo welt", False), ("pt-BR", "ola mundo", False)]),
+        encoding="utf-8",
+    )
+    estado = rt.inspect_existing_lyrics(str(caminho), "de", True)
+    assert estado["destinos_letra"]["ttml"]["language"] == "es+de"
+    # PT automática sem opt-in não esconde EN humana.
+    (tmp_path / "faixa.ttml").write_text(
+        _ttml_multi([("pt-BR", "ola mundo", True), ("en", "hello world", False)]),
+        encoding="utf-8",
+    )
+    estado = rt.inspect_existing_lyrics(str(caminho), "pt-BR", False)
+    destino = estado["destinos_letra"]["ttml"]
+    assert destino["language"] == "es+en"
+    assert destino["translation_kind"] == "humana"
+
+
+def test_inspecao_so_ttml_embutido_automatico_tipo(tmp_path):
+    # Só TTML embutido, de humana + pt automática, sem marca no
+    # COMMENT: tipo global/head é automática, não humana.
+    from mutagen.flac import FLAC
+
+    caminho = _flac_com_letra(tmp_path, lang="es", fonte="Qobuz", texto=_ES)
+    audio = FLAC(caminho)
+    for chave in ("LYRICS", "LYRICS_LANG", "LYRICS_BILINGUAL"):
+        if chave in audio:
+            del audio[chave]
+    audio["LYRICS_TTML"] = [
+        _ttml_multi([("de", "hallo welt", False), ("pt-BR", "ola mundo", True)])
+    ]
+    audio.save()
+    estado = rt.inspect_existing_lyrics(str(caminho), "pt-BR", True)
+    assert estado["language"] == "es+pt-br"
+    assert estado["translation_kind"] == "automatica"
+    assert estado["destinos_letra"]["head"]["translation_kind"] == ("automatica")

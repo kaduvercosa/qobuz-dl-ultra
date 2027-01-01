@@ -259,7 +259,9 @@ def _idioma_alvo_presente(alvo: str, existentes: set[str]) -> bool:
     return False
 
 
-def _melhor_traducao_ttml(documento: Any) -> tuple[str, str] | None:
+def _melhor_traducao_ttml(
+    documento: Any, alvo: Any = "pt-BR", auto_opt_in: bool = False
+) -> tuple[str, str] | None:
     """Melhor tradução de um TTML multilíngue (idioma, tipo).
 
     PT humana pode ser a segunda tradução (após alemão): ler só a
@@ -275,7 +277,9 @@ def _melhor_traducao_ttml(documento: Any) -> tuple[str, str] | None:
         tipo = "automatica" if translation_is_automatic(documento, idioma) else "humana"
         opcoes.append(
             (
-                _penalidade_hierarquia(f"{original}+{idioma}", tipo, True, "pt", True),
+                _penalidade_hierarquia(
+                    f"{original}+{idioma}", tipo, True, alvo, auto_opt_in
+                ),
                 str(idioma),
                 tipo,
             )
@@ -286,7 +290,9 @@ def _melhor_traducao_ttml(documento: Any) -> tuple[str, str] | None:
     return idioma, tipo
 
 
-def inspect_existing_lyrics(file_path: str) -> dict:
+def inspect_existing_lyrics(
+    file_path: str, alvo: Any = "pt-BR", auto_opt_in: bool = False
+) -> dict:
     """
     Inspeciona letras embutidas e sidecars .lrc/.ttml/.txt, sem modificar.
     """
@@ -428,6 +434,7 @@ def inspect_existing_lyrics(file_path: str) -> dict:
     # não tratar a faixa como vazia e gravar por cima sem comparar.
     ttml_bilingue = False
     ttml_only = False
+    tipo_ttml = ""
     if not lyrics_content and (embedded_ttml.strip() or os.path.exists(ttml_path)):
         texto_ttml = embedded_ttml
         if not texto_ttml.strip():
@@ -445,9 +452,10 @@ def inspect_existing_lyrics(file_path: str) -> dict:
                 lyrics_content = to_line_lrc(documento).strip()
                 if not embedded_lang and documento.language:
                     embedded_lang = str(documento.language).strip().lower() or None
-                melhor = _melhor_traducao_ttml(documento)
+                melhor = _melhor_traducao_ttml(documento, alvo, auto_opt_in)
                 if melhor:
                     ttml_bilingue = True
+                    tipo_ttml = melhor[1]
                     if embedded_lang and "+" not in embedded_lang:
                         embedded_lang = f"{embedded_lang}+{melhor[0].lower()}"
         except Exception as e:
@@ -500,10 +508,13 @@ def inspect_existing_lyrics(file_path: str) -> dict:
     # retroativo trataria a automática como humana e nunca trocaria.
     traducao_automatica = bool(
         is_bilingual
-        and any(
-            "tradução automática" in str(texto).lower()
-            or "traducao automatica" in str(texto).lower()
-            for texto in comment_texts
+        and (
+            tipo_ttml == "automatica"
+            or any(
+                "tradução automática" in str(texto).lower()
+                or "traducao automatica" in str(texto).lower()
+                for texto in comment_texts
+            )
         )
     )
 
@@ -553,7 +564,9 @@ def inspect_existing_lyrics(file_path: str) -> dict:
             embedded_lang,
             embedded_source or comment_source,
             head_bilingue or ttml_bilingue,
-            "automatica"
+            tipo_ttml
+            if ttml_only and not embedded and tipo_ttml
+            else "automatica"
             if traducao_automatica
             else "humana"
             if head_bilingue or ttml_bilingue
@@ -578,7 +591,7 @@ def inspect_existing_lyrics(file_path: str) -> dict:
             )
 
             documento_sidecar = parse_ttml(texto_ttml_sidecar)
-            melhor_sidecar = _melhor_traducao_ttml(documento_sidecar)
+            melhor_sidecar = _melhor_traducao_ttml(documento_sidecar, alvo, auto_opt_in)
             idioma_ttml = str(documento_sidecar.language or "").strip().lower()
             if melhor_sidecar and "+" not in idioma_ttml:
                 idioma_ttml = f"{idioma_ttml}+{melhor_sidecar[0].lower()}"
@@ -2015,7 +2028,11 @@ async def process_retroactive_lyrics_async(
                 lambda caminho, extensao: (
                     _read_basic_tags(caminho, extensao),
                     _lyrics_lookup_hints(caminho),
-                    inspect_existing_lyrics(caminho),
+                    inspect_existing_lyrics(
+                        caminho,
+                        target_lang,
+                        bool(getattr(settings, "lyrics_auto_translation", False)),
+                    ),
                     extract_track_id(caminho),
                 ),
                 file_path,
@@ -2082,7 +2099,13 @@ async def process_retroactive_lyrics_async(
                 # A conversão local pode ter subido a existente p/
                 # bilíngue: as decisões abaixo leem o estado novo,
                 # não o de antes (senão buscaria/trocaria à toa).
-                lyrics_state = await rodar("scan", inspect_existing_lyrics, file_path)
+                lyrics_state = await rodar(
+                    "scan",
+                    inspect_existing_lyrics,
+                    file_path,
+                    target_lang,
+                    bool(getattr(settings, "lyrics_auto_translation", False)),
+                )
                 has_lyrics = lyrics_state["has_lyrics"]
                 is_bilingual = lyrics_state["is_bilingual"]
                 existing_lang = str(lyrics_state.get("language") or "").lower()
