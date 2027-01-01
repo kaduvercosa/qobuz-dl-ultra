@@ -550,6 +550,36 @@ class TestReferenciasPlaylist:
         dados = json.loads(links.read_text(encoding="utf-8"))["links"]
         assert dados == {"111": "Faixa 🅴.flac", "222": "faixa.flac"}
 
+    def test_grafia_que_resolve_para_o_mesmo_arquivo_reaponta(self, tmp_path):
+        # Volume que ignora maiúsculas (APFS padrão): ``faixa.flac``
+        # resolve p/ ``Faixa.flac``. O link simbólico simula a mesma
+        # resolução p/ o mesmo inode num volume sensível.
+        arquivo = _flac_com_tags(
+            tmp_path / "Faixa.flac",
+            {"TITLE": "Faixa", "ARTIST": "Artista", "RATING": "Explicit"},
+        )
+        try:
+            os.symlink(arquivo, tmp_path / "faixa.flac")
+        except OSError:
+            pytest.skip("symlink indisponível")
+        m3u = tmp_path / "Mix.m3u8"
+        m3u.write_text("#EXTM3U\nfaixa.flac\n", encoding="utf-8")
+        links = tmp_path / ".playlist_links.json"
+        links.write_text(json.dumps({"links": {"111": "faixa.flac"}}), encoding="utf-8")
+        settings = QobuzDLSettings(
+            default_folder=str(tmp_path), library_root=str(tmp_path)
+        )
+
+        stats = asyncio.run(
+            retro_tags.retag_directory(str(tmp_path), None, settings, offline=True)
+        )
+
+        assert stats["renamed"] == 1
+        assert (tmp_path / "Faixa 🅴.flac").exists()
+        assert m3u.read_text(encoding="utf-8") == "#EXTM3U\nFaixa 🅴.flac\n"
+        dados = json.loads(links.read_text(encoding="utf-8"))["links"]
+        assert dados == {"111": "Faixa 🅴.flac"}
+
     def test_nome_iniciado_por_cerquilha_nao_vira_comentario(self, tmp_path):
         arquivo = _flac_com_tags(
             tmp_path / "#Faixa.flac",

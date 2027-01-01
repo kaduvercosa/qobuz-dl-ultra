@@ -242,6 +242,24 @@ def _chave_caminho(path: Any) -> str:
     return os.path.normcase(os.path.abspath(str(path)))
 
 
+def _mesmo_caminho(a: Any, b: Any) -> bool:
+    """Mesmo arquivo conforme a resolução do sistema de arquivos.
+
+    Grafia exata (``normcase``) ou mesmo inode: em volume que ignora
+    maiúsculas (APFS padrão no macOS), ``faixa.flac`` resolve p/
+    ``Faixa.flac`` e ``samefile`` prova que é a mesma faixa; em
+    volume sensível, arquivos distintos que só diferem na caixa têm
+    inodes distintos e nunca se confundem. Sem dobrar a caixa
+    globalmente.
+    """
+    if _chave_caminho(a) == _chave_caminho(b):
+        return True
+    try:
+        return os.path.samefile(str(a), str(b))
+    except OSError:
+        return False
+
+
 def _subpastas(pasta: str) -> list[str]:
     try:
         nomes = sorted(os.listdir(pasta))
@@ -264,15 +282,14 @@ def _pastas_playlist_conhecidas(audio: str, raizes: Any) -> list[str]:
     mesmo com o `tags` rodando só na pasta do álbum.
     """
     pastas: list[str] = []
-    vistas: set[str] = set()
 
     def adicionar(pasta: Any) -> None:
         if not pasta:
             return
         absoluta = os.path.abspath(os.path.expanduser(str(pasta)))
-        chave = _chave_caminho(absoluta)
-        if chave not in vistas and os.path.isdir(absoluta):
-            vistas.add(chave)
+        if os.path.isdir(absoluta) and not any(
+            _mesmo_caminho(absoluta, vista) for vista in pastas
+        ):
             pastas.append(absoluta)
 
     def adicionar_raiz(raiz: Any) -> None:
@@ -304,21 +321,20 @@ def _pastas_playlist_conhecidas(audio: str, raizes: Any) -> list[str]:
 
 
 def _arquivos_referencia(audio: str, raizes: Any, arquivos: Any) -> list[str]:
+    achados: list[str] = []
+
+    def adicionar(caminho: str) -> None:
+        if os.path.lexists(caminho) and not any(
+            _mesmo_caminho(caminho, visto) for visto in achados
+        ):
+            achados.append(caminho)
+
     if arquivos is not None:
-        achados: list[str] = []
-        vistos: set[str] = set()
         for item in arquivos or ():
             caminho = item.get("arquivo") if isinstance(item, dict) else item
-            if not caminho:
-                continue
-            absoluto = os.path.abspath(str(caminho))
-            chave = _chave_caminho(absoluto)
-            if chave not in vistos and os.path.lexists(absoluto):
-                vistos.add(chave)
-                achados.append(absoluto)
+            if caminho:
+                adicionar(os.path.abspath(str(caminho)))
         return achados
-    achados = []
-    vistos = set()
     for pasta in _pastas_playlist_conhecidas(audio, raizes):
         try:
             nomes = sorted(os.listdir(pasta))
@@ -327,11 +343,7 @@ def _arquivos_referencia(audio: str, raizes: Any, arquivos: Any) -> list[str]:
         for nome in nomes:
             if nome != LINKS_FILENAME and not nome.lower().endswith((".m3u", ".m3u8")):
                 continue
-            caminho = os.path.join(pasta, nome)
-            chave = _chave_caminho(caminho)
-            if chave not in vistos and os.path.lexists(caminho):
-                vistos.add(chave)
-                achados.append(caminho)
+            adicionar(os.path.join(pasta, nome))
     return achados
 
 
@@ -389,7 +401,7 @@ def planejar_atualizacao_referencias(
     """
     antigo_abs = os.path.abspath(str(antigo))
     novo_abs = os.path.abspath(str(novo))
-    if _chave_caminho(antigo_abs) == _chave_caminho(novo_abs):
+    if _mesmo_caminho(antigo_abs, novo_abs):
         return [], ""
     plano: list[dict[str, Any]] = []
     nome_antigo = os.path.basename(antigo_abs)
@@ -436,9 +448,7 @@ def planejar_atualizacao_referencias(
             for chave, valor in list(links.items()):
                 if not isinstance(valor, str):
                     continue
-                if _chave_caminho(_resolver_referencia(valor, pasta)) == (
-                    _chave_caminho(antigo_abs)
-                ):
+                if _mesmo_caminho(_resolver_referencia(valor, pasta), antigo_abs):
                     links[chave] = _nova_referencia(valor, pasta, novo_abs)
                     mudou = True
             if mudou:
@@ -467,9 +477,7 @@ def planejar_atualizacao_referencias(
                 else:
                     conteudo, fim = linha, ""
                 resolvido = _caminho_da_linha_m3u(conteudo, pasta)
-                if resolvido is not None and _chave_caminho(resolvido) == (
-                    _chave_caminho(antigo_abs)
-                ):
+                if resolvido is not None and _mesmo_caminho(resolvido, antigo_abs):
                     linhas[indice] = _linha_m3u_nova(conteudo, pasta, novo_abs) + fim
                     mudou = True
             if mudou:
