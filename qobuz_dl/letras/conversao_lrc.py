@@ -856,6 +856,13 @@ def _mesclar_traducao_ttml(
         )
 
     reservadas = {_chave(verso) for verso in versos if _chave(verso)}
+    # xml:id é único no documento inteiro, mesmo quando a chave
+    # preferida do verso é itunes:key.
+    reservadas.update(
+        str(elemento.get("{http://www.w3.org/XML/1998/namespace}id"))
+        for elemento in raiz.iter()
+        if elemento.get("{http://www.w3.org/XML/1998/namespace}id")
+    )
     usados: set[int] = set()
     for ms_par, original, traducao in pares:
         candidatos = []
@@ -863,7 +870,12 @@ def _mesclar_traducao_ttml(
             if indice in usados:
                 continue
             texto_verso = " ".join("".join(verso.itertext()).split())
-            if texto_verso != " ".join(original.split()):
+            # Pontuação/caixa divergentes não descartam a mesclagem
+            # (perderia os tempos por palavra dos versos certos).
+            normalizar = lambda texto: re.sub(
+                r"[^0-9a-zà-ÿ]+", " ", texto.lower()
+            ).strip()
+            if normalizar(texto_verso) != normalizar(original):
                 continue
             begin = _begin_ms(str(verso.get("begin") or ""))
             distancia = abs(begin - ms_par) if begin is not None else 10**9

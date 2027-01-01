@@ -634,3 +634,27 @@ def test_mesclar_ttml_cobertura_ocorrencia_e_ids():
         )
         == ""
     )
+
+
+def test_mesclar_ttml_ids_e_pontuacao():
+    from qobuz_dl.letras.conversao_lrc import _mesclar_traducao_ttml
+
+    base = (
+        '<tt xmlns="http://www.w3.org/ns/ttml" '
+        'xmlns:itunes="http://music.apple.com/lyric-ttml-internal" '
+        'xml:lang="en"><body><div>'
+        '<p begin="1.000" end="3.000" itunes:key="V1" xml:id="L1">'
+        '<span begin="1.000" end="2.000">Hello</span> world.</p>'
+        '<p begin="5.000" end="7.000">Second line</p>'
+        "<p>sem tempo</p></div></body></tt>"
+    )
+    gravado = _mesclar_traducao_ttml(
+        base,
+        [(1000, "Hello world", "Olá mundo"), (5000, "Second line", "Segunda")],
+        "pt",
+    )
+    assert gravado.count('xml:id="L1"') == 1
+    assert 'for="V1"' in gravado
+    assert 'for="L2"' in gravado
+    assert '<span begin="1.000"' in gravado
+    assert "Segunda" in gravado
