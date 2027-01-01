@@ -54,11 +54,11 @@ def test_nada_ate_4s_linha_viva_aos_5s():
     vigia.tick()
     assert len(saida) == 1
     assert saida[0].startswith(
-        "\r\033[K[*] Aguardando: buscando capa · Apple · Álbum X"
+        "\n\r\033[K[*] Aguardando: buscando capa · Apple · Álbum X"
     )
     assert "há 5s" in saida[0]
     espera.concluir()
-    assert saida[-1] == "\r\033[K"  # limpa a viva, sem permanente
+    assert saida[-1] == "\r\033[K"  # limpa no lugar, sem \n extra nem permanente
 
 
 def test_limpar_linha_viva_antes_do_permanente_redesenha_no_tick():
@@ -128,7 +128,7 @@ def test_paralelo_agregado_uma_linha():
     ]
     relogio.avancar(42)
     vigia.tick()
-    vivas = [linha for linha in saida if linha.startswith("\r")]
+    vivas = [linha for linha in saida if "\r\033[K[*]" in linha]
     assert vivas and "3 esperas" in vivas[-1] and "mais antiga" in vivas[-1]
     for espera in esperas:
         espera.concluir()
@@ -483,7 +483,7 @@ def test_accent_rotulo_e_resto_padrao():
     relogio, saida = Relogio(), []
     vigia = _vigia(relogio, saida, cor=True, accent=(10, 20, 30))
     espera = vigia.iniciar("buscando capa", servico="Apple", espera_conhecida=30)
-    assert saida[0].startswith("\r\033[K\033[38;2;10;20;30m[*] Aguardando: \033[0m")
+    assert saida[0].startswith("\n\r\033[K\033[38;2;10;20;30m[*] Aguardando: \033[0m")
     espera.concluir()
     # Accent como texto "R;G;B" e objeto com escape.
     for accent in ("1;2;3", type("A", (), {"escape": "\033[35m"})(), "lixo"):
@@ -958,3 +958,244 @@ def test_arvore_paralela_sem_intercalacao_e_demora_real_avisa():
     assert texto.count("limite de requisições (429)") == texto.count("[*]")
     for linha in arvore:
         assert linha in texto
+
+
+# --- slot transitório único: local + núcleo + etapa, branco exato -----------
+def test_viva_branco_antes_atualiza_no_lugar_sem_salto():
+    relogio, saida = Relogio(), []
+    vigia = _vigia(relogio, saida)
+    espera = vigia.iniciar("buscando capa", servico="Apple")
+    relogio.avancar(5)
+    vigia.tick()
+    relogio.avancar(1)
+    vigia.tick()
+    relogio.avancar(1)
+    vigia.tick()
+    espera.concluir()
+    # Primeira vez: branco antes. Redesenhos: mesmo lugar, sem
+    # branco/salto. Limpeza no lugar: a próxima permanente
+    # ocupa a mesma linha, sem branco dentro do bloco.
+    assert saida[0].startswith("\n\r\033[K[*] ")
+    assert all(linha.startswith("\r\033[K[*] ") for linha in saida[1:-1])
+    assert saida[-1] == "\r\033[K"
+    assert "".join(saida).count("\n\n") == 0
+
+
+def test_nucleo_arbitrado_sem_duplicar_nem_apagar_local():
+    """Vigia do núcleo escreve pelo slot: com viva local na tela a
+    transitória/permanente dele não sai (mesma espera aninhada);
+    sem espera local, desenha e limpa no lugar, sem salto."""
+    relogio, saida = Relogio(), []
+    vigia = _vigia(relogio, saida)
+    espera = vigia.iniciar("buscando capa", servico="Apple")
+    relogio.avancar(5)
+    vigia.tick()
+    assert len(saida) == 1
+    vigia._escrever_do_nucleo("\r\033[K[*] Aguardando: MusicBrainz · 5s")
+    vigia._escrever_do_nucleo("[!] Aguardando: MusicBrainz · 30s\n")
+    vigia._escrever_do_nucleo("\r\033[K")
+    assert len(saida) == 1  # nada duplicou nem apagou a local
+    espera.concluir()
+    assert saida[-1] == "\r\033[K"
+    # Sem espera local: núcleo dono do slot, branco só antes.
+    vigia._escrever_do_nucleo("\n\r\033[K[*] Aguardando: MusicBrainz · 5s")
+    vigia._escrever_do_nucleo("\r\033[K[*] Aguardando: MusicBrainz · 6s")
+    vigia._escrever_do_nucleo("\r\033[K\n")
+    assert saida[-3].startswith("\n\r\033[K[*] ")
+    assert saida[-2].startswith("\r\033[K[*] ")
+    assert saida[-1] == "\r\033[K"
+    # Permanente do núcleo sem espera local sai uma vez, arbitrada.
+    vigia._escrever_do_nucleo("[!] Aguardando: MusicBrainz · 30s\n")
+    assert saida[-1] == "[!] Aguardando: MusicBrainz · 30s\n"
+
+
+def test_configurar_sincroniza_escritor_arbitrado_e_tty_resolvido():
+    reiniciar_demora_para_testes()
+    try:
+        saida: list[str] = []
+        configurar_demora(escrever=saida.append, tty=True, cor=False, largura=100)
+        from ultra_core import demora as _demora_nucleo
+
+        config_nucleo = _demora_nucleo.vigia_padrao().config
+        assert config_nucleo.tty is True
+        # Escritor do núcleo é o arbitrado, nunca o callback cru:
+        # transitória dele cai no mesmo slot/saída do vigia local.
+        config_nucleo.escrever("\r\033[K[*] Aguardando: MusicBrainz · 5s")
+        assert saida and saida[-1].startswith("\n\r\033[K[*] ")
+    finally:
+        reiniciar_demora_para_testes()
+
+
+def test_etapa_ativa_suprime_generica_mas_nao_espera_do_usuario():
+    relogio, saida = Relogio(), []
+    vigia = _vigia(relogio, saida, etapa_ativa=True)
+    espera = vigia.iniciar("buscando capa", servico="Apple")
+    relogio.avancar(6)
+    vigia.tick()
+    assert saida == []  # etapa inline dona da linha
+    espera.concluir()
+    login = vigia.iniciar(
+        "fazendo login", servico="Qobuz", aguardando_usuario=True, validade=300
+    )
+    relogio.avancar(6)
+    vigia.tick()
+    # Validade substitui a etapa na mesma linha, sem branco extra.
+    assert saida and saida[-1].startswith("\r\033[K[*] ")
+    assert "válido" in saida[-1]
+    login.concluir()
+
+
+def test_viva_nunca_ocupa_ultima_coluna():
+    relogio, saida = Relogio(), []
+    vigia = _vigia(relogio, saida, largura=40)
+    espera = vigia.iniciar(
+        "operação bem longa demais para a tela estreita do iPhone",
+        servico="Serviço",
+        item="Item também bem longo demais",
+        espera_conhecida=90,
+    )
+    assert saida
+    linha = saida[0].removeprefix("\n").removeprefix("\r\033[K")
+    assert len(linha) <= 39  # largura - 1: sem quebra no a-Shell
+    espera.concluir()
+
+
+def test_terminal_vivo_ashell_stderr_sem_tty(monkeypatch):
+    """a-Shell/iPad: stderr sem TTY não desliga a viva; log desliga."""
+    from qobuz_dl.auxiliares import demora
+
+    class _Fluxo:
+        def __init__(self, tty):
+            self._tty = tty
+
+        def isatty(self):
+            return self._tty
+
+        def fileno(self):
+            raise OSError("sem fd")
+
+    monkeypatch.setattr(demora.sys, "stderr", _Fluxo(False))
+    monkeypatch.setattr(demora.sys, "stdout", _Fluxo(False))
+    monkeypatch.setattr(demora, "_eh_ios", lambda: True)
+    assert demora._terminal_vivo() is True
+    monkeypatch.setattr(demora, "_eh_ios", lambda: False)
+    assert demora._terminal_vivo() is False
+    monkeypatch.setattr(demora.sys, "stdout", _Fluxo(True))
+    assert demora._terminal_vivo() is True
+
+
+def test_permanente_substitui_viva_na_mesma_linha_capa_salva():
+    """Foto: viva da capa vira ``Capa salva`` na mesma linha, sem
+    pular linha nem branco dentro do bloco."""
+    relogio, saida = Relogio(), []
+    vigia = _vigia(relogio, saida)
+    espera = vigia.iniciar("buscando capa", servico="Apple")
+    relogio.avancar(5)
+    vigia.tick()
+    vigia._escrever_permanente("[+] Capa salva")
+    espera.concluir()
+    texto = "".join(saida)
+    assert texto.startswith("\n\r\033[K[*] ")
+    assert "\r\033[K[+] Capa salva\n" in texto
+    assert "\n\n" not in texto
+    assert "\033[K\n" not in texto  # nenhum \n extra na transição
+
+
+@pytest.mark.skipif(
+    __import__("sys").platform == "win32",
+    reason="pipe do Windows não tem inode p/ simular o canal do a-Shell",
+)
+def test_pipe_usuario_ashell_nao_recebe_redesenho(monkeypatch):
+    """Canal de exibição do a-Shell (stdout/stderr mesmo pipe) ganha
+    viva; pipe do usuário p/ outro comando recebe texto limpo."""
+    import os as _os
+
+    from qobuz_dl.auxiliares import demora
+
+    leitura, escrita = _os.pipe()
+    leitura2, escrita2 = _os.pipe()
+    try:
+        monkeypatch.setattr(demora.sys, "stdout", _os.fdopen(_os.dup(escrita), "w"))
+        monkeypatch.setattr(demora.sys, "stderr", _os.fdopen(_os.dup(escrita), "w"))
+        monkeypatch.setattr(demora, "_eh_ios", lambda: True)
+        assert demora._terminal_vivo() is True
+        # stderr p/ outro comando: inode próprio, sem redesenho.
+        outro = _os.fdopen(_os.dup(escrita2), "w")
+        monkeypatch.setattr(demora.sys, "stderr", outro)
+        assert demora._terminal_vivo() is False
+    finally:
+        for fd in (leitura, escrita, leitura2, escrita2):
+            _os.close(fd)
+
+
+def test_json_etapa_ativa_nao_perde_evento():
+    relogio, saida, eventos = Relogio(), [], []
+    vigia = _vigia(
+        relogio, saida, json_modo=True, etapa_ativa=True, eventos=eventos.append
+    )
+    espera = vigia.iniciar("consultando perfil", servico="Qobuz")
+    relogio.avancar(6)
+    vigia.tick()
+    assert eventos and eventos[-1]["tipo"] == "aviso"
+    espera.concluir()
+
+
+def test_watch_permanente_do_nucleo_nao_some():
+    """Só espera do usuário local (watch): permanente do núcleo sai."""
+    relogio, saida = Relogio(), []
+    vigia = _vigia(relogio, saida)
+    vigia.iniciar("monitorando a pasta", aguardando_usuario=True)
+    vigia._escrever_do_nucleo("\r\033[K[*] Letra: Musixmatch · 5s")
+    assert saida and "Musixmatch" in saida[-1]
+    vigia._escrever_do_nucleo("[!] Letra: Musixmatch · 30s\n")
+    assert saida[-1] == "[!] Letra: Musixmatch · 30s\n"
+
+
+def test_rotulo_gigante_tela_estreita_cabe():
+    relogio, saida = Relogio(), []
+    vigia = _vigia(relogio, saida, largura=40)
+    espera = vigia.iniciar(
+        "executando hook",
+        servico="webhook.notificacoes.minhaempresa.com.br",
+        espera_conhecida=90,
+    )
+    assert saida
+    linha = saida[0].removeprefix("\n").removeprefix("\r\033[K")
+    assert len(linha) <= 39
+    espera.concluir()
+
+
+@pytest.mark.skipif(
+    __import__("sys").platform == "win32",
+    reason="pipe do Windows não tem inode p/ simular o canal do a-Shell",
+)
+def test_redirect_um_fluxo_mantem_viva_no_outro_ashell(monkeypatch, tmp_path):
+    """`watch > log`: stderr continua na tela e ganha viva;
+    `2> log`: stdout continua na tela (etapa inline segue viva)."""
+    import os as _os
+
+    from qobuz_dl import ui
+    from qobuz_dl.auxiliares import demora
+
+    leitura, escrita = _os.pipe()
+    try:
+
+        def canal():
+            return _os.fdopen(_os.dup(escrita), "w")
+
+        monkeypatch.setattr(demora, "_eh_ios", lambda: True)
+        monkeypatch.setattr(ui.sys, "platform", "ios")
+        with open(tmp_path / "log.txt", "w", encoding="utf-8") as log:
+            # stdout redirecionado: demora (stderr na tela) vive.
+            monkeypatch.setattr(demora.sys, "stdin", canal())
+            monkeypatch.setattr(demora.sys, "stderr", canal())
+            monkeypatch.setattr(demora.sys, "stdout", log)
+            assert demora._terminal_vivo() is True
+            # stderr redirecionado: etapa (stdout na tela) vive.
+            monkeypatch.setattr(ui.sys, "stdin", canal())
+            monkeypatch.setattr(ui.sys, "stdout", canal())
+            monkeypatch.setattr(ui.sys, "stderr", log)
+            assert ui._status_inline_supported() is True
+    finally:
+        _os.close(leitura)
+        _os.close(escrita)
