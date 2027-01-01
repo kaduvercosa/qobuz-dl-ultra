@@ -99,8 +99,9 @@ class _VivaTags:
     Mostra etapa/provedor/tempo da etapa ativa há mais tempo (e o teto
     dela, quando há -- capa Apple, 30 s), em uma linha física no
     stderr sem ocupar a última coluna (guia de 40 colunas no
-    iPhone/a-Shell), com accent só no rótulo. Some no bloco seguinte
-    (:meth:`registrar_bloco` limpa e reinicia a contagem) e nunca vira
+    iPhone/a-Shell), com accent só no rótulo e uma linha em branco
+    antes/depois; os ticks seguintes atualizam a mesma linha. Some no
+    bloco seguinte (:meth:`registrar_bloco` limpa e reinicia a contagem) e nunca vira
     linha permanente: o vigia de demora geral fica desligado durante
     o comando (ver ``retag_directory``). ``--quiet``/Atalho/JSON e
     pipe/log (sem TTY) não recebem linha nenhuma. Sem thread nova:
@@ -182,7 +183,7 @@ class _VivaTags:
 
     def _limpar(self) -> None:
         if self._linha:
-            self._emitir("\r\033[K")
+            self._emitir("\r\033[K\n")
             self._linha = False
 
     def _emitir(self, texto: str) -> None:
@@ -235,7 +236,8 @@ class _VivaTags:
             if self._cor and self._accent
             else f"{rotulo}{resto}"
         )
-        self._emitir("\r\033[K" + linha)
+        prefixo = "" if self._linha else "\n"
+        self._emitir(prefixo + "\r\033[K" + linha)
         self._linha = True
 
 
@@ -831,8 +833,6 @@ _RELEASE_LABELS = {
     "live": "álbum ao vivo",
     "compilation": "coletânea",
 }
-# Quantas faixas de um álbum entram na votação por consenso.
-_MAX_CONSENSUS_TRACKS = 40
 # Limite conservador para consultas simultâneas de metadados e capas.
 MAX_TAGS_WORKERS = 3
 
@@ -885,6 +885,7 @@ class CoverDecision(TypedDict):
     note: Optional[str]
     path: Optional[str]  # arquivo temporário já baixado, se houver
     used: bool
+    retry: bool  # falha transitória: não finalizar no progresso incremental
 
 
 class RetagStats(TypedDict):
@@ -905,30 +906,42 @@ class RetagStats(TypedDict):
     cover_outcomes: "collections.Counter[str]"
 
 
+def _apple_cover_failure_is_transient(reason: Optional[str]) -> bool:
+    """Classifica só o estado de busca, nunca nomes de candidatos recusados."""
+    texto = str(reason or "").strip().casefold()
+    if texto.startswith(
+        (
+            "busca de capa apple excedeu o prazo",
+            "apple api sem resposta válida:",
+            "capa apple pulada pelo diário de erros",
+        )
+    ):
+        return True
+    prefixo_imagem = "url da imagem não validada ("
+    if texto.startswith(prefixo_imagem):
+        # A validação da URL usa HEAD no núcleo. Seu motivo estruturado pode
+        # conter ReadTimeout/ConnectTimeout sem a seção geral de erros de rede.
+        tipo_falha = texto[len(prefixo_imagem) :].split(")", 1)[0]
+        return "timeout" in tipo_falha
+    # O núcleo anexa os detalhes de candidatos em ``; exemplos:``. Considere
+    # a marca explícita de erro de rede somente antes dessa seção; um álbum
+    # chamado "Timeout" não é uma falha transitória.
+    antes_dos_exemplos = texto.split("; exemplos:", 1)[0]
+    return "; erros de rede:" in antes_dos_exemplos
+
+
 async def _decide_album_cover(
     album: dict,
     http_session: httpx.AsyncClient,
     track_results: dict,
     trace: Optional[list] = None,
 ) -> CoverDecision:
-    """Escolhe UMA capa Apple para o álbum Qobuz inteiro.
+    """Escolhe uma capa Apple por álbum, sem repetir um miss por faixa.
 
-    1) Busca no nível do álbum (UPC e busca por álbum, com o tipo single/
-       álbum respeitado).
-    2) Sem resultado, consenso das faixas: cada faixa é pesquisada e a capa
-       que a maioria das faixas encontrou vale para todas (a faixa que a Apple
-       não localizou, ou localizou em outro lugar, herda a capa do álbum).
-       Só vale se pelo menos 2 faixas concordam e nenhuma outra capa empata.
-       NÃO é feito no modo estrito (o padrão, ver apple_certeza.py): maioria
-       não é certeza, e a faixa que não foi localizada herdaria uma capa que
-       ninguém confirmou para ela.
-    3) Sem consenso (coletâneas, faixas espalhadas por vários álbuns): sem
-       decisão por álbum, e cada faixa é avaliada sozinha (cada uma com a
-       prova de identidade: duração, posição, versão e imagem).
-
-    Devolve {"url", "source", "method", "note", "path", "used"}. Os resultados
-    por faixa obtidos na votação ficam em `track_results` (não se pesquisa
-    duas vezes).
+    Busca no nível do álbum (UPC e busca por álbum, respeitando single
+    versus álbum). O chamador memoiza também o resultado negativo por ID
+    do álbum e mantém a capa atual; só faixas sem identidade de álbum
+    confiável podem seguir pela busca individual.
     """
     from qobuz_dl.utils import find_apple_cover
 
@@ -939,6 +952,7 @@ async def _decide_album_cover(
         "note": None,
         "path": None,
         "used": False,
+        "retry": False,
     }
     artist = (album.get("artist") or {}).get("name", "")
     reason = None
@@ -970,43 +984,11 @@ async def _decide_album_cover(
             reason = result[2]
     except Exception as exc:
         reason = f"erro ({type(exc).__name__}: {exc})"
+        decision["retry"] = True
         logger.debug("Falha na busca de capa do álbum", exc_info=True)
 
-    from qobuz_dl import apple_certeza
-
-    items = (album.get("tracks") or {}).get("items") or []
-    if len(items) >= 2 and not apple_certeza.estrito_ativo():
-        votes: dict = {}
-        for item in items[:_MAX_CONSENSUS_TRACKS]:
-            try:
-                found = await _fetch_apple_cover_for_track(
-                    item,
-                    album,
-                    http_session,
-                    **({"trace": trace} if trace is not None else {}),
-                )
-            except Exception as exc:
-                found = (None, None, f"erro ({type(exc).__name__}: {exc})")
-            track_results[str(item.get("id"))] = found
-            if isinstance(found[0], str) and found[0].strip():
-                votes[found[0]] = votes.get(found[0], 0) + 1
-
-        ranked = sorted(votes.items(), key=lambda pair: -pair[1])
-        if (
-            ranked
-            and ranked[0][1] >= 2
-            and (len(ranked) == 1 or ranked[0][1] > ranked[1][1])
-        ):
-            decision.update(
-                {
-                    "url": ranked[0][0],
-                    "source": "Apple/iTunes",
-                    "method": f"consenso de {ranked[0][1]}/{len(items)} faixas",
-                }
-            )
-            return decision
-
     decision["note"] = reason
+    decision["retry"] = decision["retry"] or _apple_cover_failure_is_transient(reason)
     return decision
 
 
@@ -1333,7 +1315,7 @@ def _album_header_rows(album: dict, decision) -> list:
             )
         )
     elif decision is not None:
-        rows.append(("Capa", "sem capa única: cada faixa é avaliada separadamente"))
+        rows.append(("Capa", "busca única sem capa validada; a capa atual foi mantida"))
     return rows
 
 
@@ -2405,7 +2387,7 @@ async def _retag_directory_impl(
                     apple_cover_url = album_decision["url"]
                     apple_cover_source = album_decision.get("source")
                     apple_diagnostic = None
-                elif not tags_only:
+                elif not tags_only and not (album_key and album_decision is not None):
                     track_key = str(item.get("id") or track_id)
                     async with _lock_for(track_cover_locks, track_key):
                         cached = track_results.get(track_key)
@@ -2422,6 +2404,11 @@ async def _retag_directory_impl(
                         apple_diagnostic,
                     ) = cached
                     album_decision = None
+                elif album_decision is not None:
+                    apple_diagnostic = (
+                        album_decision.get("note")
+                        or "busca única por álbum sem capa validada; capa atual mantida"
+                    )
 
                 if tags_only:
                     # Modo só tags: a Apple não é consultada e a capa fica como está.
@@ -2430,11 +2417,18 @@ async def _retag_directory_impl(
                 elif (
                     not isinstance(apple_cover_url, str) or not apple_cover_url.strip()
                 ):
-                    cover_outcome = "not_found"
+                    cover_outcome = (
+                        "error"
+                        if album_decision and album_decision.get("retry")
+                        else "not_found"
+                    )
                     cover_status = (
                         apple_diagnostic or "nenhum candidato passou pelos filtros"
                     )
-                    stats["apple_not_found"] += 1
+                    if cover_outcome == "error":
+                        stats["apple_failed"] += 1
+                    else:
+                        stats["apple_not_found"] += 1
 
                 elif album_decision:
                     # Capa do álbum: baixada uma vez e reaproveitada pelas

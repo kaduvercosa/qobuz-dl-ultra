@@ -267,9 +267,9 @@ class TestCabecalhoDoAlbum:
             "Apple única para todas as faixas (consenso de 8/9 faixas)",
         )
 
-    def test_sem_url_explica_que_cada_faixa_e_avaliada_sozinha(self):
+    def test_sem_url_explica_que_a_busca_unica_por_album_nao_foi_validada(self):
         linhas = retro_tags._album_header_rows(self._album(), {"url": None})
-        assert "cada faixa é avaliada separadamente" in dict(linhas)["Capa"]
+        assert "busca única sem capa validada" in dict(linhas)["Capa"]
 
     def test_sem_titulo_nao_tem_cabecalho(self):
         assert retro_tags._album_header_rows({"id": "X"}, None) == []

@@ -38,6 +38,16 @@ publicar, renomeie a seção para a nova versão e a data.
   seguro/PR `auditoria/semanal` preservados, nunca merge automático.
 
 ### Adicionado
+- **Capa Apple única por álbum em `tags` (sem publicar):** a decisão do
+  álbum é memoizada por ID, inclusive miss, timeout e exceção; não há
+  nova busca Apple por faixa do mesmo álbum nem consenso por faixa, e a
+  capa atual é preservada. Faixas sem ID de álbum confiável continuam
+  podendo ser avaliadas individualmente. Falha transitória (timeout da
+  busca ou da validação da imagem, erro de rede, diário) marca o álbum
+  para repetir: o progresso incremental não finaliza essas faixas, sem
+  confundir nome de candidato recusado (ex.: álbum "Timeout") com falha.
+- **Linha viva de `tags`:** começa separada do bloco anterior, atualiza
+  a mesma linha e deixa um espaço antes do próximo resultado ao limpar.
 - **Atalho: vigia fecha o banner pela thread principal (sem
   publicar):** download direto travado, o fechamento forçado do
   vigia (thread de fundo) mandava `progress --done` da thread
