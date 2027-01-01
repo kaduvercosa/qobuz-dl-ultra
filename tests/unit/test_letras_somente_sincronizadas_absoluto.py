@@ -703,3 +703,17 @@ def test_mesclar_ttml_turco_caixa():
     gravado = _mesclar_traducao_ttml(base, [(1000, "Seni sevmek", "Amar você")], "pt")
     assert 'for="L1">Amar você' in gravado
     assert '<span begin="1.000"' in gravado
+
+
+def test_mesclar_ttml_verso_ingles_em_raiz_turca():
+    from qobuz_dl.letras.conversao_lrc import _mesclar_traducao_ttml
+
+    base = (
+        '<tt xmlns="http://www.w3.org/ns/ttml" xml:lang="tr"><body><div>'
+        '<p begin="1.000" end="3.000" xml:id="L1" xml:lang="en">'
+        '<span begin="1.000" end="2.000">I</span> MISS YOU</p>'
+        "<p>sem tempo</p></div></body></tt>"
+    )
+    gravado = _mesclar_traducao_ttml(base, [(1000, "I miss you", "Saudade")], "pt")
+    assert 'for="L1">Saudade' in gravado
+    assert '<span begin="1.000"' in gravado

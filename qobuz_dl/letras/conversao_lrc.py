@@ -864,13 +864,20 @@ def _mesclar_traducao_ttml(
         for elemento in raiz.iter()
         if elemento.get("{http://www.w3.org/XML/1998/namespace}id")
     )
-    idioma_ttml = str(
-        raiz.get("{http://www.w3.org/XML/1998/namespace}lang") or ""
-    ).lower()
+    pais = {filho: pai for pai in raiz.iter() for filho in pai}
 
-    def normalizar(texto: str) -> str:
+    def idioma_efetivo(elemento: Any) -> str:
+        atual = elemento
+        while atual is not None:
+            idioma = atual.get("{http://www.w3.org/XML/1998/namespace}lang")
+            if idioma:
+                return str(idioma).lower()
+            atual = pais.get(atual)
+        return ""
+
+    def normalizar(texto: str, idioma: str) -> str:
         texto = unicodedata.normalize("NFC", texto)
-        if idioma_ttml.split("-")[0] in ("tr", "az"):
+        if idioma.split("-")[0] in ("tr", "az"):
             texto = texto.replace("İ", "i").replace("I", "ı")
         return re.sub(
             r"[^\w\u0300-\u036f\u3099\u309a]+",
@@ -888,9 +895,10 @@ def _mesclar_traducao_ttml(
             texto_verso = " ".join("".join(verso.itertext()).split())
             # Pontuação/caixa divergentes não descartam a mesclagem
             # (perderia os tempos por palavra dos versos certos).
-            if not normalizar(original) or normalizar(texto_verso) != normalizar(
-                original
-            ):
+            idioma_verso = idioma_efetivo(verso)
+            if not normalizar(original, idioma_verso) or normalizar(
+                texto_verso, idioma_verso
+            ) != normalizar(original, idioma_verso):
                 continue
             begin = _begin_ms(str(verso.get("begin") or ""))
             distancia = abs(begin - ms_par) if begin is not None else 10**9
