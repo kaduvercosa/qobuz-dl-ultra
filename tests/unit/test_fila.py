@@ -729,7 +729,8 @@ def test_buscar_nome_consulta_a_api_com_o_app_id() -> None:
         assert url.startswith("https://www.qobuz.com/api.json/0.2/album/get?")
         assert "album_id=abc123" in url and "app_id=123456789" in url
         assert cabecalhos.get("X-app-id") == "123456789"
-        assert timeout == 3.0
+        # Prazo absoluto: a tentativa recebe só o que resta até o fim.
+        assert 2.9 < timeout <= 3.0
     finally:
         os.environ["QOBUZ_DL_FILA_REDE"] = "0"
         os.environ.pop("QOBUZ_DL_APP_ID", None)
@@ -1034,15 +1035,17 @@ def test_buscar_nome_timeout_e_total_incluindo_tentativa_sem_token(
     def abrir(pedido, timeout=0):
         prazos.append(timeout)
         if "X-user-auth-token" in dict(pedido.header_items()):
-            time.sleep(0.2)  # recusa lenta consome parte do prazo total
+            time.sleep(1.2)  # recusa lenta consome parte do prazo total
             raise urllib.error.HTTPError(
                 pedido.full_url, 400, "x", {}, io.BytesIO(b'{"message":"recusado"}')
             )
         return _Resposta({"title": "Esú", "artist": {"name": "Baco"}})
 
-    assert fila.buscar_nome(ALBUM, 0.3, abrir=abrir) == "Baco — Esú"
-    assert prazos[0] == 0.3
-    assert 0 < prazos[1] < 0.15  # só o que restou, nunca outro prazo inteiro
+    # Escala larga: no macOS/py3.10 o overhead da thread estourava a
+    # margem de 0,1 s da versão com prazo total de 0,3 s.
+    assert fila.buscar_nome(ALBUM, 2.0, abrir=abrir) == "Baco — Esú"
+    assert 1.9 < prazos[0] <= 2.0
+    assert 0 < prazos[1] < 1.0  # só o que restou, nunca outro prazo inteiro
 
     def abrir_timeout(pedido, timeout=0):
         raise TimeoutError("timed out")

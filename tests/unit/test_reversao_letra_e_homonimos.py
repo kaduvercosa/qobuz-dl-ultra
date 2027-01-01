@@ -128,7 +128,9 @@ def ambiente_retro(tmp_path, monkeypatch):
     monkeypatch.setattr(rt.ui, "emit", lambda texto="", end="\n": None)
     monkeypatch.setattr(rt, "LyricsEngine", _EngineQueGrava)
     monkeypatch.setattr(rt, "extract_track_id", lambda p: "123")
-    monkeypatch.setattr(rt, "inspect_existing_lyrics", lambda p: _estado_automatica())
+    monkeypatch.setattr(
+        rt, "inspect_existing_lyrics", lambda p, *_a: _estado_automatica()
+    )
 
     async def sem_qobuz(cli, tid, language=None):
         return None
@@ -220,7 +222,9 @@ async def test_reversao_nao_apaga_traducao_compartilhada(tmp_path, monkeypatch):
     monkeypatch.setattr(rt.ui, "emit", lambda texto="", end="\n": None)
     monkeypatch.setattr(rt, "LyricsEngine", _EngineMista)
     monkeypatch.setattr(rt, "extract_track_id", lambda p: "123")
-    monkeypatch.setattr(rt, "inspect_existing_lyrics", lambda p: _estado_automatica())
+    monkeypatch.setattr(
+        rt, "inspect_existing_lyrics", lambda p, *_a: _estado_automatica()
+    )
 
     async def sem_qobuz(cli, tid, language=None):
         return None

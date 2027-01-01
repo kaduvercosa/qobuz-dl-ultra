@@ -504,6 +504,7 @@ def ler_letra_gravada(file_path: str) -> dict[str, str]:
         "idioma": "",
         "bilingue": "",
         "fonte": "",
+        "tipo_traducao": "",
     }
     candidatas_principal: list[tuple[int, str, str]] = []
     candidatas_campo: list[tuple[int, str, str]] = []
@@ -543,6 +544,12 @@ def ler_letra_gravada(file_path: str) -> dict[str, str]:
                     dados["bilingue"] = texto.strip()
                 elif nome == "LYRICS_SOURCE":
                     dados["fonte"] = texto.strip()
+                elif nome == "COMMENT" and any(
+                    "tradução automática" in str(valor).lower()
+                    or "traducao automatica" in str(valor).lower()
+                    for valor in valores or []
+                ):
+                    dados["tipo_traducao"] = "automatica"
         elif ext == ".mp3":
             audio_id3 = id3.ID3(file_path)
             principais_uslt = 0
@@ -576,6 +583,13 @@ def ler_letra_gravada(file_path: str) -> dict[str, str]:
                     dados["idioma"] = texto.strip().lower()
                 elif desc == "LYRICS_BILINGUAL":
                     dados["bilingue"] = texto.strip()
+            for comm in audio_id3.getall("COMM"):
+                texto_comm = str(getattr(comm, "text", "") or "").lower()
+                if (
+                    "tradução automática" in texto_comm
+                    or "traducao automatica" in texto_comm
+                ):
+                    dados["tipo_traducao"] = "automatica"
     except Exception as exc:  # letra ilegível nunca derruba o retroativo
         logger.debug("Letra gravada ilegível em %s: %s", file_path, exc)
     if candidatas_principal:
@@ -1306,8 +1320,23 @@ def converter_letra_existente(
             )
         return False
 
-    if quer_lrc_emb and _precisa_subir(
-        principal, marcado_bilingue=bilingue_marcado_principal
+    # Principal plain (ex.: bilíngue sem tempos) só sai se a
+    # sincronizada cobre todos os versos dela; sidecar monolíngue
+    # da tradução não apaga o original plain embutido.
+    plain_principal = [
+        (0, linha.strip())
+        for linha in str(gravada["principal"] or "").splitlines()
+        if linha.strip() and not linhas_lrc(linha)
+    ]
+    cobertura_melhor = _cobertura_textos(linhas_lrc(melhor_lrc, word_sync=word_sync))
+    plain_coberta = all(
+        cobertura_melhor[texto] >= quantidade
+        for texto, quantidade in _cobertura_textos(plain_principal).items()
+    )
+    if (
+        quer_lrc_emb
+        and plain_coberta
+        and _precisa_subir(principal, marcado_bilingue=bilingue_marcado_principal)
     ):
         novas_tags["LYRICS"] = melhor_lrc
         if not bilingue and offset_colapsou_origem:
@@ -1545,6 +1574,18 @@ def converter_letra_existente(
                     derivada = derivar_de_principal(
                         melhor_lrc,
                         idioma=idioma_bilingue or gravada["idioma"],
+                        tipo_traducao=(
+                            gravada.get("tipo_traducao", "")
+                            or (
+                                "automatica"
+                                if re.search(
+                                    r"\[tr:\s*autom[aá]tica\s*\]",
+                                    sidecar_lrc,
+                                    re.IGNORECASE,
+                                )
+                                else ""
+                            )
+                        ),
                         traducao=(gravada["campo_texto"] or None)
                         if campo_compativel
                         and not bilingue

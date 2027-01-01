@@ -182,8 +182,10 @@ class TestWatchDirectoryDebounce:
 
         monkeypatch.setattr(watcher, "inject_lyrics_retroactively", inject_falso)
 
+        # Janela larga: sob carga (CI/macOS) o sleep entre eventos
+        # estourava 0.05s e a janela fechava antes do 2º arquivo.
         task = asyncio.create_task(
-            watcher.watch_directory(str(tmp_path), debounce_seconds=0.05)
+            watcher.watch_directory(str(tmp_path), debounce_seconds=0.5)
         )
         await asyncio.sleep(0.02)  # deixa o Observer ser registrado
 
@@ -191,10 +193,10 @@ class TestWatchDirectoryDebounce:
         assert handler is not None
 
         handler.on_created(_evento(str(tmp_path / "01.flac")))
-        await asyncio.sleep(0.01)
+        await asyncio.sleep(0.05)
         handler.on_created(_evento(str(tmp_path / "02.flac")))  # dentro da janela
 
-        await self._rodar_e_encerrar(task)
+        await self._rodar_e_encerrar(task, espera=0.8)
 
         # As duas faixas caem na MESMA pasta (tmp_path) -- uma única
         # chamada de retro-tagging pra essa pasta, não duas.

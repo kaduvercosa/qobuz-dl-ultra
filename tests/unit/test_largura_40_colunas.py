@@ -239,7 +239,7 @@ def test_relatorio_do_lyrics_cabe_em_40_colunas(colunas, monkeypatch, tmp_path):
     monkeypatch.setattr(
         rt,
         "inspect_existing_lyrics",
-        lambda p: {
+        lambda p, *_a: {
             "has_lyrics": False,
             "is_bilingual": False,
             "is_synced": False,
