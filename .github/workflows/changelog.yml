@@ -130,16 +130,20 @@ jobs:
         run: |
           set -euo pipefail
 
-          TAG_PREVIOUS="$(git describe --tags --abbrev=0 "$TAG^" 2>/dev/null || true)"
+          if [[ -f ".changelog-action/tools/gerar_changelog.py" ]]; then
+            GERADOR_DIR=".changelog-action/tools"
+          else
+            GERADOR_DIR="tools"
+          fi
 
-          if [[ -z "$TAG_PREVIOUS" ]]; then
-            echo "Não foi possível encontrar a tag anterior a $TAG."
-            echo "Para a primeira release, defina uma tag inicial ou trate esse caso no workflow."
-            exit 1
+          TAG_PREVIOUS="$(GERADOR_DIR="$GERADOR_DIR" python -c 'import os, sys; sys.path.insert(0, os.environ["GERADOR_DIR"]); import gerar_changelog as g; print(g._tag_anterior(sys.argv[1]) or g.REF_RAIZ)' "$TAG")"
+
+          if [[ "$TAG_PREVIOUS" == "__raiz__" ]]; then
+            echo "::notice::Primeira release: changelog desde o início do histórico."
           fi
 
           echo "tag=$TAG_PREVIOUS" >> "$GITHUB_OUTPUT"
-          echo "Tag anterior: $TAG_PREVIOUS"
+          echo "Início do changelog: $TAG_PREVIOUS"
 
       - name: Gerar changelog
         env:
