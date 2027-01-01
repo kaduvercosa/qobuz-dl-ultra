@@ -605,3 +605,63 @@ def test_ambos_lrc_pt_automatica_e_ttml_en_humana(tmp_path):
     assert "ola mundo" in lrc
     assert "hello world" in ttml
     assert FLAC(caminho)["LYRICS_LANG"][0] == "es+pt"
+    # Resultado continua o do LRC (retroativo não desfaz a melhora).
+    assert resultado["language"] == "es+pt"
+
+
+def test_ambos_ttml_pt_humana_existente_nao_e_sobrescrito(tmp_path):
+    # LRC embutido es+en + TTML embutido es+pt humano do Qobuz:
+    # candidata PT automática com offset melhora o LRC, mas a
+    # reserva EN não sobrescreve o TTML PT já gravado.
+    from mutagen.flac import FLAC
+
+    caminho = _flac_com_letra(
+        tmp_path, lang="es+en", fonte="BiniLyrics", texto=_bil(_ES, _EN)
+    )
+    ttml_pt = (
+        '<tt xmlns="http://www.w3.org/ns/ttml" '
+        'xmlns:itunes="http://music.apple.com/lyric-ttml-internal" '
+        'xml:lang="es"><head><metadata>'
+        '<iTunesMetadata xmlns="http://music.apple.com/lyric-ttml-internal">'
+        "<translations>"
+        '<translation type="subtitle" xml:lang="pt-BR">'
+        '<text for="L1">ola mundo</text></translation>'
+        "</translations></iTunesMetadata></metadata></head>"
+        '<body><div><p begin="00:01.000" end="00:04.000" '
+        'itunes:key="L1">hola mundo</p></div></body></tt>'
+    )
+    audio = FLAC(caminho)
+    audio["LYRICS_TTML"] = [ttml_pt]
+    audio.save()
+    motor = _motor_real(
+        {
+            "_provider_qobuz": _cand_real(_bil(_ES, _EN), "Qobuz", "es+en", "humana"),
+            "_provider_unison": _cand_real(
+                "[offset:200]\n" + _bil(_ES, _PT),
+                "Unison",
+                "es+pt",
+                "automatica",
+            ),
+        },
+        formato="ambos",
+        local="embutida",
+        auto=True,
+    )
+    motor._inject_metadata = le.LyricsEngine._inject_metadata.__get__(motor)
+    motor._save_lrc_file = le.LyricsEngine._save_lrc_file.__get__(motor)
+    resultado = motor.fetch_and_inject(
+        str(caminho),
+        "Artista",
+        "Faixa",
+        "Album",
+        lyrics_format="ambos",
+        lyrics_location="embutida",
+        better_than=4,
+        current_translation_kind="humana",
+        current_language="es+en",
+        forcar=True,
+    )
+    assert resultado["success"] is True
+    assert FLAC(caminho)["LYRICS_LANG"][0] == "es+pt"
+    ttml_final = FLAC(caminho)["LYRICS_TTML"][0]
+    assert "ola mundo" in ttml_final and "hello" not in ttml_final
