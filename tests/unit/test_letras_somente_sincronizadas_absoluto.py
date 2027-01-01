@@ -1031,3 +1031,22 @@ def test_devin167_unsynced_sai_na_normalizacao_por_linha(tmp_path):
     audio = FLAC(str(caminho))
     assert "<00:" not in audio["LYRICS"][0]
     assert "UNSYNCEDLYRICS" not in audio
+
+
+def test_devin167_unsynced_multivalor_preserva_segundo(tmp_path):
+    caminho = _flac(
+        tmp_path,
+        {
+            "LYRICS": "[00:01.00]<00:01.00>Hello\n[00:05.00]<00:05.00>Goodbye",
+        },
+    )
+    audio = FLAC(str(caminho))
+    audio["UNSYNCEDLYRICS"] = ["Hello\nGoodbye", "[00:01.00]Bonjour"]
+    audio.save()
+    conversao_lrc.converter_letra_existente(
+        str(caminho), formato="lrc", local="embutida", word_sync=False
+    )
+    assert FLAC(str(caminho))["UNSYNCEDLYRICS"] == [
+        "Hello\nGoodbye",
+        "[00:01.00]Bonjour",
+    ]

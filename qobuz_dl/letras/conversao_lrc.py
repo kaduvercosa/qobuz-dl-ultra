@@ -505,6 +505,7 @@ def ler_letra_gravada(file_path: str) -> dict[str, str]:
         "bilingue": "",
         "fonte": "",
         "tipo_traducao": "",
+        "unsynced_preservar": "",
     }
     candidatas_principal: list[tuple[int, str, str]] = []
     candidatas_campo: list[tuple[int, str, str]] = []
@@ -513,8 +514,15 @@ def ler_letra_gravada(file_path: str) -> dict[str, str]:
         if not texto.strip():
             return
         sincronizada = _tem_sincronia(texto)
-        if nome == "UNSYNCEDLYRICS" and not sincronizada:
-            dados["unsynced"] = dados["unsynced"] or texto
+        if nome == "UNSYNCEDLYRICS":
+            if sincronizada:
+                # Valor sincronizado na mesma chave: apagar a chave
+                # inteira perderia essa versão; preserva tudo.
+                dados["unsynced_preservar"] = "1"
+            else:
+                dados["unsynced"] = (
+                    f"{dados['unsynced']}\n{texto}" if dados["unsynced"] else texto
+                )
         # 0 sincronizada LYRICS, 1 sincronizada UNSYNCED,
         # 2 plain LYRICS, 3 plain UNSYNCED.
         prioridade = (0 if sincronizada else 2) + (1 if nome == "UNSYNCEDLYRICS" else 0)
@@ -533,7 +541,10 @@ def ler_letra_gravada(file_path: str) -> dict[str, str]:
                 nome = str(chave).upper()
                 texto = str(valores[0]) if valores else ""
                 if nome in ("LYRICS", "UNSYNCEDLYRICS") and texto.strip():
-                    _registrar_principal(nome, texto)
+                    # FLAC multivalor: todos os valores contam p/
+                    # cobertura/preservação, não só o primeiro.
+                    for valor in valores or []:
+                        _registrar_principal(nome, str(valor))
                 elif nome == "LYRICS_TTML" and texto.strip():
                     dados["ttml_embutido"] = texto
                 elif _CAMPO_RE.fullmatch(nome) and texto.strip():
@@ -674,7 +685,11 @@ def remover_unsynced_plain(file_path: str) -> bool:
     é plain e fica.
     """
     gravada = ler_letra_gravada(file_path)
-    if not gravada.get("unsynced") or not _tem_sincronia(gravada.get("principal", "")):
+    if (
+        not gravada.get("unsynced")
+        or gravada.get("unsynced_preservar")
+        or not _tem_sincronia(gravada.get("principal", ""))
+    ):
         return False
     # Só sai se a principal sincronizada cobre todos os versos do
     # plain, incluindo repetições: tradução exclusiva guardada em
@@ -1758,6 +1773,7 @@ def converter_letra_existente(
     if (
         quer_lrc_emb
         and gravada.get("unsynced")
+        and not gravada.get("unsynced_preservar")
         and "LYRICS" in novas_tags
         and all(
             _cobertura_textos(linhas_lrc(str(novas_tags["LYRICS"])))[texto]
