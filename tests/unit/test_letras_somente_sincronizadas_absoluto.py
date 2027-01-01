@@ -845,3 +845,47 @@ def test_devin167_campo_simultaneo_nao_recebe_original(tmp_path):
     campo = FLAC(str(caminho))["LYRICS-PT"][0]
     assert "Second line" not in campo
     assert "Olá mundo" in campo and "Segunda linha" in campo
+
+
+def test_devin167_campo_repetido_segunda_ocorrencia(tmp_path):
+    ttml = (
+        '<tt xmlns="http://www.w3.org/ns/ttml" '
+        'xmlns:itunes="http://music.apple.com/lyric-ttml-internal" xml:lang="en">'
+        "<head><metadata>"
+        '<iTunesMetadata xmlns="http://music.apple.com/lyric-ttml-internal">'
+        '<translations><translation type="subtitle" xml:lang="pt-BR">'
+        '<text for="L2">repetido traduzido</text></translation></translations>'
+        "</iTunesMetadata></metadata></head><body><div>"
+        '<p begin="1.000" end="3.000" itunes:key="L1">repeat</p>'
+        '<p begin="9.000" end="11.000" itunes:key="L2">repeat</p>'
+        "</div></body></tt>"
+    )
+    caminho = _flac(
+        tmp_path,
+        {
+            "LYRICS": "[00:01.00]repeat\n[00:05.00]repeat",
+            "LYRICS_TTML": ttml,
+            "LYRICS-PT": "repetido traduzido",
+        },
+    )
+    conversao_lrc.converter_letra_existente(
+        str(caminho), formato="lrc", local="embutida", idioma_alvo="pt"
+    )
+    assert FLAC(str(caminho))["LYRICS-PT"][0].startswith("[00:05.00]")
+
+
+def test_devin167_campo_sem_correspondencia_nao_apaga(tmp_path):
+    caminho = _flac(
+        tmp_path,
+        {
+            "LYRICS": "[00:01.00]different\n[00:05.00]other",
+            "LYRICS_LANG": "en+pt",
+            "LYRICS_BILINGUAL": "1",
+            "LYRICS_TTML": TTML_SYNC,
+            "LYRICS-PT": "tradução exclusiva",
+        },
+    )
+    conversao_lrc.converter_letra_existente(
+        str(caminho), formato="lrc", local="embutida", idioma_alvo="pt"
+    )
+    assert FLAC(str(caminho))["LYRICS-PT"][0] == "tradução exclusiva"
