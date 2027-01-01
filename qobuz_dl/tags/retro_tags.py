@@ -182,7 +182,7 @@ class _VivaTags:
 
     def _limpar(self) -> None:
         if self._linha:
-            self._emitir("\r\033[K")
+            self._emitir("\r\033[K\n")
             self._linha = False
 
     def _emitir(self, texto: str) -> None:
@@ -235,7 +235,8 @@ class _VivaTags:
             if self._cor and self._accent
             else f"{rotulo}{resto}"
         )
-        self._emitir("\r\033[K" + linha)
+        prefixo = "" if self._linha else "\n"
+        self._emitir(prefixo + "\r\033[K" + linha)
         self._linha = True
 
 
