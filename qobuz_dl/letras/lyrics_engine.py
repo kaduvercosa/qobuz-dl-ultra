@@ -1397,7 +1397,12 @@ class LyricsEngine(_nucleo.LyricsEngine):
             # Sincronizada entrou no embutido: duplicado plain
             # UNSYNCEDLYRICS sai (upgrade seguro).
             try:
-                _remover_unsynced_plain_local(str(args_lista[0]))
+                _remover_unsynced_plain_local(
+                    str(args_lista[0]),
+                    substituta_gravada=bool(
+                        len(args_lista) >= 2 and str(args_lista[1] or "").strip()
+                    ),
+                )
             except Exception:
                 pass
         return resultado
