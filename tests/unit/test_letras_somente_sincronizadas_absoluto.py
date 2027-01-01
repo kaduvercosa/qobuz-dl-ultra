@@ -365,3 +365,80 @@ def test_extract_qobuz_remove_plain_original_e_traducao():
     assert extraido["plain"] == ""
     assert "Hello world" in extraido["synced"]
     assert extraido["translations"] == []
+
+
+def test_ttml_so_embutido_grava_sem_lrc(tmp_path):
+    caminho = _flac(tmp_path, {})
+    eng = LyricsEngine(session=MagicMock(), settings=QobuzDLSettings())
+    assert eng._inject_metadata(str(caminho), "", texto_ttml=TTML_SYNC) is True
+    assert "begin=" in FLAC(str(caminho))["LYRICS_TTML"][0]
+    caminho2 = _flac(tmp_path, {}, nome="outra.flac")
+    assert eng._inject_metadata(str(caminho2), "", texto_ttml=TTML_PLAIN) is False
+    assert "LYRICS_TTML" not in FLAC(str(caminho2))
+
+
+def test_campo_plain_outro_idioma_nao_sai_sem_substituta(tmp_path):
+    caminho = _flac(
+        tmp_path,
+        {
+            "LYRICS": "[00:01.00]Hello world\n[00:01.00]Olá mundo",
+            "LYRICS-LANGUAGE": "en+pt",
+            "LYRICS-BILINGUAL": "1",
+            "LYRICS-ES": "Hola mundo",
+        },
+    )
+    conversao_lrc.converter_letra_existente(
+        str(caminho), formato="lrc", local="embutida"
+    )
+    assert FLAC(str(caminho))["LYRICS-ES"][0] == "Hola mundo"
+
+
+def test_ttml_misto_nao_copia_verso_sem_tempo(tmp_path):
+    caminho = _flac(tmp_path, {"LYRICS_TTML": TTML_PLAIN})
+    misto = (
+        '<tt xmlns="http://www.w3.org/ns/ttml" xml:lang="en"><body><div>'
+        '<p begin="1.000" end="3.000">Hello world</p>'
+        "<p>verso sem tempo</p></div></body></tt>"
+    )
+    (tmp_path / "faixa.ttml").write_text(misto, encoding="utf-8")
+    conversao_lrc.converter_letra_existente(
+        str(caminho), formato="ttml", local="embutida"
+    )
+    gravado = FLAC(str(caminho))["LYRICS_TTML"][0]
+    assert "Hello world" in gravado
+    assert "verso sem tempo" not in gravado
+
+
+def test_lrcred_fraca_album_correto_vence_duracao():
+    busca = {
+        "hits": [
+            {
+                "isrc": "BRXXX2600010",
+                "title": "HIGH",
+                "artist": "PRISCILLA",
+                "album": "Coletânea",
+                "duration": 132,
+            },
+            {
+                "isrc": "BRXXX2600011",
+                "title": "HIGH",
+                "artist": "PRISCILLA",
+                "album": "Álbum",
+                "duration": 133,
+            },
+        ]
+    }
+    ttml = (
+        '<tt xmlns="http://www.w3.org/ns/ttml" xml:lang="en"><body><div>'
+        '<p begin="1.000" end="3.000">verso</p></div></body></tt>'
+    )
+    eng = _engine_lrcred(
+        {
+            "https://lrc.red/search.json": busca,
+            "https://lrc.red/s/BRXXX2600010.ttml": ttml.replace("verso", "coletanea"),
+            "https://lrc.red/s/BRXXX2600011.ttml": ttml.replace("verso", "album certo"),
+        }
+    )
+    candidata = eng._provider_lrcred(_query(isrc=None))
+    assert candidata is not None
+    assert "album certo" in candidata.text

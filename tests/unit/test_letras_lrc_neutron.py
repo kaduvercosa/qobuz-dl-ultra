@@ -1355,7 +1355,7 @@ def test_core_antigo_nao_impede_undo_da_conversao_local(tmp_path, monkeypatch):
     )
 
     assert alterou is True
-    assert "conversão local preservada" in mensagem
+    assert "derivados só pela conversão local" in mensagem
     assert chamadas_core == []
     assert journal.recorded > 0
 

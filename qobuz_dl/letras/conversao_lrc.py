@@ -864,7 +864,11 @@ def converter_letra_existente(
         if not candidata.sincronizada:
             # TTML plain nunca é fonte nem origem p/ outro destino.
             continue
-        if not ttml_origem:
+        if not ttml_origem and all(
+            linha.inicio_ms is not None for linha in candidata.linhas
+        ):
+            # Documento misto não é copiado inteiro: verso sem
+            # tempo não entra; renderiza o modelo filtrado.
             ttml_origem = texto_ttml
         estruturada = estruturada or candidata
         if estruturada_lrc is None:
@@ -1193,7 +1197,17 @@ def converter_letra_existente(
         campo_plain = not _tem_sincronia(gravada["campo_texto"])
         if campo_plain:
             substituta = ""
-            if estruturada is not None and estruturada.tem_traducao:
+            idioma_substituta = (
+                str(getattr(estruturada, "idioma_traducao", "") or "").lower()
+                if estruturada is not None
+                else ""
+            )
+            mesmo_idioma = bool(
+                idioma_campo
+                and idioma_substituta
+                and _idioma_compativel(idioma_campo, idioma_substituta)
+            )
+            if estruturada is not None and estruturada.tem_traducao and mesmo_idioma:
                 linhas_traducao = [
                     f"{_marca(max(0, int(linha.inicio_ms)))}"
                     f"{_PALAVRA_RE.sub('', str(linha.traducao)).strip()}"
@@ -1204,7 +1218,11 @@ def converter_letra_existente(
             if substituta and _tem_sincronia(substituta):
                 novas_tags[gravada["campo_nome"]] = substituta
                 alteracoes.append("campo de tradução sincronizado")
-            elif bilingue and ("LYRICS" in novas_tags or bilingue_marcado_principal):
+            elif (
+                bilingue
+                and mesmo_idioma
+                and ("LYRICS" in novas_tags or bilingue_marcado_principal)
+            ):
                 novas_tags[gravada["campo_nome"]] = None
                 alteracoes.append("campo plain removido (bilíngue sincronizada)")
         elif not word_sync and _PALAVRA_RE.search(gravada["campo_texto"]):
@@ -1254,7 +1272,19 @@ def converter_letra_existente(
                 try:
                     from ultra_core.letras.ttml import renderizar_ttml
 
-                    texto_ttml = renderizar_ttml(estruturada, fonte=gravada["fonte"])
+                    filtrada = replace(
+                        estruturada,
+                        linhas=tuple(
+                            linha
+                            for linha in estruturada.linhas
+                            if linha.inicio_ms is not None
+                        ),
+                    )
+                    try:
+                        texto_ttml = renderizar_ttml(filtrada, fonte=gravada["fonte"])
+                    except TypeError:
+                        # Núcleo antigo sem ``fonte``: renderiza igual.
+                        texto_ttml = renderizar_ttml(filtrada)
                 except Exception:
                     texto_ttml = ""
         if texto_ttml.strip():

@@ -531,6 +531,15 @@ def _normalizar_candidata(
             normalizada.estruturada = estruturada
         except Exception:
             return None
+    # Núcleo antigo não declara identidade na candidata: ela viaja
+    # como atributo e precisa sobreviver às cópias (replace só copia
+    # campos declarados), senão a 2ª validação perde a prova forte.
+    for chave in ("isrc", "upc", "duration", "track", "artist", "album"):
+        if hasattr(candidate, chave):
+            try:
+                setattr(normalizada, chave, getattr(candidate, chave))
+            except Exception:
+                pass
     try:
         normalizada._identidade_forte = forte
     except Exception:
@@ -1111,8 +1120,14 @@ class LyricsEngine(_nucleo.LyricsEngine):
                 str(args_lista[1] or ""), word_sync=self._word_sync()
             )
             if not linhas:
-                return False
-            args_lista[1] = limpo or _texto_linhas_local(linhas)
+                # TTML só embutido: principal vazia + documento
+                # sincronizado em texto_ttml é entrega válida.
+                ttml = str(kwargs.get("texto_ttml") or "")
+                if str(args_lista[1] or "").strip() or "begin=" not in ttml:
+                    return False
+                args_lista[1] = ""
+            else:
+                args_lista[1] = limpo or _texto_linhas_local(linhas)
         if kwargs.get("texto_traducao"):
             linhas_traducao = _linhas_lrc_local(
                 str(kwargs["texto_traducao"]), word_sync=False
@@ -1164,8 +1179,14 @@ class LyricsEngine(_nucleo.LyricsEngine):
                 str(args_lista[1] or ""), word_sync=self._word_sync()
             )
             if not linhas:
-                return False
-            args_lista[1] = limpo or _texto_linhas_local(linhas)
+                # TTML só embutido: principal vazia + documento
+                # sincronizado em texto_ttml é entrega válida.
+                ttml = str(kwargs.get("texto_ttml") or "")
+                if str(args_lista[1] or "").strip() or "begin=" not in ttml:
+                    return False
+                args_lista[1] = ""
+            else:
+                args_lista[1] = limpo or _texto_linhas_local(linhas)
         metodo = getattr(super(), "_save_lrc_file", None)
         return metodo(*args_lista, **kwargs) if callable(metodo) else False
 
@@ -1317,7 +1338,7 @@ class LyricsEngine(_nucleo.LyricsEngine):
             duracao_q = float(getattr(query, "duration", None) or 0)
         except (TypeError, ValueError):
             duracao_q = 0.0
-        ordenados: list[tuple[int, float, dict[str, Any]]] = []
+        ordenados: list[tuple[int, int, float, dict[str, Any]]] = []
         for hit in hits:
             if not isinstance(hit, dict):
                 continue
@@ -1378,9 +1399,13 @@ class LyricsEngine(_nucleo.LyricsEngine):
                 if duracao_q > 0 and duracao_hit is not None
                 else 999.0
             )
-            ordenados.append((0 if forte else 1, diferenca, identidade))
-        for _prioridade, _diferenca, identidade in sorted(
-            ordenados, key=lambda item: (item[0], item[1])
+            album_q = str(getattr(query, "album", "") or "").strip().lower()
+            album_exato = bool(album and album_q and album.strip().lower() == album_q)
+            ordenados.append(
+                (0 if forte else 1, 0 if album_exato else 1, diferenca, identidade)
+            )
+        for _prioridade, _album, _diferenca, identidade in sorted(
+            ordenados, key=lambda item: (item[0], item[1], item[2])
         )[:5]:
             forte = _prioridade == 0
             resposta_doc = adapter._get(

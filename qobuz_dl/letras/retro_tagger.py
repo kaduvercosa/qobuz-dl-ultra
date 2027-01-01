@@ -1220,7 +1220,15 @@ def _aplicar_derivados_sem_trava(
                 )
             except (TypeError, ValueError):
                 suporta_word_sync = False
-            if word_sync and not suporta_word_sync:
+            if not suporta_only_synced:
+                # Núcleo antigo sem a restrição copiaria TTML/sidecar
+                # plain p/ outro destino: conversão local já fez os
+                # destinos escolhidos só com sincronizada.
+                partes.append(
+                    "núcleo antigo sem only_synced_lyrics; "
+                    "derivados só pela conversão local"
+                )
+            elif word_sync and not suporta_word_sync:
                 partes.append(
                     "núcleo antigo sem suporte a lyrics_word_sync; "
                     "conversão local preservada"
