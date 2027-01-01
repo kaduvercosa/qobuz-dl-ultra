@@ -38,6 +38,16 @@ publicar, renomeie a seção para a nova versão e a data.
   seguro/PR `auditoria/semanal` preservados, nunca merge automático.
 
 ### Adicionado
+- **Capa Apple única por álbum em `tags` (sem publicar):** a decisão do
+  álbum é memoizada por ID, inclusive miss, timeout e exceção; não há
+  nova busca Apple por faixa do mesmo álbum nem consenso por faixa, e a
+  capa atual é preservada. Faixas sem ID de álbum confiável continuam
+  podendo ser avaliadas individualmente. Falha transitória (timeout da
+  busca ou da validação da imagem, erro de rede, diário) marca o álbum
+  para repetir: o progresso incremental não finaliza essas faixas, sem
+  confundir nome de candidato recusado (ex.: álbum "Timeout") com falha.
+- **Linha viva de `tags`:** começa separada do bloco anterior, atualiza
+  a mesma linha e deixa um espaço antes do próximo resultado ao limpar.
 - **Atalho: vigia fecha o banner pela thread principal (sem
   publicar):** download direto travado, o fechamento forçado do
   vigia (thread de fundo) mandava `progress --done` da thread
@@ -87,7 +97,20 @@ publicar, renomeie a seção para a nova versão e a data.
   várias marcas agora são ordenadas cronologicamente de forma estável
   antes do pareamento. Refrões repetidos alinham cada ocorrência sem
   deslocar verso/tradução; pares no mesmo instante mantêm sua ordem.
-- **Letras LRC/Neutron como padrão de verdade (na `master` ainda não lançada; a 2.8.3 do PyPI segue como estava):** padrão `lyrics_format=lrc`, `lyrics_location=embutida` e `lyrics_word_sync=false` em settings/tabela/`config completar`/assistente/`config preferencias`/`doctor`, e `fetch_lyrics` nasce ligado (só `false` explícito desliga; config de exemplo completo, com `lyrics_word_sync=false` e tradução automática opt-in desligada). Existente monolíngue sobe p/ LRC bilíngue intercalada com timestamps iguais: tradução sincronizada de outra fonte vence a monolíngue mesmo de rank pior (humana vence automática, automática só com opt-in), e sem rede a conversão local usa TTML embutido/sidecar, campo de tradução separado e sidecar `.lrc` já gravados, corrigindo tradução com timestamps diferentes e removendo sincronização por palavra/letra (principal e sidecar, candidata recém-gravada inclusive) com word-sync desligado -- o Neutron só lê LRC linha por linha; word-sync só fica com `lyrics_word_sync=true` explícito. No `lyrics --force`, candidata nova que não serve não rebaixa a atual (bilíngue só sai por bilíngue, sincronizada só por sincronizada) e a existente é convertida localmente; TTML não vence com o padrão LRC (principal intercalada é o destino, TTML existente fica preservado como fonte). Explícito `ttml`/`ambos` é preservado, destino fora da escolha nunca é tocado/apagado, vazio/ambíguo nunca apaga existente, sidecar é usado/completado conforme o destino, idempotente, com `--dry-run` em cópia e `--undo` cobrindo áudio/sidecars. Pin do ultra-core inalterado (`>=0.10.6,<0.11`, compatível com o 0.10.8 publicado). Na mesma fatia, imports do `tags_journal` pelo caminho canônico (`qobuz_dl.tags`) p/ o mypy voltar a enxergar os tipos (alias legado dinâmico gerava 8 erros novos no job de tipos).
+- **Letras LRC/Neutron como padrão de verdade (na `master` ainda não lançada; a 2.8.3 do PyPI segue como estava):** padrão `lyrics_format=lrc`, `lyrics_location=embutida` e `lyrics_word_sync=false` em settings/tabela/`config completar`/assistente/`config preferencias`/`doctor`, e `fetch_lyrics` nasce ligado (só `false` explícito desliga; config de exemplo completo, com `lyrics_word_sync=false` e tradução automática opt-in desligada). Existente monolíngue sobe p/ LRC bilíngue intercalada com timestamps iguais: tradução sincronizada de outra fonte vence a monolíngue mesmo de rank pior (humana vence automática, automática só com opt-in), e sem rede a conversão local usa TTML embutido/sidecar, campo de tradução separado e sidecar `.lrc` já gravados, corrigindo tradução com timestamps diferentes e removendo sincronização por palavra/letra (principal e sidecar, candidata recém-gravada inclusive) com word-sync desligado -- o Neutron só lê LRC linha por linha; word-sync só fica com `lyrics_word_sync=true` explícito. No `lyrics --force`, candidata nova que não serve não rebaixa a atual (bilíngue só sai por bilíngue, sincronizada só por sincronizada) e a existente é convertida localmente; TTML não vence com o padrão LRC (principal intercalada é o destino, TTML existente fica preservado como fonte). Explícito `ttml`/`ambos` é preservado, destino fora da escolha nunca é tocado/apagado, vazio/ambíguo nunca apaga existente, sidecar é usado/completado conforme o destino, idempotente, com `--dry-run` em cópia e `--undo` cobrindo áudio/sidecars. Pin do ultra-core inalterado (`>=0.10.6,<0.11`, compatível com o ultra-core publicado na faixa; validado também com o 0.10.9). Na mesma fatia, imports do `tags_journal` pelo caminho canônico (`qobuz_dl.tags`) p/ o mypy voltar a enxergar os tipos (alias legado dinâmico gerava 8 erros novos no job de tipos).
+- **Changelog da primeira release (sem publicar):** sem tag anterior, o
+  workflow reutilizável sinaliza o início do histórico e o gerador coleta
+  todos os commits desde o commit raiz, comparando os arquivos contra a
+  árvore vazia, sem tag-base artificial. A revisão Git termina em `--`,
+  evitando que uma tag com nome igual a uma pasta seja interpretada como
+  caminho. A tag anterior é a alcançável mais próxima do commit da
+  release (menor intervalo, todos os pais), excluindo tags no próprio
+  commit, sem escolher uma antiga só pelo nome/prefixo `v`. O workflow
+  resolve o gerador compartilhado em `.changelog-action/tools` quando
+  chamado por outro repositório e o modelo colável segue idêntico. O CI
+  testa o `ultra-core` editável fixado no SHA revisado
+  `d4e741b213a4882e8e555cfb8592a4e69ad31468`, sem alterar o pin de
+  runtime `ultra-core>=0.10.6,<0.11`.
 - **DEBUG sem despejar transporte HTTP/2 (na `master` ainda não lançada):** os loggers `hpack` e `h2` entram na lista dos ruidosos mantidos em WARNING mesmo com DEBUG explícito da aplicação, p/ não despejar valores de URL assinada/cabeçalhos no log; regressão cobre DEBUG explícito e os loggers filhos (`hpack.hpack`, `httpcore.http2`).
 - **Compatibilidade com o ultra-core 0.10.8 (na `master` ainda não lançada; sem tag/release/PyPI/wiki):** o shim `qobuz_dl/letras/mxm_traducao.py` não importa mais `_VOCABLE_RE` explicitamente -- o núcleo novo trocou a regex de vocalizações por segmentação linear (`_VOCABLE_SYLLABLES`/`_token_vocable`) e o import quebrava a coleta de testes/CI com o pin `ultra-core>=0.10.6,<0.11` resolvendo p/ 0.10.8. O shim segue reexportando o que a versão instalada tiver, antiga ou nova, com regressão cobrindo `is_vocable_only`. Na mesma correção: a ponte do diário de erros tipa os nomes do núcleo como opcionais (o mypy com o 0.10.8 recusava o ramo do núcleo antigo, que segue suportado) e os testes do `_mxm_meta` (identidade nova do matcher), do respiro depois da caixa (um branco só nas duas versões) e do `--delay` (registro no vigia, sem mockar o `asyncio.sleep` global) valem com o núcleo antigo e com o novo, pin inalterado.
 - **Resumo de fallback consistente (na `master` ainda não lançada):** contagem e qualidade do diagnóstico agora usam o mesmo conjunto — somente faixas realmente baixadas com fallback — sem misturar a qualidade das demais faixas do álbum.
