@@ -2450,7 +2450,9 @@ class TestDevin171Novos:
         organizer.undo_run(str(config))
         mix_a = root / "A" / "Mix.m3u8"
         assert mix_a.exists()
-        assert "../Artista/A/01. Intro 🅴.flac" in mix_a.read_text(encoding="utf-8")
+        assert "../Artista/A/01. Intro 🅴.flac" in mix_a.read_text(
+            encoding="utf-8"
+        ).replace("\\", "/")
 
         (root / "A" / "01. Intro.flac").unlink()
         organizer.undo_run(str(config))
