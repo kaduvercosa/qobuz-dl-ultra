@@ -446,8 +446,24 @@ def _mesclar_ttml_textos(antes: str, depois: str) -> str | None:
             total = total * 60 + numero
         return total
 
-    def linhas(raiz: Any) -> dict[str, tuple[str, float | None]]:
-        resultado: dict[str, tuple[str, float | None]] = {}
+    def texto_cantado(elemento: Any) -> str:
+        # Tradução/romanização inline (ttm:role) não é verso cantado.
+        partes = [elemento.text or ""]
+        for filho in elemento:
+            papel = str(
+                filho.get("{http://www.w3.org/ns/ttml#metadata}role")
+                or filho.get("role")
+                or ""
+            ).lower()
+            if not papel.startswith(
+                ("x-translation", "x-roman", "translation", "transliteration", "roman")
+            ):
+                partes.append(texto_cantado(filho))
+            partes.append(filho.tail or "")
+        return " ".join("".join(partes).split()).lower()
+
+    def linhas(raiz: Any) -> list[tuple[str, str, float | None]]:
+        resultado: list[tuple[str, str, float | None]] = []
         for elemento in raiz.iter():
             if local(elemento.tag) != "p":
                 continue
@@ -457,25 +473,41 @@ def _mesclar_ttml_textos(antes: str, depois: str) -> str | None:
                 or elemento.get("{http://www.w3.org/XML/1998/namespace}id")
             )
             if chave:
-                texto = " ".join("".join(elemento.itertext()).split()).lower()
-                resultado[chave] = (texto, segundos(str(elemento.get("begin") or "")))
+                resultado.append(
+                    (
+                        chave,
+                        texto_cantado(elemento),
+                        segundos(str(elemento.get("begin") or "")),
+                    )
+                )
         return resultado
 
     linhas_antes = linhas(raiz_antes)
     linhas_depois = linhas(raiz_depois)
     # Chave é posicional (L1, L2...): verso inserido desloca as
-    # seguintes. Remapeia pelo verso (texto + tempo), nunca pela
-    # chave antiga crua.
+    # seguintes e tempos podem deslocar entre versões. Alinha pela
+    # sequência de versos cantados; verso repetido exige tempo
+    # próximo p/ desambiguar.
+    import difflib
+    from collections import Counter
+
+    textos_antes = [texto for _c, texto, _b in linhas_antes]
+    textos_depois = [texto for _c, texto, _b in linhas_depois]
+    contagem = Counter(textos_antes) + Counter(textos_depois)
     mapa: dict[str, str] = {}
-    for chave_antes, (texto, begin) in linhas_antes.items():
-        candidatas = [
-            chave
-            for chave, (texto_novo, begin_novo) in linhas_depois.items()
-            if texto_novo == texto
-            and (begin is None or begin_novo is None or abs(begin_novo - begin) < 0.01)
-        ]
-        if len(candidatas) == 1:
-            mapa[chave_antes] = candidatas[0]
+    matcher = difflib.SequenceMatcher(None, textos_antes, textos_depois, autojunk=False)
+    for bloco in matcher.get_matching_blocks():
+        for deslocamento in range(bloco.size):
+            chave_antes, texto, begin = linhas_antes[bloco.a + deslocamento]
+            chave_depois, _texto, begin_novo = linhas_depois[bloco.b + deslocamento]
+            if (
+                contagem[texto] > 2
+                and begin is not None
+                and begin_novo is not None
+                and abs(begin_novo - begin) > 1.0
+            ):
+                continue
+            mapa[chave_antes] = chave_depois
     presentes = {
         str(elemento.get(xml_lang) or "").lower()
         for elemento in raiz_depois.iter()

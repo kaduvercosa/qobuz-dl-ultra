@@ -1007,3 +1007,41 @@ def test_mescla_ttml_remapeia_verso_inserido():
     mesclado = le._mesclar_ttml_textos(antes, depois)
     assert mesclado is not None
     assert 'for="L3">auf wiedersehen' in mesclado
+
+
+def test_mescla_ttml_anotacao_inline_e_deslocamento():
+    # Mesmo verso com romanização inline num documento e tempos
+    # deslocados 0,28s: a tradução de extra é preservada.
+    antes = (
+        '<tt xmlns="http://www.w3.org/ns/ttml" '
+        'xmlns:itunes="http://music.apple.com/lyric-ttml-internal" '
+        'xmlns:ttm="http://www.w3.org/ns/ttml#metadata" xml:lang="es">'
+        "<head><metadata>"
+        '<iTunesMetadata xmlns="http://music.apple.com/lyric-ttml-internal">'
+        "<translations>"
+        '<translation type="subtitle" xml:lang="de">'
+        '<text for="L1">hallo</text><text for="L2">auf wiedersehen</text>'
+        "</translation></translations></iTunesMetadata></metadata></head>"
+        "<body><div>"
+        '<p begin="00:01.000" end="00:02.000" itunes:key="L1">hola'
+        '<span ttm:role="x-roman" xml:lang="es-Latn">ola</span></p>'
+        '<p begin="00:04.000" end="00:05.000" itunes:key="L2">adios</p>'
+        "</div></body></tt>"
+    )
+    depois = (
+        '<tt xmlns="http://www.w3.org/ns/ttml" '
+        'xmlns:itunes="http://music.apple.com/lyric-ttml-internal" '
+        'xml:lang="es"><head><metadata>'
+        '<iTunesMetadata xmlns="http://music.apple.com/lyric-ttml-internal">'
+        "<translations>"
+        '<translation type="subtitle" xml:lang="pt-BR">'
+        '<text for="L1">ola</text><text for="L2">adeus</text></translation>'
+        "</translations></iTunesMetadata></metadata></head>"
+        "<body><div>"
+        '<p begin="00:01.280" end="00:02.280" itunes:key="L1">hola</p>'
+        '<p begin="00:04.280" end="00:05.280" itunes:key="L2">adios</p>'
+        "</div></body></tt>"
+    )
+    mesclado = le._mesclar_ttml_textos(antes, depois)
+    assert mesclado is not None
+    assert "auf wiedersehen" in mesclado and "hallo" in mesclado
