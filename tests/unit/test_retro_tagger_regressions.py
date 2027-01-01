@@ -30,7 +30,7 @@ async def test_status_sem_alteracao_usa_prefixo_neutro(tmp_path, monkeypatch):
     monkeypatch.setattr(
         rt,
         "inspect_existing_lyrics",
-        lambda p: {
+        lambda p, *_a: {
             "has_lyrics": True,
             "is_bilingual": False,
             "is_synced": True,

@@ -442,7 +442,9 @@ def test_ttml_copiado_preserva_idioma_regional_pt_pt(tmp_path, monkeypatch):
     original = '<tt xml:lang="pt-PT"><head></head><body></body></tt>'
     with open(sidecar, "w", encoding="utf-8") as arquivo:
         arquivo.write(original)
-    monkeypatch.setattr(rt, "inspect_existing_lyrics", lambda _path: {"language": "pt"})
+    monkeypatch.setattr(
+        rt, "inspect_existing_lyrics", lambda _path, *_a: {"language": "pt"}
+    )
 
     rt._corrigir_ttml_derivado(
         caminho,

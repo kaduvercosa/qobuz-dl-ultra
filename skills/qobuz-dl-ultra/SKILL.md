@@ -51,8 +51,12 @@ no PyPI e o que a `master` tem além da tag (na última sincronização,
   monolíngue sobe p/ bilíngue de timestamps iguais (tradução de outra
   fonte ou conversão local em `letras/conversao_lrc.py` de TTML/campo
   separado/sidecar, `--force` inclusive, sem rebaixar nem apagar
-  destino fora da escolha); ponte de ranking tipo-antes-de-rank no
-  motor local até o núcleo igualar.
+  destino fora da escolha); ponte de hierarquia no motor local até
+  o núcleo igualar: alvo humana > alvo automática opt-in > EN
+  humana (reserva) > outra > monolíngue, antes do rank; padrão
+  ausente `pt-BR`, explícito preservado (conta não vence, assistente
+  não sobrescreve), existente `es+en` sobe sem `--force`, `--force`
+  sem rebaixar e `tags` sinaliza letra fora do alvo.
 - **Capas**: adaptadores Apple/iTunes próprios em `qobuz_dl/apple/` sobre
   a base do núcleo; reaproveitamento por álbum/playlist/faixa com aviso
   único, capa personalizada nunca sobrescrita. Busca com teto total de

@@ -4293,7 +4293,7 @@ class Download:
         if getattr(self, "fetch_lyrics", False) and hasattr(self, "lyrics_engine"):
 
             async def _letras_qobuz() -> tuple:
-                idioma = getattr(self.settings, "lyrics_translation_lang", "pt")
+                idioma = getattr(self.settings, "lyrics_translation_lang", "pt-BR")
                 if idioma:
                     original, traducao_json = await asyncio.gather(
                         self._fetch_qobuz_lyrics_json(track_metadata["id"]),
@@ -4928,7 +4928,7 @@ class Download:
                             getattr(self.settings, "lyrics_word_sync", False)
                         ),
                         idioma_alvo=str(
-                            getattr(self.settings, "lyrics_translation_lang", "pt")
+                            getattr(self.settings, "lyrics_translation_lang", "pt-BR")
                             or ""
                         ),
                         only_synced=bool(

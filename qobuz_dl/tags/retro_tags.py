@@ -1212,6 +1212,42 @@ def changed_tag_keys(before_text, after_text) -> list:
     ]
 
 
+def _sinal_letra_fora_do_alvo(tags: Any, settings: Any) -> Any:
+    """``Par`` de aviso quando a letra gravada está fora do alvo.
+
+    O ``tags`` não mexe na letra: só sinaliza (ex.: existente
+    ``es+en`` com alvo ``pt-BR``) e aponta o comando ``lyrics``,
+    que sobe a letra pela hierarquia sem --force. Sem letra, sem
+    idioma conhecido, tradução desligada ou alvo já presente:
+    nenhum sinal.
+    """
+    alvo = str(getattr(settings, "lyrics_translation_lang", "") or "").strip()
+    if not alvo or not getattr(settings, "fetch_translation", True):
+        return None
+    if not isinstance(tags, dict):
+        return None
+
+    def _valor(chave: str) -> str:
+        bruto = tags.get(chave)
+        if isinstance(bruto, (list, tuple)):
+            bruto = bruto[0] if bruto else ""
+        return str(bruto or "").strip()
+
+    if not _valor("LYRICS"):
+        return None
+    idioma = _valor("LYRICS_LANG").lower()
+    partes = {
+        parte.strip().split("-")[0] for parte in idioma.split("+") if parte.strip()
+    }
+    partes.discard("unknown")
+    if not partes or alvo.lower().split("-")[0] in partes:
+        return None
+    return ui.Par(
+        "Letra",
+        f"{idioma} fora do alvo {alvo}: rode `lyrics` p/ buscar tradução",
+    )
+
+
 def _file_state(tags_changed: bool, cover_changed: bool, attention: bool):
     """(cor, texto) do resultado do arquivo: verde / amarelo / cinza."""
     if tags_changed and cover_changed:
@@ -2407,6 +2443,16 @@ async def _retag_directory_impl(
                             if calcular_replaygain
                             else []
                         ),
+                        *(
+                            [sinal]
+                            if (
+                                sinal := _sinal_letra_fora_do_alvo(
+                                    resultado["after_text"], settings
+                                )
+                            )
+                            is not None
+                            else []
+                        ),
                     ],
                     diffs=(
                         diff_campos(resultado["before_text"], resultado["after_text"])
@@ -2909,6 +2955,9 @@ async def _retag_directory_impl(
             detalhes += _cover_detail_lines(
                 cover_outcome, cover_source, cover_status, ap.largura
             )
+            sinal_letra = _sinal_letra_fora_do_alvo(after_text, settings)
+            if sinal_letra is not None:
+                detalhes.append(sinal_letra)
             # Progresso antes do bloco: o arquivo já foi gravado; se o
             # pipe fechar ao imprimir, a retomada não repete o concluído.
             if track_progress:

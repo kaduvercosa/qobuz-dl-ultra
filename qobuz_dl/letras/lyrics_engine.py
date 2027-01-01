@@ -22,11 +22,12 @@ numa versão futura, quando os imports apontarem direto para
 
 from __future__ import annotations
 
+import contextvars as _contextvars
 import inspect as _inspect
 import re as _re
 import sys as _sys
 import types as _types
-from typing import Any
+from typing import Any, ClassVar
 
 from ultra_core.letras import engine as _nucleo
 from ultra_core.letras.engine import (
@@ -172,6 +173,12 @@ ENV_MXM_ISRC = "QOBUZ_DL_MXM_ISRC"
 # bilíngue (sem campo LYRICS-<LANG> duplicado). Quando o núcleo novo
 # corrigir na origem, esta correção vira no-op (detectado == metadado).
 _IDIOMAS_INDEFINIDOS = {"", "unknown", "translated", "und", "unk", "zxx"}
+# Estado da cascata em curso (idioma da letra gravada e candidata de
+# reserva), por chamada: o motor é compartilhado entre faixas em
+# paralelo, então nada disso pode morar na instância.
+_CASCATA: _contextvars.ContextVar = _contextvars.ContextVar(
+    "qobuz_cascata_letra", default=None
+)
 _TAG_TEMPO_RE = _re.compile(r"\[[^\]]*\]|<\d{1,3}:\d{2}(?:[.:]\d{1,3})?>")
 
 
@@ -409,6 +416,168 @@ def corrigir_idioma_candidata(candidate: Any) -> Any:
         return candidate
 
 
+def _mesclar_ttml_textos(antes: str, depois: str) -> str | None:
+    """Novo TTML + traduções humanas extras do anterior (ou None)."""
+    import copy
+    import xml.etree.ElementTree as ET
+
+    xml_lang = "{http://www.w3.org/XML/1998/namespace}lang"
+    itunes_ns = "http://music.apple.com/lyric-ttml-internal"
+    ET.register_namespace("", "http://www.w3.org/ns/ttml")
+    ET.register_namespace("itunes", itunes_ns)
+
+    def local(tag: str) -> str:
+        return tag.rsplit("}", 1)[-1]
+
+    try:
+        raiz_antes = ET.fromstring(antes)
+        raiz_depois = ET.fromstring(depois)
+    except ET.ParseError:
+        return None
+
+    def segundos(valor: str) -> float | None:
+        partes = valor.strip().split(":")
+        try:
+            numeros = [float(parte) for parte in partes]
+        except ValueError:
+            return None
+        total = 0.0
+        for numero in numeros:
+            total = total * 60 + numero
+        return total
+
+    def texto_cantado(elemento: Any) -> str:
+        # Tradução/romanização inline (ttm:role) não é verso cantado.
+        partes = [elemento.text or ""]
+        for filho in elemento:
+            papel = str(
+                filho.get("{http://www.w3.org/ns/ttml#metadata}role")
+                or filho.get("role")
+                or ""
+            ).lower()
+            if not papel.startswith(
+                ("x-translation", "x-roman", "translation", "transliteration", "roman")
+            ):
+                partes.append(texto_cantado(filho))
+            partes.append(filho.tail or "")
+        return " ".join("".join(partes).split()).lower()
+
+    def linhas(raiz: Any) -> list[tuple[str, str, float | None]]:
+        resultado: list[tuple[str, str, float | None]] = []
+        for elemento in raiz.iter():
+            if local(elemento.tag) != "p":
+                continue
+            chave = (
+                elemento.get(f"{{{itunes_ns}}}key")
+                or elemento.get("id")
+                or elemento.get("{http://www.w3.org/XML/1998/namespace}id")
+            )
+            if chave:
+                resultado.append(
+                    (
+                        chave,
+                        texto_cantado(elemento),
+                        segundos(str(elemento.get("begin") or "")),
+                    )
+                )
+        return resultado
+
+    linhas_antes = linhas(raiz_antes)
+    linhas_depois = linhas(raiz_depois)
+    # Chave é posicional (L1, L2...): verso inserido desloca as
+    # seguintes e tempos podem deslocar entre versões. Alinha pela
+    # sequência de versos cantados; verso repetido exige tempo
+    # próximo p/ desambiguar.
+    # Alinhamento por programação dinâmica: texto igual casa,
+    # diferença de tempo penaliza (repetição inserida perto não
+    # rouba a ocorrência original no horário exato), lacuna custa.
+    n_antes, n_depois = len(linhas_antes), len(linhas_depois)
+    pontuacao = [[0.0] * (n_depois + 1) for _ in range(n_antes + 1)]
+    escolha = [[""] * (n_depois + 1) for _ in range(n_antes + 1)]
+    for i in range(1, n_antes + 1):
+        pontuacao[i][0] = pontuacao[i - 1][0] - 3.0
+        escolha[i][0] = "antes"
+    for j in range(1, n_depois + 1):
+        pontuacao[0][j] = pontuacao[0][j - 1] - 3.0
+        escolha[0][j] = "depois"
+    for i in range(1, n_antes + 1):
+        _chave, texto, begin = linhas_antes[i - 1]
+        for j in range(1, n_depois + 1):
+            _chave_nova, texto_novo, begin_novo = linhas_depois[j - 1]
+            opcoes = [
+                (pontuacao[i - 1][j] - 3.0, "antes"),
+                (pontuacao[i][j - 1] - 3.0, "depois"),
+            ]
+            if texto and texto == texto_novo:
+                diferenca = (
+                    abs(begin_novo - begin)
+                    if begin is not None and begin_novo is not None
+                    else 0.0
+                )
+                opcoes.append(
+                    (pontuacao[i - 1][j - 1] + 10.0 - min(diferenca, 5.0), "casa")
+                )
+            pontuacao[i][j], escolha[i][j] = max(opcoes)
+    mapa: dict[str, str] = {}
+    i, j = n_antes, n_depois
+    while i > 0 or j > 0:
+        passo = escolha[i][j]
+        if passo == "casa":
+            mapa[linhas_antes[i - 1][0]] = linhas_depois[j - 1][0]
+            i -= 1
+            j -= 1
+        elif passo == "antes":
+            i -= 1
+        else:
+            j -= 1
+    presentes = {
+        str(elemento.get(xml_lang) or "").lower()
+        for elemento in raiz_depois.iter()
+        if local(elemento.tag) == "translation"
+    }
+    extras = []
+    for elemento in raiz_antes.iter():
+        if local(elemento.tag) != "translation":
+            continue
+        idioma = str(elemento.get(xml_lang) or "").lower()
+        if not idioma or idioma in presentes:
+            continue
+        if str(elemento.get("automaticallyCreated") or "").lower() == "true":
+            continue  # só humana extra é preservada
+        referencias = {
+            str(filho.get("for") or "")
+            for filho in elemento.iter()
+            if local(filho.tag) == "text" and filho.get("for")
+        }
+        if referencias and not referencias <= set(mapa):
+            continue  # sem alinhamento seguro das linhas
+        copia = copy.deepcopy(elemento)
+        for filho in copia.iter():
+            if local(filho.tag) == "text" and filho.get("for") in mapa:
+                filho.set("for", mapa[str(filho.get("for"))])
+        extras.append(copia)
+    if not extras:
+        return None
+    container = next(
+        (
+            elemento
+            for elemento in raiz_depois.iter()
+            if local(elemento.tag) == "translations"
+        ),
+        None,
+    )
+    if container is None:
+        head = next((e for e in raiz_depois.iter() if local(e.tag) == "head"), None)
+        if head is None:
+            return None
+        metadata = ET.SubElement(head, "{http://www.w3.org/ns/ttml}metadata")
+        itunes_meta = ET.SubElement(metadata, f"{{{itunes_ns}}}iTunesMetadata")
+        container = ET.SubElement(itunes_meta, f"{{{itunes_ns}}}translations")
+    for extra in extras:
+        container.append(extra)
+    return ET.tostring(raiz_depois, encoding="unicode")
+
+
 class LyricsEngine(_nucleo.LyricsEngine):
     """Motor de letras do núcleo com os padrões do qobuz-dl-ultra."""
 
@@ -467,15 +636,14 @@ class LyricsEngine(_nucleo.LyricsEngine):
 
         self._prefetch_local = _threading.local()
 
-    # Prioridade da tradução sobre o rank da fonte (ponte local até o
-    # núcleo igualar): letra sincronizada COM tradução (humana, depois
-    # automática) vence a monolíngue já gravada mesmo vindo de fonte de
-    # rank pior -- ex.: existente monolíngue do Qobuz (rank 2) sobe p/
-    # Musixmatch bilíngue (rank 3), e automática gravada só sai por
-    # humana. O núcleo publicado compara (rank, tipo) e o rank
-    # bloqueava essa subida no retroativo. Monolíngue continua só por
-    # rank, humana gravada nunca sai por não-humana e candidata sem
-    # sincronia nunca entra por aqui.
+    # Hierarquia de idioma da tradução (ponte local até o núcleo
+    # igualar), antes do rank da fonte: alvo humana (0) > alvo
+    # automática opt-in (1) > EN humana, a reserva (2) > outra
+    # humana/automática fora do alvo (3) > monolíngue (4). Original
+    # já no idioma alvo vale 0 (não precisa de tradução). Assim a
+    # existente ``es+en`` sobe p/ PT humana/automática opt-in sem
+    # --force, EN humana nunca vence PT automática opt-in e
+    # --force renova sem rebaixar (penalidade maior nunca entra).
     def _tipo_candidata(self, candidate: Any, *, assumido: bool = True) -> str:
         # Tipo com que seria entregue (automática opt-in entra na
         # entrega), pelo critério do próprio núcleo quando ele existe.
@@ -494,16 +662,164 @@ class LyricsEngine(_nucleo.LyricsEngine):
             else "humana"
         )
 
+    def _idioma_alvo(self) -> str:
+        return _base_idioma(
+            getattr(getattr(self, "settings", None), "lyrics_translation_lang", "")
+        )
+
+    def _penalidade(self, idioma: Any, tipo: str, *, original: Any = "") -> int:
+        """Penalidade da hierarquia p/ (idioma da tradução, tipo)."""
+        alvo = self._idioma_alvo()
+        base = _base_idioma(idioma)
+        tipo = str(tipo or "").strip().lower()
+        if tipo in {"", "nenhuma"}:
+            # Monolíngue já no alvo não precisa de tradução.
+            return 0 if alvo and _base_idioma(original or idioma) == alvo else 4
+        if not alvo or not base or base == alvo:
+            # Sem alvo, ou tradução de idioma desconhecido vinda de
+            # fonte consultada p/ o alvo: conta como do alvo.
+            if tipo == "humana":
+                return 0
+            opt_in = bool(
+                getattr(
+                    getattr(self, "settings", None),
+                    "lyrics_auto_translation",
+                    False,
+                )
+            )
+            return 1 if opt_in else 3
+        if base == "en" and tipo == "humana":
+            return 2  # reserva nomeada
+        return 3
+
+    def _penalidade_candidata(self, candidate: Any, *, assumido: bool = True) -> int:
+        idioma = str(getattr(candidate, "language", "") or "").strip().lower()
+        original, _, traducao = idioma.partition("+")
+        tipo = self._tipo_candidata(candidate, assumido=assumido)
+        if tipo != "nenhuma" and not traducao:
+            # Bilíngue sem idioma da tradução no campo, ou automática
+            # assumida do Google (nasce no alvo): estruturada manda
+            # quando existe; sem ela, conta como do alvo.
+            estruturada = getattr(candidate, "estruturada", None)
+            traducao = (
+                str(getattr(estruturada, "idioma_traducao", "") or "").strip().lower()
+            )
+        return self._penalidade(traducao, tipo, original=original)
+
+    # A chave de prioridade da entrega no núcleo publicado é
+    # ``(_PENALIDADE_TIPO[_tipo_assumido(candidata)], rank)``: sem a
+    # classe de idioma nela, uma reserva EN humana do Qobuz (tipo
+    # humana, rank 1) bloqueava a PT humana do BiniLyrics (rank 3)
+    # na entrega e o áudio terminava ``es+en``. Devolver a classe
+    # como "tipo" faz seleção e entrega compartilharem a mesma
+    # chave (classe, rank); os tipos históricos ficam p/ a
+    # comparação com a letra gravada no caminho de reserva do
+    # núcleo. Quando o núcleo igualar a hierarquia, isto vira
+    # desempate monotônico e a ponte pode sair.
+    _PENALIDADE_TIPO: ClassVar[dict[str, int]] = {
+        "humana": 0,
+        "automatica": 1,
+        "nenhuma": 2,
+        "classe0": 0,
+        "classe1": 1,
+        "classe2": 2,
+        "classe3": 3,
+        "classe4": 4,
+    }
+
+    def _tipo_assumido(self, candidate: Any) -> str:
+        return f"classe{self._penalidade_candidata(candidate)}"
+
+    def _penalidade_atual(self, tipo_atual: str) -> int | None:
+        tipo = str(tipo_atual or "").strip().lower()
+        if tipo not in {"humana", "automatica", "nenhuma"}:
+            return None  # desconhecido: comparação histórica por rank
+        estado = _CASCATA.get() or {}
+        idioma = str(estado.get("idioma_atual") or "").strip().lower()
+        original, _, traducao = idioma.partition("+")
+        if tipo == "nenhuma":
+            return self._penalidade("", tipo, original=original)
+        return self._penalidade(traducao, tipo, original=original)
+
     def _traducao_vence(
         self, candidate: Any, tipo_atual: str, *, assumido: bool = True
     ) -> bool:
         if not getattr(candidate, "synchronized", True):
             return False
-        penalidade = {"humana": 0, "automatica": 1, "nenhuma": 2}
-        atual = penalidade.get(str(tipo_atual or "").strip().lower())
+        atual = self._penalidade_atual(tipo_atual)
         if atual is None:
             return False
-        return penalidade[self._tipo_candidata(candidate, assumido=assumido)] < atual
+        return self._penalidade_candidata(candidate, assumido=assumido) < atual
+
+    def _acao_da_candidata(
+        self, candidate: Any, provider_name: str, quer_traducao: bool, tem_reserva: bool
+    ) -> str:
+        """Cascata/reserva pela hierarquia: só o topo entrega direto.
+
+        PT humana (ou original já em PT) entrega; PT automática
+        opt-in, EN humana e outra tradução fora do alvo ficam de
+        reserva enquanto fontes seguintes podem trazer algo melhor
+        -- a reserva é entregue no fim se nada melhor vier. Com
+        reserva guardada, candidata de penalidade menor (mas fora
+        do topo) substitui a reserva e a cascata CONTINUA: entregar
+        na hora impedia a fonte seguinte com PT humana de ser
+        consultada (ex.: PT automática do BiniLyrics sobre a
+        monolíngue de reserva escondia a PT humana do Musixmatch).
+        EN humana não substitui PT automática opt-in. Monolíngue
+        de fonte que procura tradução segue de reserva, como no
+        núcleo.
+        """
+        if not candidate or not getattr(candidate, "text", ""):
+            return "seguir"
+        penalidade = self._penalidade_candidata(candidate)
+        estado = _CASCATA.get()
+        if penalidade == 0:
+            return "entregar"
+        if tem_reserva:
+            reserva = (estado or {}).get("reserva")
+            if reserva is not None:
+                if penalidade < self._penalidade_candidata(reserva):
+                    # Saída com TTML: substituta sem estruturada
+                    # derivável (ex.: LRC com [offset:] não nulo,
+                    # automática presumida) não descarta a reserva
+                    # que gera TTML -- a entrega dela falharia e a
+                    # reserva substituída não volta na retomada.
+                    # Só TTML: mantém a reserva. Ambos: a candidata
+                    # disputa o LRC (reserva nova) e a antiga fica
+                    # guardada p/ completar só o TTML na entrega.
+                    formato = str(
+                        getattr(getattr(self, "settings", None), "lyrics_format", "")
+                        or ""
+                    ).lower()
+                    estruturada = getattr(super(), "_estruturada_da_candidata", None)
+                    if (
+                        formato in {"ttml", "ambos"}
+                        and callable(estruturada)
+                        and estruturada(candidate) is None
+                        and estruturada(reserva) is not None
+                    ):
+                        if formato == "ttml":
+                            return "seguir"
+                        if estado is not None:
+                            estado["reserva_ttml"] = reserva
+                            estado["reserva"] = candidate
+                        return "reserva"
+                    if estado is not None:
+                        estado["reserva"] = candidate
+                    return "reserva"
+                return "seguir"
+            # Reserva do núcleo sem registro local: critério dele.
+            metodo = getattr(super(), "_acao_da_candidata", None)
+            if callable(metodo):
+                return str(metodo(candidate, provider_name, quer_traducao, tem_reserva))
+            return "seguir"
+        if quer_traducao and (
+            penalidade < 4 or provider_name in getattr(self, "TRANSLATION_SEEKERS", ())
+        ):
+            if estado is not None:
+                estado["reserva"] = candidate
+            return "reserva"
+        return "entregar"
 
     def _super_com_forcar(self, nome: str, *args: Any, forcar: bool = False) -> Any:
         """Chama hooks do núcleo 0.10.6+ sem passar kwargs não suportados."""
@@ -536,20 +852,60 @@ class LyricsEngine(_nucleo.LyricsEngine):
             forcar=forcar,
         ):
             return True
-        # Fonte que pode traduzir vale consultar p/ subir a existente
-        # monolíngue/automática, mesmo com rank pior que o teto. Com
-        # tradução automática opt-in ligada, qualquer fonte sincronizada
-        # pode entregar bilíngue automática na entrega.
-        tipo = str(tipo_atual or "").strip().lower()
-        if tipo not in {"nenhuma", "automatica"}:
+        # Existente fora do topo da hierarquia (monolíngue,
+        # automática, EN/outra humana): fonte que pode traduzir
+        # vale consultar p/ subir, mesmo com rank pior que o teto.
+        # Com automática opt-in ligada, qualquer fonte sincronizada
+        # pode entregar bilíngue automática do alvo na entrega.
+        atual = self._penalidade_atual(tipo_atual)
+        if not atual:
             return False
         if provider_name in getattr(self, "TRANSLATING_PROVIDERS", ()):
             return True
+        if provider_name in getattr(self, "TRANSLATION_SEEKERS", ()):
+            return True
         return bool(
-            tipo == "nenhuma"
+            atual > 1
             and getattr(self.settings, "lyrics_auto_translation", False)
             and getattr(self.settings, "lyrics_translation_lang", "")
         )
+
+    def _comparar_candidata(
+        self,
+        candidate: Any,
+        provider_name: str,
+        better_than: Any,
+        tipo_atual: str,
+        forcar: bool,
+        *,
+        assumido: bool,
+    ) -> bool:
+        atual = self._penalidade_atual(tipo_atual)
+        if (
+            atual is None
+            or better_than is None
+            or not getattr(candidate, "synchronized", True)
+        ):
+            # Sem teto, sem tipo conhecido ou candidata plana: quem
+            # decide é o hook do núcleo (contrato antigo preservado).
+            nome = "_candidata_melhor" if assumido else "_candidata_final_melhor"
+            args = (
+                (candidate, provider_name, better_than, tipo_atual)
+                if assumido
+                else (candidate, better_than, tipo_atual)
+            )
+            return bool(self._super_com_forcar(nome, *args, forcar=forcar))
+        penalidade = self._penalidade_candidata(candidate, assumido=assumido)
+        if penalidade != atual:
+            return penalidade < atual  # sobe sem force; nunca rebaixa
+        rank = lyrics_source_rank(
+            getattr(candidate, "source", ""),
+            bilingual=bool(getattr(candidate, "bilingual", False)),
+            translation_kind=getattr(candidate, "translation_kind", ""),
+        )
+        if rank is None:
+            rank = getattr(self, "PROVIDER_RANKS", {}).get(provider_name, better_than)
+        return rank <= better_than if forcar else rank < better_than
 
     def _candidata_melhor(
         self,
@@ -559,28 +915,15 @@ class LyricsEngine(_nucleo.LyricsEngine):
         tipo_atual: str,
         forcar: bool = False,
     ) -> bool:
-        if self._traducao_vence(candidate, tipo_atual):
-            return True
-        return self._super_com_forcar(
-            "_candidata_melhor",
-            candidate,
-            provider_name,
-            better_than,
-            tipo_atual,
-            forcar=forcar,
+        return self._comparar_candidata(
+            candidate, provider_name, better_than, tipo_atual, forcar, assumido=True
         )
 
     def _candidata_final_melhor(
         self, candidate: Any, better_than: Any, tipo_atual: str, forcar: bool = False
     ) -> bool:
-        if self._traducao_vence(candidate, tipo_atual, assumido=False):
-            return True
-        return self._super_com_forcar(
-            "_candidata_final_melhor",
-            candidate,
-            better_than,
-            tipo_atual,
-            forcar=forcar,
+        return self._comparar_candidata(
+            candidate, "", better_than, tipo_atual, forcar, assumido=False
         )
 
     def _inject_metadata(self, *args: Any, **kwargs: Any) -> Any:
@@ -766,7 +1109,22 @@ class LyricsEngine(_nucleo.LyricsEngine):
             )
         return super()._deliver(file_path, candidate, result, *args, **kwargs)
 
-    def fetch_and_inject(self, *args: Any, **kwargs: Any) -> Any:
+    def fetch_and_inject(
+        self, *args: Any, current_language: str = "", **kwargs: Any
+    ) -> Any:
+        # ``current_language`` é extra local (idioma da letra já
+        # gravada, ex.: ``es+en``): o núcleo só recebe o tipo, e sem
+        # o idioma a hierarquia não sabe que EN humana está abaixo
+        # de PT. Vai no contexto da cascata, nunca p/ o núcleo.
+        token = _CASCATA.set(
+            {"idioma_atual": str(current_language or ""), "reserva": None}
+        )
+        try:
+            return self._fetch_and_inject_local(*args, **kwargs)
+        finally:
+            _CASCATA.reset(token)
+
+    def _fetch_and_inject_local(self, *args: Any, **kwargs: Any) -> Any:
         # Quiet/Atalho da UI valem p/ as linhas da letra mesmo quando
         # quem chama não passa quiet: linha intermediária de letra não
         # vaza p/ o resultado do Atalho (só o resumo total) nem p/ o
@@ -824,8 +1182,255 @@ class LyricsEngine(_nucleo.LyricsEngine):
             self.__dict__["_prefetch_local"] = local
         return local
 
+    def _completar_ttml_reserva(
+        self, file_path: Any, result: Any, reserva: Any, destino: Any
+    ) -> None:
+        """Grava só o TTML da reserva guardada (formato ``ambos``).
+
+        A candidata preferida no LRC não gerava TTML (offset); sem
+        isto o TTML sairia com a tradução de reserva nos dois
+        formatos ou não sairia. Destino TTML fora da escolha, TTML
+        já entregue ou núcleo sem destinos exatos: nada a fazer.
+        """
+        if reserva is None or not isinstance(result, dict):
+            return
+        if result.get("saved_ttml") or result.get("embedded_ttml"):
+            return
+        try:
+            _fp, _embed, _lrc, dry, save_ttml, destinos = destino
+        except (TypeError, ValueError):
+            return
+        ttml_embutida = bool(getattr(destinos, "ttml_embutida", False))
+        ttml_arquivo = bool(getattr(destinos, "ttml_arquivo", save_ttml))
+        if not (ttml_embutida or ttml_arquivo):
+            return
+        exatos = getattr(_nucleo, "_DestinosExatos", None)
+        entregar = getattr(super(), "_deliver", None)
+        if exatos is None or not callable(entregar):
+            return
+        # TTML já gravado melhor/igual que a reserva (ex.: PT
+        # humana do Qobuz) é preservado por destino: proteger o
+        # embutido não cancela a gravação do arquivo, e vice-versa.
+        protegidos = self._ttml_existente_preservar(
+            file_path, reserva, ttml_embutida, ttml_arquivo
+        )
+        ttml_embutida = ttml_embutida and "embutida" not in protegidos
+        ttml_arquivo = ttml_arquivo and "arquivo" not in protegidos
+        if not (ttml_embutida or ttml_arquivo):
+            return
+        # Resultado separado: idioma/fonte/tipo do resultado são os
+        # do LRC entregue; só os indicadores do TTML são mesclados
+        # (senão o retroativo lia es+en e desfazia a melhora do LRC).
+        resultado_ttml: dict[str, Any] = {
+            "embedded": False,
+            "saved_external": False,
+            "success": False,
+        }
+        entregar(
+            file_path,
+            reserva,
+            resultado_ttml,
+            embed_lyrics=False,
+            save_lrc=False,
+            dry_run=bool(dry),
+            save_ttml=True,
+            destinos=exatos(
+                _lrc_embutida=False,
+                _lrc_arquivo=False,
+                _ttml_embutida=ttml_embutida,
+                _ttml_arquivo=ttml_arquivo,
+                formato="ambos",
+                local=str(getattr(destinos, "local", "ambos") or "ambos"),
+            ),
+        )
+        for chave in ("saved_ttml", "embedded_ttml"):
+            if resultado_ttml.get(chave):
+                result[chave] = True
+        if result.get("embedded_ttml"):
+            result["embedded"] = True
+
+    def _ttml_existente_preservar(
+        self,
+        file_path: Any,
+        reserva: Any,
+        ttml_embutida: bool,
+        ttml_arquivo: bool,
+    ) -> set[str]:
+        """Destinos TTML gravados melhor/igual que a reserva."""
+        textos: dict[str, list[str]] = {"embutida": [], "arquivo": []}
+        caminho = str(file_path or "")
+        if ttml_embutida and caminho:
+            try:
+                if caminho.lower().endswith(".flac"):
+                    textos["embutida"].extend(
+                        str(v or "") for v in (FLAC(caminho).get("LYRICS_TTML") or [])
+                    )
+                elif caminho.lower().endswith(".mp3"):
+                    textos["embutida"].extend(
+                        str(frame.text[0])
+                        for frame in ID3(caminho).getall("TXXX")
+                        if frame.desc == "LYRICS_TTML" and frame.text
+                    )
+            except Exception:
+                textos["embutida"] = ["<ilegivel>"]
+        if ttml_arquivo and caminho:
+            try:
+                with open(
+                    caminho.rsplit(".", 1)[0] + ".ttml",
+                    encoding="utf-8",
+                    errors="ignore",
+                ) as arquivo:
+                    textos["arquivo"].append(arquivo.read())
+            except OSError:
+                pass
+        classe_reserva = self._penalidade_candidata(reserva, assumido=False)
+        rank_reserva = lyrics_source_rank(
+            getattr(reserva, "source", ""),
+            bilingual=bool(getattr(reserva, "bilingual", False)),
+            translation_kind=getattr(reserva, "translation_kind", "") or "",
+        )
+        protegidos: set[str] = set()
+        for destino_ttml, textos_destino in textos.items():
+            for texto in textos_destino:
+                if not texto.strip():
+                    continue
+                try:
+                    from qobuz_dl.letras.binilyrics import (
+                        parse_ttml,
+                        translation_is_automatic,
+                    )
+
+                    documento = parse_ttml(texto)
+                except Exception:
+                    protegidos.add(destino_ttml)  # ilegível: preserva
+                    break
+                traducoes = [
+                    idioma
+                    for idioma, valores in (documento.translations or {}).items()
+                    if valores
+                ]
+                # Documento multilíngue: vale a melhor tradução
+                # (PT humana pode ser a segunda, após alemão).
+                opcoes = [
+                    (
+                        self._penalidade(
+                            idioma,
+                            "automatica"
+                            if translation_is_automatic(documento, idioma)
+                            else "humana",
+                            original=str(documento.language or ""),
+                        ),
+                        "automatica"
+                        if translation_is_automatic(documento, idioma)
+                        else "humana",
+                    )
+                    for idioma in traducoes
+                ] or [
+                    (
+                        self._penalidade(
+                            "", "nenhuma", original=str(documento.language or "")
+                        ),
+                        "nenhuma",
+                    )
+                ]
+                classe, tipo = min(opcoes)
+                if classe < classe_reserva:
+                    protegidos.add(destino_ttml)
+                    break
+                if classe == classe_reserva:
+                    marca = _re.search(r"<!--\s*ultra-core:fonte=(.*?)\s*-->", texto)
+                    rank = lyrics_source_rank(
+                        marca.group(1).strip() if marca else "",
+                        bilingual=bool(traducoes),
+                        translation_kind=tipo,
+                    )
+                    if rank is None or rank_reserva is None or rank <= rank_reserva:
+                        protegidos.add(destino_ttml)
+                        break
+        return protegidos
+
+    def _ttml_destinos_textos(self, file_path: Any, destino: Any) -> dict[str, str]:
+        """Texto TTML atual por destino (embutida/arquivo)."""
+        try:
+            _fp, _embed, _lrc, _dry, save_ttml, destinos = destino
+        except (TypeError, ValueError):
+            return {}
+        caminho = str(file_path or "")
+        textos: dict[str, str] = {}
+        if caminho and bool(getattr(destinos, "ttml_embutida", False)):
+            try:
+                if caminho.lower().endswith(".flac"):
+                    valores = FLAC(caminho).get("LYRICS_TTML") or []
+                    if valores:
+                        textos["embutida"] = str(valores[0] or "")
+                elif caminho.lower().endswith(".mp3"):
+                    for frame in ID3(caminho).getall("TXXX"):
+                        if frame.desc == "LYRICS_TTML" and frame.text:
+                            textos["embutida"] = str(frame.text[0])
+                            break
+            except Exception:
+                pass
+        if caminho and bool(getattr(destinos, "ttml_arquivo", save_ttml)):
+            try:
+                with open(
+                    caminho.rsplit(".", 1)[0] + ".ttml",
+                    encoding="utf-8",
+                    errors="ignore",
+                ) as arquivo:
+                    textos["arquivo"] = arquivo.read()
+            except OSError:
+                pass
+        return textos
+
+    def _mesclar_traducoes_ttml(
+        self, file_path: Any, destino: Any, antes: dict[str, str]
+    ) -> None:
+        """Preserva traduções humanas extras do TTML anterior.
+
+        TTML multilíngue (pt automática + de humana) substituído
+        pela versão pt humana não pode apagar a de humana: mescla
+        as traduções humanas ausentes no novo documento quando as
+        chaves de linha alinham.
+        """
+        if not antes:
+            return
+        depois = self._ttml_destinos_textos(file_path, destino)
+        caminho = str(file_path or "")
+        for nome, texto_antes in antes.items():
+            texto_depois = depois.get(nome, "")
+            if not texto_antes.strip() or not texto_depois.strip():
+                continue
+            mesclado = _mesclar_ttml_textos(texto_antes, texto_depois)
+            if mesclado is None or mesclado == texto_depois:
+                continue
+            try:
+                if nome == "arquivo":
+                    from qobuz_dl.downloads.fileio import atomic_write_text
+
+                    atomic_write_text(caminho.rsplit(".", 1)[0] + ".ttml", mesclado)
+                elif caminho.lower().endswith(".flac"):
+                    audio = FLAC(caminho)
+                    audio["LYRICS_TTML"] = [mesclado]
+                    audio.save()
+                elif caminho.lower().endswith(".mp3"):
+                    from mutagen.id3 import TXXX
+
+                    tags = ID3(caminho)
+                    tags.delall("TXXX:LYRICS_TTML")
+                    tags.add(
+                        TXXX(
+                            encoding=3,
+                            desc="LYRICS_TTML",
+                            text=[mesclado],
+                        )
+                    )
+                    tags.save()
+            except Exception:
+                continue
+
     def _entregar_letra(self, candidate: Any, result: Any, _tw: Any, _ident: Any, track: Any, limitadas: Any, destino: Any) -> Any:  # fmt: skip
         captura = getattr(self._captura_prefetch(), "atual", None)
+        estado = _CASCATA.get() or {}
         if captura is not None:
             captura.update(
                 tipo="entrega",
@@ -835,11 +1440,18 @@ class LyricsEngine(_nucleo.LyricsEngine):
                 track=track,
                 limitadas=list(limitadas or []),
                 destino=destino,
+                reserva_ttml=estado.get("reserva_ttml"),
             )
             return result
-        return super()._entregar_letra(
+        ttml_antes = self._ttml_destinos_textos(destino[0], destino)
+        entregue = super()._entregar_letra(
             candidate, result, _tw, _ident, track, limitadas, destino
         )
+        reserva_ttml = estado.pop("reserva_ttml", None)
+        if reserva_ttml is not None:
+            self._completar_ttml_reserva(destino[0], result, reserva_ttml, destino)
+        self._mesclar_traducoes_ttml(destino[0], destino, ttml_antes)
+        return entregue
 
     def _avisar_sem_letra(self, result: Any, _tw: Any, _ident: Any, last_error: Any, limitadas: Any) -> Any:  # fmt: skip
         captura = getattr(self._captura_prefetch(), "atual", None)
@@ -911,15 +1523,25 @@ class LyricsEngine(_nucleo.LyricsEngine):
         try:
             if captura.get("tipo") == "entrega":
                 _fp, embed, save_lrc, _dry, save_ttml, destinos = captura["destino"]
-                return super()._entregar_letra(
+                destino = (file_path, embed, save_lrc, False, save_ttml, destinos)
+                ttml_antes = self._ttml_destinos_textos(file_path, destino)
+                entregue = super()._entregar_letra(
                     captura["candidate"],
                     captura["result"],
                     _tw,
                     captura["ident"],
                     captura["track"],
                     captura["limitadas"],
-                    (file_path, embed, save_lrc, False, save_ttml, destinos),
+                    destino,
                 )
+                self._completar_ttml_reserva(
+                    file_path,
+                    captura["result"],
+                    captura.get("reserva_ttml"),
+                    destino,
+                )
+                self._mesclar_traducoes_ttml(file_path, destino, ttml_antes)
+                return entregue
             result = captura["result"]
             super()._avisar_sem_letra(
                 result,
