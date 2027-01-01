@@ -34,7 +34,7 @@ def test_get_filename_attr_formats_numbers_and_fallbacks():
     assert result["track_number"] == "03"
     assert result["disc_number"] == "02"
     assert result["year"] == "2024"
-    assert result["track_title"] == "Song"
+    assert result["track_title"] == "Song 🅴"  # parental: um marcador
     assert result["album_title"] == "Record"
     assert result["explicit"] == "🅴"
 

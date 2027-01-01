@@ -241,7 +241,10 @@ def test_juntas_force_multivalor_remove_so_o_exato(tmp_path):
         },
     )
     _converter(caminho, forcar=True)
-    assert _tags(caminho)["LYRICS-PT"] == [ALTERNATIVA.strip()]
+    # Restante preservado (ponte local exata; núcleo novo pode
+    # normalizar o \n final) e só ele.
+    restantes = _tags(caminho)["LYRICS-PT"]
+    assert [valor.strip() for valor in restantes] == [ALTERNATIVA.strip()]
 
 
 def test_juntas_force_preserva_word_sync_so_no_campo(tmp_path):
