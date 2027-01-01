@@ -520,3 +520,35 @@ def test_campo_plain_sincroniza_na_ocorrencia_certa(tmp_path):
     campo = _tags(caminho)["LYRICS-PT"][0]
     assert "[00:07.00]repete" in campo
     assert "[00:09.00]repete" not in campo
+
+
+def test_campo_plain_sequencia_vence_horario_exato(tmp_path):
+    # Relógios diferentes: o 1º verso do TTML (1,50s) coincide com
+    # o 2º do LRC, mas a sequência inteira casa pela ordem; a
+    # tradução é da 1ª ocorrência (1,00s).
+    principal = "[00:01.00]Repeat\n[00:01.50]Repeat\n"
+    ttml = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<tt xmlns="http://www.w3.org/ns/ttml" '
+        'xmlns:itunes="http://music.apple.com/lyric-ttml-internal" '
+        'xml:lang="en"><head><metadata>'
+        '<iTunesMetadata xmlns="http://music.apple.com/lyric-ttml-internal">'
+        '<translations><translation xml:lang="pt-BR" type="subtitle">'
+        '<text for="L1">repete</text>'
+        "</translation></translations></iTunesMetadata></metadata></head>"
+        '<body><div><p begin="00:01.500" end="00:01.900" itunes:key="L1">'
+        'Repeat</p><p begin="00:02.000" end="00:02.400" itunes:key="L2">'
+        "Repeat</p></div></body></tt>"
+    )
+    caminho = _flac(
+        tmp_path,
+        {
+            "LYRICS": principal,
+            "LYRICS_LANG": "en",
+            "LYRICS_TTML": ttml,
+            "LYRICS-PT": "repete\n",
+        },
+    )
+    _converter(caminho, layout="separadas")
+    campo = _tags(caminho)["LYRICS-PT"][0]
+    assert "[00:01.00]repete" in campo
