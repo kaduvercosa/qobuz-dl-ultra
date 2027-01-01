@@ -1045,3 +1045,38 @@ def test_mescla_ttml_anotacao_inline_e_deslocamento():
     mesclado = le._mesclar_ttml_textos(antes, depois)
     assert mesclado is not None
     assert "auf wiedersehen" in mesclado and "hallo" in mesclado
+
+
+def test_mescla_ttml_repeticao_inserida_mantem_ocorrencia():
+    # Novo "oh" inserido a 4,5s (e variante a 6s): a tradução de
+    # do "oh" original (4,0s, L1) continua em L1.
+    def documento(versos, traducao_de):
+        ps = "".join(
+            f'<p begin="00:{segundos:05.2f}" end="00:{segundos + 1:05.2f}" '
+            f'itunes:key="L{indice}">{texto}</p>'
+            for indice, (segundos, texto) in enumerate(versos, 1)
+        )
+        return (
+            '<tt xmlns="http://www.w3.org/ns/ttml" '
+            'xmlns:itunes="http://music.apple.com/lyric-ttml-internal" '
+            'xml:lang="es"><head><metadata>'
+            '<iTunesMetadata xmlns="http://music.apple.com/lyric-ttml-internal">'
+            "<translations>" + traducao_de + "</translations>"
+            "</iTunesMetadata></metadata></head>"
+            f"<body><div>{ps}</div></body></tt>"
+        )
+
+    antes = documento(
+        [(4.0, "oh"), (8.0, "adios")],
+        '<translation type="subtitle" xml:lang="de">'
+        '<text for="L1">oh de</text></translation>',
+    )
+    for inserido in (4.5, 6.0):
+        depois = documento(
+            [(4.0, "oh"), (inserido, "oh"), (8.0, "adios")],
+            '<translation type="subtitle" xml:lang="pt-BR">'
+            '<text for="L1">oh pt</text></translation>',
+        )
+        mesclado = le._mesclar_ttml_textos(antes, depois)
+        assert mesclado is not None
+        assert 'for="L1">oh de' in mesclado

@@ -488,26 +488,48 @@ def _mesclar_ttml_textos(antes: str, depois: str) -> str | None:
     # seguintes e tempos podem deslocar entre versões. Alinha pela
     # sequência de versos cantados; verso repetido exige tempo
     # próximo p/ desambiguar.
-    import difflib
-    from collections import Counter
-
-    textos_antes = [texto for _c, texto, _b in linhas_antes]
-    textos_depois = [texto for _c, texto, _b in linhas_depois]
-    contagem = Counter(textos_antes) + Counter(textos_depois)
+    # Alinhamento por programação dinâmica: texto igual casa,
+    # diferença de tempo penaliza (repetição inserida perto não
+    # rouba a ocorrência original no horário exato), lacuna custa.
+    n_antes, n_depois = len(linhas_antes), len(linhas_depois)
+    pontuacao = [[0.0] * (n_depois + 1) for _ in range(n_antes + 1)]
+    escolha = [[""] * (n_depois + 1) for _ in range(n_antes + 1)]
+    for i in range(1, n_antes + 1):
+        pontuacao[i][0] = pontuacao[i - 1][0] - 3.0
+        escolha[i][0] = "antes"
+    for j in range(1, n_depois + 1):
+        pontuacao[0][j] = pontuacao[0][j - 1] - 3.0
+        escolha[0][j] = "depois"
+    for i in range(1, n_antes + 1):
+        _chave, texto, begin = linhas_antes[i - 1]
+        for j in range(1, n_depois + 1):
+            _chave_nova, texto_novo, begin_novo = linhas_depois[j - 1]
+            opcoes = [
+                (pontuacao[i - 1][j] - 3.0, "antes"),
+                (pontuacao[i][j - 1] - 3.0, "depois"),
+            ]
+            if texto and texto == texto_novo:
+                diferenca = (
+                    abs(begin_novo - begin)
+                    if begin is not None and begin_novo is not None
+                    else 0.0
+                )
+                opcoes.append(
+                    (pontuacao[i - 1][j - 1] + 10.0 - min(diferenca, 5.0), "casa")
+                )
+            pontuacao[i][j], escolha[i][j] = max(opcoes)
     mapa: dict[str, str] = {}
-    matcher = difflib.SequenceMatcher(None, textos_antes, textos_depois, autojunk=False)
-    for bloco in matcher.get_matching_blocks():
-        for deslocamento in range(bloco.size):
-            chave_antes, texto, begin = linhas_antes[bloco.a + deslocamento]
-            chave_depois, _texto, begin_novo = linhas_depois[bloco.b + deslocamento]
-            if (
-                contagem[texto] > 2
-                and begin is not None
-                and begin_novo is not None
-                and abs(begin_novo - begin) > 1.0
-            ):
-                continue
-            mapa[chave_antes] = chave_depois
+    i, j = n_antes, n_depois
+    while i > 0 or j > 0:
+        passo = escolha[i][j]
+        if passo == "casa":
+            mapa[linhas_antes[i - 1][0]] = linhas_depois[j - 1][0]
+            i -= 1
+            j -= 1
+        elif passo == "antes":
+            i -= 1
+        else:
+            j -= 1
     presentes = {
         str(elemento.get(xml_lang) or "").lower()
         for elemento in raiz_depois.iter()
