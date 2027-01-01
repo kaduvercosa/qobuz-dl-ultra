@@ -580,6 +580,89 @@ class TestReferenciasPlaylist:
         dados = json.loads(links.read_text(encoding="utf-8"))["links"]
         assert dados == {"111": "Faixa 🅴.flac"}
 
+    def test_playlists_em_hardlink_ambas_reapontadas(self, tmp_path):
+        arquivo = _flac_com_tags(
+            tmp_path / "Faixa.flac",
+            {"TITLE": "Faixa", "ARTIST": "Artista", "RATING": "Explicit"},
+        )
+        m3u = tmp_path / "Mix.m3u8"
+        m3u.write_text("#EXTM3U\nFaixa.flac\n", encoding="utf-8")
+        try:
+            os.link(m3u, tmp_path / "mix.m3u8")
+        except OSError:
+            pytest.skip("hardlink indisponível")
+        settings = QobuzDLSettings(
+            default_folder=str(tmp_path), library_root=str(tmp_path)
+        )
+
+        stats = asyncio.run(
+            retro_tags.retag_directory(str(tmp_path), None, settings, offline=True)
+        )
+
+        assert stats["renamed"] == 1
+        assert (tmp_path / "Faixa 🅴.flac").exists()
+        assert m3u.read_text(encoding="utf-8") == "#EXTM3U\nFaixa 🅴.flac\n"
+        assert (tmp_path / "mix.m3u8").read_text(encoding="utf-8") == (
+            "#EXTM3U\nFaixa 🅴.flac\n"
+        )
+
+    def test_hardlink_de_audio_nao_movido_nao_desvia_playlist(self, tmp_path):
+        album = tmp_path / "Album"
+        outra = tmp_path / "Outra"
+        playlist = tmp_path / "Playlist" / "Mix"
+        album.mkdir()
+        outra.mkdir()
+        playlist.mkdir(parents=True)
+        arquivo = _flac_com_tags(
+            album / "Faixa.flac",
+            {"TITLE": "Faixa", "ARTIST": "Artista", "RATING": "Explicit"},
+        )
+        try:
+            os.link(arquivo, outra / "Arquivo.flac")
+        except OSError:
+            pytest.skip("hardlink indisponível")
+        m3u = playlist / "Mix.m3u8"
+        m3u.write_text("#EXTM3U\n../../Outra/Arquivo.flac\n", encoding="utf-8")
+        settings = QobuzDLSettings(
+            default_folder=str(tmp_path), library_root=str(tmp_path)
+        )
+
+        stats = asyncio.run(
+            retro_tags.retag_directory(str(album), None, settings, offline=True)
+        )
+
+        assert stats["renamed"] == 1
+        assert (album / "Faixa 🅴.flac").exists()
+        assert (outra / "Arquivo.flac").exists()
+        assert m3u.read_text(encoding="utf-8") == (
+            "#EXTM3U\n../../Outra/Arquivo.flac\n"
+        )
+
+    def test_linha_com_byte_nulo_nao_bloqueia_referencia_valida(self, tmp_path):
+        arquivo = _flac_com_tags(
+            tmp_path / "Faixa.flac",
+            {"TITLE": "Faixa", "ARTIST": "Artista", "RATING": "Explicit"},
+        )
+        m3u = tmp_path / "Mix.m3u8"
+        m3u.write_text(
+            "#EXTM3U\nfile:///musica/%00.flac\nFaixa.flac\n",
+            encoding="utf-8",
+        )
+        settings = QobuzDLSettings(
+            default_folder=str(tmp_path), library_root=str(tmp_path)
+        )
+
+        stats = asyncio.run(
+            retro_tags.retag_directory(str(tmp_path), None, settings, offline=True)
+        )
+
+        assert stats["renamed"] == 1
+        assert not arquivo.exists()
+        assert (tmp_path / "Faixa 🅴.flac").exists()
+        assert m3u.read_text(encoding="utf-8") == (
+            "#EXTM3U\nfile:///musica/%00.flac\nFaixa 🅴.flac\n"
+        )
+
     def test_nome_iniciado_por_cerquilha_nao_vira_comentario(self, tmp_path):
         arquivo = _flac_com_tags(
             tmp_path / "#Faixa.flac",

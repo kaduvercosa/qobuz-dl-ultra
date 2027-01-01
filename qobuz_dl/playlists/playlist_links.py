@@ -243,20 +243,44 @@ def _chave_caminho(path: Any) -> str:
 
 
 def _mesmo_caminho(a: Any, b: Any) -> bool:
-    """Mesmo arquivo conforme a resolução do sistema de arquivos.
+    """Mesma entrada de diretório conforme a resolução do sistema.
 
-    Grafia exata (``normcase``) ou mesmo inode: em volume que ignora
-    maiúsculas (APFS padrão no macOS), ``faixa.flac`` resolve p/
-    ``Faixa.flac`` e ``samefile`` prova que é a mesma faixa; em
-    volume sensível, arquivos distintos que só diferem na caixa têm
-    inodes distintos e nunca se confundem. Sem dobrar a caixa
-    globalmente.
+    Grafia exata (``normcase``), grafia alternativa da mesma entrada
+    em volume que ignora maiúsculas (APFS padrão: ``faixa.flac``
+    resolve p/ ``Faixa.flac``) e symlink cujo alvo é a entrada
+    movida contam como o mesmo caminho. Hardlink é entrada
+    independente: ``Faixa.flac``/``Arquivo.flac`` (ou ``Mix.m3u8``/
+    ``mix.m3u8`` em hardlink) compartilham inode, mas renomear um
+    não invalida o outro -- nem a playlist que o cita, nem a outra
+    playlist. Sem dobrar a caixa globalmente.
     """
     if _chave_caminho(a) == _chave_caminho(b):
         return True
+    caminho_a, caminho_b = str(a), str(b)
     try:
-        return os.path.samefile(str(a), str(b))
-    except OSError:
+        if not os.path.samefile(caminho_a, caminho_b):
+            return False
+        if os.path.islink(caminho_a) or os.path.islink(caminho_b):
+            # Symlink depende da entrada do alvo: só é o mesmo
+            # caminho se o alvo for a entrada comparada.
+            return _mesmo_caminho(
+                os.path.realpath(caminho_a), os.path.realpath(caminho_b)
+            )
+        pasta_a, nome_a = os.path.split(os.path.abspath(caminho_a))
+        pasta_b, nome_b = os.path.split(os.path.abspath(caminho_b))
+        if nome_a.casefold() != nome_b.casefold():
+            return False  # hardlink com outro nome: entrada distinta
+        if not os.path.samefile(pasta_a, pasta_b):
+            return False  # mesmo nome em pastas distintas: hardlink
+        grafias = [
+            nome for nome in os.listdir(pasta_a) if nome.casefold() == nome_a.casefold()
+        ]
+        # Uma grafia só na pasta = mesma entrada com caixa trocada;
+        # duas grafias listadas = hardlinks distintos no mesmo volume.
+        return len(grafias) <= 1
+    except (OSError, ValueError):
+        # Byte nulo de URI ``file:`` inválida e afins: sem
+        # correspondência, sem bloquear a renomeação das demais.
         return False
 
 
