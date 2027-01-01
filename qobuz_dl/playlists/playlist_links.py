@@ -421,250 +421,6 @@ def _linha_m3u_nova(linha: str, pasta: str, novo: str) -> str:
     return f"./{referencia}" if referencia.startswith("#") else referencia
 
 
-def _cita_movimento(
-    tipo: str, antes: bytes, pasta: str, antigos: list[str]
-) -> bool | None:
-    """A referência cita alguma faixa movida? ``None`` = não deu p/ ler.
-
-    Mesmo parser/comparação da atualização (URI ``file:`` codificada,
-    grafia da mesma entrada): decidir por bytes literais deixava
-    playlist simbólica com ``file:///music/Minha%20Faixa.flac`` passar
-    e a faixa renomeava sem preservar a referência. Conteúdo inválido
-    devolve ``None`` e quem chama cai na busca textual.
-    """
-    if tipo == "links":
-        try:
-            dados = json.loads(antes.decode("utf-8-sig"))
-        except (UnicodeDecodeError, ValueError):
-            return None
-        links = dados.get("links") if isinstance(dados, dict) else None
-        if not isinstance(links, dict):
-            return None
-        return any(
-            isinstance(valor, str)
-            and any(
-                _mesmo_caminho(_resolver_referencia(valor, pasta), antigo)
-                for antigo in antigos
-            )
-            for valor in links.values()
-        )
-    corpo = antes[3:] if antes.startswith(b"\xef\xbb\xbf") else antes
-    try:
-        texto = corpo.decode("utf-8")
-    except UnicodeDecodeError:
-        return None
-    for linha in texto.splitlines():
-        resolvido = _caminho_da_linha_m3u(linha, pasta)
-        if resolvido is not None and any(
-            _mesmo_caminho(resolvido, antigo) for antigo in antigos
-        ):
-            return True
-    return False
-
-
-def planejar_atualizacao_referencias_multiplas(
-    movimentos: Any,
-    *,
-    raizes: Any = (),
-    arquivos: Any = None,
-    destinos_arquivos: Any = None,
-    pastas_atuais: Any = None,
-) -> tuple[list[dict[str, Any]], str, str]:
-    """Plano p/ trocar referências de vários movimentos de uma vez.
-
-    ``movimentos``: pares ``(antigo, novo)``. Cada arquivo de
-    referência é lido/reescrito uma vez só, com todos os reapontamentos
-    juntos (organize move o álbum inteiro; planos um a um conflitariam
-    no mesmo ``.m3u``). Devolve ``(plano, motivo, antigo)``: motivo não
-    vazio = referência conhecida não migrável e ``antigo`` é a faixa
-    afetada -- quem chama preserva o caminho dela (no organize, bloqueia
-    o álbum dela). O plano guarda bytes de antes/depois por arquivo p/
-    aplicar atomicamente e desfazer no meio se falhar.
-    """
-    pares: list[tuple[str, str]] = []
-    for antigo, novo in movimentos or ():
-        antigo_abs = os.path.abspath(str(antigo))
-        novo_abs = os.path.abspath(str(novo))
-        if not _mesmo_caminho(antigo_abs, novo_abs):
-            pares.append((antigo_abs, novo_abs))
-    if not pares:
-        return [], "", ""
-    antigos = [antigo for antigo, _novo in pares]
-    # Destino por grafia exata primeiro; grafia alternativa da mesma
-    # entrada (APFS) só entre candidatos de mesmo nome dobrado.
-    por_chave = {_chave_caminho(antigo): novo for antigo, novo in pares}
-    por_nome: dict[str, list[tuple[str, str]]] = {}
-    for antigo, novo in pares:
-        chave_nome = unicodedata.normalize("NFC", os.path.basename(antigo)).casefold()
-        por_nome.setdefault(chave_nome, []).append((antigo, novo))
-
-    def destino_de(resolvido: str) -> str | None:
-        direto = por_chave.get(_chave_caminho(resolvido))
-        if direto is not None:
-            return direto
-        chave_nome = unicodedata.normalize(
-            "NFC", os.path.basename(resolvido)
-        ).casefold()
-        for antigo, novo in por_nome.get(chave_nome, ()):
-            if _mesmo_caminho(resolvido, antigo):
-                return novo
-        return None
-
-    def afetado(antes: bytes) -> str:
-        """Antigo citado textualmente (fallback p/ conteúdo inválido)."""
-        for antigo in antigos:
-            if (
-                os.path.basename(antigo).encode("utf-8", "surrogateescape") in antes
-                or antigo.encode("utf-8", "surrogateescape") in antes
-            ):
-                return antigo
-        return ""
-
-    referencia_arquivos: list[str] = []
-    donos: dict[str, list[str]] = {}
-    for antigo in antigos:
-        for arquivo in _arquivos_referencia(antigo, raizes, arquivos):
-            donos.setdefault(_chave_caminho(arquivo), [])
-            if antigo not in donos[_chave_caminho(arquivo)]:
-                donos[_chave_caminho(arquivo)].append(antigo)
-            if not any(_mesmo_caminho(arquivo, visto) for visto in referencia_arquivos):
-                referencia_arquivos.append(arquivo)
-
-    def antigo_afetado(arquivo: str, antes: bytes, tipo: str) -> str:
-        pasta = os.path.dirname(arquivo)
-        for antigo in antigos:
-            if _cita_movimento(tipo, antes, pasta, [antigo]):
-                return antigo
-        textual = afetado(antes)
-        if textual:
-            return textual
-        candidatos = donos.get(_chave_caminho(arquivo)) or antigos
-        return candidatos[0] if candidatos else ""
-
-    destinos_mapa = {
-        _chave_caminho(origem): os.path.abspath(str(destino))
-        for origem, destino in (destinos_arquivos or {}).items()
-    }
-    pastas_mapa = {
-        _chave_caminho(origem): os.path.abspath(str(pasta))
-        for origem, pasta in (pastas_atuais or {}).items()
-    }
-    plano: list[dict[str, Any]] = []
-    for arquivo in referencia_arquivos:
-        tipo = "links" if os.path.basename(arquivo) == LINKS_FILENAME else "m3u"
-        pasta = pastas_mapa.get(_chave_caminho(arquivo), os.path.dirname(arquivo))
-        try:
-            with open(arquivo, "rb") as handle:
-                antes = handle.read()
-        except OSError as exc:
-            candidatos = donos.get(_chave_caminho(arquivo)) or antigos
-            return (
-                [],
-                f"referência de playlist ilegível: {os.path.basename(arquivo)} ({exc})",
-                candidatos[0] if candidatos else "",
-            )
-        cita = _cita_movimento(tipo, antes, pasta, antigos)
-        if cita is None:
-            cita = bool(afetado(antes))
-        if os.path.islink(arquivo):
-            if cita:
-                return (
-                    [],
-                    "referência de playlist é link simbólico: "
-                    f"{os.path.basename(arquivo)}",
-                    antigo_afetado(arquivo, antes, tipo),
-                )
-            continue
-        arquivo_destino = destinos_mapa.get(_chave_caminho(arquivo), arquivo)
-        pasta_nova = os.path.dirname(arquivo_destino)
-        depois: bytes | None = None
-        if tipo == "links":
-            try:
-                dados = json.loads(antes.decode("utf-8-sig"))
-            except (UnicodeDecodeError, ValueError):
-                dados = None
-            links = dados.get("links") if isinstance(dados, dict) else None
-            if not isinstance(links, dict):
-                if cita:
-                    return (
-                        [],
-                        "índice de playlist inválido citando a faixa: "
-                        f"{os.path.basename(arquivo)}",
-                        antigo_afetado(arquivo, antes, tipo),
-                    )
-                continue
-            mudou = False
-            for chave, valor in list(links.items()):
-                if not isinstance(valor, str):
-                    continue
-                resolvido = _resolver_referencia(valor, pasta)
-                destino_ref: str | None = destino_de(resolvido)
-                if destino_ref is None and pasta_nova != pasta:
-                    destino_ref = resolvido  # só a pasta do índice muda
-                if destino_ref is not None:
-                    nova = _nova_referencia(valor, pasta_nova, destino_ref)
-                    if nova != valor:
-                        links[chave] = nova
-                        mudou = True
-            if mudou:
-                depois = (
-                    json.dumps(dados, ensure_ascii=False, indent=2) + "\n"
-                ).encode("utf-8")
-        else:
-            bom = antes.startswith(b"\xef\xbb\xbf")
-            corpo = antes[3:] if bom else antes
-            try:
-                texto = corpo.decode("utf-8")
-            except UnicodeDecodeError:
-                if cita:
-                    return (
-                        [],
-                        "playlist ilegível citando a faixa: "
-                        f"{os.path.basename(arquivo)}",
-                        antigo_afetado(arquivo, antes, tipo),
-                    )
-                continue
-            linhas = texto.splitlines(keepends=True)
-            mudou = False
-            for indice, linha in enumerate(linhas):
-                if linha.endswith("\r\n"):
-                    conteudo, fim = linha[:-2], "\r\n"
-                elif linha.endswith(("\n", "\r")):
-                    conteudo, fim = linha[:-1], linha[-1]
-                else:
-                    conteudo, fim = linha, ""
-                resolvido_linha = _caminho_da_linha_m3u(conteudo, pasta)
-                destino_linha: str | None = (
-                    destino_de(resolvido_linha) if resolvido_linha is not None else None
-                )
-                if (
-                    destino_linha is None
-                    and resolvido_linha is not None
-                    and pasta_nova != pasta
-                ):
-                    destino_linha = resolvido_linha  # só a pasta da playlist muda
-                if destino_linha is not None:
-                    nova_linha = _linha_m3u_nova(conteudo, pasta_nova, destino_linha)
-                    if nova_linha != conteudo.strip():
-                        linhas[indice] = nova_linha + fim
-                        mudou = True
-            if mudou:
-                depois = (b"\xef\xbb\xbf" if bom else b"") + "".join(linhas).encode(
-                    "utf-8"
-                )
-        if depois is not None and depois != antes:
-            plano.append(
-                {
-                    "tipo": tipo,
-                    "arquivo": arquivo,
-                    "arquivo_destino": arquivo_destino,
-                    "antes": antes,
-                    "depois": depois,
-                }
-            )
-    return plano, "", ""
-
-
 def planejar_atualizacao_referencias(
     antigo: str,
     novo: str,
@@ -678,17 +434,112 @@ def planejar_atualizacao_referencias(
     conhecida não migrável (o chamador preserva o caminho do áudio e
     informa o motivo). O plano guarda bytes de antes/depois por
     arquivo p/ aplicar atomicamente e desfazer no meio se falhar.
-    ``destinos_arquivos`` mapeia arquivo de referência que também se
-    move (organize): a referência nova sai relativa à pasta de destino
-    dele, e referência a faixa não movida é recalculada p/ a pasta nova.
-    ``pastas_atuais`` diz de qual pasta o conteúdo atual foi calculado
-    quando ela difere da pasta onde o arquivo está agora (undo do
-    organize: arquivo já voltou, conteúdo ainda relativo ao destino).
     """
-    plano, motivo, _afetado = planejar_atualizacao_referencias_multiplas(
-        [(antigo, novo)], raizes=raizes, arquivos=arquivos
-    )
-    return plano, motivo
+    antigo_abs = os.path.abspath(str(antigo))
+    novo_abs = os.path.abspath(str(novo))
+    if _mesmo_caminho(antigo_abs, novo_abs):
+        return [], ""
+    plano: list[dict[str, Any]] = []
+    nome_antigo = os.path.basename(antigo_abs)
+    for arquivo in _arquivos_referencia(antigo_abs, raizes, arquivos):
+        tipo = "links" if os.path.basename(arquivo) == LINKS_FILENAME else "m3u"
+        try:
+            with open(arquivo, "rb") as handle:
+                antes = handle.read()
+        except OSError as exc:
+            return [], (
+                f"referência de playlist ilegível: {os.path.basename(arquivo)} ({exc})"
+            )
+        cita_antigo = nome_antigo.encode("utf-8", "surrogateescape") in antes or (
+            antigo_abs.encode("utf-8", "surrogateescape") in antes
+        )
+        if not cita_antigo and tipo == "m3u":
+            # URI file: percent-encoded não contém o nome literal:
+            # o parser decodifica antes de comparar o caminho.
+            try:
+                texto_cita = antes.decode("utf-8-sig")
+            except UnicodeDecodeError:
+                texto_cita = ""
+            pasta_cita = os.path.dirname(arquivo)
+            cita_antigo = any(
+                resolvido is not None and _mesmo_caminho(resolvido, antigo_abs)
+                for resolvido in (
+                    _caminho_da_linha_m3u(linha, pasta_cita)
+                    for linha in texto_cita.splitlines()
+                )
+            )
+        if os.path.islink(arquivo):
+            if cita_antigo:
+                return [], (
+                    "referência de playlist é link simbólico: "
+                    f"{os.path.basename(arquivo)}"
+                )
+            continue
+        pasta = os.path.dirname(arquivo)
+        depois: bytes | None = None
+        if tipo == "links":
+            try:
+                dados = json.loads(antes.decode("utf-8-sig"))
+            except (UnicodeDecodeError, ValueError):
+                if cita_antigo:
+                    return [], (
+                        "índice de playlist inválido citando a faixa: "
+                        f"{os.path.basename(arquivo)}"
+                    )
+                continue
+            links = dados.get("links") if isinstance(dados, dict) else None
+            if not isinstance(links, dict):
+                if cita_antigo:
+                    return [], (
+                        "índice de playlist inválido citando a faixa: "
+                        f"{os.path.basename(arquivo)}"
+                    )
+                continue
+            mudou = False
+            for chave, valor in list(links.items()):
+                if not isinstance(valor, str):
+                    continue
+                if _mesmo_caminho(_resolver_referencia(valor, pasta), antigo_abs):
+                    links[chave] = _nova_referencia(valor, pasta, novo_abs)
+                    mudou = True
+            if mudou:
+                depois = (
+                    json.dumps(dados, ensure_ascii=False, indent=2) + "\n"
+                ).encode("utf-8")
+        else:
+            bom = antes.startswith(b"\xef\xbb\xbf")
+            corpo = antes[3:] if bom else antes
+            try:
+                texto = corpo.decode("utf-8")
+            except UnicodeDecodeError:
+                if cita_antigo:
+                    return [], (
+                        "playlist ilegível citando a faixa: "
+                        f"{os.path.basename(arquivo)}"
+                    )
+                continue
+            linhas = texto.splitlines(keepends=True)
+            mudou = False
+            for indice, linha in enumerate(linhas):
+                if linha.endswith("\r\n"):
+                    conteudo, fim = linha[:-2], "\r\n"
+                elif linha.endswith(("\n", "\r")):
+                    conteudo, fim = linha[:-1], linha[-1]
+                else:
+                    conteudo, fim = linha, ""
+                resolvido = _caminho_da_linha_m3u(conteudo, pasta)
+                if resolvido is not None and _mesmo_caminho(resolvido, antigo_abs):
+                    linhas[indice] = _linha_m3u_nova(conteudo, pasta, novo_abs) + fim
+                    mudou = True
+            if mudou:
+                depois = (b"\xef\xbb\xbf" if bom else b"") + "".join(linhas).encode(
+                    "utf-8"
+                )
+        if depois is not None and depois != antes:
+            plano.append(
+                {"tipo": tipo, "arquivo": arquivo, "antes": antes, "depois": depois}
+            )
+    return plano, ""
 
 
 def referencias_do_plano(plano: Any) -> list[dict[str, str]]:

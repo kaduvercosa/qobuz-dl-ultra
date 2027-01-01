@@ -50,6 +50,7 @@ try:
 except ImportError:  # ultra-core publicado antigo: sem essência de álbum
     extrair_essencia_album = extrair_essencia
 
+from qobuz_dl.auxiliares.marcador_explicito import sem_marcador_final, sem_marcadores
 from qobuz_dl.configuracao import perfil
 from qobuz_dl.ui.color import INFO as CYAN
 from qobuz_dl.ui.color import OFF, RED
@@ -195,54 +196,15 @@ def make_m3u(pl_directory: Any, remote_items: Any = None) -> None:
         # diferentes). Por isso guardamos listas e só aceitamos um arquivo
         # cujo ID Qobuz gravado na tag seja o do item remoto -- ou que não
         # tenha ID nenhum (arquivos antigos).
-        # Mesma chave do sync (identidade.chave_texto): título com e
-        # sem marcador 🅴/[E] é a mesma chave -- o sync reconhece a
-        # faixa sem ID/ISRC por título+artista, então o M3U não pode
-        # omiti-la por exigir o título literal.
-        from qobuz_dl.biblioteca.identidade import chave_texto as _chave_texto
-
         by_isrc: dict[str, list[dict[str, Any]]] = {}
         by_title: dict[str, list[dict[str, Any]]] = {}
-        by_title_chave: dict[str, list[dict[str, Any]]] = {}
         for _f in local_files_info:
             if _f.get("isrc"):
-                by_isrc.setdefault(
-                    "".join(ch for ch in str(_f["isrc"]) if ch.isalnum()).upper(),
-                    [],
-                ).append(_f)
+                by_isrc.setdefault(str(_f["isrc"]), []).append(_f)
             if _f.get("title"):
-                by_title.setdefault(str(_f["title"]).strip().lower(), []).append(_f)
-                chave = _chave_texto(_f["title"])
-                if chave:
-                    by_title_chave.setdefault(chave, []).append(_f)
-
-        def _chaves_artista(nome: Any) -> set[str]:
-            partes = re.split(r"[,;/&]|\bfeat\.?|\bft\.?", str(nome or ""), flags=re.I)
-            return {chave for chave in map(_chave_texto, [nome, *partes]) if chave}
-
-        def _por_titulo_chave(item: Any, tid: Any) -> Any:
-            # Título (com/sem versão) pela chave do sync + artista em
-            # comum, como _casar_sem_tag: sem artista, título igual de
-            # outro artista não entra.
-            titulos = {_chave_texto(item.get("title") or "")}
-            if item.get("version"):
-                titulos.add(
-                    _chave_texto(f"{item.get('title') or ''} {item['version']}")
-                )
-            titulos.discard("")
-            artistas = set()
-            for nome in (
-                (item.get("performer") or {}).get("name"),
-                ((item.get("album") or {}).get("artist") or {}).get("name"),
-            ):
-                artistas.update(_chaves_artista(nome))
-            for titulo in titulos:
-                for cand in by_title_chave.get(titulo, []):
-                    if not _first_compatible([cand], tid):
-                        continue
-                    if artistas and _chaves_artista(cand.get("artist")) & artistas:
-                        return cand
-            return None
+                by_title.setdefault(
+                    sem_marcador_final(_f["title"]).strip().lower(), []
+                ).append(_f)
 
         def _first_compatible(files: Any, tid: Any) -> Any:
             """Primeiro arquivo que não pertença a OUTRA faixa Qobuz."""
@@ -263,9 +225,7 @@ def make_m3u(pl_directory: Any, remote_items: Any = None) -> None:
 
         for item in remote_items:
             tid = str(item.get("id", ""))
-            isrc = "".join(
-                ch for ch in str(item.get("isrc", "")) if ch.isalnum()
-            ).upper()
+            isrc = str(item.get("isrc", ""))
             track_title = item.get("title", "Unknown Title")
             album_artist = item.get("album", {}).get("artist", {}).get("name")
             performer_name = item.get("performer", {}).get("name", "Unknown Artist")
@@ -280,16 +240,17 @@ def make_m3u(pl_directory: Any, remote_items: Any = None) -> None:
             best_match = (
                 by_tid.get(tid)
                 or _first_compatible(by_isrc.get(isrc), tid)
-                or _first_compatible(by_title.get(track_title.strip().lower()), tid)
-                or _por_titulo_chave(item, tid)
+                or _first_compatible(
+                    by_title.get(sem_marcador_final(track_title).strip().lower()), tid
+                )
             )
 
             # Passe 4: fallback por substring no nome do arquivo, quando
             # nenhum dos anteriores encontrou correspondência.
             if not best_match and track_title != "Unknown Title":
                 for f_info in local_files_info:
-                    if track_title.lower() in os.path.basename(
-                        f_info["path"]
+                    if sem_marcador_final(track_title).lower() in sem_marcadores(
+                        os.path.basename(f_info["path"])
                     ).lower() and _first_compatible([f_info], tid):
                         best_match = f_info
                         break
