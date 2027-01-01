@@ -666,7 +666,7 @@ def _gravar_tags_letra(file_path: str, novas: dict[str, str | None]) -> bool:
     return False
 
 
-def remover_unsynced_plain(file_path: str, *, substituta_gravada: bool = False) -> bool:
+def remover_unsynced_plain(file_path: str) -> bool:
     """Tira ``UNSYNCEDLYRICS`` plain se já há principal sincronizada.
 
     Sem sincronizada embutida, nada é apagado (plain existente é
@@ -676,24 +676,20 @@ def remover_unsynced_plain(file_path: str, *, substituta_gravada: bool = False) 
     gravada = ler_letra_gravada(file_path)
     if not gravada.get("unsynced") or not _tem_sincronia(gravada.get("principal", "")):
         return False
-    # Só sai quando a principal sincronizada foi gravada NESTA
-    # operação (substituta escolhida) ou cobre todos os versos do
-    # plain; TTML só, sem principal nova, não apaga tradução
-    # exclusiva guardada em UNSYNCEDLYRICS.
-    if not substituta_gravada:
-        cobertura = _cobertura_textos(linhas_lrc(gravada["principal"]))
-        plain = [
-            (0, linha.strip())
-            for linha in gravada["unsynced"].splitlines()
-            if linha.strip()
-            and not linhas_lrc(linha)
-            and not _META_RE.match(linha.strip())
-        ]
-        if not all(
-            cobertura[texto] >= quantidade
-            for texto, quantidade in _cobertura_textos(plain).items()
-        ):
-            return False
+    # Só sai se a principal sincronizada cobre todos os versos do
+    # plain, incluindo repetições: tradução exclusiva guardada em
+    # UNSYNCEDLYRICS nunca é apagada por monolíngue/TTML.
+    cobertura = _cobertura_textos(linhas_lrc(gravada["principal"]))
+    plain = [
+        (0, linha.strip())
+        for linha in gravada["unsynced"].splitlines()
+        if linha.strip() and not linhas_lrc(linha) and not _META_RE.match(linha.strip())
+    ]
+    if not all(
+        cobertura[texto] >= quantidade
+        for texto, quantidade in _cobertura_textos(plain).items()
+    ):
+        return False
     return _gravar_tags_letra(file_path, {"UNSYNCEDLYRICS": None})
 
 
@@ -1754,7 +1750,20 @@ def converter_letra_existente(
                         else "arquivo .ttml"
                     )
 
-    if quer_lrc_emb and gravada.get("unsynced") and "LYRICS" in novas_tags:
+    unsynced_plain = [
+        (0, linha.strip())
+        for linha in str(gravada.get("unsynced") or "").splitlines()
+        if linha.strip() and not linhas_lrc(linha) and not _META_RE.match(linha.strip())
+    ]
+    if (
+        quer_lrc_emb
+        and gravada.get("unsynced")
+        and "LYRICS" in novas_tags
+        and all(
+            cobertura_melhor[texto] >= quantidade
+            for texto, quantidade in _cobertura_textos(unsynced_plain).items()
+        )
+    ):
         # Upgrade seguro: a sincronizada entrou NESTA operação no
         # destino embutido escolhido e cobre o plain; só então o
         # duplicado UNSYNCED sai (formato TTML não apaga LRC).

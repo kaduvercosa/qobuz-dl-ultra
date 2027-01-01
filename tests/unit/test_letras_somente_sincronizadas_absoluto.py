@@ -982,3 +982,20 @@ def test_devin167_refrao_completo_arredondamento_ms(tmp_path):
     campo = FLAC(str(caminho))["LYRICS-PT"][0]
     assert "[00:01.00]repete" in campo
     assert "[00:05.00]repete de novo" in campo
+
+
+def test_devin167_unsynced_traducao_exclusiva_preservada(tmp_path):
+    caminho = _flac(
+        tmp_path,
+        {
+            "LYRICS": "Hello, world",
+            "UNSYNCEDLYRICS": "Hello, world\nOlá, mundo",
+        },
+    )
+    (tmp_path / "faixa.lrc").write_text("[00:01.000]Hello, world\n", encoding="utf-8")
+    conversao_lrc.converter_letra_existente(
+        str(caminho), formato="lrc", local="embutida", idioma_alvo="pt"
+    )
+    audio = FLAC(str(caminho))
+    assert audio["LYRICS"][0] == "[00:01.00]Hello, world"
+    assert audio["UNSYNCEDLYRICS"][0] == "Hello, world\nOlá, mundo"
