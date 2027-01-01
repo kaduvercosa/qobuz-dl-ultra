@@ -1760,7 +1760,8 @@ def converter_letra_existente(
         and gravada.get("unsynced")
         and "LYRICS" in novas_tags
         and all(
-            cobertura_melhor[texto] >= quantidade
+            _cobertura_textos(linhas_lrc(str(novas_tags["LYRICS"])))[texto]
+            >= quantidade
             for texto, quantidade in _cobertura_textos(unsynced_plain).items()
         )
     ):
