@@ -12,7 +12,10 @@ qobuz-dl-ultra quando quem chama não injeta nada:
   política de HTTP/2 e limites do programa (o núcleo criaria um
   `httpx.Client` mínimo);
 - `settings`: continua duck-typed; sem ele valem os padrões de
-  `OpcoesLetra`, como antes.
+  `OpcoesLetra`, como antes -- exceto a regra absoluta local:
+  só letra sincronizada, nunca plain, em nenhum modo/flag;
+  `only_synced_lyrics=false` antigo é forçado p/ true aqui, na
+  settings, no provedor, na entrega e no existente.
 
 As constantes `ENV_MXM_*` mantêm os nomes antigos
 (`QOBUZ_DL_MXM_*`); o núcleo aceita os dois nomes. Remover este shim
@@ -151,6 +154,21 @@ from qobuz_dl import ui as _ui_padrao
 from qobuz_dl.auxiliares.diario_erros import diario_qobuz, diario_somente_memoria
 from qobuz_dl.http_download import make_sync_client
 from qobuz_dl.letras import binilyrics as _binilyrics_qobuz  # noqa: F401  (guarda de duração no select_candidate do núcleo)
+from qobuz_dl.letras.conversao_lrc import (
+    _texto_estruturada as _texto_estruturada_local,
+)
+from qobuz_dl.letras.conversao_lrc import (
+    _texto_linhas as _texto_linhas_local,
+)
+from qobuz_dl.letras.conversao_lrc import (
+    linhas_lrc as _linhas_lrc_local,
+)
+from qobuz_dl.letras.conversao_lrc import (
+    normalizar_bilingue as _normalizar_bilingue_local,
+)
+from qobuz_dl.letras.conversao_lrc import (
+    remover_unsynced_plain as _remover_unsynced_plain_local,
+)
 
 USER_AGENT_PADRAO = (
     f"qobuz-dl-ultra/{__version__} (https://github.com/kaduvercosa/qobuz-dl-ultra)"
@@ -256,11 +274,297 @@ def _candidata_cabe_na_faixa(candidate: Any, query: Any) -> bool:
     return True
 
 
-def _validar_candidata(candidate: Any, query: Any) -> Any:
-    """Idioma corrigido + duração validada; divergente -> None."""
-    if not _candidata_cabe_na_faixa(candidate, query):
+def _bool_local(valor: Any, padrao: bool = False) -> bool:
+    if isinstance(valor, str):
+        texto = valor.strip().lower()
+        if texto in ("true", "1", "yes", "on", "sim"):
+            return True
+        if texto in ("false", "0", "no", "off", "não", "nao", ""):
+            return False
+    return padrao if valor is None else bool(valor)
+
+
+def _isrc_norm(valor: Any) -> str:
+    codigo = _re.sub(r"[\s-]", "", str(valor or "")).upper()
+    return codigo if _re.fullmatch(r"[A-Z]{2}[A-Z0-9]{3}\d{7}", codigo) else ""
+
+
+def _upc_norm(valor: Any) -> str:
+    return _re.sub(r"\D", "", str(valor or "")).lstrip("0")
+
+
+def _identidade_forte(candidate: Any, query: Any) -> bool:
+    """Identidade forte composta: código exato + título/versão + artista.
+
+    Forte vence duração divergente do catálogo (PRISCILLA -- HIGH:
+    faixa 2:12, candidata 2:28, mesmo ISRC/título/artista). Código
+    exato sozinho com título/artista divergente não é forte; busca
+    só por título/artista/álbum parecidos também não. O caminho
+    direto do LrcRed (``/s/<ISRC>.ttml``) é forte por construção:
+    a candidata local carrega título/artista da consulta.
+    """
+    if candidate is None or query is None:
+        return False
+    isrc_q, isrc_c = (
+        _isrc_norm(getattr(query, "isrc", "")),
+        _isrc_norm(getattr(candidate, "isrc", "")),
+    )
+    upc_q, upc_c = (
+        _upc_norm(getattr(query, "upc", "")),
+        _upc_norm(getattr(candidate, "upc", "")),
+    )
+    if not ((isrc_q and isrc_q == isrc_c) or (upc_q and upc_q == upc_c)):
+        return False
+    titulo_q = str(getattr(query, "track", "") or "")
+    artista_q = str(getattr(query, "artist", "") or "")
+    titulo_c = str(getattr(candidate, "track", "") or "")
+    artista_c = str(getattr(candidate, "artist", "") or "")
+    if not titulo_q or not artista_q:
+        return False
+    if not titulo_c and not artista_c:
+        # Direto por ISRC sem metadado declarado: o endereço já é
+        # o ISRC exato da faixa consultada.
+        return bool(
+            isrc_q
+            and isrc_q == isrc_c
+            and str(getattr(candidate, "source", "") or "") == "LrcRed"
+        )
+    if not titulo_c or not artista_c:
+        return False
+    try:
+        if _binilyrics_qobuz._title_parts(titulo_c) != _binilyrics_qobuz._title_parts(
+            titulo_q
+        ):
+            return False
+        artistas_q = _binilyrics_qobuz._artist_set(artista_q)
+        artistas_c = _binilyrics_qobuz._artist_set(artista_c)
+    except Exception:
+        return False
+    return bool(artistas_q and artistas_c and artistas_q & artistas_c)
+
+
+def _estruturada_limpa(estruturada: Any) -> Any:
+    """Estruturada só com linhas sincronizadas; plain nunca alimenta."""
+    if estruturada is None:
         return None
-    return corrigir_idioma_candidata(candidate)
+    from dataclasses import replace
+
+    linhas = []
+    for linha in getattr(estruturada, "linhas", ()) or ():
+        if getattr(linha, "inicio_ms", None) is None:
+            continue
+        if not str(getattr(linha, "texto", "") or "").strip():
+            continue
+        traducao = str(getattr(linha, "traducao", "") or "").strip()
+        traducao = _re.sub(r"<\d{1,3}:\d{2}(?:[.:]\d{1,3})?>", "", traducao).strip()
+        try:
+            linhas.append(replace(linha, traducao=traducao or None))
+        except Exception:
+            linhas.append(linha)
+    if not linhas:
+        return None
+    try:
+        return replace(estruturada, linhas=tuple(linhas))
+    except Exception:
+        return estruturada
+
+
+def _texto_ja_limpo(texto: Any, *, word_sync: bool, bilingue: bool = False) -> str:
+    """Texto já só sincronizado, devolvido verbatim (formato da fonte).
+
+    Evita reformatar timestamps ``.000`` p/ ``.00`` sem necessidade:
+    só reconstrói quando há plain misturado, palavra fora da
+    config ou tradução fora do timestamp do original.
+    """
+    bruto = str(texto or "").strip()
+    if not bruto:
+        return ""
+    linhas = _linhas_lrc_local(bruto, word_sync=word_sync)
+    if not linhas:
+        return ""
+    for linha in bruto.splitlines():
+        limpa = linha.strip()
+        if not limpa or _re.match(
+            r"^\[(ti|ar|al|by|la|offset|length|re|ve|lyrics_bilingual):",
+            limpa,
+            _re.IGNORECASE,
+        ):
+            continue
+        if not _re.search(r"\[\d{1,3}:\d{2}(?:[.:]\d{1,3})?\]", limpa):
+            return ""
+    tem_palavra = bool(_re.search(r"<\d{1,3}:\d{2}(?:[.:]\d{1,3})?>", bruto))
+    if tem_palavra and not word_sync:
+        return ""
+    if bilingue:
+        tempos = [ms for ms, _texto in linhas]
+        if len(tempos) != len(set(tempos)) and any(
+            tempos[i] == tempos[i - 1] for i in range(1, len(tempos))
+        ):
+            pass  # pares no mesmo timestamp
+        else:
+            return ""
+    return bruto
+
+
+def _normalizar_candidata(
+    candidate: Any, query: Any = None, *, word_sync: bool = False
+) -> Any:
+    """Regra absoluta: só sincronizada sai daqui, nunca plain.
+
+    Candidata plain (``synchronized=False`` ou sem verso com
+    timestamp) é recusada; linhas plain misturadas saem; tradução
+    só fica vinculada à linha sincronizada, no mesmo timestamp;
+    ``word_sync=false`` entrega LRC por linha e ``true`` reconstrói
+    palavra por palavra da estruturada quando a fonte oferece.
+    Duração divergente só passa com identidade forte composta;
+    sem ela, tolerância declarada e último tempo recusam.
+    """
+    if candidate is None:
+        return None
+    if getattr(candidate, "synchronized", True) is False:
+        return None
+    isrc_q = _isrc_norm(getattr(query, "isrc", "")) if query is not None else ""
+    isrc_c = _isrc_norm(getattr(candidate, "isrc", ""))
+    if isrc_q and isrc_c and isrc_q != isrc_c:
+        return None
+    forte = _identidade_forte(candidate, query) if query is not None else False
+    if query is not None and not forte:
+        try:
+            duracao_q = float(getattr(query, "duration", None) or 0)
+            duracao_c = float(getattr(candidate, "duration", None) or 0)
+        except (TypeError, ValueError):
+            duracao_q = duracao_c = 0.0
+        if duracao_q > 0 and duracao_c > 0 and abs(duracao_c - duracao_q) > 4:
+            return None
+        if not _candidata_cabe_na_faixa(candidate, query):
+            return None
+    estruturada = _estruturada_limpa(getattr(candidate, "estruturada", None))
+    bilingue = bool(getattr(candidate, "bilingual", False))
+    texto = _texto_ja_limpo(
+        getattr(candidate, "text", ""), word_sync=word_sync, bilingue=bilingue
+    )
+    if (
+        texto
+        and word_sync
+        and not _re.search(r"<\d{1,3}:\d{2}", texto)
+        and estruturada is not None
+        and any(getattr(linha, "palavras", ()) for linha in estruturada.linhas)
+    ):
+        texto = ""  # sobe p/ palavra da estruturada abaixo
+    if (
+        not texto
+        and bilingue
+        and estruturada is not None
+        and getattr(estruturada, "tem_traducao", False)
+    ):
+        texto = _texto_estruturada_local(
+            estruturada, word_sync=word_sync, com_traducao=True
+        )
+        bilingue = bool(texto)
+    elif (
+        not texto
+        and estruturada is not None
+        and word_sync
+        and any(getattr(linha, "palavras", ()) for linha in estruturada.linhas)
+    ):
+        texto = _texto_estruturada_local(
+            estruturada, word_sync=True, com_traducao=False
+        )
+        bilingue = False
+    if not texto:
+        linhas = _linhas_lrc_local(
+            str(getattr(candidate, "text", "") or ""), word_sync=word_sync
+        )
+        if bilingue:
+            normalizado = _normalizar_bilingue_local(linhas, word_sync=word_sync)
+            if normalizado:
+                texto = normalizado
+            elif estruturada is not None:
+                # Tradução separada/plain ou desalinhada não entra:
+                # fica o original sincronizado da estruturada.
+                texto = _texto_estruturada_local(
+                    estruturada, word_sync=word_sync, com_traducao=False
+                )
+                bilingue = False
+            else:
+                # Sem como provar pares original/tradução, não
+                # publica tradução fora do timestamp do original.
+                return None
+        else:
+            texto = _texto_linhas_local(linhas)
+    if not _linhas_lrc_local(texto, word_sync=word_sync):
+        return None
+    if (
+        estruturada is not None
+        and not bilingue
+        and getattr(estruturada, "tem_traducao", False)
+    ):
+        from dataclasses import replace as _replace
+
+        estruturada = _replace(
+            estruturada,
+            linhas=tuple(
+                _replace(linha, traducao=None) for linha in estruturada.linhas
+            ),
+            idioma_traducao="",
+            tipo_traducao="",
+        )
+    from dataclasses import replace
+
+    try:
+        normalizada = replace(
+            candidate,
+            text=texto,
+            synchronized=True,
+            bilingual=bilingue,
+            translation_kind=(
+                getattr(candidate, "translation_kind", "") if bilingue else ""
+            ),
+            estruturada=estruturada,
+        )
+    except Exception:
+        normalizada = candidate
+        try:
+            normalizada.text = texto
+            normalizada.synchronized = True
+            normalizada.bilingual = bilingue
+            normalizada.estruturada = estruturada
+        except Exception:
+            return None
+    # Núcleo antigo não declara identidade na candidata: ela viaja
+    # como atributo e precisa sobreviver às cópias (replace só copia
+    # campos declarados), senão a 2ª validação perde a prova forte.
+    for chave in ("isrc", "upc", "duration", "track", "artist", "album"):
+        if hasattr(candidate, chave):
+            try:
+                setattr(normalizada, chave, getattr(candidate, chave))
+            except Exception:
+                pass
+    try:
+        normalizada._identidade_forte = forte
+    except Exception:
+        pass
+    return normalizada
+
+
+_LRCRED_FORTE: _contextvars.ContextVar = _contextvars.ContextVar(
+    "qobuz_lrcred_forte", default=None
+)
+
+
+def _validar_candidata(candidate: Any, query: Any, *, word_sync: bool = False) -> Any:
+    """Só sincronizada + idioma corrigido + duração/identidade.
+
+    Plain/divergente sem identidade forte -> None (nada é gravado
+    e a cascata segue). Forte composta vence duração divergente.
+    """
+    normalizada = _normalizar_candidata(candidate, query, word_sync=word_sync)
+    if normalizada is None:
+        return None
+    corrigida = corrigir_idioma_candidata(normalizada)
+    # A correção de idioma pode reconstruir o texto: reaplica a
+    # regra (plain fora, palavra conforme config, mesmo timestamp).
+    return _normalizar_candidata(corrigida, query, word_sync=word_sync)
 
 
 def _linhas_sem_tempo(texto: Any) -> list[str]:
@@ -404,7 +708,7 @@ def corrigir_idioma_candidata(candidate: Any) -> Any:
     ):
         return candidate
     try:
-        return replace(
+        corrigida = replace(
             candidate,
             text=novo_texto,
             language=novo_idioma,
@@ -414,6 +718,23 @@ def corrigir_idioma_candidata(candidate: Any) -> Any:
         )
     except Exception:  # candidata falsa/duck-typed de teste: não quebra
         return candidate
+    # Identidade anexada (núcleo antigo sem campos declarados)
+    # sobrevive à cópia, senão a 2ª validação perde a prova forte.
+    for chave in (
+        "isrc",
+        "upc",
+        "duration",
+        "track",
+        "artist",
+        "album",
+        "_identidade_forte",
+    ):
+        if hasattr(candidate, chave):
+            try:
+                setattr(corrigida, chave, getattr(candidate, chave))
+            except Exception:
+                pass
+    return corrigida
 
 
 def _mesclar_ttml_textos(antes: str, depois: str) -> str | None:
@@ -615,6 +936,13 @@ class LyricsEngine(_nucleo.LyricsEngine):
                 in _inspect.signature(_nucleo.LyricsEngine.__init__).parameters
             ):
                 extras["diario_erros"] = diario
+        # Regra absoluta: settings duck-typed antiga com false não
+        # reabre plain em nenhum caminho do motor.
+        if settings is not None:
+            try:
+                settings.only_synced_lyrics = True
+            except Exception:
+                pass
         super().__init__(
             genius_token=genius_token,
             session=session,
@@ -623,6 +951,11 @@ class LyricsEngine(_nucleo.LyricsEngine):
             terminal=terminal or _ui_padrao,
             **extras,
         )
+        if getattr(self, "settings", None) is not None:
+            try:
+                setattr(self.settings, "only_synced_lyrics", True)  # noqa: B010  # OpcoesLetra read-only no mypy, duck-typed em runtime
+            except Exception:
+                pass
         # Acessível p/ testes/diagnóstico nas duas versões do núcleo.
         self.diario_erros = diario
         # A sessão foi criada aqui (não veio de fora): `close()` deve
@@ -635,6 +968,81 @@ class LyricsEngine(_nucleo.LyricsEngine):
         import threading as _threading
 
         self._prefetch_local = _threading.local()
+
+    def _somente_sincronizadas(self) -> bool:
+        """Regra absoluta local: sempre só sincronizada, nunca plain."""
+        return True
+
+    def _word_sync(self) -> bool:
+        return _bool_local(
+            getattr(getattr(self, "settings", None), "lyrics_word_sync", False)
+        )
+
+    def _validar_local(self, candidate: Any, query: Any) -> Any:
+        # Bilíngue sem estruturada: deriva a do núcleo quando
+        # inequívoca p/ tradução ficar no mesmo timestamp; sem
+        # derivação, _normalizar recusa tradução desalinhada.
+        if (
+            candidate is not None
+            and getattr(candidate, "bilingual", False)
+            and getattr(candidate, "estruturada", None) is None
+        ):
+            try:
+                derivada = self._estruturada_da_candidata(candidate)
+            except Exception:
+                derivada = None
+            if derivada is not None:
+                from dataclasses import replace as _replace
+
+                try:
+                    candidate = _replace(candidate, estruturada=derivada)
+                except Exception:
+                    pass
+        return _validar_candidata(candidate, query, word_sync=self._word_sync())
+
+    @staticmethod
+    def _identidade_compativel(candidate: Any, query: Any) -> bool:
+        if _identidade_forte(candidate, query):
+            return True
+        metodo = getattr(_nucleo.LyricsEngine, "_identidade_compativel", None)
+        if callable(metodo):
+            return bool(metodo(candidate, query))
+        return True
+
+    def _consultar_fonte(
+        self, provider_name: str, query: Any, network_budget: Any
+    ) -> Any:
+        """Barreira final local: plain nunca passa; forte LrcRed sim.
+
+        O núcleo rejeita por duração antes de identidade forte
+        vencer; a candidata forte do LrcRed fica no contexto e é
+        recuperada só se a rejeição foi essa (plain continua fora).
+        """
+        token = _LRCRED_FORTE.set(None)
+        try:
+            metodo = getattr(super(), "_consultar_fonte", None)
+            if not callable(metodo):
+                candidate = getattr(self, provider_name)(query)
+                return self._validar_local(candidate, query)
+            candidate = metodo(provider_name, query, network_budget)
+            if candidate is not None:
+                return self._validar_local(candidate, query)
+            forte = _LRCRED_FORTE.get()
+            if forte is not None:
+                validada = self._validar_local(forte, query)
+                if validada is not None and _identidade_forte(validada, query):
+                    try:
+                        validada.text = self._inject_instrumental_pauses(validada.text)
+                    except Exception:
+                        pass
+                    # Pausas são linhas timestampadas; reaplica a
+                    # limpeza p/ palavra/plain não voltarem.
+                    return _normalizar_candidata(
+                        validada, query, word_sync=self._word_sync()
+                    )
+            return None
+        finally:
+            _LRCRED_FORTE.reset(token)
 
     # Hierarquia de idioma da tradução (ponte local até o núcleo
     # igualar), antes do rank da fonte: alvo humana (0) > alvo
@@ -744,7 +1152,9 @@ class LyricsEngine(_nucleo.LyricsEngine):
     def _traducao_vence(
         self, candidate: Any, tipo_atual: str, *, assumido: bool = True
     ) -> bool:
-        if not getattr(candidate, "synchronized", True):
+        if not getattr(candidate, "synchronized", True) or not _linhas_lrc_local(
+            str(getattr(candidate, "text", "") or "")
+        ):
             return False
         atual = self._penalidade_atual(tipo_atual)
         if atual is None:
@@ -769,8 +1179,12 @@ class LyricsEngine(_nucleo.LyricsEngine):
         de fonte que procura tradução segue de reserva, como no
         núcleo.
         """
-        if not candidate or not getattr(candidate, "text", ""):
-            return "seguir"
+        if (
+            not candidate
+            or not getattr(candidate, "synchronized", True)
+            or not _linhas_lrc_local(str(getattr(candidate, "text", "") or ""))
+        ):
+            return "seguir"  # plain nunca entrega nem fica de reserva
         penalidade = self._penalidade_candidata(candidate)
         estado = _CASCATA.get()
         if penalidade == 0:
@@ -881,13 +1295,13 @@ class LyricsEngine(_nucleo.LyricsEngine):
         assumido: bool,
     ) -> bool:
         atual = self._penalidade_atual(tipo_atual)
-        if (
-            atual is None
-            or better_than is None
-            or not getattr(candidate, "synchronized", True)
+        if not getattr(candidate, "synchronized", True) or not _linhas_lrc_local(
+            str(getattr(candidate, "text", "") or "")
         ):
-            # Sem teto, sem tipo conhecido ou candidata plana: quem
-            # decide é o hook do núcleo (contrato antigo preservado).
+            return False  # plain nunca vence, em nenhuma hipótese
+        if atual is None or better_than is None:
+            # Sem teto ou sem tipo conhecido: quem decide é o hook
+            # do núcleo (contrato antigo preservado).
             nome = "_candidata_melhor" if assumido else "_candidata_final_melhor"
             args = (
                 (candidate, provider_name, better_than, tipo_atual)
@@ -927,6 +1341,37 @@ class LyricsEngine(_nucleo.LyricsEngine):
         )
 
     def _inject_metadata(self, *args: Any, **kwargs: Any) -> Any:
+        # Regra absoluta na gravação embutida: plain não entra,
+        # linhas plain misturadas saem, tradução plain separada
+        # não vira campo e TTML plain não é gravado. Word-sync
+        # false = linha por linha; true preserva marcas da fonte.
+        args_lista: list[Any] = list(args)
+        if len(args_lista) >= 2:
+            limpo = _texto_ja_limpo(args_lista[1], word_sync=self._word_sync())
+            linhas = _linhas_lrc_local(
+                str(args_lista[1] or ""), word_sync=self._word_sync()
+            )
+            if not linhas:
+                # TTML só embutido: principal vazia + documento
+                # sincronizado em texto_ttml é entrega válida.
+                ttml = str(kwargs.get("texto_ttml") or "")
+                if str(args_lista[1] or "").strip() or "begin=" not in ttml:
+                    return False
+                args_lista[1] = ""
+            else:
+                args_lista[1] = limpo or _texto_linhas_local(linhas)
+        if kwargs.get("texto_traducao"):
+            linhas_traducao = _linhas_lrc_local(
+                str(kwargs["texto_traducao"]), word_sync=False
+            )
+            if linhas_traducao:
+                kwargs["texto_traducao"] = _texto_linhas_local(linhas_traducao)
+            else:
+                kwargs["texto_traducao"] = None
+                kwargs["campo_traducao"] = None
+        if kwargs.get("texto_ttml") and "begin=" not in str(kwargs["texto_ttml"]):
+            kwargs["texto_ttml"] = None
+            kwargs["ttml_gravado"] = False
         # Compat. núcleo publicado (<=0.10.8): ele lia
         # `self.settings.lyrics_word_sync` sem guarda e quebrava
         # quando chamado sem instância completa (`self=None` nos
@@ -935,10 +1380,47 @@ class LyricsEngine(_nucleo.LyricsEngine):
         # com settings, caminho normal do núcleo.
         if getattr(self, "settings", None) is None:
             shim = object.__new__(LyricsEngine)
-            shim.settings = _types.SimpleNamespace(lyrics_word_sync=False)
+            shim.settings = _types.SimpleNamespace(
+                lyrics_word_sync=False, only_synced_lyrics=True
+            )
             shim.terminal = _ui_padrao
-            return _nucleo.LyricsEngine._inject_metadata(shim, *args, **kwargs)
-        return super()._inject_metadata(*args, **kwargs)
+            resultado = _nucleo.LyricsEngine._inject_metadata(
+                shim, *args_lista, **kwargs
+            )
+        else:
+            try:
+                setattr(self.settings, "only_synced_lyrics", True)  # noqa: B010  # OpcoesLetra read-only no mypy, duck-typed em runtime
+            except Exception:
+                pass
+            resultado = super()._inject_metadata(*args_lista, **kwargs)
+        if resultado and args_lista:
+            # Sincronizada entrou no embutido: duplicado plain
+            # UNSYNCEDLYRICS sai (upgrade seguro).
+            try:
+                _remover_unsynced_plain_local(str(args_lista[0]))
+            except Exception:
+                pass
+        return resultado
+
+    def _save_lrc_file(self, *args: Any, **kwargs: Any) -> Any:
+        """Sidecar .lrc só sincronizado; plain nunca é gravado."""
+        args_lista: list[Any] = list(args)
+        if len(args_lista) >= 2:
+            limpo = _texto_ja_limpo(args_lista[1], word_sync=self._word_sync())
+            linhas = _linhas_lrc_local(
+                str(args_lista[1] or ""), word_sync=self._word_sync()
+            )
+            if not linhas:
+                # TTML só embutido: principal vazia + documento
+                # sincronizado em texto_ttml é entrega válida.
+                ttml = str(kwargs.get("texto_ttml") or "")
+                if str(args_lista[1] or "").strip() or "begin=" not in ttml:
+                    return False
+                args_lista[1] = ""
+            else:
+                args_lista[1] = limpo or _texto_linhas_local(linhas)
+        metodo = getattr(super(), "_save_lrc_file", None)
+        return metodo(*args_lista, **kwargs) if callable(metodo) else False
 
     def extract_qobuz_lyrics(
         self, lyrics_response: Any, translation_response: Any = None
@@ -965,11 +1447,29 @@ class LyricsEngine(_nucleo.LyricsEngine):
             if detectado and detectado == _base_idioma(meta)
             else detectado or (meta if _base_idioma(meta) else "unknown")
         )
+        # Regra absoluta: plain do Qobuz nunca sai da extração,
+        # nem original nem tradução; synced só com versos com
+        # timestamp (linhas plain misturadas saem).
+        resultado["plain"] = ""
+        linhas_synced = _linhas_lrc_local(
+            str(resultado.get("synced") or ""), word_sync=self._word_sync()
+        )
+        resultado["synced"] = _texto_ja_limpo(
+            resultado.get("synced"), word_sync=self._word_sync()
+        ) or (_texto_linhas_local(linhas_synced) if linhas_synced else None)
+        traducoes_limpas = []
         for traducao in resultado.get("translations") or []:
             if isinstance(traducao, dict):
-                textos_traducao = _linhas_sem_tempo(
-                    traducao.get("synced") or traducao.get("plain") or ""
+                traducao["plain"] = ""
+                linhas_traducao = _linhas_lrc_local(
+                    str(traducao.get("synced") or ""), word_sync=False
                 )
+                traducao["synced"] = _texto_ja_limpo(
+                    traducao.get("synced"), word_sync=False
+                ) or (_texto_linhas_local(linhas_traducao) if linhas_traducao else None)
+                if not linhas_traducao:
+                    continue
+                textos_traducao = _linhas_sem_tempo(traducao.get("synced") or "")
                 detectado_traducao = _detectar_idioma(textos_traducao)
                 meta_traducao = str(traducao.get("language") or "").strip().lower()
                 traducao["language"] = (
@@ -979,6 +1479,8 @@ class LyricsEngine(_nucleo.LyricsEngine):
                     else detectado_traducao
                     or (meta_traducao if _base_idioma(meta_traducao) else "unknown")
                 )
+                traducoes_limpas.append(traducao)
+        resultado["translations"] = traducoes_limpas
         return resultado
 
     # Cada provedor devolve a candidata já com o idioma corrigido
@@ -987,37 +1489,195 @@ class LyricsEngine(_nucleo.LyricsEngine):
     # bilíngue decidem pelo idioma real, e gravação de outra
     # duração não vence como certa.
     def _provider_qobuz(self, query: Any) -> Any:
-        return _validar_candidata(super()._provider_qobuz(query), query)
+        return self._validar_local(super()._provider_qobuz(query), query)
 
     def _provider_lrcred(self, query: Any) -> Any:
-        return _validar_candidata(super()._provider_lrcred(query), query)
+        """LrcRed local: identidade forte vence duração divergente.
+
+        Direto por ISRC e busca ``search.json``: forte composta
+        (ISRC/UPC exato + título/versão + artista) aceita mesmo
+        com duração do catálogo divergente (PRISCILLA -- HIGH
+        2:12 vs 2:28); sem identidade forte, a tolerância de
+        duração recusa. TTML plain é recusado sempre; palavra/
+        linha e tradução no mesmo timestamp valem como nas
+        outras fontes (``_validar_local``).
+        """
+        adapter = getattr(self, "_extra_providers", None)
+        if adapter is None or not hasattr(adapter, "_ttml_candidate"):
+            return self._validar_local(super()._provider_lrcred(query), query)
+
+        def _query_sem_duracao() -> Any:
+            from dataclasses import replace as _replace
+
+            try:
+                return _replace(query, duration=None)
+            except Exception:
+                dados = dict(getattr(query, "__dict__", {}) or {})
+                dados["duration"] = None
+                return _types.SimpleNamespace(**dados)
+
+        def _candidata_ttml(texto: Any, identidade: dict[str, Any], forte: bool) -> Any:
+            consulta = _query_sem_duracao() if forte else query
+            try:
+                candidata = adapter._ttml_candidate(
+                    texto, "LrcRed", consulta, identidade=identidade
+                )
+            except TypeError:
+                candidata = adapter._ttml_candidate(texto, "LrcRed", consulta)
+                if candidata is not None:
+                    for chave, valor in identidade.items():
+                        try:
+                            setattr(candidata, chave, valor)
+                        except Exception:
+                            pass
+            validada = self._validar_local(candidata, query)
+            if validada is not None and forte and _identidade_forte(validada, query):
+                _LRCRED_FORTE.set(validada)
+            return validada
+
+        isrc = _isrc_norm(getattr(query, "isrc", ""))
+        if isrc:
+            resposta = adapter._get(f"https://lrc.red/s/{isrc}.ttml", timeout=10)
+            if getattr(resposta, "status_code", None) == 200:
+                candidata = _candidata_ttml(
+                    getattr(resposta, "text", ""),
+                    {
+                        "isrc": isrc,
+                        "track": str(getattr(query, "track", "") or ""),
+                        "artist": str(getattr(query, "artist", "") or ""),
+                        "album": str(getattr(query, "album", "") or ""),
+                    },
+                    forte=True,
+                )
+                if candidata is not None:
+                    return candidata
+
+        resposta = adapter._get(
+            "https://lrc.red/search.json",
+            params={
+                "q": f"{getattr(query, 'track', '')} {getattr(query, 'artist', '')}".strip()
+            },
+            timeout=8,
+        )
+        try:
+            payload = adapter._json(resposta)
+        except Exception:
+            payload = None
+        hits = payload.get("hits", []) if isinstance(payload, dict) else []
+        if not isinstance(hits, list):
+            return None
+        try:
+            duracao_q = float(getattr(query, "duration", None) or 0)
+        except (TypeError, ValueError):
+            duracao_q = 0.0
+        ordenados: list[tuple[int, int, float, dict[str, Any]]] = []
+        for hit in hits:
+            if not isinstance(hit, dict):
+                continue
+            isrc_hit = _isrc_norm(hit.get("isrc"))
+            if not isrc_hit:
+                continue
+            if isrc and isrc_hit != isrc:
+                continue  # ISRC diferente nunca é a gravação
+            titulo = str(hit.get("title") or hit.get("track_name") or "")
+            artista = str(hit.get("artist") or hit.get("artist_name") or "")
+            album = str(hit.get("album") or hit.get("album_name") or "")
+            try:
+                _duracao_hit_bruta = hit.get("duration")
+                duracao_hit = (
+                    float(_duracao_hit_bruta)
+                    if _duracao_hit_bruta is not None
+                    else None
+                )
+            except (TypeError, ValueError):
+                duracao_hit = None
+            identidade = {
+                "isrc": isrc_hit,
+                "upc": str(hit.get("upc") or hit.get("barcode") or ""),
+                "duration": duracao_hit,
+                "track": titulo,
+                "artist": artista,
+                "album": album,
+            }
+            dummy = _types.SimpleNamespace(source="LrcRed", **identidade)
+            forte = _identidade_forte(dummy, query)
+            if not forte:
+                # Fraca: título/versão e artista compatíveis e
+                # duração dentro da tolerância do LrcRed (3 s).
+                try:
+                    titulo_ok = bool(
+                        titulo
+                        and _binilyrics_qobuz._title_parts(titulo)
+                        == _binilyrics_qobuz._title_parts(
+                            str(getattr(query, "track", "") or "")
+                        )
+                    )
+                    artistas_q = _binilyrics_qobuz._artist_set(
+                        str(getattr(query, "artist", "") or "")
+                    )
+                    artistas_c = _binilyrics_qobuz._artist_set(artista)
+                except Exception:
+                    titulo_ok, artistas_q, artistas_c = False, set(), set()
+                if not titulo_ok or not (artistas_q & artistas_c):
+                    continue
+                if (
+                    duracao_q > 0
+                    and duracao_hit is not None
+                    and abs(duracao_hit - duracao_q) > 3
+                ):
+                    continue
+            diferenca = (
+                abs(duracao_hit - duracao_q)
+                if duracao_q > 0 and duracao_hit is not None
+                else 999.0
+            )
+            album_q = str(getattr(query, "album", "") or "").strip().lower()
+            album_exato = bool(album and album_q and album.strip().lower() == album_q)
+            ordenados.append(
+                (0 if forte else 1, 0 if album_exato else 1, diferenca, identidade)
+            )
+        for _prioridade, _album, _diferenca, identidade in sorted(
+            ordenados, key=lambda item: (item[0], item[1], item[2])
+        )[:5]:
+            forte = _prioridade == 0
+            resposta_doc = adapter._get(
+                f"https://lrc.red/s/{identidade['isrc']}.ttml", timeout=10
+            )
+            if getattr(resposta_doc, "status_code", None) != 200:
+                continue
+            candidata = _candidata_ttml(
+                getattr(resposta_doc, "text", ""), identidade, forte=forte
+            )
+            if candidata is not None:
+                return candidata
+        return None
 
     def _provider_betterlyrics(self, query: Any) -> Any:
-        return _validar_candidata(super()._provider_betterlyrics(query), query)
+        return self._validar_local(super()._provider_betterlyrics(query), query)
 
     def _provider_binilyrics(self, query: Any) -> Any:
-        return _validar_candidata(super()._provider_binilyrics(query), query)
+        return self._validar_local(super()._provider_binilyrics(query), query)
 
     def _provider_musixmatch(self, query: Any) -> Any:
-        return _validar_candidata(super()._provider_musixmatch(query), query)
+        return self._validar_local(super()._provider_musixmatch(query), query)
 
     def _provider_unison(self, query: Any) -> Any:
-        return _validar_candidata(super()._provider_unison(query), query)
+        return self._validar_local(super()._provider_unison(query), query)
 
     def _provider_lyricsplus(self, query: Any) -> Any:
-        return _validar_candidata(super()._provider_lyricsplus(query), query)
+        return self._validar_local(super()._provider_lyricsplus(query), query)
 
     def _provider_simpmusic(self, query: Any) -> Any:
-        return _validar_candidata(super()._provider_simpmusic(query), query)
+        return self._validar_local(super()._provider_simpmusic(query), query)
 
     def _provider_lrclib(self, query: Any) -> Any:
-        return _validar_candidata(super()._provider_lrclib(query), query)
+        return self._validar_local(super()._provider_lrclib(query), query)
 
     def _provider_kugou(self, query: Any) -> Any:
-        return _validar_candidata(super()._provider_kugou(query), query)
+        return self._validar_local(super()._provider_kugou(query), query)
 
     def _provider_megalobiz(self, query: Any) -> Any:
-        return _validar_candidata(super()._provider_megalobiz(query), query)
+        return self._validar_local(super()._provider_megalobiz(query), query)
 
     @staticmethod
     def _delivery_message(
@@ -1067,6 +1727,12 @@ class LyricsEngine(_nucleo.LyricsEngine):
         # TTML e de preencher o resultado (resumo/report/Atalho).
         # Sem estruturada, deriva a do núcleo quando inequívoca p/
         # separar original/tradução; candidata falsa não quebra.
+        # Regra absoluta na entrega: plain não grava nada.
+        if getattr(self, "settings", None) is not None:
+            try:
+                setattr(self.settings, "only_synced_lyrics", True)  # noqa: B010  # OpcoesLetra read-only no mypy, duck-typed em runtime
+            except Exception:
+                pass
         if getattr(candidate, "estruturada", None) is None:
             try:
                 derivada = self._estruturada_da_candidata(candidate)
@@ -1080,6 +1746,12 @@ class LyricsEngine(_nucleo.LyricsEngine):
                 except Exception:
                     pass
         candidate = corrigir_idioma_candidata(candidate)
+        candidate = _normalizar_candidata(candidate, None, word_sync=self._word_sync())
+        if candidate is None:
+            if isinstance(result, dict):
+                result["success"] = False
+                result["synchronized"] = False
+            return False
         quer_traducao = bool(
             getattr(self.settings, "lyrics_translation_lang", "") or ""
         )
@@ -1089,7 +1761,6 @@ class LyricsEngine(_nucleo.LyricsEngine):
             not quer_traducao
             and estruturada is not None
             and getattr(estruturada, "tem_traducao", False)
-            and "+" not in idioma
         ):
             from dataclasses import replace
 
@@ -1098,6 +1769,17 @@ class LyricsEngine(_nucleo.LyricsEngine):
             )
             candidate = replace(
                 candidate,
+                # Tradução não pedida não entra nem intercalada:
+                # principal volta a ser só o original sincronizado.
+                text=_texto_original(
+                    estruturada,
+                    com_palavras=bool(
+                        self._word_sync()
+                        and _re.search(r"<\d{1,3}:\d{2}", candidate.text)
+                    ),
+                )
+                or candidate.text,
+                language=idioma.split("+")[0] or candidate.language,
                 bilingual=False,
                 translation_kind="",
                 estruturada=replace(
@@ -1107,11 +1789,71 @@ class LyricsEngine(_nucleo.LyricsEngine):
                     tipo_traducao="",
                 ),
             )
-        return super()._deliver(file_path, candidate, result, *args, **kwargs)
+            candidate = _normalizar_candidata(
+                candidate, None, word_sync=self._word_sync()
+            )
+            if candidate is None:
+                if isinstance(result, dict):
+                    result["success"] = False
+                    result["synchronized"] = False
+                return False
+        resultado = super()._deliver(file_path, candidate, result, *args, **kwargs)
+        dry_run = bool(kwargs.get("dry_run", args[2] if len(args) > 2 else False))
+        if resultado and not dry_run:
+            # Upgrade seguro pós-entrega nos destinos escolhidos:
+            # campo/TTML/sidecar plain só saem com substituta
+            # sincronizada; UNSYNCED plain sai se o embutido
+            # sincronizado entrou. Sem substituta, nada é apagado.
+            try:
+                from qobuz_dl.letras.conversao_lrc import (
+                    converter_letra_existente,
+                )
+
+                destinos = kwargs.get("destinos", args[4] if len(args) > 4 else None)
+                formato = str(
+                    getattr(destinos, "formato", "")
+                    or getattr(self.settings, "lyrics_format", "")
+                    or "lrc"
+                )
+                local = str(
+                    getattr(destinos, "local", "")
+                    or getattr(self.settings, "lyrics_location", "")
+                    or "embutida"
+                )
+                # Reserva TTML guardada completa o TTML depois da
+                # entrega do LRC: a conversão pós-entrega não pode
+                # derivar um TTML da candidata com offset antes dela
+                # (ele protegeria o destino e a reserva EN humana
+                # nunca entraria).
+                if (
+                    formato == "ambos"
+                    and (_CASCATA.get() or {}).get("reserva_ttml") is not None
+                ):
+                    formato = "lrc"
+                converter_letra_existente(
+                    str(file_path),
+                    formato=formato,
+                    local=local,
+                    word_sync=self._word_sync(),
+                    idioma_alvo=str(
+                        getattr(self.settings, "lyrics_translation_lang", "pt") or ""
+                    ).split("-")[0],
+                    only_synced=True,
+                )
+            except Exception:
+                pass
+        return resultado
 
     def fetch_and_inject(
         self, *args: Any, current_language: str = "", **kwargs: Any
     ) -> Any:
+        if getattr(self, "settings", None) is not None:
+            try:
+                setattr(self.settings, "only_synced_lyrics", True)  # noqa: B010  # OpcoesLetra read-only no mypy, duck-typed em runtime
+            except Exception:
+                pass
+        if "only_synced_lyrics" in kwargs:
+            kwargs["only_synced_lyrics"] = True
         # ``current_language`` é extra local (idioma da letra já
         # gravada, ex.: ``es+en``): o núcleo só recebe o tipo, e sem
         # o idioma a hierarquia não sabe que EN humana está abaixo
@@ -1194,8 +1936,9 @@ class LyricsEngine(_nucleo.LyricsEngine):
         """
         if reserva is None or not isinstance(result, dict):
             return
-        if result.get("saved_ttml") or result.get("embedded_ttml"):
-            return
+        # TTML já entregue pode ser pior que a reserva (ex.: a
+        # candidata PT com offset gerou TTML só do original): a
+        # proteção por destino abaixo decide, não o indicador.
         try:
             _fp, _embed, _lrc, dry, save_ttml, destinos = destino
         except (TypeError, ValueError):
@@ -1429,6 +2172,12 @@ class LyricsEngine(_nucleo.LyricsEngine):
                 continue
 
     def _entregar_letra(self, candidate: Any, result: Any, _tw: Any, _ident: Any, track: Any, limitadas: Any, destino: Any) -> Any:  # fmt: skip
+        candidate = _normalizar_candidata(candidate, None, word_sync=self._word_sync())
+        if candidate is None:
+            if isinstance(result, dict):
+                result["success"] = False
+                result["synchronized"] = False
+            return self._avisar_sem_letra(result, _tw, _ident, None, limitadas)
         captura = getattr(self._captura_prefetch(), "atual", None)
         estado = _CASCATA.get() or {}
         if captura is not None:
@@ -1522,18 +2271,47 @@ class LyricsEngine(_nucleo.LyricsEngine):
 
         try:
             if captura.get("tipo") == "entrega":
+                candidata = _normalizar_candidata(
+                    captura.get("candidate"), None, word_sync=self._word_sync()
+                )
+                if candidata is None:
+                    resultado_sem = captura.get("result") or {}
+                    if isinstance(resultado_sem, dict):
+                        resultado_sem["success"] = False
+                        resultado_sem["synchronized"] = False
+                    super()._avisar_sem_letra(
+                        resultado_sem,
+                        _tw,
+                        captura.get("ident", ""),
+                        None,
+                        captura.get("limitadas", []),
+                    )
+                    return resultado_sem
                 _fp, embed, save_lrc, _dry, save_ttml, destinos = captura["destino"]
                 destino = (file_path, embed, save_lrc, False, save_ttml, destinos)
                 ttml_antes = self._ttml_destinos_textos(file_path, destino)
-                entregue = super()._entregar_letra(
-                    captura["candidate"],
-                    captura["result"],
-                    _tw,
-                    captura["ident"],
-                    captura["track"],
-                    captura["limitadas"],
-                    destino,
+                # A reserva TTML da pré-busca precisa estar no
+                # contexto durante a entrega, p/ a conversão
+                # pós-entrega não derivar TTML antes dela.
+                token_cascata = _CASCATA.set(
+                    {
+                        "idioma_atual": "",
+                        "reserva": None,
+                        "reserva_ttml": captura.get("reserva_ttml"),
+                    }
                 )
+                try:
+                    entregue = super()._entregar_letra(
+                        candidata,
+                        captura["result"],
+                        _tw,
+                        captura["ident"],
+                        captura["track"],
+                        captura["limitadas"],
+                        destino,
+                    )
+                finally:
+                    _CASCATA.reset(token_cascata)
                 self._completar_ttml_reserva(
                     file_path,
                     captura["result"],

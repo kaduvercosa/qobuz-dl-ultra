@@ -58,10 +58,16 @@ documentação na mesma fatia.
 - Qualidade mostrada é `pedido → real`: só a real entregue depois da setinha;
   só o real aparece como do conteúdo, e pasta/nome são corrigidos após a
   sondagem sem sobrescrever destino existente.
-- `only_synced_lyrics = true` é o padrão (master não lançada):
-  plana/TTML sem tempos descartada e existente preservada; `false`
-  explícito é respeitado na configuração, mas a cascata atual continua
-  só sincronizada mesmo desligado — não prometer letra plana.
+- Só sincronizada é regra absoluta (master não lançada): plain
+  nunca é gravada em nenhum modo/flag/existente/sidecar/campo/
+  `UNSYNCEDLYRICS`; `only_synced_lyrics=false` antigo e
+  `--no-only-synced-lyrics` legado não reabrem plain. Sem
+  sincronizada nada de letra é gravado; plain existente só sai por
+  upgrade seguro no mesmo destino escolhido. `lyrics_word_sync=false`
+  é o padrão em todos os modos (ausência/exemplo/docs), `true`
+  explícito preservado, tradução no mesmo timestamp. LrcRed:
+  identidade forte composta vence duração divergente (2:12 contra
+  2:28); sem ela, a tolerância recusa.
 - Segredo de e-mail do canário/CI e provedor do changelog sem
   `MODEL_API_KEY` são do dono: workflow sem secret pula/avisa, nunca pede
   a chave no chat.

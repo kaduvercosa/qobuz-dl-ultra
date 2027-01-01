@@ -4024,6 +4024,19 @@ class Download:
             else ""
         )
 
+        def _attr_sem_marcador(attr: dict) -> dict:
+            # Template renderiza sem o marcador que {track_title}/
+            # {explicit} inserem no meio (``{track_title}-[{isrc}]``
+            # viraria ``X 🅴-[ISRC]``): stem_com_marcador recoloca
+            # exatamente um 🅴 no fim, depois dos sufixos.
+            limpo = dict(attr)
+            for chave in ("track_title", "tracktitle"):
+                if limpo.get(chave):
+                    limpo[chave] = sem_marcador_final(limpo[chave])
+            limpo["explicit"] = ""
+            limpo["ExplicitFlag"] = ""
+            return limpo
+
         if getattr(self, "is_playlist", False) and not getattr(
             self, "playlist_as_albums", False
         ):
@@ -4040,7 +4053,7 @@ class Download:
             # (limpa: nenhum). Nos candidatos com álbum/ID o marcador
             # vai depois dos sufixos, nunca no meio do nome.
             playlist_base_name = stem_com_marcador(
-                clean_playlist_format.format(**filename_attr),
+                clean_playlist_format.format(**_attr_sem_marcador(filename_attr)),
                 bool(filename_attr.get("explicit")),
             )
             formatted_path = _safe_name(playlist_base_name)
@@ -4065,6 +4078,7 @@ class Download:
             dois.
             """
             _explicita = bool(attr.get("explicit"))
+            attr = _attr_sem_marcador(attr)
             if multiple and self.settings.multiple_disc_one_dir:
                 caminho = stem_com_marcador(
                     limpar_nome(
@@ -4153,6 +4167,9 @@ class Download:
                     track_id_str,
                     str(track_metadata.get("isrc") or ""),
                     _claimed,
+                    # Cópia inferior ao stream entregue não é adotada:
+                    # o upgrade baixa em vez de pular com o CD antigo.
+                    tier_minimo=tier_da_qualidade(_qualidade_stream),
                 ),
             )
             if _adotado:

@@ -849,15 +849,19 @@ def buscar_nome(
         _registrar_erro("tempo esgotado ao consultar o Qobuz")
         return None
     prazo = min(float(timeout), BUSCA_TIMEOUT_S)
+    fim = time.monotonic() + prazo
     return _com_prazo(
-        lambda: _buscar_nome_api(chave, prazo, abrir),
+        lambda: _buscar_nome_api(chave, prazo, abrir, fim=fim),
         prazo,
         "tempo esgotado ao consultar o Qobuz",
     )
 
 
 def _buscar_nome_api(
-    chave: tuple[str, str], prazo: float, abrir: Any = None
+    chave: tuple[str, str],
+    prazo: float,
+    abrir: Any = None,
+    fim: float | None = None,
 ) -> tuple[str | None, str]:
     """Consulta em si: (nome, motivo). Quem chama impõe o deadline."""
     tipo, ident = chave
@@ -865,10 +869,11 @@ def _buscar_nome_api(
     consulta = urllib.parse.urlencode({_PARAMETRO_ID[tipo]: ident, "app_id": chave_api})
     url = f"{API_BASE}/{tipo}/get?{consulta}"
     variantes = [token, ""] if token else [""]
-    fim = time.monotonic() + prazo
+    if fim is None:
+        fim = time.monotonic() + prazo
     erro = ""
-    for posicao, usar_token in enumerate(variantes):
-        restante = prazo if posicao == 0 else fim - time.monotonic()
+    for usar_token in variantes:
+        restante = fim - time.monotonic()
         if restante <= 0:
             return None, "tempo esgotado ao consultar o Qobuz"
         cabecalhos = {"X-App-Id": chave_api, "User-Agent": "Mozilla/5.0"}

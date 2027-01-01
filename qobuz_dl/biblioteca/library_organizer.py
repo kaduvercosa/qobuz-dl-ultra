@@ -65,6 +65,9 @@ from ultra_core.tags import NOMES_COM_VIRGULA_PADRAO, dividir_multi
 
 from qobuz_dl import ui
 from qobuz_dl.auxiliares.marcador_explicito import (
+    CAPAS_ALBUM_RESERVADAS as _CAPAS_ALBUM_RESERVADAS,
+)
+from qobuz_dl.auxiliares.marcador_explicito import (
     evidencia_explicita,
     sem_marcador_final,
     stem_com_marcador,
@@ -73,6 +76,11 @@ from qobuz_dl.auxiliares.marcador_explicito import (
 from qobuz_dl.download_utils import (
     format_release_type,
     process_folder_format_with_subdirs,
+)
+from qobuz_dl.playlists.playlist_links import (
+    aplicar_plano_referencias,
+    planejar_atualizacao_referencias_multiplas,
+    trava_referencias_playlist,
 )
 from qobuz_dl.qualidade_real import (
     QualidadeReal,
@@ -95,13 +103,9 @@ _KEEP_RUNS = 5
 # Relacionados do álbum conhecidos pelo nome (caixa-insensível): só estes
 # acompanham a pasta quando ela muda inteira. O resto é desconhecido e
 # fica (decisão do Eduardo, 2026-12-23), com aviso mantendo a pasta.
-# Capas compartilhadas do álbum: nunca viram capa de faixa, mesmo se uma
-# faixa se chamar ``Cover.flac`` (devin tidal PR #137).
-_CAPAS_ALBUM_RESERVADAS = {
-    f"{nome}{ext}"
-    for nome in ("cover", "folder", "front", "back")
-    for ext in (".jpg", ".jpeg", ".png", ".webp")
-}
+# Capas compartilhadas do álbum (_CAPAS_ALBUM_RESERVADAS, importada do
+# marcador_explicito -- fonte única com a renomeação só de marcador):
+# nunca viram capa de faixa, mesmo se uma faixa se chamar ``Cover.flac``.
 _ALBUM_NOMES = _CAPAS_ALBUM_RESERVADAS | {
     ".streamrip.json",
     ".report.json",
@@ -572,7 +576,18 @@ def _formatted_destinations(
         if multiple_disc_one_dir and _number(str(attrs.get("disc_count", ""))) > 1
         else track_format
     )
-    track_stem = _safe_stem(track_stem_source.format(**attrs), legacy_charmap)
+    # Template sem o marcador que {track_title}/{explicit} inserem no
+    # meio (``{track_title}-[{isrc}]``): stem_com_marcador recoloca
+    # exatamente um 🅴 no fim, depois dos sufixos.
+    attrs_sem_marcador = dict(attrs)
+    for chave in ("track_title", "tracktitle"):
+        if attrs_sem_marcador.get(chave):
+            attrs_sem_marcador[chave] = sem_marcador_final(attrs_sem_marcador[chave])
+    attrs_sem_marcador["explicit"] = ""
+    attrs_sem_marcador["ExplicitFlag"] = ""
+    track_stem = _safe_stem(
+        track_stem_source.format(**attrs_sem_marcador), legacy_charmap
+    )
     if not track_stem:
         raise ValueError("o formato da faixa produziu um nome vazio")
     # Marcador único e idempotente: explícita (advisory/RATING/TITLE)
@@ -1547,6 +1562,52 @@ def _plan_moves(
             )
             errors.append({"source": item["source"], "reason": reason})
 
+    # Referências de playlist (.m3u/.m3u8/.playlist_links.json conhecidos)
+    # reapontam junto com as faixas movidas -- inclusive quando só o
+    # marcador muda o nome, sem troca de template/pasta. Referência
+    # conhecida não migrável (symlink/ilegível citando a faixa) bloqueia
+    # o álbum dela, como o link preservado acima: a faixa fica no lugar
+    # e a playlist não quebra. Replaneja sem o álbum bloqueado até
+    # fechar (cada rodada bloqueia ao menos um álbum novo).
+    referencias_plano: list[dict[str, Any]] = []
+    while True:
+        faixas_livres = [
+            item
+            for item in planned
+            if item["tipo"] == "faixa" and item["_root"] not in blocked_roots
+        ]
+        if not faixas_livres:
+            referencias_plano = []
+            break
+        destinos_arquivos = {
+            item["source"]: item["destination"]
+            for item in planned
+            if item["_root"] not in blocked_roots
+        }
+        plano_refs, motivo_refs, afetada = planejar_atualizacao_referencias_multiplas(
+            [(item["source"], item["destination"]) for item in faixas_livres],
+            raizes=(root,),
+            destinos_arquivos=destinos_arquivos,
+        )
+        if not motivo_refs:
+            referencias_plano = plano_refs
+            break
+        alvos = [
+            item for item in faixas_livres if key(item["source"]) == key(afetada)
+        ] or faixas_livres
+        raizes_bloquear = {item["_root"] for item in alvos} - blocked_roots
+        if not raizes_bloquear:
+            referencias_plano = []
+            break
+        blocked_roots.update(raizes_bloquear)
+        errors.append(
+            {
+                "source": afetada or root,
+                "reason": f"{motivo_refs}; álbum bloqueado para não "
+                "quebrar a referência da playlist",
+            }
+        )
+
     safe = [
         {k: v for k, v in item.items() if not k.startswith("_")}
         for item in planned
@@ -1592,6 +1653,17 @@ def _plan_moves(
         "avisos": avisos_limpos,
         "pastas_seriam_removidas": seriam_removidas,
         "pastas_mantidas": pastas_mantidas,
+        # Plano de referências (bytes antes/depois) + parte serializável
+        # p/ o journal/undo.
+        "referencias": referencias_plano,
+        "referencias_arquivos": [
+            {
+                "tipo": str(item.get("tipo") or ""),
+                "arquivo": str(item["arquivo"]),
+                "arquivo_destino": str(item.get("arquivo_destino") or item["arquivo"]),
+            }
+            for item in referencias_plano
+        ],
     }
 
 
@@ -1763,6 +1835,7 @@ def _emit_dry_run(
     avisos: list[dict[str, str]] | None = None,
     pastas_seriam_removidas: list[str] | None = None,
     pastas_mantidas: list[dict[str, Any]] | None = None,
+    referencias: int = 0,
 ) -> tuple[int, int]:
     tracks, sidecars, grouped = _group_moves(root, moves)
     da_faixa = sum(item.get("tipo") == "relacionado_faixa" for item in moves)
@@ -1781,6 +1854,11 @@ def _emit_dry_run(
                 ),
                 ui.Par("Pastas mantidas com sobra", len(pastas_mantidas or [])),
                 ui.Par("Avisos (ficam no lugar)", len(avisos or [])),
+                ui.Par(
+                    "Referências de playlist",
+                    referencias,
+                    "arquivo(s) reapontado(s) junto",
+                ),
             ]
         ),
     )
@@ -2263,6 +2341,43 @@ def _rollback_moves_inner(
         if os.path.isdir(pasta):
             recriadas += 1
     counts["pastas_recriadas"] = recriadas
+    # Referências de playlist reapontadas pelo organize voltam junto:
+    # só as das faixas de fato restauradas, lendo o conteúdo atual
+    # (edição posterior do usuário sem a faixa não é desfeita à força).
+    referencias_journal = [
+        item
+        for item in (journal.get("referencias_playlist") or [])
+        if isinstance(item, dict) and item.get("arquivo")
+    ]
+    restauradas = [
+        (str(entry["destination"]), str(entry["source"]))
+        for entry in moves
+        if entry.get("tipo") == "faixa" and entry.get("undo_state") == "undone"
+    ]
+    if referencias_journal and restauradas:
+        with trava_referencias_playlist():
+            plano_refs, motivo_refs, _afetada = (
+                planejar_atualizacao_referencias_multiplas(
+                    restauradas,
+                    arquivos=[str(item["arquivo"]) for item in referencias_journal],
+                    pastas_atuais={
+                        str(item["arquivo"]): os.path.dirname(
+                            str(item.get("arquivo_destino") or item["arquivo"])
+                        )
+                        for item in referencias_journal
+                    },
+                )
+            )
+            if not motivo_refs:
+                motivo_refs = aplicar_plano_referencias(plano_refs)
+            if motivo_refs:
+                counts["referencias_erro"] = 1
+                logger.warning(
+                    "Não foi possível reverter referências de playlist: %s",
+                    motivo_refs,
+                )
+            else:
+                counts["referencias_playlist"] = len(plano_refs)
     raiz = journal.get("root")
     criadas = [
         pasta
@@ -2363,6 +2478,7 @@ def organize_directory(
         "pastas_mantidas": plano["pastas_mantidas"],
         "moved": 0,
         "run_id": None,
+        "referencias_playlist": len(plano.get("referencias_arquivos") or []),
     }
     if dry_run:
         _emit_dry_run(
@@ -2372,6 +2488,7 @@ def organize_directory(
             avisos=plano["avisos"],
             pastas_seriam_removidas=plano["pastas_seriam_removidas"],
             pastas_mantidas=plano["pastas_mantidas"],
+            referencias=report["referencias_playlist"],
         )
         return report
     if not moves:
@@ -2410,6 +2527,9 @@ def organize_directory(
         "pastas_seriam_removidas": plano["pastas_seriam_removidas"],
         "pastas_removidas": [],
         "pastas_mantidas": plano["pastas_mantidas"],
+        # Referências de playlist reapontadas nesta execução: o undo
+        # devolve cada uma junto com as faixas restauradas.
+        "referencias_playlist": plano.get("referencias_arquivos") or [],
     }
     moved = 0
     pastas_prontas: set[str] = set()
@@ -2429,6 +2549,22 @@ def organize_directory(
                 entry["state"] = "done"
                 moved += 1
                 escritor.movimento(indice, entry)
+            # Referências de playlist reapontam depois dos movimentos
+            # (arquivo de referência que também se moveu é gravado no
+            # destino dele); falha aqui reverte movimentos e
+            # referências já aplicadas, sem playlist quebrada.
+            plano_refs = [
+                {
+                    **item,
+                    "arquivo": str(item.get("arquivo_destino") or item["arquivo"]),
+                }
+                for item in (plano.get("referencias") or [])
+            ]
+            if plano_refs:
+                with trava_referencias_playlist():
+                    motivo_refs = aplicar_plano_referencias(plano_refs)
+                if motivo_refs:
+                    raise OSError(motivo_refs)
             # Só as esvaziadas por esta execução, revalidando na hora:
             # sobrou qualquer coisa (desconhecido/lixo de SO incluído),
             # fica e é dito.
@@ -2521,6 +2657,13 @@ def _emit_operation_summary(
                     "cinza",
                 ),
                 linha(pastas_rotulo, pastas_n, "verde"),
+                linha(
+                    "Referências de playlist "
+                    + ("seriam reapontadas" if dry_run else "reapontadas"),
+                    int(result.get("referencias_playlist") or 0),
+                    "cinza",
+                    "arquivo(s) de playlist atualizado(s) junto",
+                ),
                 linha("Pastas mantidas com sobra", len(mantidas), "amarelo"),
                 linha("Avisos (ficam no lugar)", len(avisos), "amarelo"),
                 linha(

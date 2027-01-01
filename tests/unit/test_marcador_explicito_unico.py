@@ -920,3 +920,213 @@ class TestDedup:
         assert identidade.separar_titulo("X 🅴")[0] == "X"
         assert identidade.separar_titulo("X [E]")[0] == "X"
         assert identidade.chave_texto("X [E]") == identidade.chave_texto("X 🅴")
+
+
+class TestDevin170:
+    """Achados do Devin no PR #170 (integração sobre a master)."""
+
+    def test_organize_reaponta_playlist_e_undo_devolve(self, tmp_path):
+        root = tmp_path / "music"
+        album = root / "Artista" / "Meu álbum"
+        album.mkdir(parents=True)
+        origem = _flac_com_tags(
+            album / "08. Erro Favorito.flac",
+            {
+                "TITLE": "Erro Favorito",
+                "ALBUM": "Meu álbum",
+                "ARTIST": "Artista",
+                "ALBUMARTIST": "Artista",
+                "TRACKNUMBER": "8",
+                "RATING": "Explicit",
+                "QOBUZTRACKID": "555",
+            },
+        )
+        playlist = root / "Playlist" / "Mix"
+        playlist.mkdir(parents=True)
+        m3u = playlist / "Mix.m3u8"
+        m3u.write_text(
+            "#EXTM3U\n../../Artista/Meu álbum/08. Erro Favorito.flac\n",
+            encoding="utf-8",
+        )
+        links = playlist / ".playlist_links.json"
+        links.write_text(
+            json.dumps(
+                {"links": {"555": "../../Artista/Meu álbum/08. Erro Favorito.flac"}}
+            ),
+            encoding="utf-8",
+        )
+        config = tmp_path / "config"
+
+        resultado = organizer.organize_directory(
+            str(root),
+            folder_format="{album_artist}/{album_title}",
+            track_format="{track_number}. {track_title_base} {explicit}",
+            multiple_disc_track_format=DEFAULT_MULTIPLE_DISC_TRACK,
+            journal_base=str(config),
+        )
+
+        assert not origem.exists()
+        assert (album / "08. Erro Favorito 🅴.flac").exists()
+        assert resultado["referencias_playlist"] == 2
+        assert "08. Erro Favorito 🅴.flac" in m3u.read_text(encoding="utf-8")
+        assert "08. Erro Favorito 🅴.flac" in links.read_text(encoding="utf-8")
+
+        desfeito = organizer.undo_run(str(config))
+
+        assert desfeito["restored"] >= 1
+        assert origem.exists()
+        assert "08. Erro Favorito.flac" in m3u.read_text(encoding="utf-8")
+        assert "🅴" not in m3u.read_text(encoding="utf-8")
+        assert "🅴" not in links.read_text(encoding="utf-8")
+
+    def test_organize_referencia_nao_migravel_bloqueia_album(self, tmp_path):
+        root = tmp_path / "music"
+        album = root / "Artista" / "Meu álbum"
+        album.mkdir(parents=True)
+        origem = _flac_com_tags(
+            album / "08. Erro Favorito.flac",
+            {
+                "TITLE": "Erro Favorito",
+                "ALBUM": "Meu álbum",
+                "ARTIST": "Artista",
+                "ALBUMARTIST": "Artista",
+                "TRACKNUMBER": "8",
+                "RATING": "Explicit",
+            },
+        )
+        playlist = root / "Playlist" / "Mix"
+        playlist.mkdir(parents=True)
+        alvo = tmp_path / "fora.m3u8"
+        alvo.write_text(
+            "#EXTM3U\n../../Artista/Meu álbum/08. Erro Favorito.flac\n",
+            encoding="utf-8",
+        )
+        try:
+            os.symlink(alvo, playlist / "Mix.m3u8")
+        except OSError:
+            pytest.skip("symlink indisponível")
+
+        resultado = organizer.organize_directory(
+            str(root),
+            folder_format="{album_artist}/{album_title}",
+            track_format="{track_number}. {track_title_base} {explicit}",
+            multiple_disc_track_format=DEFAULT_MULTIPLE_DISC_TRACK,
+            journal_base=str(tmp_path / "config"),
+        )
+
+        assert origem.exists()
+        assert not (album / "08. Erro Favorito 🅴.flac").exists()
+        assert resultado["errors"] >= 1
+
+    def test_adocao_inferior_ao_stream_nao_pula_upgrade(self, tmp_path):
+        # Cópia antiga em CD (16/44,1) com prova forte: pedido 24-bit
+        # (tier 7) não adota; pedido CD (tier 6) adota e renomeia.
+        origem = _flac_com_tags(
+            tmp_path / "01. X.flac", {"TITLE": "X 🅴", "QOBUZTRACKID": "555"}
+        )
+        destino = str(tmp_path / "01. X 🅴.flac")
+
+        assert (
+            adotar_existente_variante_marcador([destino], "555", tier_minimo=7) is None
+        )
+        assert origem.exists()
+        assert not os.path.exists(destino)
+
+        assert (
+            adotar_existente_variante_marcador([destino], "555", tier_minimo=6)
+            == destino
+        )
+        assert os.path.isfile(destino)
+
+    def test_playlist_symlink_com_uri_codificada_preserva_audio(self, tmp_path):
+        arquivo = _flac_com_tags(
+            tmp_path / "Minha Faixa.flac",
+            {"TITLE": "Minha Faixa", "ARTIST": "Artista", "RATING": "Explicit"},
+        )
+        alvo = tmp_path / "fora.m3u8"
+        alvo.write_text("#EXTM3U\nfile:///music/Minha%20Faixa.flac\n", encoding="utf-8")
+        # URI aponta p/ a faixa pelo caminho absoluto codificado.
+        alvo.write_text(
+            "#EXTM3U\nfile://" + str(arquivo).replace(" ", "%20") + "\n",
+            encoding="utf-8",
+        )
+        try:
+            os.symlink(alvo, tmp_path / "Mix.m3u8")
+        except OSError:
+            pytest.skip("symlink indisponível")
+        settings = QobuzDLSettings(
+            default_folder=str(tmp_path), library_root=str(tmp_path)
+        )
+
+        stats = asyncio.run(
+            retro_tags.retag_directory(str(tmp_path), None, settings, offline=True)
+        )
+
+        assert stats["renamed"] == 0
+        assert arquivo.exists()
+        assert not (tmp_path / "Minha Faixa 🅴.flac").exists()
+
+    def test_cover_flac_nao_leva_capa_do_album(self, tmp_path):
+        origem = tmp_path / "Cover.flac"
+        origem.write_bytes(b"audio")
+        (tmp_path / "cover.jpg").write_bytes(b"capa do album")
+        (tmp_path / "Cover.lrc").write_text("[00:01.00]oi\n", encoding="utf-8")
+
+        destino, relacionados, motivo = renomear_so_marcador(str(origem), True)
+
+        assert motivo == ""
+        assert destino == str(tmp_path / "Cover 🅴.flac")
+        assert (tmp_path / "cover.jpg").exists()
+        assert not (tmp_path / "Cover 🅴.jpg").exists()
+        assert (tmp_path / "Cover 🅴.lrc").exists()
+        assert all("cover.jpg" not in origem_rel for origem_rel, _ in relacionados)
+
+    def test_m3u_inclui_faixa_reconhecida_pelo_titulo_sem_marcador(self, tmp_path):
+        from qobuz_dl.auxiliares.utils import make_m3u
+
+        pasta = tmp_path / "Mix"
+        pasta.mkdir()
+        _flac_com_tags(pasta / "X.flac", {"TITLE": "X", "ARTIST": "Artista"})
+        _flac_com_tags(
+            pasta / "Y.flac",
+            {"TITLE": "Y", "ARTIST": "Artista", "QOBUZTRACKID": "777"},
+        )
+        remotos = [
+            {
+                "id": 555,
+                "title": "X [E]",
+                "performer": {"name": "Artista"},
+                "album": {"artist": {"name": "Artista"}},
+            },
+            {
+                "id": 777,
+                "title": "Y",
+                "performer": {"name": "Artista"},
+                "album": {"artist": {"name": "Artista"}},
+            },
+        ]
+
+        make_m3u(str(pasta), remotos)
+
+        conteudo = (pasta / "Mix.m3u8").read_text(encoding="utf-8")
+        assert "X.flac" in conteudo
+        assert "Y.flac" in conteudo
+
+    def test_template_hifen_sem_espaco_nao_duplica_marcador(self):
+        assert stem_com_marcador("X 🅴-[US1234567890]", True) == ("X-[US1234567890] 🅴")
+        assert stem_com_marcador("X [E]-[US1234567890]", True) == ("X-[US1234567890] 🅴")
+        assert stem_com_marcador("X🅴Y", True) == "X🅴Y 🅴"
+
+    def test_offline_canoniza_todos_os_titulos(self):
+        resultado = retro_tags._dicionario_offline(
+            {
+                "TITLE": ["Original", "Tradução [E] [E]"],
+                "RATING": ["Explicit"],
+            },
+            QobuzDLSettings(),
+        )
+        titulos = resultado["TITLE"]
+        if isinstance(titulos, str):
+            titulos = [titulos]
+        assert list(titulos) == ["Original 🅴", "Tradução 🅴"]
+        assert resultado["TITLESORT"] == "Original 🅴"

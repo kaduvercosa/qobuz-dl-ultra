@@ -1655,10 +1655,14 @@ def _dicionario_offline(antes, settings, caminho=None):
             return
         valor = bruto[chave]
         if isinstance(valor, (list, tuple)):
-            valores = [str(item) for item in valor]
-            if valores:
-                valores[0] = titulo_com_marcador(valores[0], explicito)
-                bruto[chave] = valores
+            # Todos os valores (original + traduzido/alternativo), na
+            # ordem e no formato multivalorado: canonicalizar só o
+            # primeiro deixava ``[E]``/repetição nos demais p/ sempre.
+            # Valor vazio fica como está (nunca apagar com vazio).
+            bruto[chave] = [
+                titulo_com_marcador(item, explicito) if str(item).strip() else str(item)
+                for item in valor
+            ]
         elif str(valor).strip():
             bruto[chave] = titulo_com_marcador(valor, explicito)
 

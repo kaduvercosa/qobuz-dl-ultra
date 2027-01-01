@@ -24,10 +24,26 @@ MARCADOR = "🅴"
 _MARCADOR_FINAL = re.compile(r"(?:\s*(?:🅴|\[E\]))+\s*$", re.IGNORECASE)
 
 # Marcador conhecido em qualquer posição do stem: no fim ou antes de um
-# sufixo de nome (``X 🅴 (Álbum)``, ``X 🅴 [ISRC]``, ``X 🅴 [123]``).
-# Só token solto (seguido de espaço/fim/fecho): símbolo colado numa
-# palavra (``X🅴Y``) é conteúdo do título, não marcador.
-_MARCADOR_TOKEN = re.compile(r"(?:\s*(?:🅴|\[E\]))+(?=\s|$|[)\]])", re.IGNORECASE)
+# sufixo de nome (``X 🅴 (Álbum)``, ``X 🅴 [ISRC]``, ``X 🅴 [123]``) ou
+# de separador de template colado (``{track_title}-[{isrc}]`` renderiza
+# ``X 🅴-[ISRC]``: o marcador que o próprio título inseriu não pode
+# duplicar com o final). Só token solto: seguido de espaço/fim/fecho,
+# ou precedido de espaço e seguido de pontuação separadora. Símbolo
+# colado numa palavra (``X🅴Y``) é conteúdo do título, não marcador.
+_MARCADOR_TOKEN = re.compile(
+    r"(?:\s*(?:🅴|\[E\]))+(?=\s|$|[)\]])"
+    r"|(?:\s+(?:🅴|\[E\]))+(?=[\-–—_.,;:!?~])",
+    re.IGNORECASE,
+)
+
+# Capas compartilhadas do álbum: nunca são sidecar de faixa, mesmo se
+# uma faixa se chamar ``Cover.flac`` (mesma lista do organize, que a
+# importa daqui -- fonte única).
+CAPAS_ALBUM_RESERVADAS = frozenset(
+    f"{nome}{ext}"
+    for nome in ("cover", "folder", "front", "back")
+    for ext in (".jpg", ".jpeg", ".png", ".webp")
+)
 
 # Relacionados da faixa que acompanham uma renomeação só de marcador
 # (mesmo stem; espelha SIDECAR_SUFFIXES do organize + capa da faixa).
@@ -200,6 +216,8 @@ def _relacionados(caminho: str, destino: str) -> list[tuple[str, str]]:
         return achados
     for nome in sorted(nomes):
         dobrado = nome.casefold()
+        if dobrado in CAPAS_ALBUM_RESERVADAS:
+            continue  # capa do álbum, não da faixa (ex.: ``Cover.flac``)
         for sufixo in _SUFIXOS_RELACIONADOS:
             if dobrado.endswith(sufixo) and len(nome) > len(sufixo):
                 resto = nome[len(nome) - len(sufixo) :]
@@ -279,6 +297,7 @@ def normalizar_isrc(valor: Any) -> str:
 
 
 __all__ = [
+    "CAPAS_ALBUM_RESERVADAS",
     "MARCADOR",
     "caminho_com_marcador",
     "evidencia_explicita",

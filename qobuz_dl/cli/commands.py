@@ -587,28 +587,50 @@ def _add_provedor_arg(parser: Any) -> None:
 
 
 def _add_only_synced_lyrics_args(parser: Any) -> None:
-    """--only-synced-lyrics/--no-only-synced-lyrics: padrão ligado.
+    """--only-synced-lyrics/--no-only-synced-lyrics: regra absoluta.
 
     Só letra sincronizada entra (plana/TTML sem tempos é
-    descartada e letra existente não é apagada/rebaixada). A flag
-    positiva liga na sessão mesmo com ``false`` no config.ini; a
-    negativa desliga na sessão. Mesmo desligado, a cascata atual
-    continua gravando só sincronizada -- desligar não promete
-    letra plana.
+    descartada, sem sincronizada nada de letra é gravado e a
+    existente não é apagada/rebaixada). A flag negativa é legada e
+    aceita por compatibilidade, mas NÃO reabre letra plana, igual
+    a um ``only_synced_lyrics = false`` antigo no config.ini.
     """
     parser.add_argument(
         "--only-synced-lyrics",
         dest="only_synced_lyrics",
         action="store_true",
         default=argparse.SUPPRESS,
-        help="só letra sincronizada (padrão; plana/TTML sem tempos é descartada)",
+        help="só letra sincronizada (regra absoluta; plana/TTML sem tempos sai)",
     )
     parser.add_argument(
         "--no-only-synced-lyrics",
         dest="no_only_synced_lyrics",
         action="store_true",
         default=argparse.SUPPRESS,
-        help="desliga o só-sincronizada nesta sessão (a cascata segue só sincronizada)",
+        help="legado aceito, sem efeito: plain nunca entra (só sincronizada)",
+    )
+
+
+def _add_lyrics_word_sync_args(parser: Any) -> None:
+    """--lyrics-word-sync/--no-lyrics-word-sync (config na sessão).
+
+    ``lyrics_word_sync=false`` (padrão) entrega LRC linha por linha;
+    ``true`` preserva palavra por palavra quando a fonte oferece,
+    com a tradução no mesmo timestamp da linha original.
+    """
+    parser.add_argument(
+        "--lyrics-word-sync",
+        dest="lyrics_word_sync",
+        action="store_true",
+        default=argparse.SUPPRESS,
+        help="letra por palavra quando a fonte oferece (tradução no mesmo tempo)",
+    )
+    parser.add_argument(
+        "--no-lyrics-word-sync",
+        dest="no_lyrics_word_sync",
+        action="store_true",
+        default=argparse.SUPPRESS,
+        help="letra linha por linha nesta sessão (padrão; Neutron)",
     )
 
 
@@ -668,6 +690,7 @@ def lyrics_args(subparsers: Any, default_folder: Any = None) -> Any:
     lyrics.paineis_extras = [PAINEL_FONTES_LETRA]
     _add_provedor_arg(lyrics)
     _add_only_synced_lyrics_args(lyrics)
+    _add_lyrics_word_sync_args(lyrics)
     _add_traducao_automatica_arg(lyrics)
     _add_formato_local_letra_args(lyrics)
     lyrics.add_argument(
@@ -1297,13 +1320,7 @@ def add_common_arg(
     )
     _add_provedor_arg(custom_parser)
     _add_only_synced_lyrics_args(custom_parser)
-    custom_parser.add_argument(
-        "--lyrics-word-sync",
-        dest="lyrics_word_sync",
-        action="store_true",
-        default=argparse.SUPPRESS,
-        help="letra sincronizada por palavra, quando a fonte oferece (LRC estendido)",
-    )
+    _add_lyrics_word_sync_args(custom_parser)
     _add_traducao_automatica_arg(custom_parser)
     _add_formato_local_letra_args(custom_parser)
     custom_parser.add_argument(
@@ -2440,6 +2457,7 @@ def watch_args(subparsers: Any) -> Any:
         help="pasta a observar (padrão: a do config.ini)",
     )
     _add_only_synced_lyrics_args(wt)
+    _add_lyrics_word_sync_args(wt)
     _add_traducao_automatica_arg(wt)
     return wt
 

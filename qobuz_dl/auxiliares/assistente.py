@@ -393,7 +393,9 @@ def _carregar_estado(config_file: str) -> _Estado:
         estado.formato_letra, estado.local_letra = "lrc", "embutida"
     estado.traducao = estado.get_bool("fetch_translation", True)
     estado.traducao_automatica = estado.get_bool("lyrics_auto_translation", False)
-    estado.so_sincronizadas = estado.get_bool("only_synced_lyrics", True)
+    # Regra absoluta: false antigo não reabre plain; o assistente
+    # normaliza p/ true ao salvar (sem tocar no resto do config).
+    estado.so_sincronizadas = True
     try:
         estado.paralelos = min(16, max(1, int(estado.get("max_workers", "3"))))
     except ValueError:
@@ -1150,8 +1152,8 @@ def _aplicar_respostas(estado: _Estado) -> None:
     estado.set("track_format", estado.formato_faixa)
     estado.set("lyrics", "true" if estado.letras else "false")
     estado.set("fetch_lyrics", "true" if estado.letras else "false")
-    # Padrão true; false explícito carregado do config é mantido.
-    estado.set("only_synced_lyrics", "true" if estado.so_sincronizadas else "false")
+    # Só sincronizada é regra absoluta: sempre true.
+    estado.set("only_synced_lyrics", "true")
     estado.set("lyrics_format", estado.formato_letra)
     estado.set("lyrics_location", estado.local_letra)
     embutir = estado.letras and estado.local_letra in ("embutida", "ambos")

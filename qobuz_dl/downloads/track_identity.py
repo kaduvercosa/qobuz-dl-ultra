@@ -210,11 +210,36 @@ def _prova_forte(path: str, track_id: str, isrc: str) -> bool:
     return len(isrc_norm) == 12 and read_isrc(path) == isrc_norm
 
 
+# Ordem dos tiers do Qobuz p/ comparar cópia x stream entregue.
+_RANK_TIER = {5: 0, 6: 1, 7: 2, 27: 3}
+
+
+def _qualidade_atende(caminho: str, tier_minimo: Optional[int]) -> bool:
+    """Qualidade REAL da cópia atende ao tier do stream entregue?
+
+    Sem tier conhecido (stream sem bits/taxa), adota como antes.
+    Cópia inferior ao que seria entregue NÃO atende: adotá-la pularia
+    o upgrade (CD antigo no lugar do 24-bit pedido). Qualidade
+    ilegível também não prova atendimento -- o download segue e a
+    cópia fica onde está, sem renomear como se atendesse.
+    """
+    if tier_minimo is None or _RANK_TIER.get(tier_minimo) is None:
+        return True
+    from qobuz_dl.tags.qualidade_real import qualidade_do_arquivo, tier_da_qualidade
+
+    tier_copia = tier_da_qualidade(qualidade_do_arquivo(caminho))
+    if tier_copia is None:
+        return False
+    return _RANK_TIER.get(tier_copia, -1) >= _RANK_TIER[tier_minimo]
+
+
 def adotar_existente_variante_marcador(
     destinos: list[str],
     track_id: str,
     isrc: str = "",
     claimed: Optional[list[str]] = None,
+    *,
+    tier_minimo: Optional[int] = None,
 ) -> Optional[str]:
     """Existente cujo nome difere só pelo marcador 🅴, sem duplicar.
 
@@ -231,7 +256,9 @@ def adotar_existente_variante_marcador(
     andamento nunca é ocupado nem transferido: a cópia antiga simples
     vai p/ o próximo candidato livre (ex.: o com álbum), na mesma
     operação protegida pelas reservas. Sem prova, devolve ``None`` e
-    o download segue normal.
+    o download segue normal. Com ``tier_minimo`` (tier do stream que
+    seria entregue), cópia de qualidade real inferior não é adotada:
+    identidade prova a faixa, não a qualidade -- o upgrade baixa.
     """
     track_id = str(track_id or "").strip()
     if not destinos or (not track_id and len(normalizar_isrc(isrc)) != 12):
@@ -276,6 +303,8 @@ def adotar_existente_variante_marcador(
                 if dono is not None and dono != track_id:
                     continue
                 if not _prova_forte(candidato, track_id, isrc):
+                    continue
+                if not _qualidade_atende(candidato, tier_minimo):
                     continue
                 # Prova forte: adota. Prefere o destino de mesmo stem;
                 # reservado por outra faixa, vai p/ o próximo elegível.
