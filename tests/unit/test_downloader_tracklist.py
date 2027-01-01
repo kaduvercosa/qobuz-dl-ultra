@@ -92,14 +92,15 @@ class TestCabecalho:
         texto = _gerar(tmp_path, _meta(parental_warning=True)).read_text(
             encoding="utf-8"
         )
-        assert "ÁLBUM : Discovery [E]" in texto
+        assert "ÁLBUM : Discovery 🅴" in texto
+        assert "[E]" not in texto
 
 
 class TestFaixas:
     def test_numero_titulo_e_duracao(self, tmp_path):
         texto = _gerar(tmp_path, _meta()).read_text(encoding="utf-8")
         assert "[01] One More Time" in texto and "[05:20]" in texto
-        assert "[02] Aerodynamic [E]" in texto and "[03:32]" in texto
+        assert "[02] Aerodynamic 🅴" in texto and "[03:32]" in texto
 
     def test_duracao_alinhada_na_coluna_62(self, tmp_path):
         linhas = _gerar(tmp_path, _meta()).read_text(encoding="utf-8").splitlines()

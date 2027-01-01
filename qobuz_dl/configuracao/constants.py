@@ -43,7 +43,9 @@ from ultra_core.biblioteca.nomes import (
 # faixa (quem diz o disco é a subpasta "CD 01"); aqui o padrão histórico
 # prefixa o disco no nome quando `multiple_disc_one_dir` junta tudo numa
 # pasta só -- trocar mudaria o nome dos arquivos de quem já usa o padrão.
-DEFAULT_MULTIPLE_DISC_TRACK = "{disc_number}.{track_number} - {track_title_base}"
+DEFAULT_MULTIPLE_DISC_TRACK = (
+    "{disc_number}.{track_number} - {track_title_base} {explicit}"
+)
 
 # Nomes de álbum-artista que indicam coletânea (Various Artists).
 # Usado para gravar COMPILATION=1; configurável em config.ini.

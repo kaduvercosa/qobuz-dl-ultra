@@ -72,6 +72,13 @@ from qobuz_dl.auxiliares.diario_erros import (
     registrar_download,
 )
 from qobuz_dl.auxiliares.ffmpeg import ErroFFmpeg, preflight, remux_flac_async
+from qobuz_dl.auxiliares.marcador_explicito import (
+    sem_marcadores,
+    stem_com_marcador,
+    tem_marcador,
+    titulo_com_marcador,
+    titulo_versao_canonico,
+)
 from qobuz_dl.auxiliares.utils import (
     album_titulo_completo,
     classify_release_type,
@@ -111,6 +118,7 @@ from qobuz_dl.downloads.storage import (
 from qobuz_dl.downloads.track_identity import (
     STATE_IN_PROGRESS,
     STATE_NEW,
+    adotar_existente_variante_marcador,
     build_name_stems,
     release_claims,
     resolve_output_path,
@@ -2402,7 +2410,11 @@ class Download:
                 await rodar("escrita", _clean_embed_art, dirn, self.settings)
                 if getattr(self, "fetch_lyrics", False) and not self.no_credits:
                     await rodar(
-                        "escrita", self._append_lyrics_to_booklet, dirn, album_title
+                        "escrita",
+                        self._append_lyrics_to_booklet,
+                        dirn,
+                        album_title,
+                        bool(album_meta.get("parental_warning")),
                     )
 
         except (KeyboardInterrupt, SystemExit) as _interrupcao:
@@ -4008,6 +4020,7 @@ class Download:
         # Nomes candidatos (do mais simples ao mais específico) para a pasta
         # única de playlist. Preenchido só nesse modo. Veja `track_identity`.
         candidate_stems = None
+        candidate_files: list[str] = []
         formatted_path = ""
         track_id_str = str(track_metadata.get("id") or "").strip()
         # Prefixo "[01/20] " (posição/total na playlist) nos avisos de pulo.
@@ -4016,6 +4029,30 @@ class Download:
             if display_index
             else ""
         )
+
+        def _attr_sem_marcador(attr: dict) -> dict:
+            # Template renderiza sem o marcador que {track_title}/
+            # {explicit} inserem no meio (``{track_title}-[{isrc}]``
+            # viraria ``X 🅴-[ISRC]``): stem_com_marcador recoloca
+            # exatamente um 🅴 no fim, depois dos sufixos.
+            limpo = dict(attr)
+            # Toda chave que pode carregar o marcador (título, base,
+            # álbum, versão) renderiza sem ele: o 🅴 é recolocado
+            # como último token do stem, depois de qualquer sufixo
+            # do template customizado (ISRC/ID/qualidade/versão).
+            for chave in (
+                "track_title",
+                "tracktitle",
+                "track_title_base",
+                "album_title",
+                "album_title_base",
+                "version",
+            ):
+                if limpo.get(chave):
+                    limpo[chave] = sem_marcadores(limpo[chave])
+            limpo["explicit"] = ""
+            limpo["ExplicitFlag"] = ""
+            return limpo
 
         if getattr(self, "is_playlist", False) and not getattr(
             self, "playlist_as_albums", False
@@ -4028,7 +4065,14 @@ class Download:
                 """Torna um trecho seguro para uso em nome de arquivo."""
                 return limpar_nome(text, legacy_charmap=legacy_flag)
 
-            playlist_base_name = clean_playlist_format.format(**filename_attr)
+            # Playlist não perde o marcador: {track_title} já vem
+            # canônico e o stem simples leva exatamente um 🅴 final
+            # (limpa: nenhum). Nos candidatos com álbum/ID o marcador
+            # vai depois dos sufixos, nunca no meio do nome.
+            playlist_base_name = stem_com_marcador(
+                clean_playlist_format.format(**_attr_sem_marcador(filename_attr)),
+                bool(filename_attr.get("explicit")),
+            )
             formatted_path = _safe_name(playlist_base_name)
             if track_id_str:
                 # O nome só pelo "artista - título" não identifica uma faixa:
@@ -4039,19 +4083,34 @@ class Download:
                     filename_attr.get("album_title"),
                     track_id_str,
                     sanitize=_safe_name,
+                    explicito=bool(filename_attr.get("explicit")),
                 )
 
         def _formatar_nome_faixa(attr: dict) -> str:
-            """Nome da faixa pelo template (reusado na correção pós-fallback)."""
+            """Nome da faixa pelo template (reusado na correção pós-fallback).
+
+            O stem sai com exatamente um 🅴 se explícita (nenhum se
+            limpa), mesmo com template salvo antigo sem {explicit}
+            (multi-disco) ou com {track_title} + {explicit} somando
+            dois.
+            """
+            _explicita = bool(attr.get("explicit"))
+            attr = _attr_sem_marcador(attr)
             if multiple and self.settings.multiple_disc_one_dir:
-                caminho = limpar_nome(
-                    self.settings.multiple_disc_track_format.format(**attr),
-                    legacy_charmap=legacy_flag,
+                caminho = stem_com_marcador(
+                    limpar_nome(
+                        self.settings.multiple_disc_track_format.format(**attr),
+                        legacy_charmap=legacy_flag,
+                    ),
+                    _explicita,
                 )
             else:
-                base = limpar_nome(
-                    self.track_format.format(**attr),
-                    legacy_charmap=legacy_flag,
+                base = stem_com_marcador(
+                    limpar_nome(
+                        self.track_format.format(**attr),
+                        legacy_charmap=legacy_flag,
+                    ),
+                    _explicita,
                 )
                 total_discos = album_or_track_metadata.get("media_count", 1)
                 if multiple and total_discos > 1:
@@ -4093,9 +4152,16 @@ class Download:
             #  - reservado por outra tarefa p/ ESTA mesma faixa -> duplicada
             #    dentro da playlist, nada a baixar;
             #  - senão, primeiro nome livre, reservado até o fim da tarefa.
-            candidate_files = [
-                os.path.join(root_dir, stem) + extension for stem in candidate_stems
-            ]
+            # Todos os candidatos no orçamento Windows (UTF-16) e sem
+            # duplicata do corte: ajustar só o ``final_file`` e usar
+            # o candidato cru deixava o 🅴 passar dos 260 na playlist.
+            from qobuz_dl.auxiliares.plataforma import ajustar_candidatos_faixa
+
+            candidate_files = ajustar_candidatos_faixa(
+                root_dir,
+                [stem + extension for stem in candidate_stems],
+                track_id=track_id_str,
+            )
             final_file, name_state = await rodar(
                 "scan", resolve_output_path, candidate_files, track_id_str, _claimed
             )
@@ -4112,6 +4178,35 @@ class Download:
                     "Outra faixa já usa esse nome; salvando como "
                     f"{os.path.basename(final_file)}"
                 )
+
+        if not await rodar("scan", os.path.exists, final_file):
+            # Existente sem o marcador (ou com marcador a mais) na
+            # mesma pasta não baixa duplicado: só adota com prova
+            # forte de ID/ISRC, renomeando p/ o nome canônico.
+            _destinos = candidate_files if candidate_stems else [final_file]
+            _adotado = await rodar(
+                "escrita",
+                lambda: adotar_existente_variante_marcador(
+                    _destinos,
+                    track_id_str,
+                    str(track_metadata.get("isrc") or ""),
+                    _claimed,
+                    # Cópia inferior ao stream entregue não é adotada:
+                    # o upgrade baixa em vez de pular com o CD antigo
+                    # (nem 24/96 no lugar do 24/192 entregue).
+                    tier_minimo=tier_da_qualidade(_qualidade_stream),
+                    qualidade_minima=_qualidade_stream,
+                    # Playlist antiga que cita a cópia reaponta junto
+                    # com a renomeação da adoção.
+                    raizes=(
+                        root_dir,
+                        getattr(self.settings, "default_folder", None),
+                        getattr(self.settings, "library_root", None),
+                    ),
+                ),
+            )
+            if _adotado:
+                final_file = _adotado
 
         async def _existente_com_qualidade_real() -> QualidadeReal:
             """Probe do arquivo que já existe: rótulo é o gravado, sem teto."""
@@ -5187,13 +5282,27 @@ class Download:
         _valores_q = valores_template_faixa(
             qualidade_de_stream(stream, tier) if stream is not None else None
         )
+        # Marcador único: título da API com 🅴/[E] não duplica com o
+        # {explicit} do template, e faixa limpa não mantém o símbolo.
+        # track_title já leva o 🅴 (playlist usa {track_title});
+        # track_title_base é a base limpa p/ "{track_title_base}
+        # {explicit}" somar exatamente um.
+        _explicita = bool(track_metadata.get("parental_warning"))
+        _titulo_faixa = titulo_versao_canonico(
+            track_metadata.get("title"),
+            track_metadata.get("version"),
+            _explicita,
+        )
+        _titulo_album = titulo_versao_canonico(
+            album_metadata.get("title"), album_metadata.get("version"), False
+        )
 
         return {
             "artist": track_artist,
             "albumartist": album_artist_str,
-            "tracktitle": _get_title(track_metadata),
-            "album_title": _get_title(album_metadata),
-            "album_title_base": album_metadata.get("title"),
+            "tracktitle": _titulo_faixa,
+            "album_title": _titulo_album,
+            "album_title_base": sem_marcadores(album_metadata.get("title")),
             "album_artist": album_artist_str,
             "track_id": track_metadata.get("id"),
             "track_artist": track_artist,
@@ -5205,9 +5314,13 @@ class Download:
             "quality_tag": _valores_q["quality_tag"],
             "format": _valores_q["format"],
             "quality": _valores_q["quality"],
-            "track_title": _get_title(track_metadata),
-            "track_title_base": track_metadata.get("title"),
-            "version": track_metadata.get("version"),
+            "track_title": _titulo_faixa,
+            "track_title_base": sem_marcadores(track_metadata.get("title")),
+            "version": (
+                sem_marcadores(track_metadata.get("version"))
+                if track_metadata.get("version")
+                else track_metadata.get("version")
+            ),
             "year": track_metadata.get("release_date_original", "").split("-")[0],
             "disc_number": f"{track_metadata.get('media_number'):02}",
             "release_date": track_metadata.get("release_date_original"),
@@ -5532,9 +5645,19 @@ class Download:
 
         from ultra_core.auxiliares import tracklist as _tracklist
 
-        if os.path.isfile(
-            _tracklist.caminho_tracklist(dirn, album_title, sanitize_filename)
-        ):
+        # Nome do booklet estável (como antes, sem ganhar marcador
+        # novo no meio do nome): [E] legado vira 🅴 se já havia
+        # marcador e o álbum é explícito; limpo sai sem marcador.
+        # O conteúdo (cabeçalho/faixas) leva 🅴 final sempre que
+        # explícito -- ver album/faixas abaixo. Mesmo cálculo em
+        # _append_lyrics_to_booklet (um lugar só).
+        nome_booklet = Download._nome_booklet(
+            album_title, bool(meta.get("parental_warning"))
+        )
+        caminho_booklet = _tracklist.caminho_tracklist(
+            dirn, nome_booklet, sanitize_filename
+        )
+        if os.path.isfile(caminho_booklet):
             return
 
         ui.step("Gerando Digital Booklet...")
@@ -5547,8 +5670,15 @@ class Download:
             else raw_genre
         )
         tracks = meta.get("tracks", {}).get("items", [])
+        # Saída nova do qobuz é sempre 🅴 como último token, nunca
+        # [E] (o gerador do núcleo ainda formata [E] a partir do
+        # bool): o marcador vai já canonicalizado no título e o
+        # bool vai desligado p/ não duplicar. [E]/🅴 legado no
+        # título é deduplicado/movido p/ o fim ou removido se limpo.
         album = {
-            "titulo": album_title,
+            "titulo": titulo_com_marcador(
+                album_title, bool(meta.get("parental_warning"))
+            ),
             "artista": artist_name,
             "compositor": _safe_get(meta, "composer", "name", default="N/A"),
             "rotulo": _safe_get(meta, "label", "name", default="Independent"),
@@ -5558,15 +5688,18 @@ class Download:
             # agrupado), nunca a maior faixa como o álbum inteiro.
             "qualidade": qualidade_rotulo
             or f"{file_format} ({bit_depth}-Bit / {sampling_rate} kHz)",
-            "explicito": bool(meta.get("parental_warning")),
+            "explicito": False,
             "total_discos": meta.get("media_count") or 1,
             "descricao": meta.get("description"),
             "faixas": [
                 {
                     "numero": track.get("track_number", 0),
                     "disco": track.get("media_number", 1),
-                    "titulo": track.get("title", "Unknown Title"),
-                    "explicito": bool(track.get("parental_warning")),
+                    "titulo": titulo_com_marcador(
+                        track.get("title", "Unknown Title"),
+                        bool(track.get("parental_warning")),
+                    ),
+                    "explicito": False,
                     "duracao": int(track.get("duration", 0)),
                     "creditos": [
                         line.strip()
@@ -5585,7 +5718,17 @@ class Download:
             ],
         }
         try:
-            _tracklist.gerar_tracklist(dirn, album, sanitizar=sanitize_filename)
+            gerado = _tracklist.gerar_tracklist(
+                dirn, album, sanitizar=sanitize_filename
+            )
+            # O gerador nomeia pelo título (com 🅴); devolve ao nome
+            # estável do booklet p/ anexar_letras e a próxima
+            # execução acharem o mesmo arquivo.
+            if gerado and gerado != caminho_booklet:
+                if os.path.isfile(caminho_booklet):
+                    os.remove(gerado)
+                else:
+                    os.replace(gerado, caminho_booklet)
             ui.ok(
                 f" {ui.tree_last()} Concluído: Digital Booklet.txt (Credits & Review)"
             )
@@ -5619,7 +5762,16 @@ class Download:
             cache[chave] = tarefa
         return await asyncio.shield(tarefa)
 
-    def _append_lyrics_to_booklet(self, dirn: Any, album_title: Any) -> None:
+    @staticmethod
+    def _nome_booklet(album_title: Any, explicito: bool) -> str:
+        """Nome-base do booklet: [E] legado vira 🅴 final se explícito."""
+        if explicito and tem_marcador(str(album_title)):
+            return titulo_com_marcador(album_title, True)
+        return sem_marcadores(str(album_title))
+
+    def _append_lyrics_to_booklet(
+        self, dirn: Any, album_title: Any, explicito: bool = False
+    ) -> None:
         """Append lyrics to digital booklet text file (geração no núcleo)."""
         if abort_event.is_set():
             return
@@ -5627,7 +5779,19 @@ class Download:
         from ultra_core.auxiliares import tracklist as _tracklist
 
         try:
-            if _tracklist.anexar_letras(dirn, album_title, sanitizar=sanitize_filename):
+            # Mesmo nome-base da geração: procurar pelo título cru
+            # (``Álbum [E]``) não achava o booklet novo
+            # (``Álbum 🅴 - Tracklist.txt``) e a letra ficava fora.
+            # Booklet legado com o nome cru continua achável.
+            nome_booklet = Download._nome_booklet(album_title, explicito)
+            anexou = _tracklist.anexar_letras(
+                dirn, nome_booklet, sanitizar=sanitize_filename
+            )
+            if not anexou and nome_booklet != str(album_title):
+                anexou = _tracklist.anexar_letras(
+                    dirn, album_title, sanitizar=sanitize_filename
+                )
+            if anexou:
                 ui.ok("Letras formatadas e anexadas ao Digital Booklet.")
         except Exception as e:
             # Anexar letras ao booklet e' um extra; o booklet em si ja'

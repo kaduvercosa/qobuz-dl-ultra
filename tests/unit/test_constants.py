@@ -77,6 +77,11 @@ def test_default_track_interpolavel():
 
 
 def test_default_multiple_disc_interpolavel():
-    dados = {"disc_number": "1", "track_number": "03", "track_title_base": "Faixa"}
+    dados = {
+        "disc_number": "1",
+        "track_number": "03",
+        "track_title_base": "Faixa",
+        "explicit": "🅴",
+    }
     resultado = constants.DEFAULT_MULTIPLE_DISC_TRACK.format(**dados)
-    assert "Faixa" in resultado
+    assert resultado == "1.03 - Faixa 🅴"

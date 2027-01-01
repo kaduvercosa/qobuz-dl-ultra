@@ -660,7 +660,7 @@ Você pode personalizar profundamente seu `config.ini` ou usar as flags CLI `-ff
 | `{format}` | O formato de arquivo baixado. | `FLAC` |
 | **Metadata & IDs** | | |
 | `{release_type}` | Classificação do tipo de lançamento inteligente (`Álbum`, `EP`, `Single`). | `Album` |
-| `{explicit}` / `{ExplicitFlag}` | Adiciona uma tag `[E]` se o aviso dos pais estiver ativo (vazio se estiver limpo). | `[E]` |
+| `{explicit}` / `{ExplicitFlag}` | `🅴` se a faixa tem aviso parental (vazio se limpa). Nome do arquivo e `TITLE`/`TITLESORT` levam exatamente um `🅴` como último token se explícita — playlist e multi-disco inclusos, depois de versão/álbum/ID/ISRC/qualidade, independente de template customizado — e nenhum se limpa, mesmo com `🅴`/`[E]` vindo no título da API; `tags` renomeia só o marcador reapontando `.m3u`/`.m3u8`/`.playlist_links.json` conhecidos (não migrável preserva o caminho) e o `--undo` devolve nome, tags e referências. | `🅴` |
 | `{album_genre}` | Gênero principal do lançamento. | `Electronic` |
 | `{label}` | O nome da gravadora. | `Columbia` |
 | `{copyright}` | String de direitos autorais. | `℗ 2013 Daft Life` |
@@ -676,9 +676,9 @@ Organiza por Gênero, depois Artista, depois Álbum com especificações técnic
 * Saída: `Electronic/Daft Punk/Daft Punk - Random Access Memories - Deluxe (2013) [24B-88.2kHz]`
 
 **2. A Estratégia “Biblioteca Limpa” (Tags Inteligentes de Versão e Conteúdo Explícito)**
-Mantém simples, mas adiciona `[E]` somente se explícito e versões sem deixar hifens vazios:
+Mantém simples, mas adiciona `🅴` somente se explícito e versões sem deixar hifens vazios:
 * `folder_format = {album_artist} - {album_title_base}{version_tag} {ExplicitFlag}`
-* Saída: `Eminem - The Eminem Show [E]`
+* Saída: `Eminem - The Eminem Show 🅴`
 
 **3. A Estratégia de Faixa “Arquivista”**
 * `track_format = {track_number} - {track_title} [{isrc}]`

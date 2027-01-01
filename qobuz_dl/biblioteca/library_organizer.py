@@ -38,6 +38,7 @@ desconhecido, pasta vazia, dry-run, journal nem undo.
 from __future__ import annotations
 
 import errno
+import hashlib
 import json
 import logging
 import os
@@ -64,9 +65,23 @@ from ultra_core.biblioteca.scan import is_disc_folder
 from ultra_core.tags import NOMES_COM_VIRGULA_PADRAO, dividir_multi
 
 from qobuz_dl import ui
+from qobuz_dl.auxiliares.marcador_explicito import (
+    CAPAS_ALBUM_RESERVADAS as _CAPAS_ALBUM_RESERVADAS,
+)
+from qobuz_dl.auxiliares.marcador_explicito import (
+    evidencia_explicita,
+    sem_marcadores,
+    stem_com_marcador,
+    titulo_com_marcador,
+)
 from qobuz_dl.download_utils import (
     format_release_type,
     process_folder_format_with_subdirs,
+)
+from qobuz_dl.playlists.playlist_links import (
+    aplicar_plano_referencias,
+    planejar_atualizacao_referencias_multiplas,
+    trava_referencias_playlist,
 )
 from qobuz_dl.qualidade_real import (
     QualidadeReal,
@@ -89,13 +104,9 @@ _KEEP_RUNS = 5
 # Relacionados do álbum conhecidos pelo nome (caixa-insensível): só estes
 # acompanham a pasta quando ela muda inteira. O resto é desconhecido e
 # fica (decisão do Eduardo, 2026-12-23), com aviso mantendo a pasta.
-# Capas compartilhadas do álbum: nunca viram capa de faixa, mesmo se uma
-# faixa se chamar ``Cover.flac`` (devin tidal PR #137).
-_CAPAS_ALBUM_RESERVADAS = {
-    f"{nome}{ext}"
-    for nome in ("cover", "folder", "front", "back")
-    for ext in (".jpg", ".jpeg", ".png", ".webp")
-}
+# Capas compartilhadas do álbum (_CAPAS_ALBUM_RESERVADAS, importada do
+# marcador_explicito -- fonte única com a renomeação só de marcador):
+# nunca viram capa de faixa, mesmo se uma faixa se chamar ``Cover.flac``.
 _ALBUM_NOMES = _CAPAS_ALBUM_RESERVADAS | {
     ".streamrip.json",
     ".report.json",
@@ -388,12 +399,13 @@ def metadata_for_file(path: str, artists_with_comma: Any = ()) -> dict[str, Any]
         version=_first(tags, "ALBUM_VERSION", "VERSION"),
         duration_seconds=getattr(audio_info, "length", 0),
     )
-    is_explicit = _first(tags, "EXPLICIT", "ITUNESADVISORY").lower() in {
-        "1",
-        "true",
-        "yes",
-        "explicit",
-    }
+    # Evidência completa do arquivo: advisory (EXPLICIT/
+    # ITUNESADVISORY/RATING) ou marcador final no TITLE/TITLESORT.
+    # Só RATING ou só 🅴 no TITLE também é explícita; sem evidência,
+    # nada é inventado (None) e o stem só colapsa repetição.
+    evidencia = evidencia_explicita(tags)
+    is_explicit = evidencia is True
+    titulo_canonico = titulo_com_marcador(title, evidencia)
     album_id = _first(tags, "QOBUZALBUMID", "QOBUZ ALBUM ID", "ALBUM_ID")
     track_id = _first(tags, "QOBUZTRACKID", "QOBUZ TRACK ID", "TRACK_ID")
     barcode = _first(tags, "BARCODE", "UPC", "QOBUZUPC")
@@ -425,11 +437,15 @@ def metadata_for_file(path: str, artists_with_comma: Any = ()) -> dict[str, Any]
     attrs: dict[str, Any] = {
         "artist": track_artist or album_artist,
         "album": album,
-        "tracktitle": title,
+        "tracktitle": titulo_canonico,
         "albumartist": album_artist,
-        "track_title": title,
-        "track_title_base": title,
+        "track_title": titulo_canonico,
+        "track_title_base": sem_marcadores(title),
         "album_title": album,
+        # Pasta intacta: album_title_base/version p/ folder_format
+        # preservam o ALBUM como gravado (🅴 do álbum não some nem
+        # move a pasta); a cópia da faixa em _formatted_destinations
+        # é quem remove marcadores antes de recolocar um no fim.
         "album_title_base": album,
         "album_artist": album_artist,
         "track_artist": track_artist or album_artist,
@@ -464,6 +480,7 @@ def metadata_for_file(path: str, artists_with_comma: Any = ()) -> dict[str, Any]
         "release_type": release_type,
         "explicit": marcador_explicito(is_explicit),
         "ExplicitFlag": marcador_explicito(is_explicit),
+        "_evidencia_explicita": evidencia,
         "_artista_pasta": artista_pasta,
     }
     return attrs
@@ -564,16 +581,45 @@ def _formatted_destinations(
         if multiple_disc_one_dir and _number(str(attrs.get("disc_count", ""))) > 1
         else track_format
     )
-    track_stem = _safe_stem(track_stem_source.format(**attrs), legacy_charmap)
+    # Template sem o marcador que {track_title}/{explicit} inserem no
+    # meio (``{track_title}-[{isrc}]``): stem_com_marcador recoloca
+    # exatamente um 🅴 no fim, depois dos sufixos.
+    attrs_sem_marcador = dict(attrs)
+    for chave in (
+        "track_title",
+        "tracktitle",
+        "track_title_base",
+        "album_title",
+        "album_title_base",
+        "version",
+        "album_version",
+    ):
+        if attrs_sem_marcador.get(chave):
+            attrs_sem_marcador[chave] = sem_marcadores(attrs_sem_marcador[chave])
+    attrs_sem_marcador["explicit"] = ""
+    attrs_sem_marcador["ExplicitFlag"] = ""
+    track_stem = _safe_stem(
+        track_stem_source.format(**attrs_sem_marcador), legacy_charmap
+    )
     if not track_stem:
         raise ValueError("o formato da faixa produziu um nome vazio")
-    # O download pode guardar o marcador de explícito na tag TITLE mesmo
-    # quando o nome físico original não o tinha. Não introduza esse sufixo
-    # durante a migração; preserve-o somente se já estiver no nome do arquivo.
-    if not Path(source).stem.rstrip().endswith("🅴") and track_stem.rstrip().endswith(
-        "🅴"
-    ):
-        track_stem = track_stem[:-1].rstrip()
+    # Marcador único e idempotente: explícita (advisory/RATING/TITLE)
+    # ganha exatamente um 🅴 mesmo se o nome original não tinha ou o
+    # template salvo não tem {explicit}; "01. X 🅴" nunca vira
+    # "01. X 🅴 🅴"; limpa com evidência perde o marcador final; sem
+    # evidência só colapsa repetição, sem inventar nem apagar.
+    evidencia = attrs.get("_evidencia_explicita", "ausente")
+    if evidencia not in (True, False, None):
+        evidencia = (
+            True
+            if (
+                attrs.get("explicit")
+                or attrs.get("ExplicitFlag")
+                or evidencia_explicita({"TITLE": attrs.get("track_title")}) is True
+            )
+            else None
+        )
+    track_stem = stem_com_marcador(track_stem, evidencia)
     disc_count = _number(str(attrs.get("disc_count", "")), 1)
     disc_number = _number(str(attrs.get("disc_number", "")), 1)
     if not multiple_disc_one_dir and disc_count > 1:
@@ -666,21 +712,44 @@ def _relacionados_da_faixa(
     source: str,
     destination: str,
     indices: dict[str, dict[str, list[tuple[str, str, bool]]]],
+    grafias_audio: set[str] | None = None,
 ) -> tuple[list[tuple[str, str]], list[str]]:
-    """Sidecars do mesmo stem (caixa-insensível) e os que ficam (symlink).
+    """Sidecars do mesmo stem e os que ficam (symlink/pasta).
 
     Devolve ``([(origem, destino)], [origens que ficam])``, na ordem
     alfabética dos nomes (a mesma da varredura antiga). O sufixo
-    original (com a caixa dele) é preservado no destino.
+    original (com a caixa dele) é preservado no destino. Com faixa
+    rival cujo stem só difere na caixa (``Faixa.flac`` x
+    ``faixa.flac``, volume sensível) ou duplicata do mesmo sufixo
+    em grafias distintas, o pareamento é pela grafia exata: agrupar
+    pela caixa dobrada punha as duas letras no mesmo destino (ou
+    roubava a da rival) e bloqueava/perdia arquivo. Sem rival nem
+    duplicata, sidecar único com caixa diferente acompanha.
+    ``grafias_audio`` são os stems exatos de áudio da pasta.
     """
     pasta = os.path.dirname(source)
     stem = os.path.splitext(os.path.basename(source))[0]
     dest_stem = os.path.splitext(destination)[0]
     if pasta not in indices:
         indices[pasta] = _indice_relacionados(pasta)
+    candidatos = indices[pasta].get(stem.casefold(), [])
+    rival = any(
+        grafia != stem and grafia.casefold() == stem.casefold()
+        for grafia in (grafias_audio or ())
+    )
+    grafias_por_sufixo: dict[str, set[str]] = {}
+    for nome, resto, _comum in candidatos:
+        grafias_por_sufixo.setdefault(resto.casefold(), set()).add(
+            nome[: len(nome) - len(resto)]
+        )
     encontrados: list[tuple[str, str]] = []
     ficam: list[str] = []
-    for nome, resto, comum in indices[pasta].get(stem.casefold(), []):
+    for nome, resto, comum in candidatos:
+        stem_sidecar = nome[: len(nome) - len(resto)]
+        if stem_sidecar != stem and (
+            rival or len(grafias_por_sufixo[resto.casefold()]) > 1
+        ):
+            continue  # é da faixa rival (ou duplicata): fica no lugar
         origem = os.path.join(pasta, nome)
         if not comum:
             ficam.append(origem)
@@ -987,6 +1056,13 @@ def _plan_moves(
     album_root_paths: dict[str, str] = {}
     # Índice de relacionados por pasta (stem dobrado), montado 1x/pasta.
     indices_relacionados: dict[str, dict[str, list[tuple[str, str, bool]]]] = {}
+    # Grafias exatas de áudio por pasta: rival que só difere na caixa
+    # torna o pareamento de sidecar exato (ver _relacionados_da_faixa).
+    grafias_audio_por_pasta: dict[str, set[str]] = {}
+    for _audio in audio:
+        grafias_audio_por_pasta.setdefault(os.path.dirname(_audio), set()).add(
+            os.path.splitext(os.path.basename(_audio))[0]
+        )
     # Cache da pasta de destino do álbum: o process_folder_format_
     # with_subdirs relista a raiz da biblioteca a cada chamada
     # (conferência de colisão do 1º nível) e era chamado 2x/faixa.
@@ -1166,7 +1242,10 @@ def _plan_moves(
                     }
                 )
                 sidecars, ficam = _relacionados_da_faixa(
-                    source, destination, indices_relacionados
+                    source,
+                    destination,
+                    indices_relacionados,
+                    grafias_audio_por_pasta.get(source_dir),
                 )
                 for sidecar, sidecar_destino in sidecars:
                     planned.append(
@@ -1529,6 +1608,52 @@ def _plan_moves(
             )
             errors.append({"source": item["source"], "reason": reason})
 
+    # Referências de playlist (.m3u/.m3u8/.playlist_links.json conhecidos)
+    # reapontam junto com as faixas movidas -- inclusive quando só o
+    # marcador muda o nome, sem troca de template/pasta. Referência
+    # conhecida não migrável (symlink/ilegível citando a faixa) bloqueia
+    # o álbum dela, como o link preservado acima: a faixa fica no lugar
+    # e a playlist não quebra. Replaneja sem o álbum bloqueado até
+    # fechar (cada rodada bloqueia ao menos um álbum novo).
+    referencias_plano: list[dict[str, Any]] = []
+    while True:
+        faixas_livres = [
+            item
+            for item in planned
+            if item["tipo"] == "faixa" and item["_root"] not in blocked_roots
+        ]
+        if not faixas_livres:
+            referencias_plano = []
+            break
+        destinos_arquivos = {
+            item["source"]: item["destination"]
+            for item in planned
+            if item["_root"] not in blocked_roots
+        }
+        plano_refs, motivo_refs, afetada = planejar_atualizacao_referencias_multiplas(
+            [(item["source"], item["destination"]) for item in faixas_livres],
+            raizes=(root,),
+            destinos_arquivos=destinos_arquivos,
+        )
+        if not motivo_refs:
+            referencias_plano = plano_refs
+            break
+        alvos = [
+            item for item in faixas_livres if key(item["source"]) == key(afetada)
+        ] or faixas_livres
+        raizes_bloquear = {item["_root"] for item in alvos} - blocked_roots
+        if not raizes_bloquear:
+            referencias_plano = []
+            break
+        blocked_roots.update(raizes_bloquear)
+        errors.append(
+            {
+                "source": afetada or root,
+                "reason": f"{motivo_refs}; álbum bloqueado para não "
+                "quebrar a referência da playlist",
+            }
+        )
+
     safe = [
         {k: v for k, v in item.items() if not k.startswith("_")}
         for item in planned
@@ -1574,6 +1699,22 @@ def _plan_moves(
         "avisos": avisos_limpos,
         "pastas_seriam_removidas": seriam_removidas,
         "pastas_mantidas": pastas_mantidas,
+        # Plano de referências (bytes antes/depois) + parte serializável
+        # p/ o journal/undo.
+        "referencias": referencias_plano,
+        "referencias_arquivos": [
+            {
+                "tipo": str(item.get("tipo") or ""),
+                "arquivo": str(item["arquivo"]),
+                "arquivo_destino": str(item.get("arquivo_destino") or item["arquivo"]),
+                # Hashes antes/depois p/ reconciliar interrupção no
+                # meio do lote: conteúdo atual igual ao depois =
+                # playlist já gravada, mesmo sem o lote marcado.
+                "antes_sha256": hashlib.sha256(item["antes"]).hexdigest(),
+                "depois_sha256": hashlib.sha256(item["depois"]).hexdigest(),
+            }
+            for item in referencias_plano
+        ],
     }
 
 
@@ -1745,6 +1886,7 @@ def _emit_dry_run(
     avisos: list[dict[str, str]] | None = None,
     pastas_seriam_removidas: list[str] | None = None,
     pastas_mantidas: list[dict[str, Any]] | None = None,
+    referencias: int = 0,
 ) -> tuple[int, int]:
     tracks, sidecars, grouped = _group_moves(root, moves)
     da_faixa = sum(item.get("tipo") == "relacionado_faixa" for item in moves)
@@ -1763,6 +1905,11 @@ def _emit_dry_run(
                 ),
                 ui.Par("Pastas mantidas com sobra", len(pastas_mantidas or [])),
                 ui.Par("Avisos (ficam no lugar)", len(avisos or [])),
+                ui.Par(
+                    "Referências de playlist",
+                    referencias,
+                    "arquivo(s) reapontado(s) junto",
+                ),
             ]
         ),
     )
@@ -1925,7 +2072,15 @@ class _JournalAppendOnly:
     def cabecalho(self, journal: dict[str, Any]) -> None:
         """Status final e pastas removidas/mantidas da execução."""
         registro: dict[str, Any] = {"status": journal.get("status")}
-        for campo in ("pastas_removidas", "pastas_mantidas"):
+        for campo in (
+            "pastas_removidas",
+            "pastas_mantidas",
+            "referencias_aplicadas",
+            "referencias_aplicadas_arquivos",
+            "referencias_desfeitas_para",
+            "referencias_revertidas_arquivos",
+            "referencias_erro",
+        ):
             if campo in journal:
                 registro[campo] = journal[campo]
         self._anexar(registro)
@@ -1990,7 +2145,16 @@ def _ler_journal(run_dir: str) -> dict[str, Any]:
                         if campo in registro:
                             entry[campo] = registro[campo]
                 continue
-            for campo in ("status", "pastas_removidas", "pastas_mantidas"):
+            for campo in (
+                "status",
+                "pastas_removidas",
+                "pastas_mantidas",
+                "referencias_aplicadas",
+                "referencias_aplicadas_arquivos",
+                "referencias_desfeitas_para",
+                "referencias_revertidas_arquivos",
+                "referencias_erro",
+            ):
                 if campo in registro:
                     journal[campo] = registro[campo]
     return journal
@@ -2245,6 +2409,171 @@ def _rollback_moves_inner(
         if os.path.isdir(pasta):
             recriadas += 1
     counts["pastas_recriadas"] = recriadas
+    # Referências de playlist reapontadas pelo organize voltam junto:
+    # só as das faixas de fato restauradas, lendo o conteúdo atual
+    # (edição posterior do usuário não é desfeita à força). Só volta
+    # o que foi aplicado e ainda não desfeito: reaplicar o inverso
+    # sobre conteúdo já revertido trocaria de novo as entradas numa
+    # troca de nomes (``X`` x ``X 🅴``), e a reversão automática de
+    # uma execução que falhou antes de aplicar as referências não
+    # pode "desfazer" o que nunca mudou. Journal antigo, sem os
+    # campos, presume aplicado (era o comportamento dele) -- mas
+    # execução já ``desfeita`` não reverte outra vez.
+    referencias_journal = [
+        item
+        for item in (journal.get("referencias_playlist") or [])
+        if isinstance(item, dict) and item.get("arquivo")
+    ]
+    ja_desfeitas = {
+        str(destino) for destino in (journal.get("referencias_desfeitas_para") or [])
+    }
+    restauradas = [
+        (str(entry["destination"]), str(entry["source"]))
+        for entry in moves
+        if entry.get("tipo") == "faixa"
+        and entry.get("undo_state") == "undone"
+        and str(entry["destination"]) not in ja_desfeitas
+    ]
+    aplicadas_lote = journal.get("referencias_aplicadas", True)
+    if (
+        journal.get("status") == "desfeita"
+        and not ja_desfeitas
+        and not journal.get("referencias_erro")
+    ):
+        aplicadas_lote = False
+    registradas = {
+        str(item) for item in (journal.get("referencias_aplicadas_arquivos") or [])
+    }
+    # Estado do movimento de cada arquivo (playlist inclusa): já
+    # restaurado = mora na origem; senão, no destino do organize.
+    estado_movimento = {
+        str(entry.get("destination") or ""): str(entry.get("undo_state") or "")
+        for entry in moves
+        if entry.get("destination")
+    }
+
+    def _referencia_aplicada(item: dict[str, Any]) -> bool:
+        # Conteúdo atual exatamente o de antes (hash no diário):
+        # já restaurada -- ex.: lote falhou, rollback restaurou a
+        # playlist e o processo parou antes de registrar a
+        # restauração. Confiar no registro antigo e aplicar o
+        # inverso trocaria as entradas de novo (troca de nomes).
+        arquivo = str(item["arquivo"])
+        destino = str(item.get("arquivo_destino") or arquivo)
+        # Hash só no caminho atual da própria playlist: numa troca
+        # de pastas, o destino anterior já contém a playlist do
+        # outro álbum, cujo conteúdo pode coincidir com o antes
+        # desta -- comparar lá pula a correção e quebra as duas.
+        atual = (
+            arquivo
+            if arquivo == destino or estado_movimento.get(destino) == "undone"
+            else destino
+        )
+        antes_hash = item.get("antes_sha256")
+        depois_hash = item.get("depois_sha256")
+        if antes_hash and antes_hash != depois_hash:
+            try:
+                with open(atual, "rb") as handle:
+                    if hashlib.sha256(handle.read()).hexdigest() == antes_hash:
+                        return False
+            except OSError:
+                pass
+        # Lote concluído: todas. Interrompido no meio: só as
+        # registradas a cada gravação ou cujo conteúdo atual é
+        # exatamente o depois planejado (hash no diário) -- as
+        # demais nunca mudaram e o inverso não pode tocá-las
+        # (troca de nomes trocaria de novo).
+        if aplicadas_lote:
+            return True
+        if arquivo in registradas or destino in registradas:
+            return True
+        if depois_hash:
+            try:
+                with open(atual, "rb") as handle:
+                    if hashlib.sha256(handle.read()).hexdigest() == depois_hash:
+                        return True
+            except OSError:
+                pass
+        return False
+
+    # Playlist movida que não voltou à origem (conflito: cópia já
+    # ocupa a origem) não entra no plano inverso: reescrever a
+    # cópia na origem corrompe entradas válidas. Fica pendente
+    # (erro no diário/status parcial) p/ a próxima tentativa.
+    referencias_pendentes = [
+        item
+        for item in referencias_journal
+        if _referencia_aplicada(item)
+        and str(item["arquivo"]) != str(item.get("arquivo_destino") or item["arquivo"])
+        and str(item.get("arquivo_destino") or "") in estado_movimento
+        and estado_movimento[str(item.get("arquivo_destino") or "")] != "undone"
+    ]
+    # Progresso por playlist: a já revertida numa tentativa
+    # anterior (outra ficou bloqueada) não reaplica o inverso --
+    # conteúdo restaurado pode diferir do original só na grafia
+    # (``./01. X.flac`` -> ``01. X.flac``) e o hash não protege.
+    ja_revertidas = {
+        str(item) for item in (journal.get("referencias_revertidas_arquivos") or [])
+    }
+    referencias_aplicadas_journal = [
+        item
+        for item in referencias_journal
+        if _referencia_aplicada(item)
+        and item not in referencias_pendentes
+        and str(item["arquivo"]) not in ja_revertidas
+    ]
+    if referencias_aplicadas_journal and restauradas:
+        with trava_referencias_playlist():
+            plano_refs, motivo_refs, _afetada = (
+                planejar_atualizacao_referencias_multiplas(
+                    restauradas,
+                    arquivos=[
+                        str(item["arquivo"]) for item in referencias_aplicadas_journal
+                    ],
+                    pastas_atuais={
+                        str(item["arquivo"]): os.path.dirname(
+                            str(item.get("arquivo_destino") or item["arquivo"])
+                        )
+                        for item in referencias_aplicadas_journal
+                    },
+                )
+            )
+            if not motivo_refs:
+                motivo_refs = aplicar_plano_referencias(plano_refs)
+            if motivo_refs:
+                # Pendente de verdade: status parcial e erro no
+                # diário p/ o próximo --undo repetir só o
+                # reapontamento (faixas já restauradas não voltam).
+                counts["referencias_erro"] = 1
+                journal["referencias_erro"] = motivo_refs
+                logger.warning(
+                    "Não foi possível reverter referências de playlist: %s",
+                    motivo_refs,
+                )
+            else:
+                counts["referencias_playlist"] = len(plano_refs)
+                journal["referencias_revertidas_arquivos"] = sorted(
+                    ja_revertidas
+                    | {str(item["arquivo"]) for item in referencias_aplicadas_journal}
+                )
+                if escritor is not None:
+                    escritor.cabecalho(journal)
+                if not referencias_pendentes:
+                    journal["referencias_erro"] = ""
+                    journal["referencias_desfeitas_para"] = sorted(
+                        ja_desfeitas | {destino for destino, _origem in restauradas}
+                    )
+    if referencias_pendentes and restauradas:
+        counts["referencias_erro"] = 1
+        journal["referencias_erro"] = (
+            "playlist não restaurada (conflito na origem): "
+            + ", ".join(
+                os.path.basename(str(item["arquivo"])) for item in referencias_pendentes
+            )
+        )
+        logger.warning(
+            "Referências de playlist pendentes: %s", journal["referencias_erro"]
+        )
     raiz = journal.get("root")
     criadas = [
         pasta
@@ -2259,6 +2588,7 @@ def _rollback_moves_inner(
     journal["status"] = (
         "desfeita"
         if all(m.get("undo_state") == "undone" for m in moves)
+        and not counts.get("referencias_erro")
         else "undo_parcial"
     )
     if escritor is not None:
@@ -2345,6 +2675,7 @@ def organize_directory(
         "pastas_mantidas": plano["pastas_mantidas"],
         "moved": 0,
         "run_id": None,
+        "referencias_playlist": len(plano.get("referencias_arquivos") or []),
     }
     if dry_run:
         _emit_dry_run(
@@ -2354,6 +2685,7 @@ def organize_directory(
             avisos=plano["avisos"],
             pastas_seriam_removidas=plano["pastas_seriam_removidas"],
             pastas_mantidas=plano["pastas_mantidas"],
+            referencias=report["referencias_playlist"],
         )
         return report
     if not moves:
@@ -2392,6 +2724,16 @@ def organize_directory(
         "pastas_seriam_removidas": plano["pastas_seriam_removidas"],
         "pastas_removidas": [],
         "pastas_mantidas": plano["pastas_mantidas"],
+        # Referências de playlist reapontadas nesta execução: o undo
+        # devolve cada uma junto com as faixas restauradas.
+        "referencias_playlist": plano.get("referencias_arquivos") or [],
+        # Só vira True depois de aplicar (e grava na hora): reversão
+        # de execução que falhou antes não desfaz referência intacta.
+        "referencias_aplicadas": False,
+        "referencias_aplicadas_arquivos": [],
+        "referencias_desfeitas_para": [],
+        "referencias_revertidas_arquivos": [],
+        "referencias_erro": "",
     }
     moved = 0
     pastas_prontas: set[str] = set()
@@ -2411,6 +2753,44 @@ def organize_directory(
                 entry["state"] = "done"
                 moved += 1
                 escritor.movimento(indice, entry)
+            # Referências de playlist reapontam depois dos movimentos
+            # (arquivo de referência que também se moveu é gravado no
+            # destino dele); falha aqui reverte movimentos e
+            # referências já aplicadas, sem playlist quebrada.
+            plano_refs = [
+                {
+                    **item,
+                    "arquivo": str(item.get("arquivo_destino") or item["arquivo"]),
+                }
+                for item in (plano.get("referencias") or [])
+            ]
+            if plano_refs:
+
+                def _registrar_referencia(arquivo_ref: str, aplicado: bool) -> None:
+                    # Persistido (fsync) a cada playlist gravada/
+                    # desfeita: Ctrl+C/kill no meio do lote não perde
+                    # quais referências já mudaram.
+                    atuais = {
+                        str(item)
+                        for item in (
+                            journal.get("referencias_aplicadas_arquivos") or []
+                        )
+                    }
+                    if aplicado:
+                        atuais.add(arquivo_ref)
+                    else:
+                        atuais.discard(arquivo_ref)
+                    journal["referencias_aplicadas_arquivos"] = sorted(atuais)
+                    escritor.cabecalho(journal)
+
+                with trava_referencias_playlist():
+                    motivo_refs = aplicar_plano_referencias(
+                        plano_refs, ao_mudar=_registrar_referencia
+                    )
+                if motivo_refs:
+                    raise OSError(motivo_refs)
+                journal["referencias_aplicadas"] = True
+                escritor.cabecalho(journal)
             # Só as esvaziadas por esta execução, revalidando na hora:
             # sobrou qualquer coisa (desconhecido/lixo de SO incluído),
             # fica e é dito.
@@ -2503,6 +2883,13 @@ def _emit_operation_summary(
                     "cinza",
                 ),
                 linha(pastas_rotulo, pastas_n, "verde"),
+                linha(
+                    "Referências de playlist "
+                    + ("seriam reapontadas" if dry_run else "reapontadas"),
+                    int(result.get("referencias_playlist") or 0),
+                    "cinza",
+                    "arquivo(s) de playlist atualizado(s) junto",
+                ),
                 linha("Pastas mantidas com sobra", len(mantidas), "amarelo"),
                 linha("Avisos (ficam no lugar)", len(avisos), "amarelo"),
                 linha(
@@ -2661,13 +3048,26 @@ def cmd_organize(
                             result.get("pastas_destino_removidas_seriam", 0),
                         ),
                     ),
+                    ui.LinhaResumo(
+                        "Referências de playlist revertidas",
+                        result.get("referencias_playlist", 0),
+                    ),
                     ui.LinhaResumo("Conflitos", result.get("conflict", 0)),
                     ui.LinhaResumo("Ausentes", result.get("missing", 0)),
-                    ui.LinhaResumo("Falhas", result.get("errors", 0)),
+                    ui.LinhaResumo(
+                        "Falhas",
+                        result.get("errors", 0) + result.get("referencias_erro", 0),
+                    ),
                 ],
             )
         )
-        return 1 if result.get("conflict", 0) or result.get("errors", 0) else 0
+        return (
+            1
+            if result.get("conflict", 0)
+            or result.get("errors", 0)
+            or result.get("referencias_erro", 0)
+            else 0
+        )
 
     target = getattr(arguments, "DIR", None) or directory
     ap = ui.apresentacao()

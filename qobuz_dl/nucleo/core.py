@@ -42,6 +42,7 @@ from qobuz_dl.api import qopy
 from qobuz_dl.api.bundle import Bundle
 from qobuz_dl.auxiliares import events, postprocess
 from qobuz_dl.auxiliares.executores import perguntar_async
+from qobuz_dl.auxiliares.marcador_explicito import titulo_com_marcador
 from qobuz_dl.auxiliares.utils import classify_release_type as _classify_release_type
 from qobuz_dl.auxiliares.utils import (
     create_and_return_dir,
@@ -3147,8 +3148,10 @@ class QobuzDL:
             title = i.get("title") or i.get("name") or "Unknown"
             if i.get("version"):
                 title = f"{title} ({i.get('version')})"
-            if i.get("parental_warning"):
-                title = f"{title} [E]"
+            # Saída nova é sempre 🅴 como último token (nunca [E]):
+            # [E]/🅴 legado da API é deduplicado/movido p/ o fim se
+            # explícito e removido se limpo.
+            title = titulo_com_marcador(title, bool(i.get("parental_warning")))
 
             year = str(
                 i.get("release_date_original") or i.get("release_date") or "    "
