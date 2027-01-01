@@ -109,12 +109,12 @@ _PADROES_QOBUZ: dict[str, str] = {
     "no_cover": "false",
     "embedded_art_size": "org",
     "saved_art_size": "org",
-    # Só letras sincronizadas é o padrão (decisão de 2026-12-26):
-    # plana/TTML sem tempos é descartada e letra existente não é
-    # apagada/rebaixada. `false` explícito no config.ini é escolha
-    # do usuário e nunca é sobrescrito pelo completar/assistente;
-    # mesmo assim a cascata atual do núcleo continua gravando só
-    # sincronizada (não há caminho plano prometido aqui).
+    # Só letras sincronizadas é regra absoluta: plana/TTML sem
+    # tempos é descartada, sem sincronizada nada de letra é
+    # gravado e a existente não é apagada/rebaixada. Um `false`
+    # antigo no config.ini não reabre plain (o completar só
+    # acrescenta `true` quando a chave falta; o assistente
+    # normaliza ao salvar e o `config set` só aceita `true`).
     "only_synced_lyrics": "true",
     # Formato x local da letra, independentes (padrão aprovado
     # lrc + embutida; TTML opcional). lyrics_ttml=true legado migra
@@ -218,7 +218,7 @@ _EXTRAS_QOBUZ: tuple[ChaveConfig, ...] = tuple(
     # núcleo novo a trouxer como chave comum, o override abaixo
     # substitui a comum sem duplicar a chave, fixando o padrão
     # local true e completável (config completar acrescenta true
-    # só quando falta; false explícito nunca é sobrescrito).
+    # só quando falta; false antigo é ignorado na leitura).
     *(
         (replace(_COMUNS["only_synced_lyrics"], padrao="true", completavel=True),)
         if "only_synced_lyrics" in _COMUNS

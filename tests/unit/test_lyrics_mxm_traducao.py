@@ -233,7 +233,15 @@ def _cascata(settings_lang="pt", bini=None, mxm=None, lrclib=None):
 
 
 def _cand(source, bilingual=False):
-    return LyricsCandidate("[00:01.00]x", source, True, bilingual=bilingual)
+    texto = "[00:01.00]x\n[00:01.00]xis" if bilingual else "[00:01.00]x"
+    return LyricsCandidate(
+        texto,
+        source,
+        True,
+        language="en+pt" if bilingual else "en",
+        bilingual=bilingual,
+        translation_kind="humana" if bilingual else "",
+    )
 
 
 def _rodar(eng, **kw):

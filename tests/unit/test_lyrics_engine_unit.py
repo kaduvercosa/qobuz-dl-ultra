@@ -214,7 +214,8 @@ def test_extract_qobuz_lyrics(engine):
     extracted = engine.extract_qobuz_lyrics(raw)
     assert extracted["source"] == "qobuz"
     assert extracted["lang"] == "en"
-    assert "Hello world" in extracted["plain"]
+    assert extracted["plain"] == ""  # plain nunca sai da extração
+    assert "Hello world" in extracted["synced"]
 
 
 def test_build_bilingual_lrc(engine):

@@ -15,6 +15,28 @@ publicar, renomeie a seção para a nova versão e a data.
 
 ## Não lançado
 
+- **Só letra sincronizada, regra absoluta + LrcRed forte (sem
+  publicar; PyPI segue 2.8.3):** plain nunca é gravada, em nenhuma
+  hipótese -- download/fila/`retry`/delegado, `lyrics`/`--force`,
+  `watch`, existente, sidecar `.lrc`/`.ttml`/`.txt`, campo de
+  tradução e `UNSYNCEDLYRICS`. `only_synced_lyrics=false` antigo e
+  `--no-only-synced-lyrics` legado (aceito, sem efeito) não reabrem
+  plain; settings/motor/assistente/preferências/`doctor`/`config
+  set` só expõem `true` efetivo. Sem sincronizada nada de letra é
+  gravado e a existente não é apagada/rebaixada; plain existente só
+  sai por upgrade seguro quando a sincronizada entra no mesmo
+  destino escolhido (fora da matriz fica intocado; `tags` sozinho
+  só sinaliza e aponta o `lyrics`). `lyrics_word_sync=false` é o
+  padrão em todos os modos (ausência, exemplo e docs; linha por
+  linha), `true` explícito preservado entrega palavra por palavra
+  quando a fonte oferece, tradução sempre no mesmo timestamp, e
+  `lyrics`/`watch` ganham `--lyrics-word-sync`/
+  `--no-lyrics-word-sync` lendo o config. LrcRed: identidade forte
+  composta (ISRC/UPC exato + título/versão + artista) vence duração
+  divergente do catálogo (PRISCILLA -- HIGH, 2:12 contra 2:28);
+  sem identidade forte, a tolerância de duração recusa e TTML plain
+  forte também recusa.
+
 - **Linha viva única da demora/etapa (sem publicar):** o vigia do
   núcleo não escreve mais direto no terminal disputando a linha com
   o vigia local (um apagava a linha do outro e a permanente saía

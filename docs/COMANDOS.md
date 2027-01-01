@@ -78,9 +78,10 @@ Busca interativa: procura e escolhe o que baixar na hora.
 | `--no-lyrics` |  | não busca nem injeta letras nesta sessão |  |
 | `--no-embed-lyrics` |  | letra só em arquivo .lrc/.ttml, sem embutir (legado de --lyrics-location) |  |
 | `--provedor`, `--lyrics-provider` | `NOME` | só esta fonte de letra (vírgula ou repita; fontes no fim da ajuda) |  |
-| `--only-synced-lyrics` |  | só letra sincronizada (padrão; plana/TTML sem tempos é descartada) |  |
-| `--no-only-synced-lyrics` |  | desliga o só-sincronizada nesta sessão (a cascata segue só sincronizada) |  |
-| `--lyrics-word-sync` |  | letra sincronizada por palavra, quando a fonte oferece (LRC estendido) |  |
+| `--only-synced-lyrics` |  | só letra sincronizada (regra absoluta; plana/TTML sem tempos sai) |  |
+| `--no-only-synced-lyrics` |  | legado aceito, sem efeito: plain nunca entra (só sincronizada) |  |
+| `--lyrics-word-sync` |  | letra por palavra quando a fonte oferece (tradução no mesmo tempo) |  |
+| `--no-lyrics-word-sync` |  | letra linha por linha nesta sessão (padrão; Neutron) |  |
 | `--lyrics-auto-translation` |  | tradução do Google (opt-in; envia as linhas ao Google; só sem tradução humana) |  |
 | `--no-lyrics-auto-translation` |  | desliga a tradução automática nesta sessão (nada vai ao Google) |  |
 | `--lyrics-format` | `FORMATO` | formato da letra: lrc, ttml ou ambos (padrão: lrc; ou lyrics_format no config) |  |
@@ -203,9 +204,10 @@ Baixa por URL do Qobuz ou arquivo de URLs (@fila baixa a fila).
 | `--no-lyrics` |  | não busca nem injeta letras nesta sessão |  |
 | `--no-embed-lyrics` |  | letra só em arquivo .lrc/.ttml, sem embutir (legado de --lyrics-location) |  |
 | `--provedor`, `--lyrics-provider` | `NOME` | só esta fonte de letra (vírgula ou repita; fontes no fim da ajuda) |  |
-| `--only-synced-lyrics` |  | só letra sincronizada (padrão; plana/TTML sem tempos é descartada) |  |
-| `--no-only-synced-lyrics` |  | desliga o só-sincronizada nesta sessão (a cascata segue só sincronizada) |  |
-| `--lyrics-word-sync` |  | letra sincronizada por palavra, quando a fonte oferece (LRC estendido) |  |
+| `--only-synced-lyrics` |  | só letra sincronizada (regra absoluta; plana/TTML sem tempos sai) |  |
+| `--no-only-synced-lyrics` |  | legado aceito, sem efeito: plain nunca entra (só sincronizada) |  |
+| `--lyrics-word-sync` |  | letra por palavra quando a fonte oferece (tradução no mesmo tempo) |  |
+| `--no-lyrics-word-sync` |  | letra linha por linha nesta sessão (padrão; Neutron) |  |
 | `--lyrics-auto-translation` |  | tradução do Google (opt-in; envia as linhas ao Google; só sem tradução humana) |  |
 | `--no-lyrics-auto-translation` |  | desliga a tradução automática nesta sessão (nada vai ao Google) |  |
 | `--lyrics-format` | `FORMATO` | formato da letra: lrc, ttml ou ambos (padrão: lrc; ou lyrics_format no config) |  |
@@ -401,9 +403,10 @@ Baixa os primeiros resultados de uma busca, sem passar URL.
 | `--no-lyrics` |  | não busca nem injeta letras nesta sessão |  |
 | `--no-embed-lyrics` |  | letra só em arquivo .lrc/.ttml, sem embutir (legado de --lyrics-location) |  |
 | `--provedor`, `--lyrics-provider` | `NOME` | só esta fonte de letra (vírgula ou repita; fontes no fim da ajuda) |  |
-| `--only-synced-lyrics` |  | só letra sincronizada (padrão; plana/TTML sem tempos é descartada) |  |
-| `--no-only-synced-lyrics` |  | desliga o só-sincronizada nesta sessão (a cascata segue só sincronizada) |  |
-| `--lyrics-word-sync` |  | letra sincronizada por palavra, quando a fonte oferece (LRC estendido) |  |
+| `--only-synced-lyrics` |  | só letra sincronizada (regra absoluta; plana/TTML sem tempos sai) |  |
+| `--no-only-synced-lyrics` |  | legado aceito, sem efeito: plain nunca entra (só sincronizada) |  |
+| `--lyrics-word-sync` |  | letra por palavra quando a fonte oferece (tradução no mesmo tempo) |  |
+| `--no-lyrics-word-sync` |  | letra linha por linha nesta sessão (padrão; Neutron) |  |
 | `--lyrics-auto-translation` |  | tradução do Google (opt-in; envia as linhas ao Google; só sem tradução humana) |  |
 | `--no-lyrics-auto-translation` |  | desliga a tradução automática nesta sessão (nada vai ao Google) |  |
 | `--lyrics-format` | `FORMATO` | formato da letra: lrc, ttml ou ambos (padrão: lrc; ou lyrics_format no config) |  |
@@ -495,8 +498,10 @@ Injeta letras e traduções que faltam nos arquivos de uma pasta.
 | :--- | :--- | :--- | :--- |
 | `PASTA` | `PASTA` | pasta com os arquivos (padrão: "~/Qobuz Downloads") |  |
 | `--provedor`, `--lyrics-provider` | `NOME` | só esta fonte de letra (vírgula ou repita; fontes no fim da ajuda) |  |
-| `--only-synced-lyrics` |  | só letra sincronizada (padrão; plana/TTML sem tempos é descartada) |  |
-| `--no-only-synced-lyrics` |  | desliga o só-sincronizada nesta sessão (a cascata segue só sincronizada) |  |
+| `--only-synced-lyrics` |  | só letra sincronizada (regra absoluta; plana/TTML sem tempos sai) |  |
+| `--no-only-synced-lyrics` |  | legado aceito, sem efeito: plain nunca entra (só sincronizada) |  |
+| `--lyrics-word-sync` |  | letra por palavra quando a fonte oferece (tradução no mesmo tempo) |  |
+| `--no-lyrics-word-sync` |  | letra linha por linha nesta sessão (padrão; Neutron) |  |
 | `--lyrics-auto-translation` |  | tradução do Google (opt-in; envia as linhas ao Google; só sem tradução humana) |  |
 | `--no-lyrics-auto-translation` |  | desliga a tradução automática nesta sessão (nada vai ao Google) |  |
 | `--lyrics-format` | `FORMATO` | formato da letra: lrc, ttml ou ambos (padrão: lrc; ou lyrics_format no config) |  |
@@ -600,9 +605,10 @@ Sincroniza uma pasta com uma playlist: baixa o que falta, remove o que saiu.
 | `--no-lyrics` |  | não busca nem injeta letras nesta sessão |  |
 | `--no-embed-lyrics` |  | letra só em arquivo .lrc/.ttml, sem embutir (legado de --lyrics-location) |  |
 | `--provedor`, `--lyrics-provider` | `NOME` | só esta fonte de letra (vírgula ou repita; fontes no fim da ajuda) |  |
-| `--only-synced-lyrics` |  | só letra sincronizada (padrão; plana/TTML sem tempos é descartada) |  |
-| `--no-only-synced-lyrics` |  | desliga o só-sincronizada nesta sessão (a cascata segue só sincronizada) |  |
-| `--lyrics-word-sync` |  | letra sincronizada por palavra, quando a fonte oferece (LRC estendido) |  |
+| `--only-synced-lyrics` |  | só letra sincronizada (regra absoluta; plana/TTML sem tempos sai) |  |
+| `--no-only-synced-lyrics` |  | legado aceito, sem efeito: plain nunca entra (só sincronizada) |  |
+| `--lyrics-word-sync` |  | letra por palavra quando a fonte oferece (tradução no mesmo tempo) |  |
+| `--no-lyrics-word-sync` |  | letra linha por linha nesta sessão (padrão; Neutron) |  |
 | `--lyrics-auto-translation` |  | tradução do Google (opt-in; envia as linhas ao Google; só sem tradução humana) |  |
 | `--no-lyrics-auto-translation` |  | desliga a tradução automática nesta sessão (nada vai ao Google) |  |
 | `--lyrics-format` | `FORMATO` | formato da letra: lrc, ttml ou ambos (padrão: lrc; ou lyrics_format no config) |  |
@@ -834,9 +840,10 @@ Sincroniza os favoritos com o catálogo local e baixa o que falta.
 | `--no-lyrics` |  | não busca nem injeta letras nesta sessão |  |
 | `--no-embed-lyrics` |  | letra só em arquivo .lrc/.ttml, sem embutir (legado de --lyrics-location) |  |
 | `--provedor`, `--lyrics-provider` | `NOME` | só esta fonte de letra (vírgula ou repita; fontes no fim da ajuda) |  |
-| `--only-synced-lyrics` |  | só letra sincronizada (padrão; plana/TTML sem tempos é descartada) |  |
-| `--no-only-synced-lyrics` |  | desliga o só-sincronizada nesta sessão (a cascata segue só sincronizada) |  |
-| `--lyrics-word-sync` |  | letra sincronizada por palavra, quando a fonte oferece (LRC estendido) |  |
+| `--only-synced-lyrics` |  | só letra sincronizada (regra absoluta; plana/TTML sem tempos sai) |  |
+| `--no-only-synced-lyrics` |  | legado aceito, sem efeito: plain nunca entra (só sincronizada) |  |
+| `--lyrics-word-sync` |  | letra por palavra quando a fonte oferece (tradução no mesmo tempo) |  |
+| `--no-lyrics-word-sync` |  | letra linha por linha nesta sessão (padrão; Neutron) |  |
 | `--lyrics-auto-translation` |  | tradução do Google (opt-in; envia as linhas ao Google; só sem tradução humana) |  |
 | `--no-lyrics-auto-translation` |  | desliga a tradução automática nesta sessão (nada vai ao Google) |  |
 | `--lyrics-format` | `FORMATO` | formato da letra: lrc, ttml ou ambos (padrão: lrc; ou lyrics_format no config) |  |
@@ -1222,8 +1229,10 @@ Observa a pasta e injeta letras em arquivos novos.
 | Opção | Valor | O que faz | Padrão |
 | :--- | :--- | :--- | :--- |
 | `PASTA` | `PASTA` | pasta a observar (padrão: a do config.ini) |  |
-| `--only-synced-lyrics` |  | só letra sincronizada (padrão; plana/TTML sem tempos é descartada) |  |
-| `--no-only-synced-lyrics` |  | desliga o só-sincronizada nesta sessão (a cascata segue só sincronizada) |  |
+| `--only-synced-lyrics` |  | só letra sincronizada (regra absoluta; plana/TTML sem tempos sai) |  |
+| `--no-only-synced-lyrics` |  | legado aceito, sem efeito: plain nunca entra (só sincronizada) |  |
+| `--lyrics-word-sync` |  | letra por palavra quando a fonte oferece (tradução no mesmo tempo) |  |
+| `--no-lyrics-word-sync` |  | letra linha por linha nesta sessão (padrão; Neutron) |  |
 | `--lyrics-auto-translation` |  | tradução do Google (opt-in; envia as linhas ao Google; só sem tradução humana) |  |
 | `--no-lyrics-auto-translation` |  | desliga a tradução automática nesta sessão (nada vai ao Google) |  |
 | `-v`, `--verbose` |  | mostra mensagens de diagnóstico (nível DEBUG) |  |

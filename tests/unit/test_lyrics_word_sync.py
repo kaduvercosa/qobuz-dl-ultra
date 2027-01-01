@@ -36,9 +36,19 @@ def _config(**valores):
 # ------------------------------------------------------------- configuração
 @pytest.mark.unit
 def test_padrao_e_desligado():
+    # Word-by-word desativado por padrão em todos os modos:
+    # ausência no config/kwarg = false; explícito true preservado.
     assert QobuzDLSettings().lyrics_word_sync is False
     s = QobuzDLSettings.from_arguments_configparser(argparse.Namespace(), _config())
     assert s.lyrics_word_sync is False
+    assert QobuzDLSettings(lyrics_word_sync=True).lyrics_word_sync is True
+    from pathlib import Path
+
+    exemplo = (
+        Path(__file__).resolve().parents[2] / "docs" / "config.example.ini"
+    ).read_text(encoding="utf-8")
+    assert "lyrics_word_sync = false" in exemplo
+    assert "lyrics_word_sync = true" not in exemplo
 
 
 @pytest.mark.unit
@@ -59,7 +69,23 @@ def test_flag_da_cli_liga():
 def test_parser_aceita_a_flag():
     parser = commands.qobuz_dl_args()
     assert parser.parse_args(["dl", "x", "--lyrics-word-sync"]).lyrics_word_sync
+    assert parser.parse_args(["dl", "x", "--no-lyrics-word-sync"]).no_lyrics_word_sync
+    assert parser.parse_args(["lyrics", "--lyrics-word-sync"]).lyrics_word_sync
+    assert parser.parse_args(["lyrics", "--no-lyrics-word-sync"]).no_lyrics_word_sync
+    assert parser.parse_args(["watch", "--lyrics-word-sync"]).lyrics_word_sync
+    assert parser.parse_args(["watch", "--no-lyrics-word-sync"]).no_lyrics_word_sync
     assert not hasattr(parser.parse_args(["dl", "x"]), "lyrics_word_sync")
+
+
+@pytest.mark.unit
+def test_flag_negativa_desliga_word_sync_do_config():
+    cfg = _config(lyrics_word_sync="true")
+    args = argparse.Namespace(no_lyrics_word_sync=True)
+    s = QobuzDLSettings.from_arguments_configparser(args, cfg)
+    assert s.lyrics_word_sync is False
+    # String "false" nunca vira truthy.
+    assert QobuzDLSettings(lyrics_word_sync="false").lyrics_word_sync is False
+    assert QobuzDLSettings(lyrics_word_sync="true").lyrics_word_sync is True
 
 
 # --------------------------------------------------------------- saída LRC
@@ -67,7 +93,7 @@ def _engine(word_sync):
     eng = LyricsEngine(session=MagicMock())
     eng.PROVIDERS = ("_provider_binilyrics",)
     eng.settings = SimpleNamespace(
-        only_synced_lyrics=False,
+        only_synced_lyrics=False,  # antigo: motor força true, plain nunca entra
         lyrics_translation_lang="pt",
         lyrics_word_sync=word_sync,
     )
