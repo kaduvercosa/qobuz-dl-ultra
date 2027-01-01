@@ -64,13 +64,14 @@ def sem_marcadores(texto: Any) -> str:
 
     Remove o token solto ``🅴``/``[E]`` também antes de sufixo de
     nome (``Artista - X 🅴 (Álbum)`` -> ``Artista - X (Álbum)``,
-    ``01. X 🅴 [ISRC]`` -> ``01. X [ISRC]``), colapsando os espaços
-    que sobram. É a base sobre a qual o marcador único final é
-    recolocado (explícita) ou não (limpa).
+    ``01. X 🅴 [ISRC]`` -> ``01. X [ISRC]``). Só o espaço adjacente
+    ao marcador sai junto: espaçamento personalizado do resto do
+    nome é preservado (``01.  Faixa (Ao Vivo )`` limpa, sem
+    marcador, não é renomeada só p/ compactar espaços). É a base
+    sobre a qual o marcador único final é recolocado (explícita)
+    ou não (limpa).
     """
-    sem = _MARCADOR_TOKEN.sub("", str(texto or ""))
-    sem = re.sub(r"\s+([)\]])", r"\1", sem)
-    return " ".join(sem.split())
+    return _MARCADOR_TOKEN.sub("", str(texto or "")).strip()
 
 
 def titulo_com_marcador(texto: Any, explicito: Optional[bool]) -> str:

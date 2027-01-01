@@ -849,6 +849,21 @@ def _recover_pending(run_dir: str, force: bool = False) -> bool:
                     )
                 )
             )
+            if destino and not current.mesmo_estado(pre) and not force:
+                # Plano de renomeação: mover não altera tags, então
+                # divergir do snapshot do plano é edição posterior à
+                # interrupção. Promover o estado atual como resultado
+                # do `tags` faria o undo sobrescrever essa edição sem
+                # --force; o plano fica preservado e sinalizado.
+                logger.warning(
+                    "Renomeação pendente de %s não recuperada: as tags "
+                    "foram alteradas depois da interrupção; plano "
+                    "mantido em %s (use --force para desfazer mesmo "
+                    "assim)",
+                    data["path"],
+                    pending_path,
+                )
+                continue
             if not current.mesmo_estado(pre) or movimento_feito:
                 # Linha de recuperação: tags pelo snapshot do plano
                 # (estado já gravado) e nome/referências pelo plano.

@@ -236,7 +236,10 @@ def trava_referencias_playlist() -> Any:
 
 
 def _chave_caminho(path: Any) -> str:
-    return os.path.normcase(os.path.abspath(str(path))).casefold()
+    # normcase dobra a caixa só onde o sistema a ignora (Windows);
+    # em volume sensível a maiúsculas (Linux), ``Faixa.flac`` e
+    # ``faixa.flac`` são faixas distintas e nunca se confundem.
+    return os.path.normcase(os.path.abspath(str(path)))
 
 
 def _subpastas(pasta: str) -> list[str]:
@@ -364,7 +367,10 @@ def _linha_m3u_nova(linha: str, pasta: str, novo: str) -> str:
     texto = linha.strip()
     if texto.lower().startswith("file:"):
         return "file:" + urllib.request.pathname2url(os.path.abspath(novo))
-    return _nova_referencia(texto, pasta, novo)
+    referencia = _nova_referencia(texto, pasta, novo)
+    # Nome iniciado por ``#`` sem o ``./`` viraria comentário no M3U
+    # e o player pularia a faixa reapontada.
+    return f"./{referencia}" if referencia.startswith("#") else referencia
 
 
 def planejar_atualizacao_referencias(

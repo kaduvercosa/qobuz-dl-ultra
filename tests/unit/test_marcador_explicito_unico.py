@@ -94,6 +94,22 @@ class TestHelper:
         assert stem_com_marcador("01. X", True) == "01. X 🅴"
         assert stem_com_marcador("01. X 🅴 🅴", True) == "01. X 🅴"
 
+    def test_espacamento_personalizado_preservado(self):
+        # Limpa sem marcador não é renomeada só p/ compactar espaços;
+        # explícita mantém o espaçamento do resto do nome.
+        assert stem_com_marcador("01.  Faixa (Ao Vivo )", False) == (
+            "01.  Faixa (Ao Vivo )"
+        )
+        assert stem_com_marcador("01.  Faixa (Ao Vivo )", True) == (
+            "01.  Faixa (Ao Vivo ) 🅴"
+        )
+        assert stem_com_marcador("01.  Faixa 🅴 (Ao Vivo )", True) == (
+            "01.  Faixa (Ao Vivo ) 🅴"
+        )
+        assert stem_com_marcador("01.  Faixa 🅴 (Ao Vivo )", False) == (
+            "01.  Faixa (Ao Vivo )"
+        )
+
     def test_evidencia_sem_rebaixar_nem_inventar(self):
         assert evidencia_explicita({"RATING": ["Explicit"]}) is True
         assert evidencia_explicita({"TITLE": ["X 🅴"], "EXPLICIT": ["0"]}) is True
@@ -494,6 +510,66 @@ class TestReferenciasPlaylist:
         )
         assert FLAC(str(arquivo))["TITLE"] == ["X"]
 
+    def test_caixa_distinta_nao_troca_faixas_nem_playlists(self, tmp_path):
+        maiuscula = _flac_com_tags(
+            tmp_path / "Faixa.flac",
+            {"TITLE": "Faixa", "ARTIST": "Artista", "RATING": "Explicit"},
+        )
+        minuscula = _flac_com_tags(
+            tmp_path / "faixa.flac",
+            {"TITLE": "faixa", "ARTIST": "Artista"},
+        )
+        if os.path.samefile(maiuscula, minuscula):
+            pytest.skip("sistema de arquivos insensível a maiúsculas")
+        m3u = tmp_path / "Mix.m3u8"
+        m3u.write_text("#EXTM3U\nFaixa.flac\nfaixa.flac\n", encoding="utf-8")
+        outra = tmp_path / "mix.m3u8"
+        outra.write_text("#EXTM3U\nFaixa.flac\n", encoding="utf-8")
+        if os.path.samefile(m3u, outra):
+            pytest.skip("sistema de arquivos insensível a maiúsculas")
+        links = tmp_path / ".playlist_links.json"
+        links.write_text(
+            json.dumps({"links": {"111": "Faixa.flac", "222": "faixa.flac"}}),
+            encoding="utf-8",
+        )
+        settings = QobuzDLSettings(
+            default_folder=str(tmp_path), library_root=str(tmp_path)
+        )
+
+        stats = asyncio.run(
+            retro_tags.retag_directory(str(tmp_path), None, settings, offline=True)
+        )
+
+        assert stats["renamed"] == 1
+        assert (tmp_path / "Faixa 🅴.flac").exists()
+        assert minuscula.exists()
+        assert m3u.read_text(encoding="utf-8") == (
+            "#EXTM3U\nFaixa 🅴.flac\nfaixa.flac\n"
+        )
+        assert outra.read_text(encoding="utf-8") == "#EXTM3U\nFaixa 🅴.flac\n"
+        dados = json.loads(links.read_text(encoding="utf-8"))["links"]
+        assert dados == {"111": "Faixa 🅴.flac", "222": "faixa.flac"}
+
+    def test_nome_iniciado_por_cerquilha_nao_vira_comentario(self, tmp_path):
+        arquivo = _flac_com_tags(
+            tmp_path / "#Faixa.flac",
+            {"TITLE": "#Faixa", "ARTIST": "Artista", "RATING": "Explicit"},
+        )
+        m3u = tmp_path / "Mix.m3u8"
+        m3u.write_text("#EXTM3U\n./#Faixa.flac\n", encoding="utf-8")
+        settings = QobuzDLSettings(
+            default_folder=str(tmp_path), library_root=str(tmp_path)
+        )
+
+        stats = asyncio.run(
+            retro_tags.retag_directory(str(tmp_path), None, settings, offline=True)
+        )
+
+        assert stats["renamed"] == 1
+        assert not arquivo.exists()
+        assert (tmp_path / "#Faixa 🅴.flac").exists()
+        assert m3u.read_text(encoding="utf-8") == "#EXTM3U\n./#Faixa 🅴.flac\n"
+
     def test_referencia_symlink_preserva_caminho_do_audio(self, tmp_path):
         arquivo = _flac_com_tags(
             tmp_path / "Artista - X.flac",
@@ -586,6 +662,37 @@ class TestUndoConflitoEPendente:
         assert not os.path.exists(destino)
         assert m3u.read_text(encoding="utf-8") == "#EXTM3U\n01. X.flac\n"
         assert FLAC(str(arquivo))["TITLE"] == ["X"]
+
+    def test_edicao_posterior_a_interrupcao_nao_e_apagada(self, tmp_path):
+        biblioteca, arquivo, journal = self._preparar(tmp_path)
+        destino = str(biblioteca / "01. X 🅴.flac")
+        relacionados = [
+            (str(biblioteca / "01. X.lrc"), str(biblioteca / "01. X 🅴.lrc"))
+        ]
+        assert journal.plan_rename(str(arquivo), destino, relacionados, [])
+        os.rename(relacionados[0][0], relacionados[0][1])
+        os.rename(str(arquivo), destino)
+        # Edição do usuário depois da interrupção, antes do undo.
+        audio = FLAC(destino)
+        audio["ARTIST"] = "Corrigido"
+        audio.save()
+
+        resultado = tags_journal.undo_run(str(tmp_path / "config"))
+
+        assert resultado["restored"] == 0
+        assert os.path.isfile(destino)
+        assert not arquivo.exists()
+        assert FLAC(destino)["ARTIST"] == ["Corrigido"]
+        assert FLAC(destino)["TITLE"] == ["X 🅴"]
+
+        # --force é a recuperação explícita: desfaz tudo mesmo assim.
+        resultado = tags_journal.undo_run(str(tmp_path / "config"), force=True)
+
+        assert resultado["restored"] >= 1
+        assert arquivo.exists()
+        assert (biblioteca / "01. X.lrc").exists()
+        assert FLAC(str(arquivo))["TITLE"] == ["X"]
+        assert FLAC(str(arquivo))["ARTIST"] == ["Artista"]
 
     def test_cancelamento_aguarda_transacao_inteira(self, tmp_path, monkeypatch):
         arquivo = _flac_com_tags(
