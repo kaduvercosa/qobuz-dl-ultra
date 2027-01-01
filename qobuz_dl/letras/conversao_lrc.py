@@ -2091,25 +2091,42 @@ def converter_letra_existente(
 
                     seq_candidata = _sequencia(pares)
                     seq_principal = _sequencia(pares_principal)
-                    alinhamentos: list[list[int]] = []
 
-                    def _alinhar(i: int, j: int, escolhidos: list[int]) -> None:
-                        if len(alinhamentos) > 1:
-                            return
-                        if i == len(seq_candidata):
-                            alinhamentos.append(list(escolhidos))
-                            return
-                        for k in range(j, len(seq_principal)):
-                            if _limpo(seq_principal[k][0]) == _limpo(
-                                seq_candidata[i][0]
-                            ):
-                                escolhidos.append(k)
-                                _alinhar(i + 1, k + 1, escolhidos)
-                                escolhidos.pop()
+                    # Unicidade sem recursão exponencial: alinhamento
+                    # mais à esquerda x mais à direita; índices
+                    # divergentes = ambíguo, não confirma.
+                    def _alinhamento(reverso: bool) -> list[int] | None:
+                        indices: list[int] = []
+                        posicao = len(seq_principal) - 1 if reverso else 0
+                        ordem = (
+                            range(len(seq_candidata) - 1, -1, -1)
+                            if reverso
+                            else range(len(seq_candidata))
+                        )
+                        for i in ordem:
+                            achou = None
+                            while 0 <= posicao < len(seq_principal):
+                                if _limpo(seq_principal[posicao][0]) == _limpo(
+                                    seq_candidata[i][0]
+                                ):
+                                    achou = posicao
+                                    posicao += -1 if reverso else 1
+                                    break
+                                posicao += -1 if reverso else 1
+                            if achou is None:
+                                return None
+                            indices.append(achou)
+                        return list(reversed(indices)) if reverso else indices
 
-                    _alinhar(0, 0, [])
+                    esquerda = _alinhamento(False)
+                    direita = _alinhamento(True)
+                    alinhamento = (
+                        esquerda
+                        if esquerda is not None and esquerda == direita
+                        else None
+                    )
                     confirma = (
-                        len(alinhamentos) == 1
+                        alinhamento is not None
                         and any(trad is not None for _orig, trad in seq_candidata)
                         and all(
                             trad is None
@@ -2119,7 +2136,7 @@ def converter_letra_existente(
                                 == _limpo(trad)
                             )
                             for (_orig, trad), indice in zip(
-                                seq_candidata, alinhamentos[0], strict=True
+                                seq_candidata, alinhamento, strict=True
                             )
                         )
                     )

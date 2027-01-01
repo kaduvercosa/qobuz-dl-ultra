@@ -1010,3 +1010,38 @@ def test_separadas_flac_multivalor_credito_unsynced_preservado(tmp_path):
     assert alternativa in tags["LYRICS"]
     assert "[by:Ana]" in tags["LYRICS"][0]
     assert "UNSYNCEDLYRICS" not in tags
+
+
+def test_separadas_sem_idioma_refrao_repetido_nao_trava(tmp_path):
+    import time
+
+    juntas = "".join(
+        f"[00:{indice:02d}.00]Echo\n[00:{indice:02d}.00]Eco\n"
+        for indice in range(1, 31)
+    )
+    versos_ttml = "".join(
+        f'<p begin="00:{indice:02d}.000" end="00:{indice:02d}.500" '
+        f'itunes:key="L{indice}">Echo</p>'
+        for indice in range(1, 31)
+    )
+    traducoes = "".join(f'<text for="L{indice}">Eco</text>' for indice in range(1, 31))
+    ttml = (
+        '<tt xmlns="http://www.w3.org/ns/ttml" '
+        'xmlns:itunes="http://music.apple.com/lyric-ttml-internal" '
+        'xml:lang="en"><head><metadata>'
+        '<iTunesMetadata xmlns="http://music.apple.com/lyric-ttml-internal">'
+        '<translations><translation xml:lang="pt-BR" type="subtitle">'
+        f"{traducoes}</translation></translations>"
+        "</iTunesMetadata></metadata></head>"
+        f"<body><div>{versos_ttml}</div></body></tt>"
+    )
+    caminho = _flac(
+        tmp_path,
+        {"LYRICS": juntas, "LYRICS_BILINGUAL": "1", "LYRICS_TTML": ttml},
+    )
+    inicio = time.monotonic()
+    _converter(caminho, layout="separadas", forcar=True)
+    assert time.monotonic() - inicio < 5
+    tags = _tags(caminho)
+    assert "Eco" not in tags["LYRICS"][0]
+    assert tags["LYRICS-PT"][0].count("Eco") == 30
