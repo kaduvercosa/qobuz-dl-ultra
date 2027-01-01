@@ -73,6 +73,9 @@ OCULTO = "<redacted>"
 # sozinhas quando o config.ini ainda não as tem (arquivos antigos): o usuário não
 # precisa saber do `--nova`.
 OPCOES_COM_LISTA: dict[str, tuple[str, ...]] = {
+    # Só sincronizada é regra absoluta: false não é valor aceito
+    # (config antigo com false é ignorado na leitura efetiva).
+    "only_synced_lyrics": ("true",),
     "interactive_layout": ui.LAYOUTS_INTERATIVOS,
     "lyrics_format": ("lrc", "ttml", "ambos"),
     "lyrics_location": ("embutida", "arquivo", "ambos"),
@@ -176,9 +179,9 @@ _PREFERENCIAS: tuple[dict[str, Any], ...] = (
     },
     {
         "grupo": "Tags, letras e capas",
-        "rotulo": "Só letras sincronizadas",
+        "rotulo": "Só letras sincronizadas (regra absoluta)",
         "chave": "only_synced_lyrics",
-        "opcoes": (("true", "Sim"), ("false", "Não")),
+        "opcoes": (("true", "Sim (sempre)"),),
     },
     {
         "grupo": "Tags, letras e capas",
@@ -419,6 +422,8 @@ def _antes_do_set(
     ``quality`` -- o padrão é do programa/serviço) ou inventada com
     ``--nova`` sai como ``(nova)``.
     """
+    if chave.lower() == "only_synced_lyrics":
+        return "True", "true"
     efetivo = valor_texto(cfg, secao, chave)
     if efetivo is not None:
         return _valor_exibido(efetivo, chave, vazio="(vazio)"), efetivo
@@ -570,6 +575,9 @@ def _rotulo_preferencia(item: dict[str, Any], valor: str) -> str:
 
 
 def _valor_atual(cfg: configparser.ConfigParser, secao: str, chave: str) -> str:
+    if chave.lower() == "only_synced_lyrics":
+        # Efetivo absoluto: false antigo no arquivo não reabre plain.
+        return "true"
     valor = valor_texto(cfg, secao, chave)
     if valor is not None:
         return valor
@@ -784,7 +792,12 @@ def cmd_config(
         # Chave canônica lê a antiga migrada (quality <- default_quality,
         # allow_quality_fallback <- no_fallback invertido etc.).
         try:
-            valor = valor_texto(cfg, secao, chave)
+            # Efetivo absoluto, mesmo com false antigo no arquivo.
+            valor = (
+                "true"
+                if chave.lower() == "only_synced_lyrics"
+                else valor_texto(cfg, secao, chave)
+            )
         except ErroConfig as erro:
             ui.error(str(erro))
             return 1

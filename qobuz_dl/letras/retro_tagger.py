@@ -69,6 +69,16 @@ def _trava_do_lrc(caminho_audio: str) -> threading.Lock:
         return trava
 
 
+def _bool_setting(valor: Any, padrao: bool = False) -> bool:
+    if isinstance(valor, str):
+        texto = valor.strip().lower()
+        if texto in ("true", "1", "yes", "on", "sim"):
+            return True
+        if texto in ("false", "0", "no", "off", "não", "nao", ""):
+            return False
+    return padrao if valor is None else bool(valor)
+
+
 def _primeiro_tag(tags: Any, *chaves: str) -> str:
     for chave in chaves:
         valores = tags.get(chave) or []
@@ -460,6 +470,117 @@ def inspect_existing_lyrics(
                         embedded_lang = f"{embedded_lang}+{melhor[0].lower()}"
         except Exception as e:
             logger.debug(f"Falha ao ler TTML existente de {file_path}: {e}")
+    # Regra absoluta na leitura do existente: sincronizada de
+    # qualquer fonte local vence plain embutida; plain fica exposta
+    # separadamente p/ upgrade seguro e nunca bloqueia a
+    # sincronizada do sidecar/TTML/campo.
+    from qobuz_dl.letras.conversao_lrc import ler_letra_gravada, linhas_lrc
+
+    gravada = ler_letra_gravada(file_path) if ext in (".flac", ".mp3") else {}
+    principal_gravada = str(gravada.get("principal") or embedded or "")
+    campo_texto = str(gravada.get("campo_texto") or "")
+    if gravada.get("campo_nome"):
+        campo_traducao = str(gravada["campo_nome"])
+    if gravada.get("ttml_embutido"):
+        embedded_ttml = str(gravada["ttml_embutido"])
+
+    def _ler_sidecar(caminho: str) -> str:
+        try:
+            with open(caminho, encoding="utf-8", errors="ignore") as f:
+                return f.read()
+        except OSError:
+            return ""
+
+    sidecar_lrc = _ler_sidecar(lrc_path) if os.path.exists(lrc_path) else ""
+    sidecar_txt = (
+        _ler_sidecar(txt_path)
+        if os.path.exists(txt_path) and "Tracklist" not in txt_path
+        else ""
+    )
+    sidecar_ttml = _ler_sidecar(ttml_path) if os.path.exists(ttml_path) else ""
+    ttml_texto = embedded_ttml or sidecar_ttml
+    ttml_conteudo = ""
+    ttml_plain = False
+    ttml_idioma = None
+    if ttml_texto.strip():
+        try:
+            from qobuz_dl.letras.binilyrics import parse_ttml, to_line_lrc
+
+            documento_ttml = parse_ttml(ttml_texto)
+            if any(
+                linha.text and linha.begin is not None for linha in documento_ttml.lines
+            ):
+                ttml_conteudo = to_line_lrc(documento_ttml).strip()
+                traducoes_ttml = [
+                    idioma
+                    for idioma, textos in (documento_ttml.translations or {}).items()
+                    if textos
+                ]
+                if traducoes_ttml:
+                    ttml_bilingue = True
+                if documento_ttml.language:
+                    ttml_idioma = str(documento_ttml.language).strip().lower()
+                    if traducoes_ttml:
+                        ttml_idioma = f"{ttml_idioma}+{traducoes_ttml[0].lower()}"
+            elif any(linha.text for linha in documento_ttml.lines):
+                ttml_plain = True
+                ttml_conteudo = "\n".join(
+                    str(linha.text) for linha in documento_ttml.lines if linha.text
+                )
+        except Exception:
+            ttml_plain = bool(ttml_texto.strip())
+    fontes_sincronizadas = [
+        ("embutida", principal_gravada),
+        ("sidecar .lrc", sidecar_lrc),
+        ("TTML", ttml_conteudo if not ttml_plain else ""),
+    ]
+    sincronizada = next(
+        (texto.strip() for _nome, texto in fontes_sincronizadas if linhas_lrc(texto)),
+        "",
+    )
+    plain_sources: list[str] = []
+    if principal_gravada.strip() and not linhas_lrc(principal_gravada):
+        plain_sources.append("embutida")
+    if gravada.get("unsynced"):
+        plain_sources.append("UNSYNCEDLYRICS")
+    if campo_texto.strip() and not linhas_lrc(campo_texto):
+        plain_sources.append("campo de tradução")
+    if sidecar_lrc.strip() and not linhas_lrc(sidecar_lrc):
+        plain_sources.append("sidecar .lrc")
+    if sidecar_txt.strip() and not linhas_lrc(sidecar_txt):
+        plain_sources.append("sidecar .txt")
+    if ttml_plain:
+        plain_sources.append("TTML")
+    plain_content = ""
+    for texto_plain in (
+        principal_gravada,
+        str(gravada.get("unsynced") or ""),
+        sidecar_lrc,
+        sidecar_txt,
+        ttml_conteudo if ttml_plain else "",
+    ):
+        if texto_plain.strip() and not linhas_lrc(texto_plain):
+            plain_content = texto_plain.strip()
+            break
+    if sincronizada:
+        lyrics_content = sincronizada
+        ttml_only = bool(
+            ttml_conteudo
+            and sincronizada == ttml_conteudo.strip()
+            and not linhas_lrc(principal_gravada)
+            and not linhas_lrc(sidecar_lrc)
+        )
+        if ttml_only and ttml_idioma and not embedded_lang:
+            embedded_lang = ttml_idioma
+        if (
+            sidecar_lrc.strip()
+            and sincronizada == sidecar_lrc.strip()
+            and not linhas_lrc(principal_gravada)
+        ):
+            embedded_lang = file_lang or embedded_lang
+    elif plain_content:
+        lyrics_content = plain_content
+        ttml_only = bool(ttml_plain and plain_content == ttml_conteudo.strip())
     has_lyrics = bool(lyrics_content)
     language = embedded_lang or file_lang
     # Origem da letra ATUAL: campo proprio da tag, depois a linha "Letra:" do
@@ -641,6 +762,20 @@ def inspect_existing_lyrics(
         "campo_traducao": campo_traducao,
         "language": language,
         "destinos_letra": destinos_letra,
+        # Plain existente separada: nunca é a letra válida, só
+        # candidata a upgrade seguro quando sincronizada entra.
+        "has_synced": bool(sincronizada),
+        "synced_content": sincronizada,
+        "has_plain": bool(plain_sources),
+        "plain_sources": plain_sources,
+        "plain_content": plain_content,
+        "unsynced_plain": bool(gravada.get("unsynced")),
+        "campo_plain": bool(campo_texto.strip() and not linhas_lrc(campo_texto)),
+        "sidecar_plain": bool(
+            (sidecar_lrc.strip() and not linhas_lrc(sidecar_lrc))
+            or (sidecar_txt.strip() and not linhas_lrc(sidecar_txt))
+        ),
+        "ttml_plain": ttml_plain,
     }
 
 
@@ -953,6 +1088,15 @@ def _descrever_letra(estado: dict) -> str:
         partes.append("TTML embutido")
     if estado.get("ttml_exists"):
         partes.append("arquivo .ttml")
+    if estado.get("has_plain") and estado.get("is_synced"):
+        fontes_plain = ", ".join(estado.get("plain_sources") or [])
+        partes.append(
+            f"plain duplicada ({fontes_plain}) p/ upgrade seguro"
+            if fontes_plain
+            else "plain duplicada p/ upgrade seguro"
+        )
+    elif estado.get("has_plain"):
+        partes.append("plain só sobe com sincronizada (nunca é gravada)")
     return " · ".join(partes)
 
 
@@ -1148,26 +1292,46 @@ def _aplicar_derivados_sem_trava(
         from types import SimpleNamespace
 
         from qobuz_dl.letras.conversao_lrc import (
+            _cobertura_textos,
+            _gravar_tags_letra,
             converter_letra_existente,
             ler_letra_gravada,
+            linhas_lrc,
         )
 
         caminho_ttml = os.path.splitext(caminho)[0] + ".ttml"
-        ttml_emb_antes = bool(ler_letra_gravada(caminho)["ttml_embutido"].strip())
+        gravada_antes = ler_letra_gravada(caminho)
+        ttml_emb_antes = bool(gravada_antes["ttml_embutido"].strip())
         ttml_arq_antes = (
             os.path.isfile(caminho_ttml) and os.path.getsize(caminho_ttml) > 0
         )
         metadados: dict[str, bool] = {}
+        # Núcleo antigo sem only_synced não é chamado p/ derivados;
+        # a conversão local cria o campo ausente no lugar dele.
+        criar_campo = aplicar_derivados_letra is None
+        if aplicar_derivados_letra is not None:
+            try:
+                parametros = inspect.signature(aplicar_derivados_letra).parameters
+                criar_campo = not (
+                    "only_synced_lyrics" in parametros
+                    or any(
+                        parametro.kind is inspect.Parameter.VAR_KEYWORD
+                        for parametro in parametros.values()
+                    )
+                )
+            except (TypeError, ValueError):
+                criar_campo = True
         alterou_conversao, texto_conversao = converter_letra_existente(
             caminho,
             formato=str(formato or "lrc"),
             local=str(local or "embutida"),
-            word_sync=bool(getattr(settings, "lyrics_word_sync", False)),
+            word_sync=_bool_setting(getattr(settings, "lyrics_word_sync", False)),
             idioma_alvo=str(
                 getattr(settings, "lyrics_translation_lang", "pt-BR") or ""
             ),
-            only_synced=bool(getattr(settings, "only_synced_lyrics", True)),
+            only_synced=True,  # regra absoluta: false antigo não reabre plain
             metadados=metadados,
+            criar_campo_ausente=criar_campo,
         )
         # TTML criado pela conversão local recebe a mesma correção de
         # idioma do derivado do núcleo (PT rotulado en -> pt-BR); o que
@@ -1196,32 +1360,43 @@ def _aplicar_derivados_sem_trava(
         partes = [texto_conversao] if texto_conversao else []
         alterou = alterou_conversao
         if aplicar_derivados_letra is not None:
-            word_sync = bool(getattr(settings, "lyrics_word_sync", False))
+            word_sync = _bool_setting(getattr(settings, "lyrics_word_sync", False))
+            suporta_only_synced = False
             try:
                 parametros = inspect.signature(aplicar_derivados_letra).parameters
+                suporta_only_synced = "only_synced_lyrics" in parametros or any(
+                    parametro.kind is inspect.Parameter.VAR_KEYWORD
+                    for parametro in parametros.values()
+                )
                 suporta_word_sync = "lyrics_word_sync" in parametros or any(
                     parametro.kind is inspect.Parameter.VAR_KEYWORD
                     for parametro in parametros.values()
                 )
             except (TypeError, ValueError):
                 suporta_word_sync = False
-            if word_sync and not suporta_word_sync:
+            if not suporta_only_synced:
+                # Núcleo antigo sem a restrição copiaria TTML/sidecar
+                # plain p/ outro destino: conversão local já fez os
+                # destinos escolhidos só com sincronizada.
+                partes.append(
+                    "núcleo antigo sem only_synced_lyrics; "
+                    "derivados só pela conversão local"
+                )
+            elif word_sync and not suporta_word_sync:
                 partes.append(
                     "núcleo antigo sem suporte a lyrics_word_sync; "
                     "conversão local preservada"
                 )
             else:
+                kwargs_derivados: dict[str, Any] = {
+                    "formato": formato,
+                    "local": local,
+                }
                 if suporta_word_sync:
-                    resultado = aplicar_derivados_letra(
-                        caminho,
-                        formato=formato,
-                        local=local,
-                        lyrics_word_sync=word_sync,
-                    )
-                else:
-                    resultado = aplicar_derivados_letra(
-                        caminho, formato=formato, local=local
-                    )
+                    kwargs_derivados["lyrics_word_sync"] = word_sync
+                if suporta_only_synced:
+                    kwargs_derivados["only_synced_lyrics"] = True
+                resultado = aplicar_derivados_letra(caminho, **kwargs_derivados)
                 if not ttml_emb_antes or not ttml_arq_antes:
                     _corrigir_ttml_derivado(
                         caminho,
@@ -1244,6 +1419,48 @@ def _aplicar_derivados_sem_trava(
                 texto_derivados = _texto(resultado)
                 if texto_derivados and texto_derivados not in partes:
                     partes.append(texto_derivados)
+        # Principal plain bilíngue só sai com substituta sincronizada
+        # que cubra todos os versos dela: o derivado do núcleo pode
+        # promover o sidecar monolíngue da tradução p/ a embutida e
+        # apagar o original plain. Sem cobertura, restaura a plain.
+        plain_antes = gravada_antes.get("principal_plain", "")
+        if plain_antes.strip():
+            final = ler_letra_gravada(caminho)
+            cobertura_final = _cobertura_textos(linhas_lrc(final["principal"]))
+            plain_linhas = [
+                (0, linha.strip())
+                for linha in plain_antes.splitlines()
+                if linha.strip()
+                and not linhas_lrc(linha)
+                and not linha.strip()
+                .lower()
+                .startswith(
+                    (
+                        "[ti:",
+                        "[ar:",
+                        "[al:",
+                        "[by:",
+                        "[la:",
+                        "[offset:",
+                        "[length:",
+                        "[re:",
+                        "[ve:",
+                        "[lyrics_bilingual:",
+                    )
+                )
+            ]
+            if final["principal"] != plain_antes and not all(
+                cobertura_final[texto] >= quantidade
+                for texto, quantidade in _cobertura_textos(plain_linhas).items()
+            ):
+                novas: dict[str, str | None] = {"LYRICS": plain_antes}
+                if gravada_antes.get("idioma"):
+                    novas["LYRICS_LANG"] = gravada_antes["idioma"]
+                if gravada_antes.get("bilingue"):
+                    novas["LYRICS_BILINGUAL"] = gravada_antes["bilingue"]
+                if gravada_antes.get("fonte"):
+                    novas["LYRICS_SOURCE"] = gravada_antes["fonte"]
+                _gravar_tags_letra(caminho, novas)
         return alterou, " + ".join(partes)
 
     try:
@@ -1780,9 +1997,7 @@ async def process_retroactive_lyrics_async(
     pares.append(
         ui.Par(
             "Sincronia",
-            "só letra sincronizada"
-            if getattr(settings, "only_synced_lyrics", True)
-            else "só sincronizada na cascata atual (--no-only-synced-lyrics)",
+            "só letra sincronizada (regra absoluta; plain nunca entra)",
         )
     )
     if getattr(settings, "lyrics_auto_translation", False):
@@ -2456,6 +2671,8 @@ async def process_retroactive_lyrics_async(
                     if not res.get("success"):
                         return False
                     tipo = str(res.get("translation_kind") or "")
+                    if not res.get("synchronized"):
+                        return False  # plain nunca é aceita, em nenhum modo
                     try:
                         rank_entregue = lyrics_source_rank(
                             res.get("source"),
@@ -2736,16 +2953,14 @@ async def process_retroactive_lyrics_async(
                             file_path,
                             formato=str(lyrics_format or "lrc"),
                             local=str(lyrics_location or "embutida"),
-                            word_sync=bool(
+                            word_sync=_bool_setting(
                                 getattr(settings, "lyrics_word_sync", False)
                             ),
                             idioma_alvo=str(
                                 getattr(settings, "lyrics_translation_lang", "pt-BR")
                                 or ""
                             ),
-                            only_synced=bool(
-                                getattr(settings, "only_synced_lyrics", True)
-                            ),
+                            only_synced=True,
                         )
                     if (
                         res.get("success")

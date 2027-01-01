@@ -273,15 +273,23 @@ def check_config(config_file: str) -> list[Check]:
         formato, local, legado_ttml, nenhum = resolver_formato_local_letra(
             {}, cfg, section
         )
-        # Só sincronizadas: padrão true sem a chave; false
-        # explícito aparece como false (valor inválido é FAIL).
-        so_sincronizadas = valor_bool(cfg, section, "only_synced_lyrics", True)
+        # Só sincronizadas é regra absoluta: o efetivo é sempre
+        # true; false antigo no arquivo é ignorado (e nomeado).
+        # Valor inválido continua FAIL pela leitura tipada.
+        valor_bool(cfg, section, "only_synced_lyrics", True)
+        bruto = ""
+        try:
+            bruto = cfg.get(section, "only_synced_lyrics", fallback="").strip().lower()
+        except Exception:
+            bruto = ""
         detalhe = (
             "nenhum destino (embutida e arquivo desligados)"
             if nenhum
             else f"lyrics_format={formato}, lyrics_location={local}"
         )
-        detalhe += f", only_synced_lyrics={'true' if so_sincronizadas else 'false'}"
+        detalhe += ", only_synced_lyrics=true"
+        if bruto in {"false", "0", "no", "off"}:
+            detalhe += " (false antigo ignorado: plain nunca entra)"
         if legado_ttml:
             detalhe += " (lyrics_ttml=true legado migrado)"
         out.append(Check(PASS, "Letras (formato/local)", detalhe))

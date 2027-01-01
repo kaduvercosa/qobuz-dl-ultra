@@ -65,6 +65,7 @@ from qobuz_dl.configuracao.settings import (
     _provedores_de_letra_da_config,
     resolver_formato_local_letra,
     resolver_idioma_traducao,
+    resolver_lyrics_word_sync,
     resolver_only_synced_lyrics,
 )
 from qobuz_dl.downloads.downloader import DEFAULT_FOLDER, DEFAULT_TRACK
@@ -4343,6 +4344,9 @@ async def _async_main_sem_vigia() -> None:
         watch_settings.only_synced_lyrics = resolver_only_synced_lyrics(
             arguments, config, section
         )
+        watch_settings.lyrics_word_sync = resolver_lyrics_word_sync(
+            arguments, config, section
+        )
         watch_settings.default_folder = watch_dir
         watch_settings.lyrics_providers = _provedores_de_letra_da_config(
             arguments, config, section
@@ -4417,9 +4421,13 @@ async def _async_main_sem_vigia() -> None:
             bool(getattr(arguments, "lyrics_auto_translation", False))
             or config.getboolean(section, "lyrics_auto_translation", fallback=False)
         )
-        # --force relê o config atual desta execução (padrão true;
-        # false explícito preservado na configuração).
+        # --force relê o config atual desta execução; a regra
+        # só-sincronizada é absoluta (false antigo não reabre plain)
+        # e lyrics_word_sync do config vale também no retroativo.
         local_settings.only_synced_lyrics = resolver_only_synced_lyrics(
+            arguments, config, section
+        )
+        local_settings.lyrics_word_sync = resolver_lyrics_word_sync(
             arguments, config, section
         )
         local_settings.default_folder = target_dir

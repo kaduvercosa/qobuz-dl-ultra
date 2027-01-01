@@ -603,6 +603,9 @@ def _valores_da_chave(chave):
         return "red", "azul", "red", "0;0;255", "0;0;255"
     if chave.nome == "limit_rate":
         return "2048000", "2M", "2048000", "2M", "2M"
+    if chave.nome == "only_synced_lyrics":
+        # Regra absoluta: só true é aceito (false antigo sem efeito).
+        return "false", "true", "True", "True", "true"
     if chave.tipo == "bool":
         return "true", "false", "True", "False", "false"
     if chave.tipo == "int":

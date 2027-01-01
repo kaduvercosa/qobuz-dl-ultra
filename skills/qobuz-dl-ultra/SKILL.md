@@ -46,8 +46,13 @@ no PyPI e o que a `master` tem além da tag (na última sincronização,
   compartilhada com o tidal, então mudança de esquema/nome afeta os dois.
 - **Letras**: a cascata do núcleo inclui fonte só do Qobuz; formato/local
   e tradução seguem o desenho comum (`lyrics_format` x `lyrics_location`,
-  padrão LRC embutida, `lyrics_word_sync=false`, `fetch_lyrics` ligado
-  salvo `false` explícito, tradução automática opt-in). Existente
+  padrão LRC embutida, `lyrics_word_sync=false` em todos os modos
+  (ausência/exemplo/docs; `true` explícito preservado), só letra
+  sincronizada como regra absoluta (plain nunca entra; `false`
+  antigo/flag legada sem efeito, upgrade seguro só no mesmo
+  destino), `fetch_lyrics` ligado salvo `false` explícito,
+  tradução automática opt-in). LrcRed forte composta vence
+  duração divergente; sem identidade forte, tolerância recusa. Existente
   monolíngue sobe p/ bilíngue de timestamps iguais (tradução de outra
   fonte ou conversão local em `letras/conversao_lrc.py` de TTML/campo
   separado/sidecar, `--force` inclusive, sem rebaixar nem apagar
