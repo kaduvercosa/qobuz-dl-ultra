@@ -149,12 +149,17 @@ def ambiente_retro(tmp_path, monkeypatch):
     return rodar
 
 
-async def test_rejeitada_nao_fica_em_mp3_so_com_id3v1(tmp_path, ambiente_retro):
+async def test_rejeitada_nao_fica_em_mp3_so_com_id3v1(
+    tmp_path, ambiente_retro, monkeypatch
+):
     caminho = tmp_path / "Faixa.mp3"
     original = _mp3_so_id3v1()
     caminho.write_bytes(original)
     lrc_original = "[00:01.00]hello\n[00:01.00]ola\n"
     (tmp_path / "Faixa.lrc").write_text(lrc_original, encoding="utf-8")
+    # Este caso isola a reversão da candidata; derivação local de um
+    # sidecar para o destino embutido é exercitada separadamente.
+    monkeypatch.setattr(rt, "_aplicar_derivados_da_letra", lambda *a, **k: (False, ""))
 
     await ambiente_retro()
 
@@ -164,13 +169,16 @@ async def test_rejeitada_nao_fica_em_mp3_so_com_id3v1(tmp_path, ambiente_retro):
     assert (tmp_path / "Faixa.lrc").read_text(encoding="utf-8") == lrc_original
 
 
-async def test_rejeitada_nao_fica_em_flac_com_prefixo_id3(tmp_path, ambiente_retro):
+async def test_rejeitada_nao_fica_em_flac_com_prefixo_id3(
+    tmp_path, ambiente_retro, monkeypatch
+):
     caminho = tmp_path / "Faixa.flac"
     prefixo = _id3v2_com_letra(b"Trk ID: 123")
     original = prefixo + _flac_minimo()
     caminho.write_bytes(original)
     lrc_original = "[00:01.00]hello\n[00:01.00]ola\n"
     (tmp_path / "Faixa.lrc").write_text(lrc_original, encoding="utf-8")
+    monkeypatch.setattr(rt, "_aplicar_derivados_da_letra", lambda *a, **k: (False, ""))
 
     await ambiente_retro()
 
