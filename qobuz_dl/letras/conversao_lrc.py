@@ -1926,33 +1926,47 @@ def converter_letra_existente(
                     # Cursor sequencial: verso repetido sem tradução
                     # consome a ocorrência dele; a tradução da 2ª
                     # ocorrência não cai no tempo da 1ª.
-                    # Ordem de reprodução: vários timestamps na
-                    # mesma linha expandem fora de ordem no parser;
-                    # o cursor anda sobre a referência ordenada
-                    # (estável) p/ não pular a ocorrência certa.
-                    referencia = sorted(principal, key=lambda item: item[0])
+                    # Marcas múltiplas expandem fora de ordem:
+                    # cursor sobre cópia ordenada por tempo.
+                    principal_ordenada = sorted(principal, key=lambda item: item[0])
                     cursor = 0
+                    consumidas: set[int] = set()
                     for linha in estruturada.linhas:
                         if linha.inicio_ms is None:
                             continue
                         chave = _chave_texto_lrc(linha.texto)
-                        posicao = next(
-                            (
-                                indice
-                                for indice in range(cursor, len(referencia))
-                                if _chave_texto_lrc(referencia[indice][1]) == chave
-                            ),
-                            None,
-                        )
+                        candidatas = [
+                            indice
+                            for indice in range(cursor, len(principal_ordenada))
+                            if indice not in consumidas
+                            and _chave_texto_lrc(principal_ordenada[indice][1]) == chave
+                        ]
+                        # Repetição omitida no TTML: horário exato
+                        # identifica a ocorrência; sem ele e com
+                        # mais de um encaixe, ambíguo -- campo fica.
+                        exatas = [
+                            indice
+                            for indice in candidatas
+                            if principal_ordenada[indice][0] == linha.inicio_ms
+                        ]
+                        if exatas:
+                            posicao = exatas[0]
+                        elif len(candidatas) == 1:
+                            posicao = candidatas[0]
+                        elif candidatas and not linha.traducao:
+                            posicao = candidatas[0]
+                        else:
+                            posicao = None
                         if posicao is None:
                             if linha.traducao:
                                 linhas_traducao = []
                                 break
                             continue
+                        consumidas.add(posicao)
                         cursor = posicao + 1
                         if linha.traducao:
                             linhas_traducao.append(
-                                f"{_marca(referencia[posicao][0])}"
+                                f"{_marca(principal_ordenada[posicao][0])}"
                                 f"{_PALAVRA_RE.sub('', str(linha.traducao)).strip()}"
                             )
                 substituta = "\n".join(linhas_traducao)
