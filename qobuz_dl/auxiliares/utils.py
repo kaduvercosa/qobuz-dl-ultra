@@ -50,6 +50,7 @@ try:
 except ImportError:  # ultra-core publicado antigo: sem essência de álbum
     extrair_essencia_album = extrair_essencia
 
+from qobuz_dl.auxiliares.marcador_explicito import sem_marcador_final, sem_marcadores
 from qobuz_dl.configuracao import perfil
 from qobuz_dl.ui.color import INFO as CYAN
 from qobuz_dl.ui.color import OFF, RED
@@ -201,7 +202,9 @@ def make_m3u(pl_directory: Any, remote_items: Any = None) -> None:
             if _f.get("isrc"):
                 by_isrc.setdefault(str(_f["isrc"]), []).append(_f)
             if _f.get("title"):
-                by_title.setdefault(str(_f["title"]).strip().lower(), []).append(_f)
+                by_title.setdefault(
+                    sem_marcador_final(_f["title"]).strip().lower(), []
+                ).append(_f)
 
         def _first_compatible(files: Any, tid: Any) -> Any:
             """Primeiro arquivo que não pertença a OUTRA faixa Qobuz."""
@@ -237,15 +240,17 @@ def make_m3u(pl_directory: Any, remote_items: Any = None) -> None:
             best_match = (
                 by_tid.get(tid)
                 or _first_compatible(by_isrc.get(isrc), tid)
-                or _first_compatible(by_title.get(track_title.strip().lower()), tid)
+                or _first_compatible(
+                    by_title.get(sem_marcador_final(track_title).strip().lower()), tid
+                )
             )
 
             # Passe 4: fallback por substring no nome do arquivo, quando
             # nenhum dos anteriores encontrou correspondência.
             if not best_match and track_title != "Unknown Title":
                 for f_info in local_files_info:
-                    if track_title.lower() in os.path.basename(
-                        f_info["path"]
+                    if sem_marcador_final(track_title).lower() in sem_marcadores(
+                        os.path.basename(f_info["path"])
                     ).lower() and _first_compatible([f_info], tid):
                         best_match = f_info
                         break

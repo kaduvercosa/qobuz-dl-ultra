@@ -60,10 +60,11 @@ def test_vocabulario_qobuz_e_shims_do_nucleo():
     assert constants.PLAYLIST_FOLDER == "Playlist"
     assert constants.OK_MAX_CHARACTER_LENGTH == 180
     # ...menos o multi-disco, que preserva o padrão histórico daqui
-    # (o do núcleo é o template da faixa; trocar renomearia arquivos).
+    # (o do núcleo é o template da faixa), agora com {explicit} p/
+    # não perder o marcador 🅴 da faixa explícita.
     assert (
         constants.DEFAULT_MULTIPLE_DISC_TRACK
-        == "{disc_number}.{track_number} - {track_title_base}"
+        == "{disc_number}.{track_number} - {track_title_base} {explicit}"
     )
     assert (
         constants.DEFAULT_MULTIPLE_DISC_TRACK

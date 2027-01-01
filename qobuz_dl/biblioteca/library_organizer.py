@@ -64,6 +64,12 @@ from ultra_core.biblioteca.scan import is_disc_folder
 from ultra_core.tags import NOMES_COM_VIRGULA_PADRAO, dividir_multi
 
 from qobuz_dl import ui
+from qobuz_dl.auxiliares.marcador_explicito import (
+    evidencia_explicita,
+    sem_marcador_final,
+    stem_com_marcador,
+    titulo_com_marcador,
+)
 from qobuz_dl.download_utils import (
     format_release_type,
     process_folder_format_with_subdirs,
@@ -388,12 +394,13 @@ def metadata_for_file(path: str, artists_with_comma: Any = ()) -> dict[str, Any]
         version=_first(tags, "ALBUM_VERSION", "VERSION"),
         duration_seconds=getattr(audio_info, "length", 0),
     )
-    is_explicit = _first(tags, "EXPLICIT", "ITUNESADVISORY").lower() in {
-        "1",
-        "true",
-        "yes",
-        "explicit",
-    }
+    # Evidência completa do arquivo: advisory (EXPLICIT/
+    # ITUNESADVISORY/RATING) ou marcador final no TITLE/TITLESORT.
+    # Só RATING ou só 🅴 no TITLE também é explícita; sem evidência,
+    # nada é inventado (None) e o stem só colapsa repetição.
+    evidencia = evidencia_explicita(tags)
+    is_explicit = evidencia is True
+    titulo_canonico = titulo_com_marcador(title, evidencia)
     album_id = _first(tags, "QOBUZALBUMID", "QOBUZ ALBUM ID", "ALBUM_ID")
     track_id = _first(tags, "QOBUZTRACKID", "QOBUZ TRACK ID", "TRACK_ID")
     barcode = _first(tags, "BARCODE", "UPC", "QOBUZUPC")
@@ -425,10 +432,10 @@ def metadata_for_file(path: str, artists_with_comma: Any = ()) -> dict[str, Any]
     attrs: dict[str, Any] = {
         "artist": track_artist or album_artist,
         "album": album,
-        "tracktitle": title,
+        "tracktitle": titulo_canonico,
         "albumartist": album_artist,
-        "track_title": title,
-        "track_title_base": title,
+        "track_title": titulo_canonico,
+        "track_title_base": sem_marcador_final(title),
         "album_title": album,
         "album_title_base": album,
         "album_artist": album_artist,
@@ -464,6 +471,7 @@ def metadata_for_file(path: str, artists_with_comma: Any = ()) -> dict[str, Any]
         "release_type": release_type,
         "explicit": marcador_explicito(is_explicit),
         "ExplicitFlag": marcador_explicito(is_explicit),
+        "_evidencia_explicita": evidencia,
         "_artista_pasta": artista_pasta,
     }
     return attrs
@@ -567,13 +575,23 @@ def _formatted_destinations(
     track_stem = _safe_stem(track_stem_source.format(**attrs), legacy_charmap)
     if not track_stem:
         raise ValueError("o formato da faixa produziu um nome vazio")
-    # O download pode guardar o marcador de explícito na tag TITLE mesmo
-    # quando o nome físico original não o tinha. Não introduza esse sufixo
-    # durante a migração; preserve-o somente se já estiver no nome do arquivo.
-    if not Path(source).stem.rstrip().endswith("🅴") and track_stem.rstrip().endswith(
-        "🅴"
-    ):
-        track_stem = track_stem[:-1].rstrip()
+    # Marcador único e idempotente: explícita (advisory/RATING/TITLE)
+    # ganha exatamente um 🅴 mesmo se o nome original não tinha ou o
+    # template salvo não tem {explicit}; "01. X 🅴" nunca vira
+    # "01. X 🅴 🅴"; limpa com evidência perde o marcador final; sem
+    # evidência só colapsa repetição, sem inventar nem apagar.
+    evidencia = attrs.get("_evidencia_explicita", "ausente")
+    if evidencia not in (True, False, None):
+        evidencia = (
+            True
+            if (
+                attrs.get("explicit")
+                or attrs.get("ExplicitFlag")
+                or evidencia_explicita({"TITLE": attrs.get("track_title")}) is True
+            )
+            else None
+        )
+    track_stem = stem_com_marcador(track_stem, evidencia)
     disc_count = _number(str(attrs.get("disc_count", "")), 1)
     disc_number = _number(str(attrs.get("disc_number", "")), 1)
     if not multiple_disc_one_dir and disc_count > 1:
@@ -2414,6 +2432,27 @@ def organize_directory(
             # Só as esvaziadas por esta execução, revalidando na hora:
             # sobrou qualquer coisa (desconhecido/lixo de SO incluído),
             # fica e é dito.
+            # Playlists que apontam p/ faixa movida acompanham o
+            # novo caminho (M3U/índice), como no retroativo de tags.
+            from qobuz_dl.playlists.playlist_links import (
+                atualizar_referencias_conhecidas,
+            )
+
+            for entry in entries:
+                if entry.get("tipo") != "faixa":
+                    continue
+                _refs, motivo_refs = atualizar_referencias_conhecidas(
+                    entry["source"], entry["destination"], raizes=(root,)
+                )
+                if motivo_refs:
+                    report["avisos"] = [
+                        *report["avisos"],
+                        {
+                            "tipo": "referencia_playlist",
+                            "mensagem": motivo_refs,
+                            "caminho": entry["destination"],
+                        },
+                    ]
             removidas, mantidas_agora = _remover_pastas_vazias(
                 root, plano["pastas_seriam_removidas"]
             )

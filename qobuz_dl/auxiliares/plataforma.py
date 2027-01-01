@@ -36,6 +36,12 @@ import unicodedata
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from typing import Any
 
+from qobuz_dl.auxiliares.marcador_explicito import (
+    MARCADOR,
+    sem_marcadores,
+    tem_marcador_final,
+)
+
 try:  # núcleo com a fatia cross-platform (pós-PR #34, ainda sem publicar)
     _nucleo: Any = importlib.import_module("ultra_core.plataforma")
 except ImportError:  # núcleo publicado 0.9.2: reserva local abaixo
@@ -432,7 +438,10 @@ def ajustar_nome_faixa(
     Fora do Windows devolve ``pasta/relativo`` como veio. No Windows,
     se o total passa de 260, encurta só o nome base preservando a
     extensão de áudio e acrescenta ``[id]`` estável da faixa: dois
-    títulos que só diferem no meio não colidem no mesmo arquivo.
+    títulos que só diferem no meio não colidem no mesmo arquivo. O
+    marcador 🅴 final de faixa explícita é reservado no orçamento e
+    recolocado depois do ``[id]`` (``... [id] 🅴.flac``), nunca
+    cortado nem deixado no meio do nome.
     """
     destino = os.path.join(pasta, relativo)
     if not eh_windows(sistema) or len(destino) <= LIMITE_CAMINHO_WINDOWS:
@@ -441,29 +450,39 @@ def ajustar_nome_faixa(
     # encurta, com a subpasta contada no orçamento.
     subpasta, nome = os.path.split(relativo)
     raiz, ext = os.path.splitext(nome)
+    explicita = tem_marcador_final(raiz)
+    raiz_base = sem_marcadores(raiz) if explicita else raiz
+    sufixo_marcador = f" {MARCADOR}" if explicita else ""
     sufixo_id = f" [{track_id}]" if track_id else ""
     prefixo = os.path.join(pasta, subpasta) if subpasta else pasta
-    orcamento = LIMITE_CAMINHO_WINDOWS - len(prefixo) - 1 - len(ext) - len(sufixo_id)
+
+    def orcamento_para(sufixo: str) -> int:
+        return (
+            LIMITE_CAMINHO_WINDOWS
+            - len(prefixo)
+            - 1
+            - len(ext)
+            - len(sufixo)
+            - len(sufixo_marcador)
+        )
+
+    orcamento = orcamento_para(sufixo_id)
     if orcamento < 1 and sufixo_id:
         # Extensão manda mais que o [id] inteiro, mas identidade não
         # pode sumir (duas faixas colidiriam): sufixo curto estável
         # derivado do id + título.
         import hashlib
 
-        curto = hashlib.sha256(f"{track_id}:{raiz}".encode()).hexdigest()[:6]
+        curto = hashlib.sha256(f"{track_id}:{raiz_base}".encode()).hexdigest()[:6]
         sufixo_id = f" [{curto}]"
-        orcamento = (
-            LIMITE_CAMINHO_WINDOWS - len(prefixo) - 1 - len(ext) - len(sufixo_id)
-        )
+        orcamento = orcamento_para(sufixo_id)
         if orcamento < 1:
             sufixo_id = f"[{curto}]"
-            orcamento = (
-                LIMITE_CAMINHO_WINDOWS - len(prefixo) - 1 - len(ext) - len(sufixo_id)
-            )
+            orcamento = orcamento_para(sufixo_id)
         if orcamento < 1:
             # Só a identidade cabe: nome é o hash curto + extensão.
             # Se nem isso cabe, erro claro em vez de destino inválido.
-            destino_curto = os.path.join(prefixo, f"{curto}{ext}")
+            destino_curto = os.path.join(prefixo, f"{curto}{sufixo_marcador}{ext}")
             if len(destino_curto) <= LIMITE_CAMINHO_WINDOWS:
                 return destino_curto
             raise ValueError(
@@ -475,10 +494,10 @@ def ajustar_nome_faixa(
             f"pasta longa demais para o limite de {LIMITE_CAMINHO_WINDOWS} "
             f"caracteres: {pasta!r}; escolha uma pasta mais curta"
         )
-    base = truncar_componente_bytes(raiz, orcamento)
+    base = truncar_componente_bytes(raiz_base, orcamento)
     while len(base) > orcamento:
         base = base[:orcamento].rstrip(" .") or base[:orcamento]
-    return os.path.join(prefixo, f"{base}{sufixo_id}{ext}")
+    return os.path.join(prefixo, f"{base}{sufixo_id}{sufixo_marcador}{ext}")
 
 
 def _habilitar_vt_windows() -> bool:

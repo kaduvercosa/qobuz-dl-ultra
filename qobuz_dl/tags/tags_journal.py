@@ -502,6 +502,158 @@ class Journal:
                 return True
         return False
 
+    def plan_rename(
+        self,
+        old_path: str,
+        new_path: str,
+        sidecars: Any = (),
+        references: Any = (),
+    ) -> bool:
+        """Grava o plano de renomeação ANTES de mover qualquer arquivo.
+
+        Ctrl+C/queda durante o movimento não perde o novo caminho: o
+        pending guarda origem, destino, sidecars e referências de
+        playlist, e o ``--undo`` recupera o movimento (inteiro ou
+        parcial) a partir dele. O snapshot é o estado já gravado
+        (depois das tags); a linha original do ``finish``, quando
+        existe, continua sendo quem restaura as tags.
+        """
+        antigo = os.path.abspath(old_path)
+        head = read_head(antigo)
+        if head is None:
+            with self._lock:
+                self.unbacked += 1
+            return False
+        os.makedirs(self.pending_dir, exist_ok=True)
+        _atomic_write_text(
+            self._pending_path_for(antigo),
+            json.dumps(
+                {
+                    "path": antigo,
+                    "kind": head.kind,
+                    "before": self._before_dict(head),
+                    "before_hash": head.digest,
+                    **(
+                        {"rodape": _b64(head.rodape)} if head.rodape is not None else {}
+                    ),
+                    "mtime_ns": head.mtime_ns,
+                    "atime_ns": head.atime_ns,
+                    **(
+                        {"audio_id": identidade}
+                        if (identidade := _identidade_audio(antigo, head))
+                        else {}
+                    ),
+                    "rename": {
+                        "to": os.path.abspath(new_path),
+                        "sidecars": [
+                            [
+                                os.path.abspath(str(origem)),
+                                os.path.abspath(str(destino)),
+                            ]
+                            for origem, destino in sidecars or ()
+                        ],
+                        "references": [
+                            {
+                                "tipo": str(item.get("tipo") or ""),
+                                "arquivo": os.path.abspath(str(item["arquivo"])),
+                            }
+                            for item in references or ()
+                            if isinstance(item, dict) and item.get("arquivo")
+                        ],
+                    },
+                },
+                ensure_ascii=False,
+            ),
+        )
+        return True
+
+    def cancel_rename_plan(self, old_path: str) -> None:
+        """Apaga o plano de renomeação (recusada/desfeita sem mover)."""
+        pendente = self._pending_path_for(old_path)
+        try:
+            with open(pendente, encoding="utf-8") as handle:
+                dados = json.load(handle)
+        except (OSError, ValueError):
+            return
+        if isinstance(dados, dict) and dados.get("rename"):
+            try:
+                os.remove(pendente)
+            except OSError:
+                pass  # recuperação posterior resolve pelo estado no disco
+
+    def confirm_rename(
+        self,
+        old_path: str,
+        new_path: str,
+        sidecars: Any = (),
+        references: Any = (),
+    ) -> bool:
+        """Confirma a renomeação feita e limpa o plano pendente."""
+        registrado = self.record_rename(
+            old_path, new_path, sidecars, references=references
+        )
+        if registrado:
+            self.cancel_rename_plan(old_path)
+        return registrado
+
+    def record_rename(
+        self,
+        old_path: str,
+        new_path: str,
+        sidecars: Any = (),
+        references: Any = (),
+    ) -> bool:
+        """Registra renomeação só de marcador feita DEPOIS da gravação.
+
+        A linha do arquivo (criada pelo ``finish`` quando as tags
+        mudaram) ganha ``renamed_to``/``renamed_sidecars``/
+        ``renamed_references`` para o ``--undo`` achar o arquivo pelo
+        nome novo, restaurar as tags, devolver o nome antigo e
+        reapontar as playlists. Renomeação sem mudança de tag cria a
+        linha com antes=depois (só o nome volta no undo).
+        """
+        antigo = os.path.abspath(old_path)
+        novo = os.path.abspath(new_path)
+        pares = [
+            [os.path.abspath(str(origem)), os.path.abspath(str(destino))]
+            for origem, destino in sidecars or ()
+        ]
+        refs = [
+            {
+                "tipo": str(item.get("tipo") or ""),
+                "arquivo": os.path.abspath(str(item["arquivo"])),
+            }
+            for item in references or ()
+            if isinstance(item, dict) and item.get("arquivo")
+        ]
+
+        def _anotar() -> bool:
+            with self._lock:
+                entries = ler_eventos(self.journal_path)
+                for entry in reversed(entries):
+                    if os.path.abspath(str(entry.get("path") or "")) != antigo:
+                        continue
+                    entry["renamed_to"] = novo
+                    if pares:
+                        entry["renamed_sidecars"] = pares
+                    if refs:
+                        entry["renamed_references"] = refs
+                    texto = "".join(
+                        json.dumps(evento, ensure_ascii=False) + "\n"
+                        for evento in entries
+                    )
+                    _atomic_write_text(self.journal_path, texto)
+                    return True
+            return False
+
+        if _anotar():
+            return True
+        head = read_head(novo)
+        if head is None:
+            return False
+        self._commit(antigo, head, head)
+        return _anotar()
+
     def _clear_pending(self, path: Optional[str] = None) -> None:
         alvos = [self._pending_path_for(path)] if path else self.pending_paths()
         for alvo in alvos:
@@ -634,7 +786,18 @@ def _recover_pending(run_dir: str, force: bool = False) -> bool:
             with open(pending_path, encoding="utf-8") as handle:
                 data = json.load(handle)
             pre = _head_do_pending(run_dir, data)
-            current = read_head(data["path"])
+            # Plano de renomeação interrompido: o áudio pode já morar
+            # no nome novo (ou ainda no antigo, com sidecar movido).
+            rename = data.get("rename") if isinstance(data, dict) else None
+            destino = (
+                os.path.abspath(str(rename.get("to") or ""))
+                if isinstance(rename, dict) and rename.get("to")
+                else ""
+            )
+            caminho_atual = (
+                destino if destino and os.path.isfile(destino) else str(data["path"])
+            )
+            current = read_head(caminho_atual)
             if current is None:
                 # Arquivo sumiu/ilegível: sem como conferir, o backup
                 # fica (desfazer relata o arquivo ausente pelo diário
@@ -645,7 +808,7 @@ def _recover_pending(run_dir: str, force: bool = False) -> bool:
             # com o tamanho do cabeçalho antigo compararia bytes de
             # posições diferentes quando a gravação mudou o tamanho.
             esperado = data.get("audio_id") or _checksum_flac(pre)
-            atual = _identidade_audio(data["path"], current)
+            atual = _identidade_audio(caminho_atual, current)
             if not esperado and not force and not current.mesmo_estado(pre):
                 # Backup legado sem identidade confirmável e arquivo
                 # já diferente do guardado: pode ser a faixa editada
@@ -671,8 +834,50 @@ def _recover_pending(run_dir: str, force: bool = False) -> bool:
                     pending_path,
                 )
                 continue
-            if not current.mesmo_estado(pre):
+            sidecars = rename.get("sidecars") or [] if isinstance(rename, dict) else []
+            referencias = (
+                rename.get("references") or [] if isinstance(rename, dict) else []
+            )
+            movimento_feito = bool(
+                destino
+                and (
+                    caminho_atual == destino
+                    or any(
+                        os.path.lexists(str(par[1]))
+                        for par in sidecars
+                        if isinstance(par, (list, tuple)) and len(par) == 2
+                    )
+                )
+            )
+            if destino and not current.mesmo_estado(pre) and not force:
+                # Plano de renomeação: mover não altera tags, então
+                # divergir do snapshot do plano é edição posterior à
+                # interrupção. Promover o estado atual como resultado
+                # do `tags` faria o undo sobrescrever essa edição sem
+                # --force; o plano fica preservado e sinalizado.
+                logger.warning(
+                    "Renomeação pendente de %s não recuperada: as tags "
+                    "foram alteradas depois da interrupção; plano "
+                    "mantido em %s (use --force para desfazer mesmo "
+                    "assim)",
+                    data["path"],
+                    pending_path,
+                )
+                continue
+            if not current.mesmo_estado(pre) or movimento_feito:
+                # Linha de recuperação: tags pelo snapshot do plano
+                # (estado já gravado) e nome/referências pelo plano.
+                # Se o finish já tinha linha original, ela segue no
+                # diário e restaura as tags depois que esta devolver
+                # o nome antigo (ordem reversa do undo).
                 journal._commit(data["path"], pre, current)
+                if movimento_feito:
+                    journal.record_rename(
+                        str(data["path"]),
+                        destino,
+                        sidecars,
+                        references=referencias,
+                    )
                 recuperou = True
             resolvido = True
         except Exception as exc:  # noqa: BLE001 -- pending ruim não trava o undo
@@ -798,8 +1003,15 @@ def undo_run(
 
     for entry in reversed(entries):
         path = entry["path"]
+        # Renomeação só de marcador: o arquivo mora no nome novo; as
+        # tags restauram lá e o nome antigo volta no fim (sidecars
+        # junto), sem sobrescrever quem ocupou o caminho antigo.
+        renamed_to = str(entry.get("renamed_to") or "")
+        caminho_atual = (
+            renamed_to if renamed_to and os.path.isfile(renamed_to) else path
+        )
         try:
-            current = read_head(path)
+            current = read_head(caminho_atual)
             if current is None:
                 result["missing"] += 1
                 report("missing", path)
@@ -819,42 +1031,131 @@ def undo_run(
                 if _eh_mp3 and entry.get("after_rodape") is not None
                 else None
             )
+            ja_como_antes = current.digest == entry["before_hash"] and (
+                rodape_antes is None or current.rodape == rodape_antes
+            )
+            # Já como antes = tentativa anterior restaurou as tags e
+            # parou no nome/referências: retomar não é "alterado
+            # depois", é completar o undo.
             if (
-                current.digest != entry["after_hash"]
-                or (rodape_depois is not None and current.rodape != rodape_depois)
-            ) and not force:
+                not ja_como_antes
+                and (
+                    current.digest != entry["after_hash"]
+                    or (rodape_depois is not None and current.rodape != rodape_depois)
+                )
+                and not force
+            ):
                 result["changed_since"] += 1
                 report("changed_since", path)
                 continue
-            if current.digest == entry["before_hash"] and (
-                rodape_antes is None or current.rodape == rodape_antes
+            pares = [
+                (str(destino), str(origem))
+                for origem, destino in entry.get("renamed_sidecars") or []
+                if os.path.isfile(str(destino))
+            ]
+            referencias = entry.get("renamed_references") or []
+            plano_refs: list = []
+            motivo_refs = ""
+            if renamed_to and referencias:
+                from qobuz_dl.playlists.playlist_links import (
+                    planejar_atualizacao_referencias,
+                )
+
+                plano_refs, motivo_refs = planejar_atualizacao_referencias(
+                    renamed_to, path, arquivos=referencias
+                )
+            if (
+                ja_como_antes
+                and caminho_atual == path
+                and not pares
+                and not plano_refs
+                and not motivo_refs
             ):
                 continue  # já está como antes
+            # Destinos conferidos ANTES de restaurar tags: nome antigo
+            # ocupado recusa sem tocar em nada, e liberar o caminho
+            # faz a próxima tentativa completar (nada de reversão
+            # parcial que a própria validação rejeita depois).
+            conflito = (caminho_atual != path and os.path.lexists(path)) or any(
+                os.path.lexists(origem) for _destino, origem in pares
+            )
+            if conflito or motivo_refs:
+                if motivo_refs:
+                    logger.warning("Undo de %s recusado: %s", path, motivo_refs)
+                result["errors"] += 1
+                report("error", path)
+                continue
             if dry_run:
                 result["would_restore"] += 1
                 report("would_restore", path)
                 continue
-            _write_with_new_head(
-                path,
-                _rebuild_head(entry, blobs_dir),
-                len(current.data),
-                rodape_antes,
-            )
+            if not ja_como_antes:
+                _write_with_new_head(
+                    caminho_atual,
+                    _rebuild_head(entry, blobs_dir),
+                    len(current.data),
+                    rodape_antes,
+                )
+                try:
+                    os.utime(caminho_atual, ns=(entry["atime_ns"], entry["mtime_ns"]))
+                except OSError:
+                    logger.debug(
+                        "Não restaurou as datas de %s", caminho_atual, exc_info=True
+                    )
+                restored = read_head(caminho_atual)
+                if (
+                    restored is None
+                    or restored.digest != entry["before_hash"]
+                    or (rodape_antes is not None and restored.rodape != rodape_antes)
+                ):
+                    result["verify_failed"] += 1
+                    report("verify_failed", path)
+                    continue
+            # Devolve nome antigo + sidecars (destinos já conferidos
+            # acima) e reaponta as referências de playlist. Falha nas
+            # referências desfaz o movimento: tags já restauradas no
+            # nome novo retomam na próxima tentativa (ja_como_antes).
+            movidos: list[tuple[str, str]] = []
             try:
-                os.utime(path, ns=(entry["atime_ns"], entry["mtime_ns"]))
+                for destino, origem in pares:
+                    os.rename(destino, origem)
+                    movidos.append((origem, destino))
+                if caminho_atual != path:
+                    os.rename(caminho_atual, path)
+                    movidos.append((path, caminho_atual))
             except OSError:
-                logger.debug("Não restaurou as datas de %s", path, exc_info=True)
-            restored = read_head(path)
-            if (
-                restored is None
-                or restored.digest != entry["before_hash"]
-                or (rodape_antes is not None and restored.rodape != rodape_antes)
-            ):
-                result["verify_failed"] += 1
-                report("verify_failed", path)
-            else:
-                result["restored"] += 1
-                report("restored", path)
+                for origem, destino in reversed(movidos):
+                    try:
+                        os.rename(origem, destino)
+                    except OSError:
+                        logger.debug(
+                            "Não desfez movimento de %s", origem, exc_info=True
+                        )
+                raise
+            if plano_refs:
+                from qobuz_dl.playlists.playlist_links import (
+                    aplicar_plano_referencias,
+                    trava_referencias_playlist,
+                )
+
+                with trava_referencias_playlist():
+                    motivo_aplicar = aplicar_plano_referencias(plano_refs)
+                if motivo_aplicar:
+                    logger.warning("Undo de %s recusado: %s", path, motivo_aplicar)
+                    for origem, destino in reversed(movidos):
+                        try:
+                            os.rename(origem, destino)
+                        except OSError:
+                            logger.debug(
+                                "Não desfez movimento de %s",
+                                origem,
+                                exc_info=True,
+                            )
+                    result["errors"] += 1
+                    report("error", path)
+                    continue
+            result["restored"] += 1
+            report("restored", path)
         except Exception as exc:  # noqa: BLE001 -- um arquivo ruim não para os outros
             logger.debug("Falha ao restaurar %s: %s", path, exc, exc_info=True)
             result["errors"] += 1
