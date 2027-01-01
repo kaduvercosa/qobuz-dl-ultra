@@ -119,7 +119,18 @@ async def perguntar_async(prompt: str = "") -> str:
         pass
     if _eh_ios():
         # async-audit: accept[async-bloqueio] — ios_system só registra a thread principal; prompt em thread some/EOF no a-Shell.
-        return _ler_prompt(prompt)
+        # SIGINT temporário: com o handler do asyncio.run (3.11+) o
+        # primeiro Ctrl+C só pediria cancelamento da tarefa, mas a
+        # leitura bloqueante não devolve o laço -- a pergunta ficava
+        # aberta. default_int_handler levanta KeyboardInterrupt na
+        # leitura; o handler original volta no finally.
+        import signal
+
+        anterior = signal.signal(signal.SIGINT, signal.default_int_handler)
+        try:
+            return _ler_prompt(prompt)
+        finally:
+            signal.signal(signal.SIGINT, anterior)
 
     laco = asyncio.get_running_loop()
     futuro: asyncio.Future = laco.create_future()

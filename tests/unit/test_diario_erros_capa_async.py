@@ -213,6 +213,36 @@ async def test_perguntar_async_no_ios_le_na_thread_principal(monkeypatch):
     assert vistos["thread"] == threading.get_ident()
 
 
+async def test_perguntar_async_ios_ctrl_c_interrompe_e_restaura_handler(monkeypatch):
+    # asyncio.run (3.11+) só pede cancelamento no 1º Ctrl+C; na
+    # leitura bloqueante da thread principal isso não encerra a
+    # pergunta. Durante a leitura vale default_int_handler
+    # (KeyboardInterrupt) e o handler anterior volta no fim.
+    import signal
+
+    from qobuz_dl.auxiliares import executores
+
+    def handler_anterior(*_args):
+        pass
+
+    anterior = signal.signal(signal.SIGINT, handler_anterior)
+    vistos = {}
+
+    def entrada(prompt=""):
+        vistos["handler"] = signal.getsignal(signal.SIGINT)
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(executores, "_eh_ios", lambda: True)
+    monkeypatch.setattr(builtins, "input", entrada)
+    try:
+        with pytest.raises(KeyboardInterrupt):
+            await perguntar_async("Escolha: ")
+        assert vistos["handler"] is signal.default_int_handler
+        assert signal.getsignal(signal.SIGINT) is handler_anterior
+    finally:
+        signal.signal(signal.SIGINT, anterior)
+
+
 async def test_perguntar_async_eof_propaga(monkeypatch):
     def entrada(prompt=""):
         raise EOFError

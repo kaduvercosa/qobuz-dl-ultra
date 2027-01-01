@@ -196,8 +196,9 @@ def test_ordem_certa_serializada_indice_zero_e_painel_uma_vez(amb, capsys):
     asyncio.run(amb.rodar())
     out = ANSI.sub("", capsys.readouterr().out)
     indices = re.findall(r"\[(\d\d/\d\d)\] Banda - Faixa", out)
-    # Ordem certa do lote (quem conclui antes espera a vez), com zero.
-    assert indices == ["01/03", "02/03", "03/03"]
+    # Ordem certa por álbum (A: 01,03; depois B: 02), com zero --
+    # faixa sem ID local entra no grupo do álbum resolvido.
+    assert indices == ["01/03", "03/03", "02/03"]
     # Painel uma vez por álbum, mesmo com o A voltando intercalado.
     assert out.count("Primeiro") == 1
     assert out.count("Segundo") == 1
