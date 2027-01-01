@@ -2494,8 +2494,22 @@ def _rollback_moves_inner(
                 pass
         return False
 
+    # Playlist movida que não voltou à origem (conflito: cópia já
+    # ocupa a origem) não entra no plano inverso: reescrever a
+    # cópia na origem corrompe entradas válidas. Fica pendente
+    # (erro no diário/status parcial) p/ a próxima tentativa.
+    referencias_pendentes = [
+        item
+        for item in referencias_journal
+        if _referencia_aplicada(item)
+        and str(item["arquivo"]) != str(item.get("arquivo_destino") or item["arquivo"])
+        and str(item.get("arquivo_destino") or "") in estado_movimento
+        and estado_movimento[str(item.get("arquivo_destino") or "")] != "undone"
+    ]
     referencias_aplicadas_journal = [
-        item for item in referencias_journal if _referencia_aplicada(item)
+        item
+        for item in referencias_journal
+        if _referencia_aplicada(item) and item not in referencias_pendentes
     ]
     if referencias_aplicadas_journal and restauradas:
         with trava_referencias_playlist():
@@ -2527,10 +2541,22 @@ def _rollback_moves_inner(
                 )
             else:
                 counts["referencias_playlist"] = len(plano_refs)
-                journal["referencias_erro"] = ""
-                journal["referencias_desfeitas_para"] = sorted(
-                    ja_desfeitas | {destino for destino, _origem in restauradas}
-                )
+                if not referencias_pendentes:
+                    journal["referencias_erro"] = ""
+                    journal["referencias_desfeitas_para"] = sorted(
+                        ja_desfeitas | {destino for destino, _origem in restauradas}
+                    )
+    if referencias_pendentes and restauradas:
+        counts["referencias_erro"] = 1
+        journal["referencias_erro"] = (
+            "playlist não restaurada (conflito na origem): "
+            + ", ".join(
+                os.path.basename(str(item["arquivo"])) for item in referencias_pendentes
+            )
+        )
+        logger.warning(
+            "Referências de playlist pendentes: %s", journal["referencias_erro"]
+        )
     raiz = journal.get("root")
     criadas = [
         pasta

@@ -92,7 +92,10 @@ publicar, renomeie a seção para a nova versão e a data.
   rollback (hash de antes) não é invertida de novo no `--undo`,
   nome local com dois-pontos (`Intro: Live.flac`) reaponta como
   caminho (streaming `https:`/`spotify:` intacto, inclusive URL
-  com espaço literal), troca de pastas de álbuns com playlists de
+  com espaço literal; arquivo local ambíguo existente fora do
+  mapa, `Data: Live.wav`, recalcula p/ a pasta nova), playlist
+  movida bloqueada no `--undo` por cópia na origem fica pendente
+  sem corromper a cópia, troca de pastas de álbuns com playlists de
   mesmo nome desfaz sem confundir o conteúdo da outra (hash só no
   caminho atual da própria playlist), a letra anexa
   no booklet pelo mesmo nome canônico da geração (`Álbum [E]` →

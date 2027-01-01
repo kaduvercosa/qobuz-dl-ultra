@@ -2112,3 +2112,79 @@ class TestDevin171Novos:
         conteudo = (root / "Artista" / "Album" / "Mix.m3u8").read_text(encoding="utf-8")
         assert "https://radio.example/Live Show.mp3\n" in conteudo
         assert "https:/radio" not in conteudo.replace("https://", "")
+
+    @pytest.mark.skipif(os.name == "nt", reason="dois-pontos inválido no Windows")
+    def test_playlist_movida_arquivo_local_data_live_recalcula(self, tmp_path):
+        root = tmp_path / "music"
+        album = root / "Old" / "Album"
+        album.mkdir(parents=True)
+        _flac_com_tags(
+            album / "01. X.flac",
+            {
+                "TITLE": "X",
+                "ALBUM": "Album",
+                "ARTIST": "Artista",
+                "ALBUMARTIST": "Artista",
+                "TRACKNUMBER": "1",
+                "RATING": "Explicit",
+            },
+        )
+        (album / "Data: Live.wav").write_bytes(b"wav")
+        m3u = album / "Mix.m3u8"
+        m3u.write_text(
+            "#EXTM3U\nhttps://radio.example/Live Show.mp3\n"
+            "Data: Live.wav\n01. X.flac\n",
+            encoding="utf-8",
+        )
+
+        resultado = self._organizar_explicita(root, tmp_path / "config")
+
+        assert resultado["errors"] == 0
+        conteudo = (root / "Artista" / "Album" / "Mix.m3u8").read_text(encoding="utf-8")
+        assert "https://radio.example/Live Show.mp3\n" in conteudo
+        assert "../../Old/Album/Data: Live.wav" in conteudo
+        assert "01. X \U0001f174.flac" in conteudo
+        assert (album / "Data: Live.wav").exists()
+
+    def test_undo_playlist_bloqueada_nao_corrompe_copia_na_origem(self, tmp_path):
+        root = tmp_path / "music"
+        album = root / "Old" / "Album"
+        album.mkdir(parents=True)
+        _flac_com_tags(
+            album / "01. X.flac",
+            {
+                "TITLE": "X",
+                "ALBUM": "Album",
+                "ARTIST": "Artista",
+                "ALBUMARTIST": "Artista",
+                "TRACKNUMBER": "1",
+                "RATING": "Explicit",
+            },
+        )
+        m3u = album / "Mix.m3u8"
+        original = "#EXTM3U\n01. X.flac\n"
+        m3u.write_text(original, encoding="utf-8")
+        config = tmp_path / "config"
+        self._organizar_explicita(root, config)
+        destino_m3u = root / "Artista" / "Album" / "Mix.m3u8"
+        assert "01. X \U0001f174.flac" in destino_m3u.read_text(encoding="utf-8")
+        # Usuário repõe cópia original na origem antes do undo.
+        album.mkdir(parents=True, exist_ok=True)
+        m3u.write_text(original, encoding="utf-8")
+
+        desfeito = organizer.undo_run(str(config))
+
+        assert (album / "01. X.flac").exists()
+        assert m3u.read_text(encoding="utf-8") == original
+        assert destino_m3u.exists()
+        assert desfeito.get("referencias_erro") == 1
+        assert organizer.list_runs(str(config))[0]["status"] == "undo_parcial"
+
+        # Removido o conflito, o próximo undo conclui a playlist.
+        m3u.unlink()
+        repetido = organizer.undo_run(str(config))
+
+        assert repetido.get("referencias_erro", 0) == 0
+        assert m3u.read_text(encoding="utf-8") == original
+        assert not destino_m3u.exists()
+        assert organizer.list_runs(str(config))[0]["status"] == "desfeita"

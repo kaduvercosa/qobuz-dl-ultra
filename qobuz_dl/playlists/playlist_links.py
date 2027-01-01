@@ -455,6 +455,12 @@ def _caminho_da_linha_m3u(linha: str, pasta: str) -> str | None:
     if not texto or texto.startswith("#"):
         return None
     if _eh_uri_nao_local(texto):
+        # Ambíguo com dois-pontos+espaço (``Data: Live.wav``) que
+        # existe como arquivo local na pasta antiga é caminho, não
+        # streaming -- mesmo fora do mapa de movimentos, a entrada
+        # recalcula p/ a pasta nova. ``://`` nunca é local.
+        if "://" not in texto and os.path.lexists(os.path.join(pasta, texto)):
+            return _resolver_referencia(texto, pasta)
         return None
     if texto.lower().startswith("file:"):
         # URI gravada no Windows pode vir com barras invertidas
@@ -672,7 +678,14 @@ def planejar_atualizacao_referencias_multiplas(
                     continue
                 resolvido = _resolver_referencia(valor, pasta)
                 destino_ref: str | None = destino_de(resolvido)
-                if destino_ref is None and _eh_uri_nao_local(valor):
+                if (
+                    destino_ref is None
+                    and _eh_uri_nao_local(valor)
+                    and not (
+                        "://" not in valor
+                        and os.path.lexists(os.path.join(pasta, valor.strip()))
+                    )
+                ):
                     continue
                 if destino_ref is None and pasta_nova != pasta:
                     destino_ref = resolvido  # só a pasta do índice muda
