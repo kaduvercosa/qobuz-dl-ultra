@@ -59,6 +59,7 @@ from ultra_core.pool import run_pool
 from qobuz_dl import lyrics_comment, metadata, ui
 from qobuz_dl.auxiliares.marcador_explicito import (
     evidencia_explicita,
+    renomear_para_destino,
     renomear_so_marcador,
     titulo_com_marcador,
 )
@@ -66,6 +67,12 @@ from qobuz_dl.color import GRAY, GREEN, OFF
 from qobuz_dl.color import WARNING as YELLOW
 from qobuz_dl.downloads.executors import escrita_executor, rodar, scan_executor
 from qobuz_dl.http_download import make_client
+from qobuz_dl.playlists.playlist_links import (
+    aplicar_plano_referencias,
+    planejar_atualizacao_referencias,
+    referencias_do_plano,
+    trava_referencias_playlist,
+)
 from qobuz_dl.tags import comentario as _comentario
 from qobuz_dl.tags import link_tags
 from qobuz_dl.tags.sessao_arquivo import SessaoArquivo, leitura_cacheada_ou_none
@@ -1914,26 +1921,107 @@ async def _normalizar_offline(
     }
 
 
-async def _renomear_marcador(file_path, explicito, *, dry_run, journal):
+def _renomear_marcador_sync(file_path, explicito, *, dry_run, journal, raizes=()):
+    """Transação síncrona da renomeação só de marcador.
+
+    Plano completo antes de mover: proteções do nome, referências
+    conhecidas de playlist (.m3u/.m3u8/.playlist_links.json) e plano
+    pendente no journal. Referência não migrável preserva o caminho
+    do áudio; falha ao aplicar referências desfaz o movimento.
+    """
+    destino, relacionados, motivo = renomear_so_marcador(
+        file_path, explicito, dry_run=True
+    )
+    if not destino:
+        return None, motivo
+    plano, motivo_refs = planejar_atualizacao_referencias(
+        file_path, destino, raizes=raizes
+    )
+    if motivo_refs:
+        return None, motivo_refs
+    if dry_run:
+        return destino, ""
+    with trava_referencias_playlist():
+        # Replaneja sob a trava: outra faixa da mesma playlist pode
+        # ter renomeado (e atualizado o .m3u) desde o plano inicial.
+        destino, relacionados, motivo = renomear_so_marcador(
+            file_path, explicito, dry_run=True
+        )
+        if not destino:
+            return None, motivo
+        plano, motivo_refs = planejar_atualizacao_referencias(
+            file_path, destino, raizes=raizes
+        )
+        if motivo_refs:
+            return None, motivo_refs
+        referencias = referencias_do_plano(plano)
+        planejar_journal = getattr(journal, "plan_rename", None) if journal else None
+        if planejar_journal is not None and not planejar_journal(
+            file_path, destino, relacionados, referencias
+        ):
+            return None, (
+                "não foi possível registrar a renomeação para desfazer; "
+                "arquivo preservado"
+            )
+        destino_real, relacionados_reais, motivo = renomear_para_destino(
+            file_path, destino
+        )
+        if not destino_real:
+            cancelar = getattr(journal, "cancel_rename_plan", None) if journal else None
+            if cancelar is not None:
+                cancelar(file_path)
+            return None, motivo
+        motivo_aplicar = aplicar_plano_referencias(plano)
+        if motivo_aplicar:
+            volta, _rel, _motivo_volta = renomear_para_destino(destino_real, file_path)
+            if volta:
+                cancelar = (
+                    getattr(journal, "cancel_rename_plan", None) if journal else None
+                )
+                if cancelar is not None:
+                    cancelar(file_path)
+                return None, motivo_aplicar
+            return None, (
+                f"{motivo_aplicar}; renomeação mantida e registrada para o --undo"
+            )
+        if journal is not None:
+            confirmar = getattr(journal, "confirm_rename", None)
+            if confirmar is not None:
+                confirmar(
+                    file_path,
+                    destino_real,
+                    relacionados_reais,
+                    referencias,
+                )
+            else:
+                registrar = getattr(journal, "record_rename", None)
+                if registrar is not None:
+                    registrar(file_path, destino_real, relacionados_reais)
+        return destino_real, ""
+
+
+async def _renomear_marcador(file_path, explicito, *, dry_run, journal, raizes=()):
     """Renomeia só o marcador do nome, depois das tags gravadas.
 
     Devolve ``(destino_ou_None, motivo_recusa)``. No dry-run só
-    confere as proteções e devolve o destino que seria usado. Com
-    journal, a renomeação entra no registro p/ o ``--undo`` devolver
-    tags e nome antigo.
+    confere proteções/referências e devolve o destino que seria
+    usado. A espera é protegida contra cancelamento
+    (``_aguardar_executor``): Ctrl+C durante o movimento aguarda a
+    thread terminar a transação inteira -- plano no journal,
+    movimento, referências e confirmação -- antes de propagar.
     """
-    destino, relacionados, motivo = await rodar(
-        "escrita",
-        lambda: renomear_so_marcador(file_path, explicito, dry_run=dry_run),
+    loop = asyncio.get_running_loop()
+    return await _aguardar_executor(
+        loop,
+        functools.partial(
+            _renomear_marcador_sync,
+            file_path,
+            explicito,
+            dry_run=dry_run,
+            journal=journal,
+            raizes=tuple(raizes or ()),
+        ),
     )
-    if destino and not dry_run and journal is not None:
-        registrar = getattr(journal, "record_rename", None)
-        if registrar is not None:
-            await rodar(
-                "escrita",
-                lambda: registrar(file_path, destino, relacionados),
-            )
-    return destino, motivo
 
 
 async def retag_directory(
@@ -2491,6 +2579,11 @@ async def _retag_directory_impl(
                     True if evidencia is True else None,
                     dry_run=dry_run,
                     journal=journal if not dry_run else None,
+                    raizes=(
+                        directory_path,
+                        getattr(settings, "default_folder", None),
+                        getattr(settings, "library_root", None),
+                    ),
                 )
                 if destino_nome:
                     stats["renamed"] += 1
@@ -3012,6 +3105,11 @@ async def _retag_directory_impl(
                     bool(item.get("parental_warning")),
                     dry_run=dry_run,
                     journal=journal if not dry_run else None,
+                    raizes=(
+                        directory_path,
+                        getattr(settings, "default_folder", None),
+                        getattr(settings, "library_root", None),
+                    ),
                 )
                 if destino_nome:
                     stats["renamed"] += 1

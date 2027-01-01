@@ -4036,8 +4036,9 @@ class Download:
                 return limpar_nome(text, legacy_charmap=legacy_flag)
 
             # Playlist não perde o marcador: {track_title} já vem
-            # canônico e o stem é garantido com exatamente um 🅴
-            # (limpa: nenhum), antes dos candidatos com álbum/ID.
+            # canônico e o stem simples leva exatamente um 🅴 final
+            # (limpa: nenhum). Nos candidatos com álbum/ID o marcador
+            # vai depois dos sufixos, nunca no meio do nome.
             playlist_base_name = stem_com_marcador(
                 clean_playlist_format.format(**filename_attr),
                 bool(filename_attr.get("explicit")),
@@ -4052,6 +4053,7 @@ class Download:
                     filename_attr.get("album_title"),
                     track_id_str,
                     sanitize=_safe_name,
+                    explicito=bool(filename_attr.get("explicit")),
                 )
 
         def _formatar_nome_faixa(attr: dict) -> str:

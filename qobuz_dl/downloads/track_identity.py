@@ -37,9 +37,12 @@ import threading
 from typing import Callable, Iterable, Optional
 
 from qobuz_dl.auxiliares.marcador_explicito import (
+    MARCADOR,
     mesmo_stem_sem_marcador,
     normalizar_isrc,
     renomear_para_destino,
+    sem_marcadores,
+    stem_com_marcador,
 )
 
 logger = logging.getLogger(__name__)
@@ -215,35 +218,57 @@ def adotar_existente_variante_marcador(
 ) -> Optional[str]:
     """Existente cujo nome difere só pelo marcador 🅴, sem duplicar.
 
-    Procura na pasta de cada destino um arquivo de mesma extensão e
-    stem igual a menos do marcador final (ex.: destino
-    ``01. X 🅴.flac``, existente ``01. X.flac``) e só adota com
-    prova forte de ser a mesma faixa (ID Qobuz igual, ou ISRC igual
-    sem ID contrário nas tags). Adotado, renomeia p/ o destino
-    canônico correspondente (sidecars junto, proteções de
-    ``renomear_para_destino``); se a renomeação for recusada, devolve
-    o caminho existente mesmo assim -- baixar de novo duplicaria.
-    Sem prova, devolve ``None`` e o download segue normal.
+    Procura na pasta dos destinos um arquivo de mesma extensão e stem
+    igual a menos do marcador a algum destino (ex.: destino
+    ``01. X 🅴.flac``, existente ``01. X.flac``; legado
+    ``Artista - X 🅴 (Álbum).flac`` casa com
+    ``Artista - X (Álbum) 🅴.flac``) e só adota com prova forte de
+    ser a mesma faixa (ID Qobuz igual, ou ISRC igual sem ID contrário
+    nas tags). Adotado, renomeia p/ o destino canônico correspondente
+    (sidecars junto, proteções de ``renomear_para_destino``); se a
+    renomeação for recusada, devolve o caminho existente mesmo assim
+    -- baixar de novo duplicaria. Destino reservado por OUTRA faixa em
+    andamento nunca é ocupado nem transferido: a cópia antiga simples
+    vai p/ o próximo candidato livre (ex.: o com álbum), na mesma
+    operação protegida pelas reservas. Sem prova, devolve ``None`` e
+    o download segue normal.
     """
     track_id = str(track_id or "").strip()
     if not destinos or (not track_id and len(normalizar_isrc(isrc)) != 12):
         return None
     with _claims_lock:
+        elegiveis = [
+            destino
+            for destino in destinos
+            if _claims.get(_norm(destino)) in (None, track_id)
+        ]
+        if not elegiveis:
+            return None
+        pastas: list[str] = []
         for destino in destinos:
             pasta = os.path.dirname(destino) or "."
-            stem_destino = os.path.splitext(os.path.basename(destino))[0]
-            extensao = os.path.splitext(destino)[1].lower()
+            if pasta not in pastas:
+                pastas.append(pasta)
+        for pasta in pastas:
             try:
                 nomes = sorted(os.listdir(pasta))
             except OSError:
                 continue
             for nome in nomes:
-                if os.path.splitext(nome)[1].lower() != extensao:
-                    continue
                 candidato = os.path.join(pasta, nome)
-                if _norm(candidato) == _norm(destino):
+                if any(_norm(candidato) == _norm(d) for d in destinos):
                     continue
-                if not mesmo_stem_sem_marcador(os.path.splitext(nome)[0], stem_destino):
+                correspondentes = [
+                    destino
+                    for destino in destinos
+                    if os.path.splitext(nome)[1].lower()
+                    == os.path.splitext(destino)[1].lower()
+                    and mesmo_stem_sem_marcador(
+                        os.path.splitext(nome)[0],
+                        os.path.splitext(os.path.basename(destino))[0],
+                    )
+                ]
+                if not correspondentes:
                     continue
                 if os.path.islink(candidato) or not os.path.isfile(candidato):
                     continue
@@ -252,15 +277,21 @@ def adotar_existente_variante_marcador(
                     continue
                 if not _prova_forte(candidato, track_id, isrc):
                     continue
-                # Prova forte: adota. Renomeia p/ o canônico se livre;
-                # recusado, o existente vale como está (sem duplicar).
+                # Prova forte: adota. Prefere o destino de mesmo stem;
+                # reservado por outra faixa, vai p/ o próximo elegível.
+                ordenados = [
+                    destino for destino in correspondentes if destino in elegiveis
+                ] + [destino for destino in elegiveis if destino not in correspondentes]
                 adotado = candidato
-                if not os.path.lexists(destino):
+                for destino in ordenados:
+                    if os.path.lexists(destino):
+                        continue
                     renomeado, _relacionados, _motivo = renomear_para_destino(
                         candidato, destino
                     )
                     if renomeado:
                         adotado = renomeado
+                        break
                 if track_id:
                     _claims[_norm(adotado)] = track_id
                     if claimed is not None and adotado not in claimed:
@@ -292,6 +323,7 @@ def build_name_stems(
     *,
     sanitize: Callable[..., str],
     max_len: int = 180,
+    explicito: Optional[bool] = None,
 ) -> list[str]:
     """Monta os nomes (sem extensão) candidatos, do mais simples ao mais específico.
 
@@ -302,6 +334,9 @@ def build_name_stems(
 
     ``sanitize`` torna um trecho seguro como nome de arquivo. O truncamento é
     feito por candidato e sempre preserva o final (onde ficam álbum e ID).
+    Com ``explicito`` conhecido, o marcador 🅴 vai DEPOIS de álbum/ID
+    (``base (Álbum) [ID] 🅴``), com espaço reservado no truncamento;
+    limpa não leva marcador em posição nenhuma.
     """
     album = sanitize(album_title.strip()) if album_title and album_title.strip() else ""
     tid = str(track_id).strip()
@@ -315,4 +350,14 @@ def build_name_stems(
     elif tid:
         suffixes.append(f" [{tid}]")
 
-    return unique_in_order(fit_name(base_safe + suf, max_len) for suf in suffixes)
+    def candidato(sufixo: str) -> str:
+        bruto = base_safe + sufixo
+        if explicito is True:
+            reserva = len(f" {MARCADOR}")
+            ajustado = fit_name(sem_marcadores(bruto), max(1, max_len - reserva))
+            return stem_com_marcador(ajustado, True)
+        if explicito is False:
+            return fit_name(sem_marcadores(bruto), max_len)
+        return fit_name(bruto, max_len)
+
+    return unique_in_order(candidato(suf) for suf in suffixes)

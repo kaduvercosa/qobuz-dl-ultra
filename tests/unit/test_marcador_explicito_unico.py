@@ -9,7 +9,10 @@ prova forte de ID/ISRC não baixa duplicado.
 """
 
 import asyncio
+import json
 import os
+import threading
+import time
 
 import pytest
 from mutagen.flac import FLAC
@@ -22,10 +25,16 @@ from qobuz_dl.auxiliares.marcador_explicito import (
     titulo_com_marcador,
     titulo_versao_canonico,
 )
+from qobuz_dl.auxiliares.plataforma import ajustar_nome_faixa
 from qobuz_dl.biblioteca import identidade
 from qobuz_dl.biblioteca import library_organizer as organizer
 from qobuz_dl.configuracao.constants import DEFAULT_MULTIPLE_DISC_TRACK
-from qobuz_dl.downloads.track_identity import adotar_existente_variante_marcador
+from qobuz_dl.downloads.track_identity import (
+    adotar_existente_variante_marcador,
+    build_name_stems,
+    release_claims,
+    resolve_output_path,
+)
 from qobuz_dl.settings import QobuzDLSettings
 
 from .test_metadata_tagging import _album, _flac_minimo, _item
@@ -65,9 +74,22 @@ class TestHelper:
         assert titulo_versao_canonico("X 🅴", "Ao Vivo", True) == "X (Ao Vivo) 🅴"
         assert titulo_versao_canonico("X [E]", "Ao Vivo", False) == "X (Ao Vivo)"
 
-    def test_stem_playlist_com_marcador_no_meio_nao_soma(self):
+    def test_stem_marcador_depois_dos_sufixos(self):
+        # Playlist com álbum/ID e template com ISRC: um 🅴 só, no fim.
         assert stem_com_marcador("Artista - X 🅴 (Álbum)", True) == (
-            "Artista - X 🅴 (Álbum)"
+            "Artista - X (Álbum) 🅴"
+        )
+        assert stem_com_marcador("Artista - X 🅴 (Álbum) [123]", True) == (
+            "Artista - X (Álbum) [123] 🅴"
+        )
+        assert stem_com_marcador("01. X 🅴 [US1234567890]", True) == (
+            "01. X [US1234567890] 🅴"
+        )
+        assert stem_com_marcador("01. X [E] [US1234567890]", False) == (
+            "01. X [US1234567890]"
+        )
+        assert stem_com_marcador("Artista - X 🅴 (Álbum)", None) == (
+            "Artista - X (Álbum) 🅴"
         )
         assert stem_com_marcador("01. X", True) == "01. X 🅴"
         assert stem_com_marcador("01. X 🅴 🅴", True) == "01. X 🅴"
@@ -170,6 +192,31 @@ class TestNomeArquivo:
         assert attr["track_title"] == "X"
         assert attr["track_title_base"] == "X"
         assert attr["explicit"] == ""
+
+    def test_candidatos_playlist_marcador_final_e_truncamento(self):
+        stems = build_name_stems(
+            "Artista - " + "X" * 220 + " 🅴",
+            "Álbum",
+            "123",
+            sanitize=lambda texto: texto,
+            explicito=True,
+        )
+        assert stems[0].endswith(" 🅴")
+        assert stems[1].endswith("(Álbum) 🅴")
+        assert stems[2].endswith("(Álbum) [123] 🅴")
+        assert all(len(stem) <= 180 for stem in stems)
+        assert all(stem.count("🅴") == 1 for stem in stems)
+
+    def test_windows_preserva_marcador_depois_do_id(self):
+        destino = ajustar_nome_faixa(
+            "C:\\" + "p" * 170,
+            "Artista - " + "X" * 100 + " 🅴.flac",
+            track_id="123",
+            sistema="win32",
+        )
+        assert len(destino) <= 260
+        assert destino.endswith(" 🅴.flac")
+        assert destino.count("🅴") == 1
 
 
 class TestOrganize:
@@ -382,6 +429,240 @@ class TestExistente:
         assert adotar_existente_variante_marcador([destino], "555") == destino
         assert not origem.exists()
         assert (tmp_path / "Artista - X 🅴.lrc").exists()
+
+
+class TestReferenciasPlaylist:
+    def test_tags_atualiza_m3u_e_links_e_undo_reaponta(self, tmp_path):
+        biblioteca = tmp_path / "musicas"
+        album = biblioteca / "Album"
+        playlist = biblioteca / "Playlist" / "Mix"
+        album.mkdir(parents=True)
+        playlist.mkdir(parents=True)
+        arquivo = _flac_com_tags(
+            album / "Artista - X.flac",
+            {
+                "TITLE": "X",
+                "ARTIST": "Artista",
+                "RATING": "Explicit",
+                "QOBUZTRACKID": "555",
+            },
+        )
+        m3u = playlist / "Mix.m3u8"
+        m3u.write_text(
+            "#EXTM3U\n#EXTINF:10, Artista - X\n../../Album/Artista - X.flac\n",
+            encoding="utf-8",
+        )
+        links = playlist / ".playlist_links.json"
+        links.write_text(
+            json.dumps({"links": {"555": "../../Album/Artista - X.flac"}}),
+            encoding="utf-8",
+        )
+        journal = tags_journal.Journal.create(
+            str(tmp_path / "config"), "tags", str(album)
+        )
+        settings = QobuzDLSettings(
+            default_folder=str(biblioteca), library_root=str(biblioteca)
+        )
+
+        stats = asyncio.run(
+            retro_tags.retag_directory(
+                str(album),
+                None,
+                settings,
+                offline=True,
+                journal=journal,
+            )
+        )
+
+        renomeado = album / "Artista - X 🅴.flac"
+        assert stats["renamed"] == 1
+        assert renomeado.exists()
+        assert "../../Album/Artista - X 🅴.flac" in m3u.read_text(encoding="utf-8")
+        assert json.loads(links.read_text(encoding="utf-8"))["links"]["555"] == (
+            "../../Album/Artista - X 🅴.flac"
+        )
+
+        resultado = tags_journal.undo_run(str(tmp_path / "config"))
+
+        assert resultado["restored"] >= 1
+        assert arquivo.exists()
+        assert not renomeado.exists()
+        assert "../../Album/Artista - X.flac" in m3u.read_text(encoding="utf-8")
+        assert "🅴.flac" not in m3u.read_text(encoding="utf-8")
+        assert json.loads(links.read_text(encoding="utf-8"))["links"]["555"] == (
+            "../../Album/Artista - X.flac"
+        )
+        assert FLAC(str(arquivo))["TITLE"] == ["X"]
+
+    def test_referencia_symlink_preserva_caminho_do_audio(self, tmp_path):
+        arquivo = _flac_com_tags(
+            tmp_path / "Artista - X.flac",
+            {"TITLE": "X", "ARTIST": "Artista", "RATING": "Explicit"},
+        )
+        alvo = tmp_path / "fora.m3u8"
+        alvo.write_text("#EXTM3U\nArtista - X.flac\n", encoding="utf-8")
+        try:
+            os.symlink(alvo, tmp_path / "Mix.m3u8")
+        except OSError:
+            pytest.skip("symlink indisponível")
+        settings = QobuzDLSettings(
+            default_folder=str(tmp_path), library_root=str(tmp_path)
+        )
+
+        stats = asyncio.run(
+            retro_tags.retag_directory(str(tmp_path), None, settings, offline=True)
+        )
+
+        assert stats["renamed"] == 0
+        assert arquivo.exists()
+        assert not (tmp_path / "Artista - X 🅴.flac").exists()
+        assert alvo.read_text(encoding="utf-8") == "#EXTM3U\nArtista - X.flac\n"
+
+
+class TestUndoConflitoEPendente:
+    def _preparar(self, tmp_path):
+        biblioteca = tmp_path / "musicas"
+        biblioteca.mkdir()
+        arquivo = _flac_com_tags(
+            biblioteca / "01. X.flac", {"TITLE": "X", "ARTIST": "Artista"}
+        )
+        (biblioteca / "01. X.lrc").write_text("[00:01.00]oi\n", encoding="utf-8")
+        journal = tags_journal.Journal.create(
+            str(tmp_path / "config"), "tags", str(biblioteca)
+        )
+        assert journal.begin(str(arquivo))
+        audio = FLAC(str(arquivo))
+        audio["TITLE"] = "X 🅴"
+        audio.save()
+        assert journal.finish(str(arquivo))
+        return biblioteca, arquivo, journal
+
+    def test_nome_ocupado_recusa_sem_tocar_tags_e_retry_completa(self, tmp_path):
+        biblioteca, arquivo, journal = self._preparar(tmp_path)
+        destino, relacionados, motivo = renomear_so_marcador(str(arquivo), True)
+        assert destino and not motivo
+        assert journal.record_rename(str(arquivo), destino, relacionados)
+        arquivo.write_bytes(b"ocupante")
+
+        resultado = tags_journal.undo_run(str(tmp_path / "config"))
+
+        assert resultado["errors"] == 1
+        assert resultado["restored"] == 0
+        # Nada foi tocado: tags continuam como o tags deixou.
+        assert FLAC(destino)["TITLE"] == ["X 🅴"]
+        arquivo.unlink()
+
+        resultado = tags_journal.undo_run(str(tmp_path / "config"))
+
+        assert resultado["restored"] == 1
+        assert arquivo.exists()
+        assert (biblioteca / "01. X.lrc").exists()
+        assert FLAC(str(arquivo))["TITLE"] == ["X"]
+
+    def test_plano_pendente_recupera_movimento_interrompido(self, tmp_path):
+        biblioteca, arquivo, journal = self._preparar(tmp_path)
+        m3u = biblioteca / "Mix.m3u8"
+        m3u.write_text("#EXTM3U\n01. X 🅴.flac\n", encoding="utf-8")
+        destino = str(biblioteca / "01. X 🅴.flac")
+        relacionados = [
+            (str(biblioteca / "01. X.lrc"), str(biblioteca / "01. X 🅴.lrc"))
+        ]
+        assert journal.plan_rename(
+            str(arquivo),
+            destino,
+            relacionados,
+            [{"tipo": "m3u", "arquivo": str(m3u)}],
+        )
+        # Interrupção depois de mover áudio+sidecar e reapontar a
+        # playlist, antes de confirmar no diário.
+        os.rename(relacionados[0][0], relacionados[0][1])
+        os.rename(str(arquivo), destino)
+
+        resultado = tags_journal.undo_run(str(tmp_path / "config"))
+
+        assert resultado["restored"] >= 1
+        assert arquivo.exists()
+        assert (biblioteca / "01. X.lrc").exists()
+        assert not os.path.exists(destino)
+        assert m3u.read_text(encoding="utf-8") == "#EXTM3U\n01. X.flac\n"
+        assert FLAC(str(arquivo))["TITLE"] == ["X"]
+
+    def test_cancelamento_aguarda_transacao_inteira(self, tmp_path, monkeypatch):
+        arquivo = _flac_com_tags(
+            tmp_path / "01. X.flac", {"TITLE": "X 🅴", "ARTIST": "Artista"}
+        )
+        journal = tags_journal.Journal.create(
+            str(tmp_path / "config"), "tags", str(tmp_path)
+        )
+        comecou = threading.Event()
+        original = retro_tags.renomear_para_destino
+
+        def lento(origem, destino):
+            comecou.set()
+            time.sleep(0.25)
+            return original(origem, destino)
+
+        monkeypatch.setattr(retro_tags, "renomear_para_destino", lento)
+
+        async def rodar_e_cancelar():
+            tarefa = asyncio.create_task(
+                retro_tags._renomear_marcador(
+                    str(arquivo),
+                    True,
+                    dry_run=False,
+                    journal=journal,
+                    raizes=(str(tmp_path),),
+                )
+            )
+            while not comecou.is_set():
+                await asyncio.sleep(0.01)
+            tarefa.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await tarefa
+
+        asyncio.run(rodar_e_cancelar())
+
+        # A thread terminou a transação antes do cancelamento propagar.
+        assert not arquivo.exists()
+        assert (tmp_path / "01. X 🅴.flac").exists()
+        resultado = tags_journal.undo_run(str(tmp_path / "config"))
+        assert resultado["restored"] == 1
+        assert arquivo.exists()
+
+
+class TestExistenteReserva:
+    def test_destino_reservado_por_outra_faixa_nao_e_ocupado(self, tmp_path):
+        origem = _flac_com_tags(
+            tmp_path / "Artista - X.flac",
+            {"TITLE": "X 🅴", "QOBUZTRACKID": "222"},
+        )
+        simples = str(tmp_path / "Artista - X 🅴.flac")
+        com_album = str(tmp_path / "Artista - X (Álbum) 🅴.flac")
+        claimed_outra: list = []
+        claimed_esta: list = []
+        try:
+            reservado, _estado = resolve_output_path([simples], "111", claimed_outra)
+            assert reservado == simples
+            adotado = adotar_existente_variante_marcador(
+                [simples, com_album], "222", claimed=claimed_esta
+            )
+            assert adotado == com_album
+            assert not os.path.exists(simples)
+            assert os.path.isfile(com_album)
+            assert not origem.exists()
+        finally:
+            release_claims(claimed_outra)
+            release_claims(claimed_esta)
+
+    def test_adota_legado_com_marcador_antes_do_album(self, tmp_path):
+        origem = _flac_com_tags(
+            tmp_path / "Artista - X 🅴 (Álbum).flac",
+            {"TITLE": "X 🅴", "QOBUZTRACKID": "555"},
+        )
+        destino = str(tmp_path / "Artista - X (Álbum) 🅴.flac")
+        assert adotar_existente_variante_marcador([destino], "555") == destino
+        assert not origem.exists()
+        assert os.path.isfile(destino)
 
 
 class TestDedup:

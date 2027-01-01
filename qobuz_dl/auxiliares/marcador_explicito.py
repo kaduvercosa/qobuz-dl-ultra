@@ -23,6 +23,12 @@ MARCADOR = "🅴"
 # Marcador final repetido, nas duas grafias que a API/arquivo usam.
 _MARCADOR_FINAL = re.compile(r"(?:\s*(?:🅴|\[E\]))+\s*$", re.IGNORECASE)
 
+# Marcador conhecido em qualquer posição do stem: no fim ou antes de um
+# sufixo de nome (``X 🅴 (Álbum)``, ``X 🅴 [ISRC]``, ``X 🅴 [123]``).
+# Só token solto (seguido de espaço/fim/fecho): símbolo colado numa
+# palavra (``X🅴Y``) é conteúdo do título, não marcador.
+_MARCADOR_TOKEN = re.compile(r"(?:\s*(?:🅴|\[E\]))+(?=\s|$|[)\]])", re.IGNORECASE)
+
 # Relacionados da faixa que acompanham uma renomeação só de marcador
 # (mesmo stem; espelha SIDECAR_SUFFIXES do organize + capa da faixa).
 _SUFIXOS_RELACIONADOS = (
@@ -51,6 +57,20 @@ def sem_marcador_final(texto: Any) -> str:
 def tem_marcador_final(texto: Any) -> bool:
     """True se o texto termina em ``🅴`` ou ``[E]``."""
     return bool(_MARCADOR_FINAL.search(str(texto or "")))
+
+
+def sem_marcadores(texto: Any) -> str:
+    """Texto sem marcador conhecido em posição nenhuma do stem.
+
+    Remove o token solto ``🅴``/``[E]`` também antes de sufixo de
+    nome (``Artista - X 🅴 (Álbum)`` -> ``Artista - X (Álbum)``,
+    ``01. X 🅴 [ISRC]`` -> ``01. X [ISRC]``), colapsando os espaços
+    que sobram. É a base sobre a qual o marcador único final é
+    recolocado (explícita) ou não (limpa).
+    """
+    sem = _MARCADOR_TOKEN.sub("", str(texto or ""))
+    sem = re.sub(r"\s+([)\]])", r"\1", sem)
+    return " ".join(sem.split())
 
 
 def titulo_com_marcador(texto: Any, explicito: Optional[bool]) -> str:
@@ -120,31 +140,40 @@ def evidencia_explicita(tags: Mapping[str, Any]) -> Optional[bool]:
 
 
 def stem_com_marcador(stem: Any, explicito: Optional[bool]) -> str:
-    """Stem de arquivo com exatamente um ``🅴`` (ou nenhum, se limpa).
+    """Stem de arquivo com exatamente um ``🅴`` final (ou nenhum).
 
-    Marcador já presente fora do fim (ex.: candidato de playlist
-    ``Artista - Título 🅴 (Álbum)``) conta como o único: não soma
-    outro no fim. Repetição final colapsa para um.
+    O marcador vai DEPOIS de todos os sufixos do nome: candidato de
+    playlist ``Artista - X 🅴 (Álbum) [123]`` vira
+    ``Artista - X (Álbum) [123] 🅴`` e template com ISRC
+    ``01. X 🅴 [US...]`` vira ``01. X [US...] 🅴``. Limpa perde o
+    marcador conhecido em qualquer posição. Sem evidência
+    (``None``), marcador presente é só recolocado no fim (um só);
+    ausente, nada é inventado nem apagado.
     """
     bruto = str(stem or "").rstrip()
     if not bruto:
         return bruto
+    base = sem_marcadores(bruto)
     if explicito is True:
-        if tem_marcador_final(bruto):
-            return titulo_com_marcador(bruto, True)
-        if MARCADOR in bruto:
-            return bruto
-        return f"{bruto} {MARCADOR}"
+        return f"{base} {MARCADOR}" if base else MARCADOR
     if explicito is False:
-        return sem_marcador_final(bruto)
-    return titulo_com_marcador(bruto, None)
+        return base
+    if _MARCADOR_TOKEN.search(bruto):
+        return f"{base} {MARCADOR}" if base else MARCADOR
+    return bruto
 
 
 def mesmo_stem_sem_marcador(a: Any, b: Any) -> bool:
-    """Stems iguais a menos do marcador final (caixa/NFC insensível)."""
+    """Stems iguais a menos do marcador (caixa/NFC insensível).
+
+    Ignora o marcador em qualquer posição conhecida: o legado
+    ``Artista - X 🅴 (Álbum)``, o canônico
+    ``Artista - X (Álbum) 🅴`` e o sem marcador
+    ``Artista - X (Álbum)`` são o mesmo stem.
+    """
 
     def chave(texto: Any) -> str:
-        normalizado = unicodedata.normalize("NFC", sem_marcador_final(texto))
+        normalizado = unicodedata.normalize("NFC", sem_marcadores(texto))
         return " ".join(normalizado.split()).casefold()
 
     return bool(chave(a)) and chave(a) == chave(b)
@@ -257,6 +286,7 @@ __all__ = [
     "renomear_para_destino",
     "renomear_so_marcador",
     "sem_marcador_final",
+    "sem_marcadores",
     "stem_com_marcador",
     "tem_marcador_final",
     "titulo_com_marcador",

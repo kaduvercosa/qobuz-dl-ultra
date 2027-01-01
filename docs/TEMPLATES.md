@@ -109,10 +109,13 @@ multiple_disc_track_format = {disc_number}.{track_number} - {track_title_base} {
 
 - O marcador de conteúdo explícito no nome do arquivo e no `TITLE` é `🅴`
   (exatamente um, no fim, se a faixa é explícita; nenhum se limpa, mesmo com
-  `🅴`/`[E]` vindo no título da API). Playlist e multi-disco não perdem o
-  marcador, template salvo antigo sem `{explicit}` também ganha um só, e o
-  `organize` é idempotente (`01. X 🅴` nunca vira `01. X 🅴 🅴`). Busca e
-  tracklist continuam mostrando `[E]`.
+  `🅴`/`[E]` vindo no título da API). No arquivo ele vai depois dos sufixos:
+  `Artista - X (Álbum) [123] 🅴`, `01. X [ISRC] 🅴` — inclusive com template
+  `{track_title} [{isrc}]`, no truncamento e no caminho longo do Windows.
+  Playlist e multi-disco não perdem o marcador, template salvo antigo sem
+  `{explicit}` também ganha um só, e o `organize` é idempotente
+  (`01. X 🅴` nunca vira `01. X 🅴 🅴`). Busca e tracklist continuam
+  mostrando `[E]`.
 - Em `track_format`, `{albumartist}` funciona, mas o aviso de configuração da
   inicialização o chama de "desconhecido" (a lista de nomes aceitos em
   `cli.validate_config_formats` não o tem). É só o aviso; o nome sai certo.
