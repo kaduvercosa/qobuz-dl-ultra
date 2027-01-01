@@ -772,3 +772,76 @@ def test_separadas_sem_idioma_conflito_ttml_nao_migra(tmp_path):
     tags = _tags(caminho)
     assert tags["LYRICS"] == [juntas_es]
     assert "LYRICS-PT" not in tags
+
+
+def test_separadas_sem_idioma_ttml_parcial_que_confirma_migra(tmp_path):
+    ttml = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<tt xmlns="http://www.w3.org/ns/ttml" '
+        'xmlns:itunes="http://music.apple.com/lyric-ttml-internal" '
+        'xml:lang="en"><head><metadata>'
+        '<iTunesMetadata xmlns="http://music.apple.com/lyric-ttml-internal">'
+        '<translations><translation xml:lang="pt-BR" type="subtitle">'
+        '<text for="L1">Olá mundo</text>'
+        "</translation></translations></iTunesMetadata></metadata></head>"
+        '<body><div><p begin="00:01.000" end="00:04.000" itunes:key="L1">'
+        'Hello world</p><p begin="00:05.000" end="00:08.000" itunes:key="L2">'
+        "Second line</p></div></body></tt>"
+    )
+    caminho = _flac(
+        tmp_path,
+        {"LYRICS": JUNTAS, "LYRICS_BILINGUAL": "1", "LYRICS_TTML": ttml},
+    )
+    _converter(caminho, layout="separadas", forcar=True)
+    tags = _tags(caminho)
+    assert tags["LYRICS"] == [ORIGINAL.strip()]
+    assert tags["LYRICS-PT"] == [TRADUCAO.strip()]
+
+
+def test_mp3_campo_plain_sincronizado_substitui_no_lugar(tmp_path):
+    ttml = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<tt xmlns="http://www.w3.org/ns/ttml" '
+        'xmlns:itunes="http://music.apple.com/lyric-ttml-internal" '
+        'xml:lang="en"><head><metadata>'
+        '<iTunesMetadata xmlns="http://music.apple.com/lyric-ttml-internal">'
+        '<translations><translation xml:lang="pt-BR" type="subtitle">'
+        '<text for="L1">Olá mundo</text><text for="L2">Segunda linha</text>'
+        "</translation></translations></iTunesMetadata></metadata></head>"
+        '<body><div><p begin="00:01.000" end="00:04.000" itunes:key="L1">'
+        'Hello world</p><p begin="00:05.000" end="00:08.000" itunes:key="L2">'
+        "Second line</p></div></body></tt>"
+    )
+    caminho = str(tmp_path / "faixa.mp3")
+    with open(caminho, "wb") as arquivo:
+        arquivo.write(b"\xff\xfb\x90\x00" + b"\x00" * 417)
+    audio = ID3()
+    audio.add(USLT(encoding=3, lang="eng", desc="", text=ORIGINAL))
+    audio.add(TXXX(encoding=3, desc="LYRICS-PT", text=["Olá mundo\nSegunda linha\n"]))
+    audio.add(TXXX(encoding=3, desc="LYRICS_TTML", text=[ttml]))
+    audio.add(TXXX(encoding=3, desc="LYRICS_LANG", text=["en+pt"]))
+    audio.save(caminho)
+    _converter(caminho, layout="separadas")
+    campo = ID3(caminho).getall("TXXX:LYRICS-PT")
+    assert campo and len(campo[0].text) == 1
+    assert "[00:01.00]Olá mundo" in campo[0].text[0]
+
+
+def test_mp3_separadas_zh_hant_uslt_generico_nao_satisfaz(tmp_path):
+    juntas = "[00:01.00]Hello world\n[00:01.00]你好世界\n"
+    caminho = str(tmp_path / "faixa.mp3")
+    with open(caminho, "wb") as arquivo:
+        arquivo.write(b"\xff\xfb\x90\x00" + b"\x00" * 417)
+    audio = ID3()
+    audio.add(USLT(encoding=3, lang="eng", desc="", text=juntas))
+    audio.add(
+        USLT(encoding=3, lang="zho", desc="traducao", text="[00:01.00]你好世界\n")
+    )
+    audio.add(TXXX(encoding=3, desc="LYRICS_LANG", text=["en+zh-hant"]))
+    audio.add(TXXX(encoding=3, desc="LYRICS_BILINGUAL", text=["1"]))
+    audio.save(caminho)
+    _converter(caminho, layout="separadas", forcar=True, idioma_alvo="zh-hant")
+    audio = ID3(caminho)
+    campo = audio.getall("TXXX:LYRICS-ZH-HANT")
+    assert campo and "你好世界" in campo[0].text[0]
+    assert any(str(frame.lang) == "zho" for frame in audio.getall("USLT"))

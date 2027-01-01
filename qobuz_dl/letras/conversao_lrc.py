@@ -782,6 +782,21 @@ def _gravar_tags_letra(
                     # preserva traduções alternativas do mesmo campo.
                     idioma_campo = chave.removeprefix("LYRICS-").lower()
                     linhas_novo = linhas_lrc(valor)
+
+                    def _versos(texto: str) -> list[str]:
+                        sincronizados = [
+                            _PALAVRA_RE.sub("", verso).strip()
+                            for _ms, verso in linhas_lrc(texto)
+                        ]
+                        if sincronizados:
+                            return sincronizados
+                        return [
+                            linha.strip()
+                            for linha in str(texto or "").splitlines()
+                            if linha.strip() and not _META_RE.match(linha.strip())
+                        ]
+
+                    versos_novo = _versos(valor)
                     atualizado = False
                     principais = 0
                     for frame in _uslt_principal_primeiro(
@@ -796,12 +811,18 @@ def _gravar_tags_letra(
                         lang = base_do_uslt(
                             str(getattr(frame, "lang", "") or "").strip().lower()
                         )
-                        if lang != idioma_campo.split("-")[0]:
+                        # USLT genérico não satisfaz variante de
+                        # escrita pedida (zh != zh-Hant): só a chave
+                        # exata que a leitura atribui ao quadro.
+                        if chave != f"LYRICS-{lang.upper()}":
                             continue
                         if str(frame.text or "") == valor:
                             atualizado = True
                             break
-                        if linhas_lrc(str(frame.text or "")) == (linhas_novo):
+                        if linhas_lrc(str(frame.text or "")) == (linhas_novo) or (
+                            not _tem_sincronia(str(frame.text or ""))
+                            and _versos(str(frame.text or "")) == versos_novo
+                        ):
                             frame.text = valor
                             atualizado = True
                             break
@@ -809,7 +830,14 @@ def _gravar_tags_letra(
                         for frame in audio_id3.getall(f"TXXX:{chave}"):
                             textos = [str(v) for v in frame.text or []]
                             for indice, texto in enumerate(textos):
-                                if texto == valor or linhas_lrc(texto) == linhas_novo:
+                                if (
+                                    texto == valor
+                                    or linhas_lrc(texto) == linhas_novo
+                                    or (
+                                        not _tem_sincronia(texto)
+                                        and _versos(texto) == versos_novo
+                                    )
+                                ):
                                     textos[indice] = valor
                                     frame.text = textos
                                     atualizado = True
@@ -850,7 +878,7 @@ def _gravar_tags_letra(
                             lang = base_do_uslt(
                                 str(getattr(frame, "lang", "") or "").strip().lower()
                             )
-                            if lang == idioma_campo.split("-")[0]:
+                            if chave == f"LYRICS-{lang.upper()}":
                                 if str(frame.text or "") in valores_campo:
                                     mantidos_uslt.append(str(frame.text or ""))
                                 else:
@@ -1955,9 +1983,20 @@ def converter_letra_existente(
                 # Sem idioma gravado, só troca se os textos provam
                 # ser a mesma tradução; conflito (LRC espanhola x
                 # TTML português) não rotula nem perde: não migra.
-                versos_pares = [texto for _ms, texto in pares[1]]
-                versos_principal = [texto for _ms, texto in pares_principal[1]]
-                if versos_pares == versos_principal:
+                def _sem_marcas(texto: str) -> str:
+                    return _PALAVRA_RE.sub("", texto).strip()
+
+                versos_pares = [_sem_marcas(texto) for _ms, texto in pares[1]]
+                versos_principal = [
+                    _sem_marcas(texto) for _ms, texto in pares_principal[1]
+                ]
+                # TTML parcial que confirma os versos presentes, na
+                # ordem e sem contradição, não bloqueia a completa.
+                restante = iter(versos_principal)
+                confirma = bool(versos_pares) and all(
+                    verso in restante for verso in versos_pares
+                )
+                if confirma or versos_pares == versos_principal:
                     pares = pares_principal
                 elif pares[1] and versos_principal:
                     pode_migrar = False
