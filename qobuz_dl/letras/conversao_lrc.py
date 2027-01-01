@@ -516,15 +516,22 @@ def ler_letra_gravada(file_path: str) -> dict[str, str]:
         sincronizada = _tem_sincronia(texto)
         if nome == "UNSYNCEDLYRICS":
             if sincronizada:
-                # Valor sincronizado na mesma chave: apagar a chave
-                # inteira perderia essa versão; preserva tudo.
-                dados["unsynced_preservar"] = "1"
+                # FLAC: apagar a chave inteira perderia o valor
+                # sincronizado. MP3 apaga por quadro, sem trava.
+                if ext == ".flac":
+                    dados["unsynced_preservar"] = "1"
             else:
                 dados["unsynced"] = (
                     f"{dados['unsynced']}\n{texto}" if dados["unsynced"] else texto
                 )
         # 0 sincronizada LYRICS, 1 sincronizada UNSYNCED,
         # 2 plain LYRICS, 3 plain UNSYNCED.
+        if nome == "LYRICS" and not sincronizada:
+            dados["principal_plain"] = (
+                f"{dados['principal_plain']}\n{texto}"
+                if dados["principal_plain"]
+                else texto
+            )
         prioridade = (0 if sincronizada else 2) + (1 if nome == "UNSYNCEDLYRICS" else 0)
         candidatas_principal.append((prioridade, texto, fonte))
 
@@ -608,7 +615,7 @@ def ler_letra_gravada(file_path: str) -> dict[str, str]:
         dados["principal"] = texto
         if fonte:
             dados["fonte"] = fonte
-        if not _tem_sincronia(texto):
+        if not _tem_sincronia(texto) and not dados["principal_plain"]:
             dados["principal_plain"] = texto
     if candidatas_campo:
         _prioridade, nome, texto = min(candidatas_campo, key=lambda item: item[0])
@@ -1366,7 +1373,13 @@ def converter_letra_existente(
     # da tradução não apaga o original plain embutido.
     plain_principal = [
         (0, linha.strip())
-        for linha in str(gravada["principal"] or "").splitlines()
+        for fonte_plain in (
+            gravada["principal"],
+            gravada.get("principal_plain", "")
+            if _tem_sincronia(gravada["principal"])
+            else "",
+        )
+        for linha in str(fonte_plain or "").splitlines()
         if linha.strip() and not linhas_lrc(linha) and not _META_RE.match(linha.strip())
     ]
     cobertura_melhor = _cobertura_textos(linhas_lrc(melhor_lrc, word_sync=word_sync))
@@ -1396,6 +1409,10 @@ def converter_letra_existente(
         and principal
         and not word_sync
         and _PALAVRA_RE.search(gravada["principal"])
+        and all(
+            _cobertura_textos(principal)[texto] >= quantidade
+            for texto, quantidade in _cobertura_textos(plain_principal).items()
+        )
     ):
         # Word-sync desligado: principal por linha, sem marcas de palavra.
         novas_tags["LYRICS"] = _texto_linhas(principal)

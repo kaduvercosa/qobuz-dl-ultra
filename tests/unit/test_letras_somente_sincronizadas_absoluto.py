@@ -1050,3 +1050,38 @@ def test_devin167_unsynced_multivalor_preserva_segundo(tmp_path):
         "Hello\nGoodbye",
         "[00:01.00]Bonjour",
     ]
+
+
+def test_devin167_lyrics_multivalor_plain_exclusivo_preservado(tmp_path):
+    caminho = _flac(tmp_path, {})
+    audio = FLAC(str(caminho))
+    audio["LYRICS"] = [
+        "Hello\nGoodbye\nVerso exclusivo",
+        "[00:01.00]<00:01.00>Hello\n[00:05.00]<00:05.00>Goodbye",
+    ]
+    audio.save()
+    conversao_lrc.converter_letra_existente(
+        str(caminho), formato="lrc", local="embutida", word_sync=False
+    )
+    valores = FLAC(str(caminho))["LYRICS"]
+    assert any("Verso exclusivo" in valor for valor in valores)
+
+
+def test_devin167_mp3_unsynced_duplicado_sai_sincronizado_fica(tmp_path):
+    from mutagen import id3
+
+    caminho = tmp_path / "faixa.mp3"
+    caminho.write_bytes(b"\xff\xfb" + b"\x00" * 200)
+    audio = id3.ID3()
+    audio.add(id3.USLT(encoding=3, lang="eng", desc="", text="[00:01.00]Hello"))
+    audio.add(id3.USLT(encoding=3, lang="eng", desc="UNSYNCEDLYRICS", text="Hello"))
+    audio.add(
+        id3.USLT(
+            encoding=3, lang="fra", desc="UNSYNCEDLYRICS", text="[00:01.00]Bonjour"
+        )
+    )
+    audio.save(str(caminho))
+    assert conversao_lrc.remover_unsynced_plain(str(caminho))
+    textos = [frame.text for frame in id3.ID3(str(caminho)).getall("USLT")]
+    assert "[00:01.00]Bonjour" in textos
+    assert "Hello" not in textos
