@@ -49,6 +49,7 @@ async def test_download_release_pula_qualidade_insuficiente(
         str(tmp_path),
         27,
         downgrade_quality=False,
+        fetch_lyrics=False,
     )
 
     async def get_format(*args, **kwargs):
@@ -68,6 +69,7 @@ async def test_download_release_continua_com_downgrade(
         str(tmp_path),
         27,
         downgrade_quality=True,
+        fetch_lyrics=False,
     )
 
     async def get_format(*args, **kwargs):

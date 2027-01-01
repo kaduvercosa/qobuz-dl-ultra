@@ -25,8 +25,11 @@ class _ID3(le.ID3):
 
 
 def _gravar(caminho, **kw):
-    # `_inject_metadata` não usa o estado da engine: dá pra chamar sem construí-la.
-    return LyricsEngine._inject_metadata(None, str(caminho), SYNC, **kw)
+    from qobuz_dl.settings import QobuzDLSettings
+
+    motor = LyricsEngine.__new__(LyricsEngine)
+    motor.settings = QobuzDLSettings()
+    return motor._inject_metadata(str(caminho), SYNC, **kw)
 
 
 class TestFlac:

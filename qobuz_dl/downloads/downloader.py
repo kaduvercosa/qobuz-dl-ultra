@@ -1384,7 +1384,7 @@ class Download:
         no_cover: bool = False,
         folder_format: Any = None,
         track_format: Any = None,
-        fetch_lyrics: bool = False,
+        fetch_lyrics: bool = True,
         no_lrc_files: bool = False,
         genius_token: Optional[str] = None,
         no_credits: bool = False,
@@ -4906,6 +4906,35 @@ class Download:
                             buffer_output=bool(is_parallel),
                             network_budget=LYRICS_NETWORK_BUDGET,
                         )
+                if resultado_letras.get("success"):
+                    # Padrão Neutron também na candidata do download:
+                    # sem word-sync explícito, marcas por palavra/letra
+                    # saem e fica LRC por linha, original/tradução no
+                    # mesmo timestamp (conversão local idempotente).
+                    from qobuz_dl.letras.conversao_lrc import (
+                        converter_letra_existente,
+                    )
+
+                    converter_letra_existente(
+                        final_file,
+                        formato=str(
+                            getattr(self.settings, "lyrics_format", "lrc") or "lrc"
+                        ),
+                        local=str(
+                            getattr(self.settings, "lyrics_location", "embutida")
+                            or "embutida"
+                        ),
+                        word_sync=bool(
+                            getattr(self.settings, "lyrics_word_sync", False)
+                        ),
+                        idioma_alvo=str(
+                            getattr(self.settings, "lyrics_translation_lang", "pt")
+                            or ""
+                        ),
+                        only_synced=bool(
+                            getattr(self.settings, "only_synced_lyrics", True)
+                        ),
+                    )
                 if translation_note and not _barra_desligada(True):
                     # Dentro do print_lock (não reentrante): formata com o
                     # ui e escreve por tqdm.write, como o motor de letras.

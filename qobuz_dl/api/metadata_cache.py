@@ -23,6 +23,11 @@ _DEFAULT_MAX_ENTRIES = 512
 _ACESSO_MIN_INTERVALO_S = 3600
 
 
+def _agora() -> float:
+    """Relógio isolado para testes não alterarem o módulo `time` global."""
+    return time.time()
+
+
 class MetadataCache:
     """Cache SQLite com TTL e limite aproximado de entradas.
 
@@ -71,11 +76,27 @@ class MetadataCache:
         conn = await aiosqlite.connect(self.path, timeout=10)
         try:
             await conn.execute("PRAGMA busy_timeout=5000")
+            wal = (
+                os.environ.get(
+                    "ULTRA_CORE_SQLITE_WAL",
+                    os.environ.get("QOBUZ_DL_SQLITE_WAL", "1"),
+                )
+                != "0"
+            )
             try:
-                await conn.execute("PRAGMA journal_mode=WAL")
-                await conn.execute("PRAGMA synchronous=NORMAL")
+                # journal_mode persiste no arquivo: também é preciso migrar
+                # bancos já existentes de WAL para DELETE quando desativado.
+                await conn.execute(
+                    "PRAGMA journal_mode=WAL" if wal else "PRAGMA journal_mode=DELETE"
+                )
             except aiosqlite.Error:
                 pass  # armazenamento sem WAL: cache continua valendo
+            try:
+                # O cache é regenerável; NORMAL evita fsync completo por item,
+                # inclusive no modo DELETE usado em plataformas sem WAL.
+                await conn.execute("PRAGMA synchronous=NORMAL")
+            except aiosqlite.Error:
+                pass
             await conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS metadata_cache (
@@ -140,7 +161,7 @@ class MetadataCache:
         try:
             async with self._trava():
                 conn = await self._conexao()
-                return await self._get_na_conexao(conn, key, time.time())
+                return await self._get_na_conexao(conn, key, _agora())
         except (OSError, aiosqlite.Error, json.JSONDecodeError, TypeError, ValueError):
             await self._descartar_conexao()
             return None
@@ -153,7 +174,7 @@ class MetadataCache:
         try:
             async with self._trava():
                 conn = await self._conexao()
-                now = time.time()
+                now = _agora()
                 achados: dict[str, dict[str, Any]] = {}
                 vencidas: list[str] = []
                 acessadas: list[str] = []
@@ -228,7 +249,7 @@ class MetadataCache:
             payload = json.dumps(value, ensure_ascii=False, separators=(",", ":"))
             async with self._trava():
                 conn = await self._conexao()
-                await self._set_na_conexao(conn, [(key, payload)], time.time())
+                await self._set_na_conexao(conn, [(key, payload)], _agora())
         except (OSError, aiosqlite.Error, TypeError, ValueError):
             await self._descartar_conexao()
             return
@@ -249,7 +270,7 @@ class MetadataCache:
                 return
             async with self._trava():
                 conn = await self._conexao()
-                await self._set_na_conexao(conn, pares, time.time())
+                await self._set_na_conexao(conn, pares, _agora())
         except (OSError, aiosqlite.Error, TypeError, ValueError):
             await self._descartar_conexao()
             return

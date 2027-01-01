@@ -85,10 +85,33 @@ def test_cache_descarta_json_corrompido_e_payload_que_nao_e_objeto(tmp_path):
     asyncio.run(scenario())
 
 
+def test_cache_desativa_wal_em_banco_existente(tmp_path, monkeypatch):
+    async def scenario():
+        monkeypatch.delenv("ULTRA_CORE_SQLITE_WAL", raising=False)
+        monkeypatch.setenv("QOBUZ_DL_SQLITE_WAL", "0")
+        caminho = tmp_path / "cache.sqlite3"
+        conn = await cache_module.aiosqlite.connect(caminho)
+        await conn.execute("PRAGMA journal_mode=WAL")
+        await conn.close()
+
+        cache = MetadataCache(caminho)
+        await cache.set("album", {"id": 1})
+        conn = await cache._conexao()
+        cursor = await conn.execute("PRAGMA journal_mode")
+        modo = (await cursor.fetchone())[0]
+        cursor = await conn.execute("PRAGMA synchronous")
+        sincronizacao = (await cursor.fetchone())[0]
+        assert modo.lower() == "delete"
+        assert sincronizacao == 1  # NORMAL
+        await cache.close()
+
+    asyncio.run(scenario())
+
+
 def test_cache_remove_a_entrada_menos_recentemente_usada(tmp_path, monkeypatch):
     async def scenario():
         clock = iter(range(1, 40))
-        monkeypatch.setattr(cache_module.time, "time", lambda: next(clock))
+        monkeypatch.setattr(cache_module, "_agora", lambda: next(clock))
         cache = MetadataCache(
             tmp_path / "cache.sqlite3",
             ttl=10_000,

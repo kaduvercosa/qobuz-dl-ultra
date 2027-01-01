@@ -288,6 +288,7 @@ async def _rodar_album(
         "album-1",
         str(tmp_path),
         qualidade,
+        fetch_lyrics=False,
     )
 
     async def get_format(*args, **kwargs):

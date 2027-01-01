@@ -46,7 +46,13 @@ no PyPI e o que a `master` tem além da tag (na última sincronização,
   compartilhada com o tidal, então mudança de esquema/nome afeta os dois.
 - **Letras**: a cascata do núcleo inclui fonte só do Qobuz; formato/local
   e tradução seguem o desenho comum (`lyrics_format` x `lyrics_location`,
-  padrão LRC embutida, tradução automática opt-in).
+  padrão LRC embutida, `lyrics_word_sync=false`, `fetch_lyrics` ligado
+  salvo `false` explícito, tradução automática opt-in). Existente
+  monolíngue sobe p/ bilíngue de timestamps iguais (tradução de outra
+  fonte ou conversão local em `letras/conversao_lrc.py` de TTML/campo
+  separado/sidecar, `--force` inclusive, sem rebaixar nem apagar
+  destino fora da escolha); ponte de ranking tipo-antes-de-rank no
+  motor local até o núcleo igualar.
 - **Capas**: adaptadores Apple/iTunes próprios em `qobuz_dl/apple/` sobre
   a base do núcleo; reaproveitamento por álbum/playlist/faixa com aviso
   único, capa personalizada nunca sobrescrita. Busca com teto total de

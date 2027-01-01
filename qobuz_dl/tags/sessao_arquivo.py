@@ -412,6 +412,31 @@ def _comentario_fonte(
     return list(existentes.get("COMMENT", []))
 
 
+def _sem_valores_vazios(
+    novas: dict[str, list[str]], opcoes: OpcoesTags
+) -> dict[str, list[str]]:
+    """Valor vazio preserva a tag; remoção exige ``remover_chaves``."""
+    resultado: dict[str, list[str]] = {}
+    for chave, valores in novas.items():
+        reais = [valor for valor in valores if str(valor).strip()]
+        if reais or chave in opcoes.remover_chaves:
+            resultado[chave] = reais
+    return resultado
+
+
+def _sem_chaves_vazias(
+    tags: Mapping[str, str | Sequence[str]] | None,
+) -> dict[str, str | Sequence[str]] | None:
+    if tags is None:
+        return None
+    resultado: dict[str, str | Sequence[str]] = {}
+    for chave, valor in tags.items():
+        valores = [valor] if isinstance(valor, str) else valor
+        if any(str(item).strip() for item in valores):
+            resultado[chave] = valor
+    return resultado
+
+
 def _aplicar_flac(
     audio: FLAC,
     novas: dict[str, list[str]],
@@ -1051,14 +1076,15 @@ class SessaoArquivo:
         novas: dict[str, list[str]] = {}
         explicitas: set[str] = set()
         if tags is not None:
-            novas = normalizar_tags(tags, opcoes)
+            brutas = normalizar_tags(tags, opcoes)
+            explicitas = set(brutas)
+            novas = _sem_valores_vazios(brutas, opcoes)
             if novas.get("COMMENT"):
                 valores = novas["COMMENT"]
                 ordenado = _comentario.ordenar_comentario(
                     valores[0] if len(valores) == 1 else valores
                 )
                 novas["COMMENT"] = [ordenado] if ordenado else []
-            explicitas = set(novas)
             for chave in opcoes.remover_chaves:
                 if chave not in explicitas:
                     novas.setdefault(chave, [])
@@ -1238,8 +1264,19 @@ class SessaoArquivo:
         Nada para gravar = nenhum save (arquivo intacto). Letra vazia
         não apaga a existente.
         """
+        opcoes = opcoes if opcoes is not None else OpcoesTags()
         letra_pronta = _letra_de(letra)
-        if tags is None and capa is None and letra_pronta is None:
+        tags = _sem_chaves_vazias(tags)
+        if not tags and not opcoes.remover_chaves:
+            tags = None
+        if tags is None and opcoes.remover_chaves:
+            tags = {}
+        if (
+            tags is None
+            and capa is None
+            and letra_pronta is None
+            and not opcoes.remover_chaves
+        ):
             return
         if not self._local:
             # Núcleo novo: a primitiva dele, com a letra traduzida
@@ -1274,7 +1311,7 @@ class SessaoArquivo:
         # motor (forçar v2.3 achataria campos multivalorados).
         versao = None
         if so_letra and self.formato == "mp3":
-            versao = (opcoes.id3_v2_version if opcoes else None) or 4
+            versao = opcoes.id3_v2_version or 4
         self.salvar(v2_version=versao)
 
 

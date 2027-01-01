@@ -37,7 +37,12 @@ def make_obj(tmp_path, monkeypatch, quality=6):
     monkeypatch.setattr(downloader.httpx, "AsyncClient", lambda *a, **k: object())
 
     obj = downloader.Download(
-        SimpleNamespace(), "track-1", str(tmp_path), quality, settings=settings
+        SimpleNamespace(),
+        "track-1",
+        str(tmp_path),
+        quality,
+        settings=settings,
+        fetch_lyrics=False,
     )
 
     obj.track_format = "{track_number} - {track_title}"

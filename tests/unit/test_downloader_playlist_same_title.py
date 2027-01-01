@@ -52,6 +52,7 @@ def _make_obj(tmp_path, monkeypatch):
         6,
         settings=settings,
         is_playlist=True,
+        fetch_lyrics=False,
     )
     obj.track_format = "{track_number} - {track_title}"
     obj.embed_art = False

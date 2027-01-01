@@ -48,6 +48,7 @@ async def test_qobuzdl_init_com_blacklist_valida(tmp_path, monkeypatch):
         directory=str(tmp_path),
         downloads_db="db.sqlite",
         blacklist=str(blacklist),
+        fetch_lyrics=False,
     )
 
     assert app.blacklist_patterns == ["bootleg", "remix"]
@@ -60,6 +61,7 @@ async def test_qobuzdl_init_blacklist_inexistente(monkeypatch, tmp_path):
     app = core.QobuzDL(
         directory=str(tmp_path),
         blacklist=str(tmp_path / "missing.txt"),
+        fetch_lyrics=False,
     )
 
     assert app.blacklist_patterns == []

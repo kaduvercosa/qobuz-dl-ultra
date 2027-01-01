@@ -36,6 +36,7 @@ async def test_download_id_by_type_release_non_streamable(tmp_path, no_http_sess
         str(tmp_path),
         6,
         settings=settings,
+        fetch_lyrics=False,
     )
 
     with pytest.raises(NonStreamable, match="está disponível"):
@@ -55,6 +56,7 @@ async def test_download_id_by_type_track_delega_para_download_track(
         str(tmp_path),
         6,
         settings=settings,
+        fetch_lyrics=False,
     )
     called = {}
 

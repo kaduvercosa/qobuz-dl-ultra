@@ -40,6 +40,7 @@ import shutil
 import tempfile
 import threading
 import time
+import uuid
 import zlib
 from dataclasses import dataclass
 from typing import Any, Callable, Optional
@@ -456,13 +457,50 @@ class Journal:
 
     def record_change(self, path: str, pre: Optional[Head]) -> bool:
         """Registra ``path`` se os metadados mudaram desde ``pre`` (de ``snapshot``)."""
+        return self.record_change_with_receipt(path, pre) is not None
+
+    def record_change_with_receipt(
+        self, path: str, pre: Optional[Head]
+    ) -> Optional[dict[str, Any]]:
+        """Registra alteração e devolve a identidade exata do evento gravado."""
         if pre is None:
-            return False
+            return None
         current = read_head(path)
         if current is not None and current.mesmo_estado(pre):
+            return None
+        event_id = uuid.uuid4().hex
+        self._commit(os.path.abspath(path), pre, current, event_id=event_id)
+        return {
+            "event_id": event_id,
+            "after_hash": current.digest if current else "",
+        }
+
+    def refresh_after(self, path: str, event_id: str, expected_after_hash: str) -> bool:
+        """Atualiza só o evento identificado, se ainda tiver o hash esperado."""
+        current = read_head(path)
+        if current is None or not event_id:
             return False
-        self._commit(os.path.abspath(path), pre, current)
-        return True
+        chave = os.path.abspath(path)
+        with self._lock:
+            entries = ler_eventos(self.journal_path)
+            for entry in reversed(entries):
+                if (
+                    entry.get("event_id") != event_id
+                    or os.path.abspath(str(entry.get("path") or "")) != chave
+                    or entry.get("after_hash") != expected_after_hash
+                ):
+                    continue
+                entry["after_hash"] = current.digest
+                if current.rodape is not None:
+                    entry["after_rodape"] = _b64(current.rodape)
+                else:
+                    entry.pop("after_rodape", None)
+                texto = "".join(
+                    json.dumps(evento, ensure_ascii=False) + "\n" for evento in entries
+                )
+                _atomic_write_text(self.journal_path, texto)
+                return True
+        return False
 
     def _clear_pending(self, path: Optional[str] = None) -> None:
         alvos = [self._pending_path_for(path)] if path else self.pending_paths()
@@ -473,8 +511,11 @@ class Journal:
                 # Limpeza best-effort: o arquivo pode já ter sumido.
                 pass
 
-    def _commit(self, path: str, pre: Head, after: Optional[Head]) -> None:
+    def _commit(
+        self, path: str, pre: Head, after: Optional[Head], *, event_id: str = ""
+    ) -> None:
         entry = {
+            "event_id": event_id or uuid.uuid4().hex,
             "path": path,
             "kind": pre.kind,
             "before": self._before_dict(pre),
@@ -492,8 +533,8 @@ class Journal:
             "mtime_ns": pre.mtime_ns,
             "atime_ns": pre.atime_ns,
         }
-        append_line(self.journal_path, json.dumps(entry, ensure_ascii=False))
         with self._lock:
+            append_line(self.journal_path, json.dumps(entry, ensure_ascii=False))
             self.recorded += 1
 
 

@@ -1888,6 +1888,7 @@ def tag_flac(
                 "ENCODER",
                 "ENCODED-BY",
                 "ENCODED_BY",
+                *_CHAVES_BOOLEANAS,
                 *_chaves_removidas_por_toggle(settings),
             ),
         ),
@@ -2157,6 +2158,7 @@ def tag_mp3(
             remover_chaves=(
                 "ENCODER",
                 "TSSE",
+                *_CHAVES_BOOLEANAS,
                 *_chaves_removidas_por_toggle(settings),
             ),
             id3_v2_version=versao_id3,

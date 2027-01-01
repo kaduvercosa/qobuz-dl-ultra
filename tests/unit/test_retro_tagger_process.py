@@ -369,7 +369,7 @@ async def test_fallback_sem_resultado_vira_nao_encontrado(ambiente):
 async def test_sem_qobuz_mas_com_letra_nao_altera(ambiente):
     await ambiente(resposta_orig=None, estados=[_estado(has=True, sync=True)])
     assert _engine().chamadas == []
-    assert "o Qobuz não tem letra sincronizada" in ambiente.texto()
+    assert "Nenhuma fonte tem tradução sincronizada no idioma alvo" in ambiente.texto()
 
 
 async def test_sem_client_nao_consulta_qobuz(ambiente):
@@ -770,6 +770,7 @@ async def test_letra_de_fonte_inferior_e_trocada_pela_qobuz_bilingue(
                 source=origem,
             )
         ],
+        dry_run=True,
     )
     texto = ambiente.texto()
     assert len(_engine().chamadas) == 1
@@ -979,6 +980,88 @@ async def test_force_nao_rebaixa_bilingue_do_qobuz_por_original(ambiente):
     assert "Sem alterações" in ambiente.texto()
 
 
+async def test_pt_br_aceita_resposta_do_provedor_em_pt(ambiente):
+    _Engine.extra = {
+        "source": "Musixmatch",
+        "language": "en+pt",
+        "bilingual": True,
+        "synchronized": True,
+        "translation_kind": "humana",
+    }
+    try:
+        await ambiente(
+            resposta_orig=_orig("en"),
+            estados=[_estado(has=True, lang="en", sync=True, source="Qobuz")],
+            target="pt-BR",
+            dry_run=True,
+        )
+    finally:
+        _Engine.extra = {}
+
+    assert len(_engine().chamadas) == 1
+    assert "ganharam a tradução (bilíngue): 1" in ambiente.texto()
+
+
+async def test_force_bilingue_com_qobuz_tenta_fallback_sem_rebaixar(ambiente):
+    _Engine.extra = {
+        "source": "Musixmatch",
+        "language": "en+pt",
+        "bilingual": True,
+        "synchronized": True,
+        "translation_kind": "humana",
+    }
+    try:
+        await ambiente(
+            resposta_orig=_orig("en"),
+            estados=[
+                _estado(
+                    has=True,
+                    bilingue=True,
+                    lang="en+pt",
+                    sync=True,
+                    source="Qobuz",
+                )
+            ],
+            force=True,
+            dry_run=True,
+        )
+    finally:
+        _Engine.extra = {}
+
+    assert len(_engine().chamadas) == 1
+    assert "Sem alterações" in ambiente.texto()
+
+
+async def test_force_permite_provedor_da_mesma_prioridade(ambiente):
+    _Engine.extra = {
+        "source": "Musixmatch",
+        "language": "en+pt",
+        "bilingual": True,
+        "synchronized": True,
+        "translation_kind": "humana",
+    }
+    try:
+        await ambiente(
+            resposta_orig=_orig("en"),
+            estados=[
+                _estado(
+                    has=True,
+                    bilingue=True,
+                    lang="en+pt",
+                    sync=True,
+                    source="Musixmatch",
+                )
+            ],
+            force=True,
+            dry_run=True,
+        )
+    finally:
+        _Engine.extra = {}
+
+    (chamada,) = _engine().chamadas
+    assert chamada["better_than"] == 4
+
+
 # --------------------------------------------------------------------------
 # Qobuz recusando consultas (sobrou limite/indisponibilidade após os retries)
 # --------------------------------------------------------------------------
@@ -1117,7 +1200,11 @@ async def test_force_nao_aceita_fonte_pior_com_traducao_automatica(ambiente):
 
 
 async def test_force_aceita_mesma_fonte(ambiente):
-    _Engine.extra = {"source": "Musixmatch", "bilingual": False}
+    _Engine.extra = {
+        "source": "Musixmatch",
+        "bilingual": False,
+        "synchronized": True,
+    }
     try:
         await ambiente(
             resposta_orig=_orig("en", sync=False),

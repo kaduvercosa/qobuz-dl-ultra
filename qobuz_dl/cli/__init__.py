@@ -719,7 +719,7 @@ def _handle_tags_report(target_dir: str, destination: str) -> int:
 
 def _handle_tags_undo(arguments: Any, base_dir: str) -> int:
     """`tags --undo [ID]` e `tags --undo-list`. Não consulta o Qobuz. Devolve o exit code."""
-    from qobuz_dl import tags_journal
+    from qobuz_dl.tags import tags_journal
 
     runs = tags_journal.list_runs(base_dir)
 
@@ -3089,7 +3089,7 @@ class CliConfig:
     default_quality: str = "27"
     default_limit: str = "500"
     interactive_layout: str = "auto"
-    fetch_lyrics: bool = False
+    fetch_lyrics: bool = True
     legacy_charmap: bool = False
     no_credits_config: bool = False
     no_credits_flag: bool = False
@@ -3143,11 +3143,12 @@ def _load_cli_config(
     cfg.password = migracao.credenciais.password
 
     _startup_timing("leitura de config/keyring/migração", started)
-    # `lyrics` canônico manda; sem ele, o fetch_lyrics antigo (padrão False).
+    # `lyrics` canônico manda; sem ele, o fetch_lyrics antigo.
+    # Padrão ligado (letra LRC embutida): só `false` explícito desliga.
     cfg.fetch_lyrics = (
-        valor_bool(config, section, "lyrics", False)
+        valor_bool(config, section, "lyrics", True)
         if config.has_option(section, "lyrics")
-        else config.getboolean(section, "fetch_lyrics", fallback=False)
+        else config.getboolean(section, "fetch_lyrics", fallback=True)
     )
 
     directory_val = config.get(section, "directory", fallback=None)
