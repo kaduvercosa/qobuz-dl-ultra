@@ -1923,22 +1923,33 @@ def converter_letra_existente(
                             if ms == ms_ant and texto.strip()
                         ]
                 if not linhas_traducao and principal:
-                    tempos_principal: dict[str, list[int]] = {}
-                    for ms, texto in principal:
-                        tempos_principal.setdefault(_chave_texto_lrc(texto), []).append(
-                            ms
-                        )
+                    # Cursor sequencial: verso repetido sem tradução
+                    # consome a ocorrência dele; a tradução da 2ª
+                    # ocorrência não cai no tempo da 1ª.
+                    cursor = 0
                     for linha in estruturada.linhas:
-                        if linha.inicio_ms is None or not linha.traducao:
+                        if linha.inicio_ms is None:
                             continue
-                        fila = tempos_principal.get(_chave_texto_lrc(linha.texto))
-                        if not fila:
-                            linhas_traducao = []
-                            break
-                        linhas_traducao.append(
-                            f"{_marca(fila.pop(0))}"
-                            f"{_PALAVRA_RE.sub('', str(linha.traducao)).strip()}"
+                        chave = _chave_texto_lrc(linha.texto)
+                        posicao = next(
+                            (
+                                indice
+                                for indice in range(cursor, len(principal))
+                                if _chave_texto_lrc(principal[indice][1]) == chave
+                            ),
+                            None,
                         )
+                        if posicao is None:
+                            if linha.traducao:
+                                linhas_traducao = []
+                                break
+                            continue
+                        cursor = posicao + 1
+                        if linha.traducao:
+                            linhas_traducao.append(
+                                f"{_marca(principal[posicao][0])}"
+                                f"{_PALAVRA_RE.sub('', str(linha.traducao)).strip()}"
+                            )
                 substituta = "\n".join(linhas_traducao)
             if substituta and _tem_sincronia(substituta):
                 novas_tags[gravada["campo_nome"]] = substituta
@@ -1947,6 +1958,17 @@ def converter_letra_existente(
                 bilingue
                 and mesmo_idioma
                 and ("LYRICS" in novas_tags or bilingue_marcado_principal)
+                and estruturada is not None
+                and all(
+                    _cobertura_textos(
+                        linhas_lrc(str(novas_tags.get("LYRICS") or ""))
+                        if "LYRICS" in novas_tags
+                        else principal
+                    )[_chave_texto_lrc(str(linha.traducao))]
+                    >= 1
+                    for linha in estruturada.linhas
+                    if linha.traducao
+                )
             ):
                 novas_tags[gravada["campo_nome"]] = None
                 alteracoes.append("campo plain removido (bilíngue sincronizada)")
