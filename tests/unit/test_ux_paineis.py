@@ -190,6 +190,19 @@ class TestEscolhaDoModo:
         asyncio.run(cli._choose_tags_mode(args))
         assert pedidos == [] and not args.tags_only
 
+    def test_cancelamento_da_tarefa_cancela_sem_padrao(self, monkeypatch):
+        self._terminal(monkeypatch, asyncio.CancelledError())
+        args = self._args()
+        assert asyncio.run(cli._choose_tags_mode(args)) is False
+        assert not args.tags_only and not args.covers_only
+
+    def test_stdin_sem_isatty_nao_pergunta(self, monkeypatch):
+        pedidos = self._terminal(monkeypatch, "2")
+        monkeypatch.setattr(sys, "stdin", SimpleNamespace())
+        args = self._args()
+        assert asyncio.run(cli._choose_tags_mode(args)) is True
+        assert pedidos == []
+
     @pytest.mark.parametrize("flag", ["tags_only", "covers_only", "both"])
     def test_nao_pergunta_quando_o_modo_foi_dado(self, monkeypatch, flag):
         pedidos = self._terminal(monkeypatch, "2")

@@ -2184,25 +2184,82 @@ async def _retag_directory_impl(
         )
         return [primeira, *linhas[1:]]
 
-    def _bloqueado(indice: int) -> bool:
-        """Outro item não emitido ainda pode sair antes deste?"""
-        ordem_i = ordem_grupo[grupo_atual[indice]]
+    def _drenar_blocos() -> None:
+        """Emite os blocos prontos na ordem, sem custo cúbico.
+
+        Só o menor bloco pronto pode sair (se ele está bloqueado por
+        item não recebido, os seguintes também estão); os agregados
+        dos não recebidos são calculados uma vez por drenagem.
+        """
+        if not blocos_prontos:
+            return
         primeira_ordem = min(ordem_grupo.values(), default=1)
+        menor_ordem_nao_recebido = None
+        menor_indice_por_ordem: dict[int, int] = {}
+        sem_id_restantes = 0
+        menor_sem_id = None
         for outro in range(1, len(files) + 1):
-            if outro == indice or outro in blocos_emitidos:
-                continue
-            if outro in blocos_recebidos:
-                if (ordem_grupo[grupo_atual[outro]], outro) < (ordem_i, indice):
-                    return True
+            if outro in blocos_recebidos or outro in blocos_emitidos:
                 continue
             ordem_outro = ordem_grupo[grupo_inicial[outro]]
-            if ordem_outro < ordem_i or (ordem_outro == ordem_i and outro < indice):
-                return True
-            # Sem ID local, o álbum resolvido pode ser de grupo
-            # anterior (ou deste, vindo antes no lote).
-            if outro in sem_id_local and (ordem_i > primeira_ordem or outro < indice):
-                return True
-        return False
+            if (
+                menor_ordem_nao_recebido is None
+                or ordem_outro < menor_ordem_nao_recebido
+            ):
+                menor_ordem_nao_recebido = ordem_outro
+            atual = menor_indice_por_ordem.get(ordem_outro)
+            if atual is None or outro < atual:
+                menor_indice_por_ordem[ordem_outro] = outro
+            if outro in sem_id_local:
+                sem_id_restantes += 1
+                if menor_sem_id is None or outro < menor_sem_id:
+                    menor_sem_id = outro
+        while blocos_prontos:
+            indice = min(
+                blocos_prontos,
+                key=lambda i: (ordem_grupo[grupo_atual[i]], i),
+            )
+            ordem_i = ordem_grupo[grupo_atual[indice]]
+            bloqueado = (
+                menor_ordem_nao_recebido is not None
+                and (
+                    menor_ordem_nao_recebido < ordem_i
+                    or (
+                        menor_ordem_nao_recebido == ordem_i
+                        and menor_indice_por_ordem[ordem_i] < indice
+                    )
+                )
+            ) or (
+                sem_id_restantes > 0
+                and menor_sem_id is not None
+                and (ordem_i > primeira_ordem or menor_sem_id < indice)
+            )
+            if bloqueado:
+                return
+            painel_item, linhas_item = blocos_prontos.pop(indice)
+            blocos_emitidos.add(indice)
+            if painel_item is not None and painel_item[0] not in paineis_emitidos:
+                paineis_emitidos.add(painel_item[0])
+                if painel_item[1]:
+                    emitir(painel_item[1], linhas_item)
+                    continue
+            emitir(linhas_item)
+
+    async def _registrar_grupo(index, album_key) -> None:
+        """Identidade do álbum assim que resolvida, antes da capa.
+
+        Faixa sem ID local deixa de bloquear grupos aos quais não
+        pertence enquanto tags/capa ainda processam; a fila é
+        reavaliada na hora.
+        """
+        if not album_key:
+            return
+        async with trava_emissao:
+            grupo = f"album:{album_key}"
+            grupo_atual[index] = grupo
+            ordem_grupo[grupo] = min(ordem_grupo.get(grupo, index), index)
+            sem_id_local.discard(index)
+            _drenar_blocos()
 
     async def _bloco(index, name, status, detalhes=(), diffs=(), painel=None):
         """Bloco por faixa concluída, na ordem certa por álbum.
@@ -2230,29 +2287,13 @@ async def _retag_directory_impl(
             if index in blocos_recebidos:
                 return  # erro ao emitir não duplica o bloco do item
             blocos_recebidos.add(index)
+            sem_id_local.discard(index)
             if painel is not None and painel[0]:
                 grupo = f"album:{painel[0]}"
                 grupo_atual[index] = grupo
                 ordem_grupo[grupo] = min(ordem_grupo.get(grupo, index), index)
             blocos_prontos[index] = (painel, linhas)
-            while True:
-                prontos = [
-                    indice for indice in blocos_prontos if not _bloqueado(indice)
-                ]
-                if not prontos:
-                    return
-                indice = min(
-                    prontos,
-                    key=lambda i: (ordem_grupo[grupo_atual[i]], i),
-                )
-                painel_item, linhas_item = blocos_prontos.pop(indice)
-                blocos_emitidos.add(indice)
-                if painel_item is not None and painel_item[0] not in paineis_emitidos:
-                    paineis_emitidos.add(painel_item[0])
-                    if painel_item[1]:
-                        emitir(painel_item[1], linhas_item)
-                        continue
-                emitir(linhas_item)
+            _drenar_blocos()
 
     http_session = make_client(
         follow_redirects=True,
@@ -2454,6 +2495,9 @@ async def _retag_directory_impl(
             apple_diagnostic = None
             shared_cover = False  # True: o arquivo pertence ao álbum, não a esta faixa
             album_key = str(album.get("id") or "")
+            # Streaming: identidade conhecida já libera a fila de
+            # exibição, sem esperar tags/capa desta faixa.
+            await _registrar_grupo(index, album_key)
 
             apple_cover_url = apple_cover_source = apple_diagnostic = None
             album_cover_reused = False
