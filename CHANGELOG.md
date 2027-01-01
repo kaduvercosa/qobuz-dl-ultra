@@ -59,6 +59,76 @@ publicar, renomeie a seção para a nova versão e a data.
   sem identidade forte, a tolerância de duração recusa e TTML plain
   forte também recusa.
 
+- **Marcador 🅴 único (sem publicar):** faixa explícita leva
+  exatamente um `🅴` como **último token** do nome do arquivo e do
+  `TITLE`/`TITLESORT` — álbum, faixa avulsa, playlist e multi-disco
+  (padrão novo com `{explicit}`; template salvo antigo também ganha
+  um só) — e faixa limpa não mantém `🅴`/`[E]` final vindo do título
+  da API, sem duplicar quando ele já vem marcado; o `🅴` é sempre
+  o último token, independente de template customizado ou de onde
+  `{explicit}` esteja no formato — marcador antes da versão
+  (`X 🅴 (Remix)` → `X (Remix) 🅴` no `TITLE`/`TITLESORT`) ou no
+  meio do nome é movido p/ o fim, depois dos sufixos de
+  álbum/ID/ISRC/versão/qualidade
+  (`Artista - X (Álbum) [123] 🅴`), inclusive no truncamento e no
+  orçamento de caminho do Windows. `organize`
+  idempotente (`01. X 🅴` nunca vira `01. X 🅴 🅴`) e sem perder o
+  marcador quando só há `RATING=Explicit` ou só o `🅴` no `TITLE`;
+  `tags` online reconcilia e renomeia só o marcador (sidecars
+  junto, proteções contra destino ocupado/symlink, `--dry-run`
+  mostra e `--undo` devolve nome e tags; referências conhecidas em
+  `.m3u`/`.m3u8`/`.playlist_links.json` são reapontadas junto e
+  voltam no `--undo`, referência não migrável preserva o caminho, e
+  o plano da renomeação entra no diário antes de mover, p/
+  interrupção/cancelamento não deixar nome sem desfazer),
+  `tags --offline`
+  reconcilia TITLE×advisory do próprio arquivo sem inventar nem
+  rebaixar; existente sem marcador com prova forte de ID/ISRC é
+  adotado/renomeado em vez de baixar duplicado (sem ocupar destino
+  reservado por outra faixa em andamento), e duplicatas/sync
+  tratam título com e sem marcador como o mesmo. O `organize`
+  também reaponta as referências de playlist das faixas movidas
+  (plano, diário e `--undo` juntos, inclusive troca de nomes
+  `X`/`X 🅴` e `--undo` repetido sem trocar as entradas de novo;
+  referência não migrável bloqueia o álbum), a adoção de existente
+  reaponta a playlist antiga junto (não migrável reaproveita no
+  caminho atual) e cópia inferior à qualidade real do stream
+  entregue (formato/bits/taxa: 24/96 não bloqueia 24/192) não pula
+  o upgrade, template com separador colado
+  (`{track_title}-[{isrc}]`, `{track_title}_{isrc}`,
+  `{track_title}-{track_id}`) não duplica o marcador, sidecar de
+  faixas que só diferem na caixa (`Faixa`/`faixa`) pareia pela
+  grafia exata sem perder letra, candidatos de playlist e nome
+  alternativo de colisão respeitam o teto do Windows medido em
+  unidades UTF-16 (🅴 vale 2), capa do álbum
+  (`cover.jpg`) nunca vira sidecar de faixa chamada `Cover`, o
+  offline canonicaliza todos os valores do `TITLE` (original +
+  traduzido) e o M3U gerado inclui a faixa reconhecida pelo sync
+  por título+artista sem marcador; URL de streaming em playlist
+  movida é preservada (não vira caminho local), colisão em pasta
+  longa do Windows preserva o ``(2)`` ou falha com erro claro sem
+  travar, e o diário do `organize` registra cada playlist
+  reapontada (hash antes/depois) p/ interrupção no meio do lote
+  reconciliar e `--undo` com falha de referência ficar parcial e
+  repetir só o reapontamento (undo parcial com faixa bloqueada registra progresso por playlist×faixa e a repetição corrige a referência que faltava, sem recalcular as já corrigidas); playlist já restaurada pelo
+  rollback (hash de antes) não é invertida de novo no `--undo`,
+  nome local com dois-pontos (`Intro: Live.flac`) reaponta como
+  caminho (streaming `https:`/`spotify:` intacto, inclusive URL
+  com espaço literal; arquivo local ambíguo existente fora do
+  mapa, `Data: Live.wav`, recalcula p/ a pasta nova), playlist
+  movida bloqueada no `--undo` por cópia na origem fica pendente
+  sem corromper a cópia e o progresso por playlist fica no
+  diário p/ a nova tentativa não reverter a já restaurada, troca de pastas de álbuns com playlists de
+  mesmo nome desfaz sem confundir o conteúdo da outra (hash só no
+  caminho atual da própria playlist), a letra anexa
+  no booklet pelo mesmo nome canônico da geração (`Álbum [E]` →
+  `Álbum 🅴 - Tracklist.txt`, legado cru só como reserva) e
+  `{album_title_base}`/`{album_version}` do `folder_format`
+  preservam o álbum gravado (pasta não muda pelo marcador da
+  faixa). Busca/tracklist também
+  saem com `🅴` final (`[E]` nunca é saída nova, só legado
+  deduplicado/movido p/ `🅴`); pasta e COMMENT não mudam.
+
 - **Linha viva única da demora/etapa (sem publicar):** o vigia do
   núcleo não escreve mais direto no terminal disputando a linha com
   o vigia local (um apagava a linha do outro e a permanente saía
