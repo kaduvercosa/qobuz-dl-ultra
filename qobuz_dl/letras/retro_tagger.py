@@ -1469,6 +1469,26 @@ def _aplicar_derivados_sem_trava(
                         ),
                     )
                 alterou = alterou or bool(resultado.alterou)
+                if layout == "separadas" and (
+                    "lyrics_separate_translation" not in parametros
+                ):
+                    # Núcleo anterior ao #123 deriva a principal
+                    # juntas de novo; a conversão local reaplica
+                    # separadas (principal só original, campo só
+                    # tradução) sem desfazer sidecar/TTML.
+                    _alt, _texto_reconv = converter_letra_existente(
+                        caminho,
+                        formato=str(formato or "lrc"),
+                        local=str(local or "embutida"),
+                        word_sync=word_sync,
+                        idioma_alvo=str(
+                            getattr(settings, "lyrics_translation_lang", "pt-BR") or ""
+                        ),
+                        layout=layout,
+                        forcar=forcar,
+                        migrar_layout=True,
+                    )
+                    alterou = alterou or _alt
                 texto_derivados = _texto(resultado)
                 if texto_derivados and texto_derivados not in partes:
                     partes.append(texto_derivados)

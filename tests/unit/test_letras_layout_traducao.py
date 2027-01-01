@@ -552,3 +552,60 @@ def test_campo_plain_sequencia_vence_horario_exato(tmp_path):
     _converter(caminho, layout="separadas")
     campo = _tags(caminho)["LYRICS-PT"][0]
     assert "[00:01.00]repete" in campo
+
+
+def test_separadas_alternativa_plain_bloqueia(tmp_path):
+    caminho = _flac(
+        tmp_path,
+        {
+            "LYRICS": JUNTAS,
+            "LYRICS_LANG": "en+pt",
+            "LYRICS-PT": "Alô, mundo!\nSegunda linha\n",
+        },
+    )
+    _converter(caminho, layout="separadas", forcar=True)
+    tags = _tags(caminho)
+    assert tags["LYRICS-PT"] == ["Alô, mundo!\nSegunda linha\n"]
+    assert "Olá mundo" in tags["LYRICS"][0]
+
+
+def test_separadas_variante_de_escrita(tmp_path):
+    juntas = "[00:01.00]Hello\n[00:01.00]你好\n"
+    caminho = _flac(tmp_path, {"LYRICS": juntas, "LYRICS_LANG": "en+zh-hant"})
+    _converter(caminho, layout="separadas", forcar=True, idioma_alvo="zh-hant")
+    tags = _tags(caminho)
+    assert "LYRICS-ZH-HANT" in tags
+    assert "LYRICS-ZH" not in tags
+
+
+def test_juntas_force_multivalor_remove_so_duplicata(tmp_path):
+    from mutagen.flac import FLAC
+
+    caminho = _flac(tmp_path, {"LYRICS": JUNTAS, "LYRICS_LANG": "en+pt"})
+    audio = FLAC(caminho)
+    audio["LYRICS-PT"] = [TRADUCAO, "[00:01.00]Tradução manual\n"]
+    audio.save()
+    _converter(caminho, forcar=True)
+    assert _tags(caminho)["LYRICS-PT"][0].strip() == "[00:01.00]Tradução manual"
+
+
+def test_marca_preserva_milissegundos():
+    from qobuz_dl.letras.conversao_lrc import _marca
+
+    assert _marca(1234) == "[00:01.234]"
+    assert _marca(1230) == "[00:01.23]"
+
+
+def test_completar_real_nao_troca_separadas_da_compat(tmp_path):
+    from qobuz_dl.config_cmd import _completar
+
+    for conteudo in (
+        "[qobuz]\nlyrics_separate_translation = true\n",
+        "[DEFAULT]\nlyrics_separate_translation = true\n[qobuz]\n",
+    ):
+        arquivo = tmp_path / "config.ini"
+        arquivo.write_text(conteudo, encoding="utf-8")
+        cfg = configparser.ConfigParser()
+        cfg.read(arquivo, encoding="utf-8")
+        assert _completar(str(arquivo), cfg, True) == 0
+        assert "lyrics_translation_layout" not in arquivo.read_text(encoding="utf-8")

@@ -514,8 +514,20 @@ def _completar(
     except OSError as erro:
         ui.error(f"Não consegui ler o config.ini: {erro}")
         return 1
+    extras = EXTRAS_QOBUZ
+    if cfg.has_option(secao, "lyrics_separate_translation"):
+        # Compat já gravada (seção ou DEFAULT) manda na leitura;
+        # completar juntas por cima trocaria separadas sem escolha.
+        from dataclasses import replace as _replace
+
+        extras = tuple(
+            _replace(chave, completavel=False)
+            if chave.nome == "lyrics_translation_layout"
+            else chave
+            for chave in EXTRAS_QOBUZ
+        )
     try:
-        acrescentadas = _completar_nucleo(config_file, secao, extras=EXTRAS_QOBUZ)
+        acrescentadas = _completar_nucleo(config_file, secao, extras=extras)
     except ErroConfig as erro:
         ui.error(f"Não alterei nada: {erro}")
         return 1

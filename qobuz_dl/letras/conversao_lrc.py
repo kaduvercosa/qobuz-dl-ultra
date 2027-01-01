@@ -113,6 +113,10 @@ def _offset_colapsou_versos(texto: str) -> bool:
 
 def _marca(ms: int) -> str:
     ms = max(0, int(ms))
+    if ms % 10:
+        # Precisão de ms preservada: truncar p/ centésimos mudava
+        # o tempo e a duplicata exata deixava de ser exata.
+        return f"[{ms // 60000:02d}:{(ms % 60000) / 1000:06.3f}]"
     return f"[{ms // 60000:02d}:{(ms % 60000) / 1000:05.2f}]"
 
 
@@ -1140,14 +1144,18 @@ def _remover_campo_exato(file_path: str, *, word_sync: bool) -> bool:
             )
             if not plano:
                 # Sem idioma gravado o plano do núcleo não prova;
-                # a prova local (valor único exatamente igual aos
-                # pares da principal) continua valendo.
-                if sum(len(lista) for lista in valores.values()) != 1:
+                # a prova local continua valendo: filtra só os
+                # valores exatamente iguais à tradução da
+                # principal e regrava os restantes (multivalor
+                # incluso), sem tocar outro campo/idioma.
+                novas_locais: dict[str, Any] = {}
+                for nome, lista in valores.items():
+                    restantes = [v for v in lista if not _campo_exato(v, traducao)]
+                    if len(restantes) != len(lista):
+                        novas_locais[nome] = restantes or None
+                if not novas_locais:
                     return False
-                nome, lista = next(iter(valores.items()))
-                if not _campo_exato(lista[0], traducao):
-                    return False
-                return _gravar_tags_letra(file_path, {nome: None})
+                return _gravar_tags_letra(file_path, novas_locais)
             restantes = {
                 chave: plano.get(chave, lista) for chave, lista in campos.items()
             }
@@ -1178,13 +1186,16 @@ def _remover_campo_exato(file_path: str, *, word_sync: bool) -> bool:
         except Exception as exc:
             logger.debug("Remoção exata do campo falhou em %s: %s", file_path, exc)
             return False
-    # Ponte local (núcleo antigo): só valor único, exatamente igual.
-    if sum(len(lista) for lista in valores.values()) != 1:
+    # Ponte local (núcleo antigo): filtra só os valores
+    # exatamente iguais e regrava os restantes.
+    novas_locais = {}
+    for nome, lista in valores.items():
+        restantes = [v for v in lista if not _campo_exato(v, traducao)]
+        if len(restantes) != len(lista):
+            novas_locais[nome] = restantes or None
+    if not novas_locais:
         return False
-    nome, lista = next(iter(valores.items()))
-    if not _campo_exato(lista[0], traducao):
-        return False
-    return _gravar_tags_letra(file_path, {nome: None})
+    return _gravar_tags_letra(file_path, novas_locais)
 
 
 def converter_letra_existente(
@@ -1690,14 +1701,32 @@ def converter_letra_existente(
                 idioma_trad = idioma_principal
         if pares is not None and idioma_trad and pode_migrar:
             linhas_original_sep, linhas_traducao_sep = pares
-            sufixo = idioma_trad.split("-")[0].upper()
+            partes_trad = idioma_trad.split("-")
+            sufixo = (
+                idioma_trad.upper()
+                if len(partes_trad) > 1 and len(partes_trad[1]) == 4
+                else partes_trad[0].upper()
+            )
             nome_campo = f"LYRICS-{sufixo}"
             valores = _valores_campo(file_path)
             existentes = valores.get(nome_campo, [])
             sincronizados = [v for v in existentes if _tem_sincronia(v)]
-            alternativa = any(
-                not _campo_exato(valor, linhas_traducao_sep) for valor in sincronizados
-            )
+            cobertura_trad = _cobertura_textos(linhas_traducao_sep)
+
+            def _valor_coberto(valor: str) -> bool:
+                if _tem_sincronia(valor):
+                    return _campo_exato(valor, linhas_traducao_sep)
+                plain = [
+                    (0, linha.strip())
+                    for linha in valor.splitlines()
+                    if linha.strip() and not _META_RE.match(linha.strip())
+                ]
+                return bool(plain) and all(
+                    cobertura_trad[texto] >= quantidade
+                    for texto, quantidade in _cobertura_textos(plain).items()
+                )
+
+            alternativa = any(not _valor_coberto(v) for v in existentes)
             # Cobertura sem perda: o original novo precisa cobrir
             # todos os versos sincronizados já na principal
             # (ocorrências repetidas inclusive); fonte parcial
