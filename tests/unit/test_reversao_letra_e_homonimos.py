@@ -152,6 +152,9 @@ def ambiente_retro(tmp_path, monkeypatch):
 async def test_rejeitada_nao_fica_em_mp3_so_com_id3v1(
     tmp_path, ambiente_retro, monkeypatch
 ):
+    # Isola o rollback da candidata: este caso não executa normalização local
+    # (coberta separadamente), então a rejeição não deve criar um ID3v2.
+    monkeypatch.setattr(rt, "_aplicar_derivados_sem_trava", lambda *a, **k: (False, ""))
     caminho = tmp_path / "Faixa.mp3"
     original = _mp3_so_id3v1()
     caminho.write_bytes(original)
@@ -479,20 +482,21 @@ def test_download_completo_prefere_pasta_confirmada_do_encarte(tmp_path):
 
 
 def test_snapshot_mesclado_preserva_destino_do_outro_formato():
-    # Merge por destino: .lrc que o outro formato gravou depois dos
-    # derivados (humana) fica; .ttml intocado volta ao pré-derivados.
+    # O snapshot base já contém a normalização local. O .lrc que o
+    # outro formato gravou depois (humana) fica; o TTML derivado pelo
+    # núcleo volta ao estado anterior a esse derivado.
     from qobuz_dl import lyrics_journal as lj
 
-    pre = lj.Snapshot(None, (True, b"automatica"), (True, b"ttml antes"))
-    pos = lj.Snapshot(None, (True, b"automatica"), (True, b"ttml derivados"))
-    atual = lj.Snapshot(None, (True, b"humana"), (True, b"ttml derivados"))
-    alvo = rt._snapshot_mesclado(pre, pos, atual)
+    normalizada = lj.Snapshot(None, (True, b"lrc normalizada"), (False, None))
+    pos = lj.Snapshot(None, (True, b"lrc normalizada"), (True, b"ttml derivado"))
+    atual = lj.Snapshot(None, (True, b"humana"), (True, b"ttml derivado"))
+    alvo = rt._snapshot_mesclado(normalizada, pos, atual)
     assert alvo.lrc == (True, b"humana")
-    assert alvo.ttml == (True, b"ttml antes")
+    assert alvo.ttml == (False, None)
     # Sem mexida depois dos derivados: volta tudo ao pré.
-    alvo2 = rt._snapshot_mesclado(pre, pos, pos)
-    assert alvo2.lrc == (True, b"automatica")
-    assert alvo2.ttml == (True, b"ttml antes")
+    alvo2 = rt._snapshot_mesclado(normalizada, pos, pos)
+    assert alvo2.lrc == (True, b"lrc normalizada")
+    assert alvo2.ttml == (False, None)
 
 
 def test_reverter_derivados_nao_apaga_humana_do_outro_formato(tmp_path):
@@ -510,9 +514,80 @@ def test_reverter_derivados_nao_apaga_humana_do_outro_formato(tmp_path):
     assert "ola humana" in lrc.read_text(encoding="utf-8")
 
 
+def test_undo_preserva_lrc_compartilhado_entre_dois_eventos(tmp_path):
+    from qobuz_dl import lyrics_journal as lj
+
+    flac = tmp_path / "Faixa.flac"
+    mp3 = tmp_path / "Faixa.mp3"
+    original_flac = _flac_minimo(b"LYRICS=word sync")
+    original_mp3 = _mp3_so_id3v1()
+    flac.write_bytes(original_flac)
+    mp3.write_bytes(original_mp3)
+    lrc = tmp_path / "Faixa.lrc"
+    lrc.write_bytes(b"original\n")
+    config = str(tmp_path / "config")
+    diario = lj.LyricsJournal.create(config, str(tmp_path))
+
+    # Primeiro evento: derivados do FLAC mudam A -> B.
+    antes_flac = diario.snapshot(str(flac))
+    flac.write_bytes(_flac_minimo(b"LYRICS=derivada"))
+    lrc.write_bytes(b"derivada\n")
+    mudou, recibo_flac = diario.record_with_receipt(str(flac), antes_flac)
+    assert mudou
+
+    # Segundo evento: a faixa MP3, com o mesmo nome, grava B -> C.
+    antes_mp3 = diario.snapshot(str(mp3))
+    mp3.write_bytes(_id3v2_com_letra(b"traducao aceita") + AUDIO)
+    lrc.write_bytes(b"traducao aceita\n")
+    mudou, _recibo_mp3 = diario.record_with_receipt(str(mp3), antes_mp3)
+    assert mudou
+
+    # A candidata do FLAC é rejeitada: reverte só o áudio; o LRC C é
+    # preservado, então o evento A -> B não pode ganhar o hash de C.
+    flac.write_bytes(_flac_minimo(b"LYRICS=normalizada"))
+    assert lrc.read_bytes() == b"traducao aceita\n"
+    assert diario.refresh_after(str(flac), recibo_flac, {"head"})
+
+    resultado = lj.undo(config, run_id=diario.run_id)
+    assert resultado is not None
+    assert resultado["restored"] == 2 and resultado["changed_since"] == 0
+    assert resultado["lrc_restored"] == 2
+    assert resultado["lrc_changed_since"] == 0
+    assert flac.read_bytes() == original_flac
+    assert mp3.read_bytes() == original_mp3
+    assert lrc.read_bytes() == b"original\n"
+
+
+def test_atualizar_hash_do_audio_nao_apaga_diario_lrc_se_leitura_falhar(
+    tmp_path, monkeypatch
+):
+    from qobuz_dl import lyrics_journal as lj
+
+    audio = tmp_path / "Faixa.flac"
+    audio.write_bytes(_flac_minimo(b"LYRICS=antes"))
+    lrc = tmp_path / "Faixa.lrc"
+    lrc.write_bytes(b"antes\n")
+    config = str(tmp_path / "config")
+    diario = lj.LyricsJournal.create(config, str(tmp_path))
+    snap = diario.snapshot(str(audio))
+    audio.write_bytes(_flac_minimo(b"LYRICS=depois"))
+    lrc.write_bytes(b"depois\n")
+    mudou, recibo = diario.record_with_receipt(str(audio), snap)
+    assert mudou
+
+    log_lrc = os.path.join(diario.journal.run_dir, lj.LRC_LOG)
+    with open(log_lrc, "rb") as handle:
+        eventos_originais = handle.read()
+    monkeypatch.setattr(lj, "_read_entries", lambda _run_dir: [])
+
+    assert diario.refresh_after(str(audio), recibo, {"head", "lrc"})
+    with open(log_lrc, "rb") as handle:
+        assert handle.read() == eventos_originais
+
+
 def test_derivados_com_snapshots_roda_sob_a_trava_do_lrc(tmp_path, monkeypatch):
-    # Pré/derivados/pós atômicos: durante os derivados a trava do
-    # .lrc compartilhado está segurada (o outro formato espera).
+    # A normalização local fica como base; os derivados provisórios são
+    # revertidos sem desfazer a normalização. Tudo ocorre sob a trava do .lrc.
     flac = tmp_path / "Faixa.flac"
     flac.write_bytes(_flac_minimo())
     lrc = tmp_path / "Faixa.lrc"
@@ -521,20 +596,27 @@ def test_derivados_com_snapshots_roda_sob_a_trava_do_lrc(tmp_path, monkeypatch):
     lrc.write_bytes(b"automatica\n")
     trava_livre_durante = []
 
-    def derivados_falsos(file_path, settings, journal=None):
+    def derivados_falsos(
+        file_path, settings, journal=None, snapshot_intermediario=None, receipt_out=None
+    ):
         trava = rt._trava_do_lrc(file_path)
         livre = trava.acquire(blocking=False)
         trava_livre_durante.append(livre)
         if livre:
             trava.release()
+        lrc.write_bytes(b"normalizada\n")
+        if snapshot_intermediario is not None:
+            snapshot_intermediario.append(rt._snapshot_letra(file_path))
         lrc.write_bytes(b"derivados\n")
         return True, "arquivo .lrc"
 
     monkeypatch.setattr(rt, "_aplicar_derivados_sem_trava", derivados_falsos)
-    alterou, _texto, snap_pre, snap_pos = rt._aplicar_derivados_com_snapshots(
+    alterou, _texto, snap_base, snap_pos, _recibo = rt._aplicar_derivados_com_snapshots(
         str(flac), SimpleNamespace()
     )
     assert alterou
     assert trava_livre_durante == [False]
-    assert snap_pre.lrc == (True, b"automatica\n")
+    assert snap_base.lrc == (True, b"normalizada\n")
     assert snap_pos.lrc == (True, b"derivados\n")
+    rt._reverter_derivados_mesclado(str(flac), snap_base, snap_pos)
+    assert lrc.read_bytes() == b"normalizada\n"
