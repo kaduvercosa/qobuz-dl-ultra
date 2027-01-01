@@ -46,7 +46,15 @@ no PyPI e o que a `master` tem além da tag (na última sincronização,
   compartilhada com o tidal, então mudança de esquema/nome afeta os dois.
 - **Letras**: a cascata do núcleo inclui fonte só do Qobuz; formato/local
   e tradução seguem o desenho comum (`lyrics_format` x `lyrics_location`,
-  padrão LRC embutida, `lyrics_word_sync=false` em todos os modos
+  padrão LRC embutida, `lyrics_translation_layout=juntas` padrão
+  (principal intercalada mesmo timestamp, padrão de fato dos
+  players/Neutron, sem campo duplicado; separadas opt-in com aviso
+  -- nenhum player comum lê `LYRICS-<LANG>`, tradução invisível na
+  maioria; sidecar `.lrc` juntas, TTML tradução no cabeçalho;
+  compat `lyrics_separate_translation`, layout explícito vence;
+  migração só `--force`/entrega nova, juntas+force remove só
+  duplicata exata preservando alternativa),
+  `lyrics_word_sync=false` em todos os modos
   (ausência/exemplo/docs; `true` explícito preservado), só letra
   sincronizada como regra absoluta (plain nunca entra; `false`
   antigo/flag legada sem efeito, upgrade seguro só no mesmo

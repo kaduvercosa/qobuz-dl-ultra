@@ -79,6 +79,24 @@ def _bool_setting(valor: Any, padrao: bool = False) -> bool:
     return padrao if valor is None else bool(valor)
 
 
+def _layout_traducao(settings: Any) -> str:
+    """Layout efetivo: juntas (padrão) ou separadas (opt-in).
+
+    Settings antiga sem o layout cai na compatibilidade do núcleo
+    (``lyrics_separate_translation``); layout explícito vence.
+    """
+    layout = (
+        str(getattr(settings, "lyrics_translation_layout", "") or "").strip().lower()
+    )
+    if layout in ("juntas", "separadas"):
+        return layout
+    return (
+        "separadas"
+        if _bool_setting(getattr(settings, "lyrics_separate_translation", False))
+        else "juntas"
+    )
+
+
 def _primeiro_tag(tags: Any, *chaves: str) -> str:
     for chave in chaves:
         valores = tags.get(chave) or []
@@ -1219,14 +1237,22 @@ def _aplicar_derivados_da_letra(
     *,
     dry_run: bool = False,
     journal: Any = None,
+    forcar: bool = False,
 ) -> tuple[bool, str]:
-    """Derivados sob a trava do ``.lrc`` (dry-run roda em cópia)."""
+    """Derivados sob a trava do ``.lrc`` (dry-run roda em cópia).
+
+    ``forcar`` é o ``--force``: migra a representação da tradução
+    p/ o layout atual (juntas remove só a duplicata exata do campo;
+    separadas separa a principal) preservando alternativa.
+    """
     if dry_run:
         return _aplicar_derivados_sem_trava(
-            file_path, settings, dry_run=True, journal=journal
+            file_path, settings, dry_run=True, journal=journal, forcar=forcar
         )
     with _trava_do_lrc(file_path):
-        return _aplicar_derivados_sem_trava(file_path, settings, journal=journal)
+        return _aplicar_derivados_sem_trava(
+            file_path, settings, journal=journal, forcar=forcar
+        )
 
 
 def _aplicar_derivados_sem_trava(
@@ -1237,6 +1263,7 @@ def _aplicar_derivados_sem_trava(
     journal: Any = None,
     snapshot_intermediario: list[Any] | None = None,
     receipt_out: list[Any] | None = None,
+    forcar: bool = False,
 ) -> tuple[bool, str]:
     """Completa destinos formato x local da letra já gravada, sem rede.
 
@@ -1246,7 +1273,10 @@ def _aplicar_derivados_sem_trava(
     e sidecar existente é usado/completado conforme o destino --
     sem tocar destino fora da escolha e sem apagar TTML/campo.
     Depois o ``aplicar_derivados_letra`` do núcleo acrescenta o que
-    ainda falta (campo ``LYRICS-<LANG>``, ``LYRICS_TTML``, sidecars).
+    ainda falta (``LYRICS_TTML``, sidecars e, só nas separadas,
+    campo ``LYRICS-<LANG>``). Layout juntas (padrão) não cria campo
+    duplicado; separadas (opt-in) é principal só original + campo
+    só tradução. Migração entre layouts só com ``forcar``.
     Idempotente; ``dry_run`` aplica numa cópia temporária (com os
     sidecars) e só reporta. Com ``journal``, snapshot/record cobrem
     metadados e sidecars p/ o ``--undo``. Devolve ``(alterou, texto)``.
@@ -1278,6 +1308,10 @@ def _aplicar_derivados_sem_trava(
             partes.append("principal LRC derivada do TTML embutido")
         if getattr(resultado, "campo_acrescentado", False):
             partes.append(f"campo {resultado.campo_traducao}")
+        if getattr(resultado, "campo_removido", False):
+            partes.append("campo duplicado exato removido (juntas)")
+        if getattr(resultado, "principal_atualizada", False):
+            partes.append("principal no layout atual")
         if getattr(resultado, "ttml_embutido_acrescentado", False):
             partes.append("TTML embutido (LYRICS_TTML)")
         if getattr(resultado, "lrc_acrescentado", False):
@@ -1307,12 +1341,14 @@ def _aplicar_derivados_sem_trava(
         )
         metadados: dict[str, bool] = {}
         # Núcleo antigo sem only_synced não é chamado p/ derivados;
-        # a conversão local cria o campo ausente no lugar dele.
-        criar_campo = aplicar_derivados_letra is None
+        # a conversão local cria o campo ausente no lugar dele --
+        # só nas separadas (juntas nunca ganha campo duplicado).
+        layout = _layout_traducao(settings)
+        criar_campo = aplicar_derivados_letra is None and layout == "separadas"
         if aplicar_derivados_letra is not None:
             try:
                 parametros = inspect.signature(aplicar_derivados_letra).parameters
-                criar_campo = not (
+                criar_campo = layout == "separadas" and not (
                     "only_synced_lyrics" in parametros
                     or any(
                         parametro.kind is inspect.Parameter.VAR_KEYWORD
@@ -1320,7 +1356,7 @@ def _aplicar_derivados_sem_trava(
                     )
                 )
             except (TypeError, ValueError):
-                criar_campo = True
+                criar_campo = layout == "separadas"
         alterou_conversao, texto_conversao = converter_letra_existente(
             caminho,
             formato=str(formato or "lrc"),
@@ -1332,6 +1368,8 @@ def _aplicar_derivados_sem_trava(
             only_synced=True,  # regra absoluta: false antigo não reabre plain
             metadados=metadados,
             criar_campo_ausente=criar_campo,
+            layout=layout,
+            forcar=forcar,
         )
         # TTML criado pela conversão local recebe a mesma correção de
         # idioma do derivado do núcleo (PT rotulado en -> pt-BR); o que
@@ -1373,6 +1411,7 @@ def _aplicar_derivados_sem_trava(
                     for parametro in parametros.values()
                 )
             except (TypeError, ValueError):
+                parametros = {}  # type: ignore[assignment]
                 suporta_word_sync = False
             if not suporta_only_synced:
                 # Núcleo antigo sem a restrição copiaria TTML/sidecar
@@ -1396,6 +1435,15 @@ def _aplicar_derivados_sem_trava(
                     kwargs_derivados["lyrics_word_sync"] = word_sync
                 if suporta_only_synced:
                     kwargs_derivados["only_synced_lyrics"] = True
+                # Layout/forçar só p/ núcleo que conhece (PR123+);
+                # núcleo antigo recebe a ponte local já aplicada
+                # pela conversão acima, sem erro.
+                if "lyrics_separate_translation" in parametros:
+                    kwargs_derivados["lyrics_separate_translation"] = (
+                        layout == "separadas"
+                    )
+                if "forcar" in parametros:
+                    kwargs_derivados["forcar"] = forcar
                 resultado = aplicar_derivados_letra(caminho, **kwargs_derivados)
                 if not ttml_emb_antes or not ttml_arq_antes:
                     _corrigir_ttml_derivado(
@@ -1552,7 +1600,7 @@ def _snapshot_letra(file_path: str) -> Any:
 
 
 def _aplicar_derivados_com_snapshots(
-    file_path: str, settings: Any, journal: Any = None
+    file_path: str, settings: Any, journal: Any = None, forcar: bool = False
 ) -> tuple[bool, str, Any, Any, Any]:
     """Normalização/derivados + snapshots num job só, sob a trava do .lrc.
 
@@ -1578,6 +1626,7 @@ def _aplicar_derivados_com_snapshots(
             journal=journal,
             snapshot_intermediario=intermediarios,
             receipt_out=recibos,
+            forcar=forcar,
         )
         try:
             snap_pos = _snapshot_letra(file_path)
@@ -2961,6 +3010,9 @@ async def process_retroactive_lyrics_async(
                                 or ""
                             ),
                             only_synced=True,
+                            layout=_layout_traducao(settings),
+                            forcar=force,
+                            migrar_layout=True,
                         )
                     if (
                         res.get("success")
@@ -3345,6 +3397,7 @@ async def process_retroactive_lyrics_async(
                     settings,
                     dry_run=dry_run,
                     journal=None if dry_run else journal,
+                    forcar=True,
                 )
                 if derivados_alterou and status != "SEM ALTERAÇÃO":
                     stats["not_found"] = max(0, stats["not_found"] - 1)

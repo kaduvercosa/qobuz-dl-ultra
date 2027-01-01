@@ -1,0 +1,419 @@
+"""Layout da tradução: juntas (padrão) x separadas (opt-in).
+
+Juntas é o padrão de fato dos players: original e tradução
+intercalados em ``LYRICS`` no mesmo timestamp, campo canônico, sem
+``LYRICS-<LANG>`` duplicado -- nenhum player comum lê o campo.
+Separadas é opt-in com aviso: ``LYRICS`` só original e
+``LYRICS-<LANG>`` só tradução, invisível na maioria dos players
+(no Neutron, só o original). Migração entre layouts só com
+``--force``/entrega nova; sem force o existente fica e o upgrade
+sincronizado/idioma-alvo já nasce no layout. ``--force`` em juntas
+remove só a duplicata exatamente igual à tradução da principal,
+preservando alternativa diferente, outro idioma, multivalor
+restante e word-sync só no campo.
+"""
+
+import configparser
+import os
+from types import SimpleNamespace
+
+import pytest
+from mutagen.flac import FLAC
+from mutagen.id3 import ID3, TXXX, USLT
+
+from qobuz_dl import config_cmd
+from qobuz_dl.config_padroes import CONFIG_PADROES, TABELA, preencher
+from qobuz_dl.letras import conversao_lrc, retro_tagger
+from qobuz_dl.settings import (
+    QobuzDLSettings,
+    normalizar_layout_traducao,
+    resolver_lyrics_translation_layout,
+)
+
+from .test_metadata_tagging import _flac_minimo
+
+pytestmark = pytest.mark.unit
+
+ORIGINAL = "[00:01.00]Hello world\n[00:05.00]Second line\n"
+TRADUCAO = "[00:01.00]Olá mundo\n[00:05.00]Segunda linha\n"
+JUNTAS = (
+    "[00:01.00]Hello world\n[00:01.00]Olá mundo\n"
+    "[00:05.00]Second line\n[00:05.00]Segunda linha\n"
+)
+ALTERNATIVA = "[00:01.00]Olá, mundo!\n[00:05.00]Outra segunda linha\n"
+
+
+def _flac(tmp_path, tags=None, nome="faixa.flac"):
+    caminho = _flac_minimo(tmp_path / nome)
+    audio = FLAC(caminho)
+    audio["TITLE"] = ["Faixa"]
+    for chave, valor in (tags or {}).items():
+        audio[chave] = valor if isinstance(valor, list) else [valor]
+    audio.save()
+    return caminho
+
+
+def _tags(caminho):
+    audio = FLAC(caminho)
+    return {chave.upper(): list(valores) for chave, valores in audio.items()}
+
+
+def _converter(caminho, **kwargs):
+    kwargs.setdefault("formato", "lrc")
+    kwargs.setdefault("local", "embutida")
+    return conversao_lrc.converter_letra_existente(caminho, **kwargs)
+
+
+def _config(valores=None):
+    cfg = configparser.ConfigParser(interpolation=None)
+    cfg["qobuz"] = valores or {}
+    return cfg
+
+
+# ------------------------------------------------------------------ config
+def test_padrao_juntas_e_compatibilidade():
+    settings = QobuzDLSettings()
+    assert settings.lyrics_translation_layout == "juntas"
+    assert settings.lyrics_separate_translation is False
+    assert CONFIG_PADROES["lyrics_translation_layout"] == "juntas"
+    assert TABELA["lyrics_translation_layout"].opcoes == ("juntas", "separadas")
+    # Compatibilidade do núcleo nos kwargs.
+    assert (
+        QobuzDLSettings(lyrics_separate_translation=True).lyrics_translation_layout
+        == "separadas"
+    )
+    # Layout explícito vence a compatibilidade.
+    assert (
+        QobuzDLSettings(
+            lyrics_translation_layout="juntas", lyrics_separate_translation=True
+        ).lyrics_separate_translation
+        is False
+    )
+    with pytest.raises(ValueError, match="juntas, separadas"):
+        normalizar_layout_traducao("misturadas")
+
+
+@pytest.mark.parametrize(
+    "valores,argumentos,esperado",
+    [
+        ({}, {}, "juntas"),
+        ({"lyrics_separate_translation": "true"}, {}, "separadas"),
+        ({"lyrics_separate_translation": "false"}, {}, "juntas"),
+        (
+            {
+                "lyrics_translation_layout": "juntas",
+                "lyrics_separate_translation": "true",
+            },
+            {},
+            "juntas",
+        ),
+        (
+            {"lyrics_translation_layout": "separadas"},
+            {"lyrics_translation_layout": "juntas"},
+            "juntas",
+        ),
+    ],
+)
+def test_resolver_layout(valores, argumentos, esperado):
+    assert (
+        resolver_lyrics_translation_layout(
+            SimpleNamespace(**argumentos), _config(valores), "qobuz"
+        )
+        == esperado
+    )
+
+
+def test_resolver_layout_invalido_erro_claro():
+    with pytest.raises(ValueError, match="lyrics_translation_layout"):
+        resolver_lyrics_translation_layout(
+            SimpleNamespace(),
+            _config({"lyrics_translation_layout": "lado-a-lado"}),
+            "qobuz",
+        )
+
+
+def test_completar_acrescenta_juntas_sem_sobrescrever_compat():
+    cfg = _config()
+    acrescentadas = preencher(cfg["qobuz"])
+    assert "lyrics_translation_layout" in acrescentadas
+    assert cfg["qobuz"]["lyrics_translation_layout"] == "juntas"
+    # Compat já gravada manda: completar não grava juntas por cima.
+    cfg = _config({"lyrics_separate_translation": "true"})
+    acrescentadas = preencher(cfg["qobuz"])
+    assert "lyrics_translation_layout" not in acrescentadas
+    assert "lyrics_translation_layout" not in cfg["qobuz"]
+
+
+def test_config_set_lista_fechada_e_preferencias():
+    assert config_cmd.OPCOES_COM_LISTA["lyrics_translation_layout"] == (
+        "juntas",
+        "separadas",
+    )
+    preferencia = next(
+        item
+        for item in config_cmd._PREFERENCIAS
+        if item["chave"] == "lyrics_translation_layout"
+    )
+    rotulos = dict(preferencia["opcoes"])
+    assert "Neutron" in rotulos["juntas"]
+    assert "só o original" in rotulos["separadas"]
+
+
+def test_flag_cli_layout():
+    from qobuz_dl.cli.commands import qobuz_dl_args
+
+    parser = qobuz_dl_args()
+    args = parser.parse_args(
+        ["lyrics", "--lyrics-translation-layout", "separadas", "/tmp"]
+    )
+    assert args.lyrics_translation_layout == "separadas"
+    args = parser.parse_args(["dl", "--lyrics-translation-layout", "juntas", "x"])
+    assert args.lyrics_translation_layout == "juntas"
+
+
+def test_config_exemplo_avisa_separadas():
+    caminho = os.path.join(
+        os.path.dirname(__file__), "..", "..", "docs", "config.example.ini"
+    )
+    with open(caminho, encoding="utf-8") as arquivo:
+        texto = arquivo.read()
+    assert "lyrics_translation_layout = juntas" in texto
+    assert "nenhum player comum" in texto
+
+
+# ------------------------------------------------------------------ juntas
+def test_juntas_upgrade_sem_campo_duplicado(tmp_path):
+    caminho = _flac(
+        tmp_path,
+        {"LYRICS": ORIGINAL, "LYRICS-PT": TRADUCAO, "LYRICS_LANG": "en"},
+    )
+    alterou, _ = _converter(caminho)
+    assert alterou is True
+    tags = _tags(caminho)
+    assert tags["LYRICS"] == [JUNTAS.strip()]
+    # Campo pré-existente fica sem --force.
+    assert tags["LYRICS-PT"] == [TRADUCAO]
+
+
+def test_juntas_force_remove_so_duplicata_exata(tmp_path):
+    caminho = _flac(
+        tmp_path,
+        {
+            "LYRICS": JUNTAS,
+            "LYRICS-PT": TRADUCAO,
+            "LYRICS_LANG": "en+pt",
+            "LYRICS_BILINGUAL": "1",
+        },
+    )
+    alterou, texto = _converter(caminho, forcar=True)
+    assert alterou is True
+    assert "duplicado exato removido" in texto
+    tags = _tags(caminho)
+    assert tags["LYRICS"] == [JUNTAS]
+    assert "LYRICS-PT" not in tags
+    # Idempotente.
+    assert _converter(caminho, forcar=True)[0] is False
+
+
+def test_juntas_force_preserva_alternativa_e_outro_idioma(tmp_path):
+    caminho = _flac(
+        tmp_path,
+        {
+            "LYRICS": JUNTAS,
+            "LYRICS-PT": ALTERNATIVA,
+            "LYRICS-ES": "[00:01.00]Hola mundo\n[00:05.00]Segunda línea\n",
+            "LYRICS_LANG": "en+pt",
+        },
+    )
+    _converter(caminho, forcar=True)
+    tags = _tags(caminho)
+    assert tags["LYRICS-PT"] == [ALTERNATIVA]
+    assert "LYRICS-ES" in tags
+
+
+def test_juntas_force_multivalor_remove_so_o_exato(tmp_path):
+    caminho = _flac(
+        tmp_path,
+        {
+            "LYRICS": JUNTAS,
+            "LYRICS-PT": [TRADUCAO, ALTERNATIVA],
+            "LYRICS_LANG": "en+pt",
+        },
+    )
+    _converter(caminho, forcar=True)
+    assert _tags(caminho)["LYRICS-PT"] == [ALTERNATIVA.strip()]
+
+
+def test_juntas_force_preserva_word_sync_so_no_campo(tmp_path):
+    campo_word = (
+        "[00:01.00]<00:01.00>Olá <00:01.50>mundo\n"
+        "[00:05.00]<00:05.00>Segunda <00:05.50>linha\n"
+    )
+    caminho = _flac(
+        tmp_path,
+        {"LYRICS": JUNTAS, "LYRICS-PT": campo_word, "LYRICS_LANG": "en+pt"},
+    )
+    _converter(caminho, forcar=True)
+    assert _tags(caminho)["LYRICS-PT"] == [campo_word]
+
+
+def test_juntas_fora_da_matriz_preserva_campo(tmp_path):
+    caminho = _flac(
+        tmp_path,
+        {"LYRICS": JUNTAS, "LYRICS-PT": TRADUCAO, "LYRICS_LANG": "en+pt"},
+    )
+    _converter(caminho, formato="lrc", local="arquivo", forcar=True)
+    assert _tags(caminho)["LYRICS-PT"] == [TRADUCAO]
+
+
+# ---------------------------------------------------------------- separadas
+def test_separadas_sem_force_nao_migra_juntas_existente(tmp_path):
+    caminho = _flac(
+        tmp_path,
+        {"LYRICS": JUNTAS, "LYRICS_LANG": "en+pt", "LYRICS_BILINGUAL": "1"},
+    )
+    _converter(caminho, layout="separadas")
+    tags = _tags(caminho)
+    assert tags["LYRICS"] == [JUNTAS]
+    assert "LYRICS-PT" not in tags
+
+
+def test_separadas_force_migra_sem_duplicar(tmp_path):
+    caminho = _flac(
+        tmp_path,
+        {"LYRICS": JUNTAS, "LYRICS_LANG": "en+pt", "LYRICS_BILINGUAL": "1"},
+    )
+    alterou, _ = _converter(caminho, layout="separadas", forcar=True)
+    assert alterou is True
+    tags = _tags(caminho)
+    assert tags["LYRICS"] == [ORIGINAL.strip()]
+    assert tags["LYRICS-PT"] == [TRADUCAO.strip()]
+    assert tags["LYRICS_LANG"] == ["en+pt"]
+    # Idempotente.
+    assert _converter(caminho, layout="separadas", forcar=True)[0] is False
+
+
+def test_separadas_upgrade_nasce_separada_sem_force(tmp_path):
+    # Principal monolíngue + campo: já está separada, não intercala.
+    caminho = _flac(
+        tmp_path,
+        {"LYRICS": ORIGINAL, "LYRICS-PT": TRADUCAO, "LYRICS_LANG": "en"},
+    )
+    _converter(caminho, layout="separadas")
+    tags = _tags(caminho)
+    assert tags["LYRICS"] == [ORIGINAL]
+    assert tags["LYRICS-PT"] == [TRADUCAO]
+    assert tags["LYRICS_LANG"] == ["en+pt"]
+
+
+def test_separadas_alternativa_bloqueia_migracao(tmp_path):
+    caminho = _flac(
+        tmp_path,
+        {
+            "LYRICS": JUNTAS,
+            "LYRICS-PT": ALTERNATIVA,
+            "LYRICS_LANG": "en+pt",
+        },
+    )
+    _converter(caminho, layout="separadas", forcar=True)
+    tags = _tags(caminho)
+    assert tags["LYRICS"] == [JUNTAS]
+    assert tags["LYRICS-PT"] == [ALTERNATIVA]
+
+
+def test_migracao_ida_e_volta_com_force(tmp_path):
+    caminho = _flac(
+        tmp_path,
+        {"LYRICS": JUNTAS, "LYRICS_LANG": "en+pt", "LYRICS_BILINGUAL": "1"},
+    )
+    _converter(caminho, layout="separadas", forcar=True)
+    assert _tags(caminho)["LYRICS"] == [ORIGINAL.strip()]
+    _converter(caminho, layout="juntas", forcar=True)
+    tags = _tags(caminho)
+    assert tags["LYRICS"] == [JUNTAS.strip()]
+    assert "LYRICS-PT" not in tags
+
+
+def test_separadas_sidecar_continua_juntas(tmp_path):
+    caminho = _flac(
+        tmp_path,
+        {"LYRICS": JUNTAS, "LYRICS_LANG": "en+pt", "LYRICS_BILINGUAL": "1"},
+    )
+    _converter(caminho, formato="ambos", local="ambos", layout="separadas", forcar=True)
+    tags = _tags(caminho)
+    assert "Olá mundo" not in tags["LYRICS"][0]
+    assert "Olá mundo" in tags["LYRICS-PT"][0]
+    sidecar = open(os.path.splitext(caminho)[0] + ".lrc", encoding="utf-8").read()
+    assert "Hello world" in sidecar and "Olá mundo" in sidecar
+    assert os.path.isfile(os.path.splitext(caminho)[0] + ".ttml")
+
+
+def test_separadas_so_arquivo_nao_cria_campo(tmp_path):
+    caminho = _flac(
+        tmp_path,
+        {"LYRICS": JUNTAS, "LYRICS_LANG": "en+pt", "LYRICS_BILINGUAL": "1"},
+    )
+    _converter(caminho, formato="lrc", local="arquivo", layout="separadas", forcar=True)
+    tags = _tags(caminho)
+    assert tags["LYRICS"] == [JUNTAS]
+    assert "LYRICS-PT" not in tags
+
+
+# --------------------------------------------------------------------- MP3
+def _mp3(tmp_path, principal, campo=None):
+    caminho = str(tmp_path / "faixa.mp3")
+    with open(caminho, "wb") as arquivo:
+        arquivo.write(b"\xff\xfb\x90\x00" + b"\x00" * 417)
+    audio = ID3()
+    audio.add(USLT(encoding=3, lang="eng", desc="", text=principal))
+    if campo:
+        audio.add(TXXX(encoding=3, desc="LYRICS-PT", text=[campo]))
+    audio.save(caminho)
+    return caminho
+
+
+def test_mp3_juntas_force_remove_txxx_exato_preserva_uslt(tmp_path):
+    caminho = _mp3(tmp_path, JUNTAS, TRADUCAO)
+    _converter(caminho, forcar=True)
+    audio = ID3(caminho)
+    assert audio.getall("TXXX:LYRICS-PT") == []
+    uslt = audio.getall("USLT")
+    assert len(uslt) == 1
+    assert str(uslt[0].text) == JUNTAS
+
+
+def test_mp3_separadas_force_campo_txxx(tmp_path):
+    caminho = _mp3(tmp_path, JUNTAS)
+    _converter(caminho, layout="separadas", forcar=True)
+    audio = ID3(caminho)
+    assert str(audio.getall("USLT")[0].text) == ORIGINAL.strip()
+    campo = audio.getall("TXXX:LYRICS-PT")
+    assert campo and campo[0].text == [TRADUCAO.strip()]
+
+
+# ------------------------------------------------------------------ retro
+def test_retro_derivados_layout_e_force(tmp_path):
+    caminho = _flac(
+        tmp_path,
+        {
+            "LYRICS": ORIGINAL,
+            "LYRICS-PT": TRADUCAO,
+            "LYRICS_LANG": "en",
+            "LYRICS_SOURCE": "qobuz",
+        },
+    )
+    # Juntas sem force: intercala, campo existente fica.
+    settings = QobuzDLSettings()
+    retro_tagger._aplicar_derivados_da_letra(caminho, settings)
+    tags = _tags(caminho)
+    assert "Olá mundo" in tags["LYRICS"][0]
+    assert tags["LYRICS-PT"] == [TRADUCAO]
+    # Juntas com force: duplicata exata sai.
+    retro_tagger._aplicar_derivados_da_letra(caminho, settings, forcar=True)
+    assert "LYRICS-PT" not in _tags(caminho)
+    # Separadas com force: separa de novo, sem duplicar.
+    separadas = QobuzDLSettings(lyrics_translation_layout="separadas")
+    retro_tagger._aplicar_derivados_da_letra(caminho, separadas, forcar=True)
+    tags = _tags(caminho)
+    assert "Olá mundo" not in tags["LYRICS"][0]
+    assert "Olá mundo" in tags["LYRICS-PT"][0]

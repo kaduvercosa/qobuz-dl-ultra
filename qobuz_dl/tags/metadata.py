@@ -1660,12 +1660,36 @@ def _opcoes_tags(
     o `no_link_tags`. `id3_v2_version` é explícito porque aqui a versão
     depende da OPÇÃO `multi_value_tags`, não de haver multi de verdade.
     """
+    kwargs: dict[str, Any] = {}
+    # Layout da tradução p/ o núcleo novo: juntas (padrão) não
+    # deriva campo duplicado nas tags; separadas (opt-in) deriva
+    # LYRICS-<LANG> da principal. Núcleo antigo sem o campo recebe
+    # as opções de sempre (ponte local na letra aplica o layout).
+    try:
+        import dataclasses
+
+        campos = {campo.name for campo in dataclasses.fields(OpcoesTags)}
+    except Exception:
+        campos = set()
+    if "lyrics_separate_translation" in campos:
+        layout = (
+            str(getattr(settings, "lyrics_translation_layout", "") or "")
+            .strip()
+            .lower()
+        )
+        kwargs["lyrics_separate_translation"] = layout == "separadas" or (
+            layout not in ("juntas", "separadas")
+            and bool(getattr(settings, "lyrics_separate_translation", False))
+        )
+    if "lyrics_word_sync" in campos:
+        kwargs["lyrics_word_sync"] = bool(getattr(settings, "lyrics_word_sync", False))
     return OpcoesTags(
         multi_value_fields=frozenset(),
         preservar_desconhecidas=True,
         remover_chaves=frozenset(remover_chaves),
         aplicar_link_tags=not getattr(settings, "no_link_tags", False),
         id3_v2_version=id3_v2_version,
+        **kwargs,
     )
 
 

@@ -268,11 +268,15 @@ def check_config(config_file: str) -> list[Check]:
     # lyrics_ttml/lyrics/save_lrc): inválido é FAIL com os aceitos.
     try:
         from qobuz_dl.config_padroes import valor_bool
-        from qobuz_dl.settings import resolver_formato_local_letra
+        from qobuz_dl.settings import (
+            resolver_formato_local_letra,
+            resolver_lyrics_translation_layout,
+        )
 
         formato, local, legado_ttml, nenhum = resolver_formato_local_letra(
             {}, cfg, section
         )
+        layout = resolver_lyrics_translation_layout({}, cfg, section)
         # Só sincronizadas é regra absoluta: o efetivo é sempre
         # true; false antigo no arquivo é ignorado (e nomeado).
         # Valor inválido continua FAIL pela leitura tipada.
@@ -285,8 +289,16 @@ def check_config(config_file: str) -> list[Check]:
         detalhe = (
             "nenhum destino (embutida e arquivo desligados)"
             if nenhum
-            else f"lyrics_format={formato}, lyrics_location={local}"
+            else (
+                f"lyrics_format={formato}, lyrics_location={local}, "
+                f"lyrics_translation_layout={layout}"
+            )
         )
+        if layout == "separadas":
+            detalhe += (
+                " (opt-in: nenhum player comum lê LYRICS-<LANG>; "
+                "tradução invisível na maioria)"
+            )
         detalhe += ", only_synced_lyrics=true"
         if bruto in {"false", "0", "no", "off"}:
             detalhe += " (false antigo ignorado: plain nunca entra)"

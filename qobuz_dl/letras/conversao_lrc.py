@@ -28,6 +28,19 @@ timestamps iguais, sem rede, respeitando a matriz
   Plain existente só sai quando a sincronizada entra no mesmo
   destino escolhido (upgrade seguro); sem sincronizada, nada de
   letra é gravado nem apagado.
+- layout da tradução (``lyrics_translation_layout``): ``juntas``
+  (padrão) principal intercalada no mesmo timestamp, sem campo
+  ``LYRICS-<LANG>`` duplicado; ``separadas`` principal só original
+  e campo só tradução, sem duplicar (Neutron mostra só o original
+  nesse modo). O layout só muda a LRC embutida: sidecar ``.lrc``
+  continua juntas (arquivo único não separa tags) e TTML leva a
+  tradução no cabeçalho, em qualquer layout. Migração de
+  representação já gravada é só com ``forcar`` (ou entrega nova,
+  ``migrar_layout``); sem isso, existente fica como está e só o
+  upgrade sincronizado/idioma-alvo já nasce no layout escolhido.
+  ``forcar`` em juntas remove só o campo exatamente igual à
+  tradução já na principal; alternativa diferente, outro idioma,
+  multivalor restante e word-sync só no campo são preservados.
 """
 
 from __future__ import annotations
@@ -641,6 +654,27 @@ def _gravar_tags_letra(file_path: str, novas: dict[str, str | None]) -> bool:
                                 audio_id3.delall(f"USLT:{frame.desc}:{frame.lang}")
                     else:
                         audio_id3.delall(f"TXXX:{chave}")
+                        if _CAMPO_RE.fullmatch(chave):
+                            # Campo também pode morar em USLT seguinte
+                            # ao principal; a remoção só é pedida p/
+                            # duplicata exata de valor único (ponte
+                            # local) -- principal nunca sai.
+                            idioma_campo = chave.removeprefix("LYRICS-").lower()
+                            principais = 0
+                            for frame in list(audio_id3.getall("USLT")):
+                                desc = str(getattr(frame, "desc", "") or "").strip()
+                                if desc.upper() == "UNSYNCEDLYRICS":
+                                    continue
+                                if principais == 0:
+                                    principais += 1
+                                    continue
+                                lang = base_do_uslt(
+                                    str(getattr(frame, "lang", "") or "")
+                                    .strip()
+                                    .lower()
+                                )
+                                if lang == idioma_campo:
+                                    audio_id3.delall(f"USLT:{frame.desc}:{frame.lang}")
                 elif chave == "LYRICS":
                     existentes = [
                         frame
@@ -955,6 +989,192 @@ def _mesclar_traducao_ttml(
     return ET.tostring(raiz, encoding="unicode")
 
 
+def _separar_pares(
+    linhas: list[tuple[int, str]],
+) -> tuple[list[tuple[int, str]], list[tuple[int, str]]] | None:
+    """Bilíngue intercalada -> (original, tradução), ou ``None``.
+
+    Par é dois versos diferentes consecutivos no mesmo timestamp;
+    verso sem par fica no original. Mais de dois versos no mesmo
+    timestamp é ambíguo: nada é separado (nunca perder verso).
+    """
+    original: list[tuple[int, str]] = []
+    traducao: list[tuple[int, str]] = []
+    indice = 0
+    while indice < len(linhas):
+        ms, texto = linhas[indice]
+        if indice + 1 < len(linhas) and linhas[indice + 1][0] == ms:
+            if indice + 2 < len(linhas) and linhas[indice + 2][0] == ms:
+                return None
+            _ms_par, texto_par = linhas[indice + 1]
+            original.append((ms, texto))
+            if texto_par != texto:
+                traducao.append((ms, texto_par))
+            indice += 2
+        else:
+            original.append((ms, texto))
+            indice += 1
+    if not traducao:
+        return None
+    return original, traducao
+
+
+def _valores_campo(file_path: str) -> dict[str, list[str]]:
+    """Todos os valores ``LYRICS-<LANG>`` gravados (FLAC/MP3).
+
+    Multivalor importa na remoção exata: alternativa diferente no
+    mesmo campo (ou outro idioma) nunca sai junto com a duplicata.
+    MP3: TXXX do campo + USLT seguintes ao principal.
+    """
+    valores: dict[str, list[str]] = {}
+    ext = os.path.splitext(file_path)[1].lower()
+    try:
+        if ext == ".flac":
+            audio = FLAC(file_path)
+            tags_flac: Any = audio.tags or {}
+            for chave, lista in tags_flac.items():
+                nome = str(chave).upper()
+                if _CAMPO_RE.fullmatch(nome):
+                    valores[nome] = [str(v) for v in lista if str(v).strip()]
+        elif ext == ".mp3":
+            audio_id3 = id3.ID3(file_path)
+            principais = 0
+            for uslt in audio_id3.getall("USLT"):
+                desc = str(getattr(uslt, "desc", "") or "").strip()
+                if desc.upper() == "UNSYNCEDLYRICS":
+                    continue
+                if principais == 0:
+                    principais += 1
+                    continue
+                idioma = base_do_uslt(
+                    str(getattr(uslt, "lang", "") or "").strip().lower()
+                )
+                if idioma and str(uslt.text or "").strip():
+                    valores.setdefault(f"LYRICS-{idioma.upper()}", []).append(
+                        str(uslt.text)
+                    )
+            for txxx in audio_id3.getall("TXXX"):
+                desc = str(getattr(txxx, "desc", "") or "").upper()
+                if _CAMPO_RE.fullmatch(desc):
+                    valores.setdefault(desc, []).extend(
+                        str(v) for v in txxx.text if str(v).strip()
+                    )
+    except Exception as exc:
+        logger.debug("Campos de tradução ilegíveis em %s: %s", file_path, exc)
+    return {nome: lista for nome, lista in valores.items() if lista}
+
+
+def _campo_exato(texto_campo: str, traducao: list[tuple[int, str]]) -> bool:
+    """Campo é exatamente a tradução (tempos e versos, sem perda).
+
+    Word-sync só no campo não é exato: as marcas de palavra do
+    campo não estão na tradução da principal e seriam perdidas.
+    """
+    if not traducao or not _tem_sincronia(texto_campo):
+        return False
+    return linhas_lrc(texto_campo, word_sync=True) == traducao
+
+
+def _remover_campo_exato(file_path: str, *, word_sync: bool) -> bool:
+    """Remove só a duplicata exata do campo (juntas + ``--force``).
+
+    Com o núcleo novo, o plano dele decide (multivalor, outro
+    idioma, USLT/freeform e sufixo do COMMENT preservados). Sem
+    ele, a ponte local só remove campo de valor único exatamente
+    igual à tradução intercalada na principal final.
+    """
+    gravada = ler_letra_gravada(file_path)
+    principal = linhas_lrc(gravada["principal"], word_sync=True)
+    pares = _separar_pares(principal)
+    if pares is None:
+        return False
+    _original, traducao = pares
+    valores = _valores_campo(file_path)
+    if not valores:
+        return False
+    plano_remocao_campo_exato: Any = None
+    remover_campo_da_linha: Any = None
+    OpcoesTags: Any = None
+    gravar_tags: Any = None
+    ler_tags: Any = None
+    try:
+        from ultra_core.letras.comentario import (
+            remover_campo_da_linha as _remover_campo_da_linha,
+        )
+        from ultra_core.letras.ttml import (
+            plano_remocao_campo_exato as _plano_remocao,
+        )
+        from ultra_core.tags.escrita import OpcoesTags as _OpcoesTags
+        from ultra_core.tags.escrita import gravar_tags as _gravar_tags
+        from ultra_core.tags.escrita import ler_tags as _ler_tags
+
+        plano_remocao_campo_exato = _plano_remocao
+        remover_campo_da_linha = _remover_campo_da_linha
+        OpcoesTags = _OpcoesTags
+        gravar_tags = _gravar_tags
+        ler_tags = _ler_tags
+    except Exception:
+        pass
+    if plano_remocao_campo_exato is not None:
+        try:
+            tags = ler_tags(file_path)
+            campos = {
+                chave: [v for v in lista if v.strip()]
+                for chave, lista in tags.items()
+                if _CAMPO_RE.fullmatch(chave) and any(v.strip() for v in lista)
+            }
+            plano = plano_remocao_campo_exato(
+                campos, gravada["principal"], gravada["idioma"]
+            )
+            if not plano:
+                # Sem idioma gravado o plano do núcleo não prova;
+                # a prova local (valor único exatamente igual aos
+                # pares da principal) continua valendo.
+                if sum(len(lista) for lista in valores.values()) != 1:
+                    return False
+                nome, lista = next(iter(valores.items()))
+                if not _campo_exato(lista[0], traducao):
+                    return False
+                return _gravar_tags_letra(file_path, {nome: None})
+            restantes = {
+                chave: plano.get(chave, lista) for chave, lista in campos.items()
+            }
+            novas: dict[str, Any] = {
+                chave: lista for chave, lista in plano.items() if lista
+            }
+            remover = {chave for chave, lista in plano.items() if not lista}
+            if not any(restantes.values()):
+                comentario = tags.get("COMMENT", [])
+                if comentario:
+                    texto = "\n".join(comentario)
+                    sem_campo = texto
+                    for chave in plano:
+                        sem_campo = remover_campo_da_linha(sem_campo, chave)
+                    if sem_campo != texto:
+                        novas["COMMENT"] = sem_campo
+            gravar_tags(
+                file_path,
+                novas,
+                opcoes=OpcoesTags(
+                    remover_chaves=remover,
+                    lyrics_word_sync=word_sync,
+                    lyrics_separate_translation=True,
+                    lyrics_preserve_field_values=True,
+                ),
+            )
+            return True
+        except Exception as exc:
+            logger.debug("Remoção exata do campo falhou em %s: %s", file_path, exc)
+            return False
+    # Ponte local (núcleo antigo): só valor único, exatamente igual.
+    if sum(len(lista) for lista in valores.values()) != 1:
+        return False
+    nome, lista = next(iter(valores.items()))
+    if not _campo_exato(lista[0], traducao):
+        return False
+    return _gravar_tags_letra(file_path, {nome: None})
+
+
 def converter_letra_existente(
     file_path: str,
     *,
@@ -965,6 +1185,10 @@ def converter_letra_existente(
     only_synced: bool = True,
     metadados: dict[str, bool] | None = None,
     criar_campo_ausente: bool = False,
+    layout: str = "juntas",
+    forcar: bool = False,
+    migrar_layout: bool = False,
+    remover_campo_exato: bool = False,
 ) -> tuple[bool, str]:
     """Completa/sobe os destinos escolhidos da letra já gravada.
 
@@ -975,7 +1199,19 @@ def converter_letra_existente(
     sidecar, TTML ou ``UNSYNCEDLYRICS``) só é substituída/removida
     quando há substituta sincronizada p/ aquele destino escolhido;
     sem sincronizada, nada é gravado nem apagado.
+
+    ``layout`` é o ``lyrics_translation_layout``: juntas (padrão,
+    principal intercalada mesmo timestamp -- padrão de fato dos
+    players; nenhum player comum lê ``LYRICS-<LANG>``) ou
+    separadas (opt-in: ``LYRICS`` só original, campo só tradução,
+    invisível na maioria dos players). Migração da representação
+    já gravada só com ``forcar``/``migrar_layout`` (entrega nova);
+    sem isso o upgrade nasce no layout e o resto fica como está.
+    ``remover_campo_exato`` (juntas) tira só a duplicata exatamente
+    igual à tradução da principal -- o ``--force``, ou o campo que
+    a entrega acabou de criar; existente sem force fica.
     """
+    separadas = str(layout or "").strip().lower() == "separadas"
     only_synced = True  # regra absoluta: false antigo não reabre plain
     _word_sync_bruto: Any = word_sync
     word_sync = (
@@ -1081,6 +1317,7 @@ def converter_letra_existente(
     # sidecar .lrc bilíngue, principal bilíngue (timestamps a corrigir).
     bilingue: str | None = None
     idioma_bilingue = ""
+    bilingue_de_campo = False
     estruturada: Any = None
     estruturada_lrc: Any = None
     offset_colapsou_origem = False
@@ -1140,6 +1377,34 @@ def converter_letra_existente(
             offset_colapsou_origem = offset_colapsou_sidecar
     if (
         bilingue is None
+        and quer_traducao
+        and principal
+        and campo_traducao
+        and not tem_timestamps_iguais(principal)
+    ):
+        # Estado separadas: principal só original (marcada bilíngue
+        # porque a tradução existe no campo) + campo só tradução.
+        # Se os versos do campo não estão na principal, ela é
+        # monolíngue e o par é principal+campo -- tratar a
+        # principal como bilíngue emparelharia original com
+        # original. Campo já contido na principal é o estado
+        # juntas com timestamps diferentes: aí vale o ramo abaixo.
+        textos_principal = _cobertura_textos(principal)
+        textos_campo = _cobertura_textos(campo_traducao)
+        if not all(
+            textos_principal[texto] >= quantidade
+            for texto, quantidade in textos_campo.items()
+        ):
+            bilingue = intercalar(principal, campo_traducao)
+            if bilingue:
+                bilingue_de_campo = True
+                original = gravada["idioma"].split("+")[0]
+                idioma_bilingue = "+".join(
+                    parte for parte in (original, idioma_campo_traducao) if parte
+                )
+                offset_colapsou_origem = offset_colapsou_principal
+    if (
+        bilingue is None
         and principal
         and (
             bilingue_marcado_principal
@@ -1155,6 +1420,7 @@ def converter_letra_existente(
     if bilingue is None and quer_traducao and principal and campo_traducao:
         bilingue = intercalar(principal, campo_traducao)
         if bilingue:
+            bilingue_de_campo = True
             original = gravada["idioma"].split("+")[0]
             idioma_bilingue = "+".join(
                 parte for parte in (original, idioma_campo_traducao) if parte
@@ -1240,8 +1506,13 @@ def converter_letra_existente(
             bilingue,
             principal,
             word_sync=word_sync,
-            original_bilingue=bilingue_marcado_principal
-            or (principal_pode_inferir_bilingue and tem_timestamps_iguais(principal)),
+            original_bilingue=(
+                bilingue_marcado_principal
+                or (
+                    principal_pode_inferir_bilingue and tem_timestamps_iguais(principal)
+                )
+            )
+            and not bilingue_de_campo,
         )
 
     if word_sync and melhor_lrc and not _PALAVRA_RE.search(melhor_lrc):
@@ -1355,7 +1626,76 @@ def converter_letra_existente(
         cobertura_melhor[texto] >= quantidade
         for texto, quantidade in _cobertura_textos(plain_principal).items()
     )
-    if (
+    principal_bilingue_existente = bool(
+        principal
+        and (
+            bilingue_marcado_principal
+            or (principal_pode_inferir_bilingue and tem_timestamps_iguais(principal))
+        )
+    )
+    if quer_lrc_emb and separadas and bilingue and plain_coberta:
+        # Separadas (opt-in): LYRICS só original, LYRICS-<LANG> só
+        # tradução, sem duplicar. Migração da principal já juntas
+        # só com --force/entrega nova; upgrade (principal ainda
+        # monolíngue/vazia/plain) já nasce separada. Campo existente
+        # diferente (alternativa) bloqueia sem perda: nada muda.
+        pares = _separar_pares(linhas_lrc(melhor_lrc, word_sync=word_sync))
+        partes_idioma = idioma_bilingue.split("+")
+        idioma_trad = (
+            partes_idioma[1].lower()
+            if len(partes_idioma) > 1 and partes_idioma[1]
+            else idioma_campo_traducao
+            or str(getattr(estruturada, "idioma_traducao", "") or "").lower()
+            or alvo
+        )
+        pode_migrar = bool(forcar or migrar_layout or not principal_bilingue_existente)
+        if pares is not None and principal_bilingue_existente:
+            # Principal bilíngue completa vence fonte parcial
+            # (TTML com outro relógio/cobertura menor): os pares
+            # dela mandam nos tempos e na cobertura do campo.
+            normalizada = normalizar_bilingue(principal, word_sync=word_sync)
+            pares_principal = (
+                _separar_pares(linhas_lrc(normalizada, word_sync=word_sync))
+                if normalizada
+                else None
+            )
+            partes_principal = gravada["idioma"].split("+")
+            idioma_principal = (
+                partes_principal[1].lower()
+                if len(partes_principal) > 1 and partes_principal[1]
+                else ""
+            )
+            if (
+                pares_principal is not None
+                and len(pares_principal[1]) > len(pares[1])
+                and idioma_principal
+                and _idioma_compativel(alvo, idioma_principal)
+            ):
+                pares = pares_principal
+                idioma_trad = idioma_principal
+        if pares is not None and idioma_trad and pode_migrar:
+            linhas_original_sep, linhas_traducao_sep = pares
+            sufixo = idioma_trad.split("-")[0].upper()
+            nome_campo = f"LYRICS-{sufixo}"
+            valores = _valores_campo(file_path)
+            existentes = valores.get(nome_campo, [])
+            sincronizados = [v for v in existentes if _tem_sincronia(v)]
+            alternativa = any(
+                not _campo_exato(valor, linhas_traducao_sep) for valor in sincronizados
+            )
+            if not alternativa:
+                texto_original = _texto_linhas(linhas_original_sep)
+                if linhas_lrc(texto_original, word_sync=word_sync) != principal:
+                    novas_tags["LYRICS"] = texto_original
+                    alteracoes.append("principal LRC só original (tradução separada)")
+                if not sincronizados:
+                    novas_tags[nome_campo] = _texto_linhas(linhas_traducao_sep)
+                    alteracoes.append(f"campo {nome_campo} só tradução")
+                if idioma_bilingue and gravada["idioma"] != idioma_bilingue:
+                    novas_tags["LYRICS_LANG"] = idioma_bilingue
+                if gravada["bilingue"] != "1":
+                    novas_tags["LYRICS_BILINGUAL"] = "1"
+    elif (
         quer_lrc_emb
         and plain_coberta
         and _precisa_subir(principal, marcado_bilingue=bilingue_marcado_principal)
@@ -1448,8 +1788,11 @@ def converter_letra_existente(
     # também tira marcas de palavra do campo sincronizado.
     if (
         criar_campo_ausente
+        and separadas
+        and (forcar or migrar_layout or not principal_bilingue_existente)
         and quer_lrc_emb
         and not gravada["campo_nome"]
+        and not any(nome.startswith("LYRICS-") for nome in novas_tags)
         and quer_traducao
         and bilingue
     ):
@@ -1511,7 +1854,12 @@ def converter_letra_existente(
             )
             novas_tags[f"LYRICS-{sufixo.upper()}"] = "\n".join(linhas_traducao)
             alteracoes.append("campo de tradução sincronizado criado")
-    if quer_lrc_emb and gravada["campo_nome"] and gravada["campo_texto"].strip():
+    if (
+        quer_lrc_emb
+        and gravada["campo_nome"]
+        and gravada["campo_nome"] not in novas_tags
+        and gravada["campo_texto"].strip()
+    ):
         campo_plain = not _tem_sincronia(gravada["campo_texto"])
         if campo_plain:
             substituta = ""
@@ -1567,7 +1915,14 @@ def converter_letra_existente(
             ):
                 novas_tags[gravada["campo_nome"]] = None
                 alteracoes.append("campo plain removido (bilíngue sincronizada)")
-        elif not word_sync and _PALAVRA_RE.search(gravada["campo_texto"]):
+        elif (
+            not word_sync
+            and _PALAVRA_RE.search(gravada["campo_texto"])
+            # Juntas + --force: word-sync só no campo é alternativa
+            # a preservar (não é duplicata exata); tirar as marcas
+            # perderia o que a principal não tem.
+            and not (not separadas and (forcar or remover_campo_exato))
+        ):
             novas_tags[gravada["campo_nome"]] = _texto_linhas(campo)
             alteracoes.append("campo de tradução por linha (sem word-sync)")
 
@@ -1707,4 +2062,14 @@ def converter_letra_existente(
     if novas_tags and not _gravar_tags_letra(file_path, novas_tags):
         # Tags não gravaram: só conta o que foi p/ sidecar de fato.
         alteracoes = [a for a in alteracoes if a.startswith("arquivo")]
+    if (
+        quer_lrc_emb
+        and not separadas
+        and (forcar or remover_campo_exato)
+        and _remover_campo_exato(file_path, word_sync=word_sync)
+    ):
+        # Juntas: campo exatamente igual à tradução já intercalada
+        # na principal final sai; alternativa/outro idioma/
+        # multivalor restante/word-sync só no campo ficam.
+        alteracoes.append("campo duplicado exato removido (juntas)")
     return bool(alteracoes), " + ".join(alteracoes)

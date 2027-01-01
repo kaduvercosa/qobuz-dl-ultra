@@ -482,6 +482,8 @@ def test_campo_traducao_ausente_nasce_dos_pares(tmp_path):
         formato="lrc",
         local="embutida",
         criar_campo_ausente=True,
+        layout="separadas",
+        forcar=True,
     )
     campo = FLAC(str(caminho))["LYRICS-PT"][0]
     assert "[00:01.00]Olá mundo" in campo
@@ -510,6 +512,8 @@ def test_campo_criado_alinhado_e_completo_dos_pares_finais(tmp_path):
         formato="lrc",
         local="embutida",
         criar_campo_ausente=True,
+        layout="separadas",
+        forcar=True,
     )
     campo = FLAC(str(caminho))["LYRICS-PT"][0]
     assert "[00:01.00]Olá mundo" in campo
@@ -579,6 +583,8 @@ def test_campo_nao_grava_espanhol_como_portugues(tmp_path):
         formato="lrc",
         local="embutida",
         criar_campo_ausente=True,
+        layout="separadas",
+        forcar=True,
     )
     campo = FLAC(str(caminho))["LYRICS-PT"][0]
     assert "Olá mundo" in campo
