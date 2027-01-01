@@ -1168,6 +1168,21 @@ def _aplicar_derivados_sem_trava(
             os.path.isfile(caminho_ttml) and os.path.getsize(caminho_ttml) > 0
         )
         metadados: dict[str, bool] = {}
+        # Núcleo antigo sem only_synced não é chamado p/ derivados;
+        # a conversão local cria o campo ausente no lugar dele.
+        criar_campo = aplicar_derivados_letra is None
+        if aplicar_derivados_letra is not None:
+            try:
+                parametros = inspect.signature(aplicar_derivados_letra).parameters
+                criar_campo = not (
+                    "only_synced_lyrics" in parametros
+                    or any(
+                        parametro.kind is inspect.Parameter.VAR_KEYWORD
+                        for parametro in parametros.values()
+                    )
+                )
+            except (TypeError, ValueError):
+                criar_campo = True
         alterou_conversao, texto_conversao = converter_letra_existente(
             caminho,
             formato=str(formato or "lrc"),
@@ -1178,6 +1193,7 @@ def _aplicar_derivados_sem_trava(
             ),
             only_synced=True,  # regra absoluta: false antigo não reabre plain
             metadados=metadados,
+            criar_campo_ausente=criar_campo,
         )
         # TTML criado pela conversão local recebe a mesma correção de
         # idioma do derivado do núcleo (PT rotulado en -> pt-BR); o que

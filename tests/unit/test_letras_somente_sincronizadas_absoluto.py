@@ -478,7 +478,84 @@ def test_campo_traducao_ausente_nasce_dos_pares(tmp_path):
         },
     )
     conversao_lrc.converter_letra_existente(
-        str(caminho), formato="lrc", local="embutida"
+        str(caminho),
+        formato="lrc",
+        local="embutida",
+        criar_campo_ausente=True,
     )
     campo = FLAC(str(caminho))["LYRICS-PT"][0]
     assert "[00:01.00]Olá mundo" in campo
+
+
+def test_campo_criado_alinhado_e_completo_dos_pares_finais(tmp_path):
+    # TTML com outro relógio e tradução parcial; principal bilíngue
+    # completa manda nos tempos e na cobertura do campo criado.
+    ttml_parcial = TTML_SYNC.replace('begin="1.000"', 'begin="2.000"').replace(
+        '<text for="L2">Segunda linha</text>', ""
+    )
+    caminho = _flac(
+        tmp_path,
+        {
+            "LYRICS": (
+                "[00:01.00]Hello world\n[00:01.00]Olá mundo\n"
+                "[00:05.00]Second line\n[00:05.00]Segunda linha"
+            ),
+            "LYRICS_LANG": "en+pt",
+            "LYRICS_BILINGUAL": "1",
+            "LYRICS_TTML": ttml_parcial,
+        },
+    )
+    conversao_lrc.converter_letra_existente(
+        str(caminho),
+        formato="lrc",
+        local="embutida",
+        criar_campo_ausente=True,
+    )
+    campo = FLAC(str(caminho))["LYRICS-PT"][0]
+    assert "[00:01.00]Olá mundo" in campo
+    assert "[00:05.00]Segunda linha" in campo
+    assert "[00:02.00]" not in campo
+
+
+def test_ttml_misto_mono_nao_apaga_traducao_do_lrc(tmp_path):
+    caminho = _flac(
+        tmp_path,
+        {
+            "LYRICS": "[00:01.00]Hello world\n[00:01.00]Olá mundo",
+            "LYRICS_LANG": "en+pt",
+            "LYRICS_BILINGUAL": "1",
+        },
+    )
+    misto = (
+        '<tt xmlns="http://www.w3.org/ns/ttml" xml:lang="en"><body><div>'
+        '<p begin="1.000" end="3.000">Hello world</p>'
+        "<p>verso sem tempo</p></div></body></tt>"
+    )
+    (tmp_path / "faixa.ttml").write_text(misto, encoding="utf-8")
+    conversao_lrc.converter_letra_existente(
+        str(caminho), formato="ttml", local="embutida"
+    )
+    gravado = FLAC(str(caminho))["LYRICS_TTML"][0]
+    assert "Olá mundo" in gravado
+    assert "verso sem tempo" not in gravado
+
+
+def test_ttml_misto_xml_id_sem_traducao_orfa(tmp_path):
+    caminho = _flac(tmp_path, {"LYRICS_TTML": TTML_PLAIN})
+    misto = """<tt xmlns="http://www.w3.org/ns/ttml"
+     xmlns:itunes="http://music.apple.com/lyric-ttml-internal" xml:lang="en">
+     <head><metadata><iTunesMetadata xmlns="http://music.apple.com/lyric-ttml-internal">
+     <translations><translation type="subtitle" xml:lang="pt-BR">
+     <text for="L1">Olá mundo</text><text for="L2">órfã</text>
+     </translation></translations></iTunesMetadata></metadata></head>
+     <body><div>
+     <p begin="1.000" end="3.000" xml:id="L1">Hello world</p>
+     <p xml:id="L2">verso sem tempo</p>
+     </div></body></tt>"""
+    (tmp_path / "faixa.ttml").write_text(misto, encoding="utf-8")
+    conversao_lrc.converter_letra_existente(
+        str(caminho), formato="ttml", local="embutida"
+    )
+    gravado = FLAC(str(caminho))["LYRICS_TTML"][0]
+    assert 'for="L2"' not in gravado
+    assert "órfã" not in gravado

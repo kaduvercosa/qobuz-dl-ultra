@@ -760,6 +760,7 @@ def _filtrar_ttml_sincronizado(texto_ttml: str) -> str:
                 continue
             for chave in (
                 "{http://music.apple.com/lyric-ttml-internal}key",
+                "{http://www.w3.org/XML/1998/namespace}id",
                 "key",
             ):
                 if filho.get(chave):
@@ -786,6 +787,7 @@ def converter_letra_existente(
     idioma_alvo: str = "pt",
     only_synced: bool = True,
     metadados: dict[str, bool] | None = None,
+    criar_campo_ausente: bool = False,
 ) -> tuple[bool, str]:
     """Completa/sobe os destinos escolhidos da letra já gravada.
 
@@ -821,6 +823,7 @@ def converter_letra_existente(
     sidecar_ttml = _ler_texto(caminho_ttml)
     ttml_origem = ""
     ttml_misto_origem = ""
+    ttml_misto_bilingue = False
     offset_colapsou_principal = _offset_colapsou_versos(gravada["principal"])
     offset_colapsou_sidecar = _offset_colapsou_versos(sidecar_lrc)
     bilingue_sidecar = re.search(
@@ -918,6 +921,7 @@ def converter_letra_existente(
             # Misto: filtra o XML original (traduções de todos os
             # idiomas dos versos mantidos ficam).
             ttml_misto_origem = texto_ttml
+            ttml_misto_bilingue = bool(candidata.bilingue)
         estruturada = estruturada or candidata
         if estruturada_lrc is None:
             estruturada_lrc = candidata if quer_traducao else _sem_traducao(candidata)
@@ -1241,41 +1245,59 @@ def converter_letra_existente(
     # (ou quando a principal bilíngue sincronizada já carrega a
     # tradução); sem substituta, fica intocado. Word-sync desligado
     # também tira marcas de palavra do campo sincronizado.
-    if quer_lrc_emb and not gravada["campo_nome"] and quer_traducao:
-        # Campo separado ausente nasce dos pares sincronizados
-        # (derivador antigo do núcleo não é chamado sem a
-        # restrição only_synced; a conversão local completa).
+    if (
+        criar_campo_ausente
+        and quer_lrc_emb
+        and not gravada["campo_nome"]
+        and quer_traducao
+        and bilingue
+    ):
+        # Campo separado ausente nasce dos pares finais já alinhados
+        # à principal (mesmos timestamps/cobertura da bilíngue
+        # efetiva, não do relógio nem da cobertura parcial do TTML).
+        partes_bilingue = idioma_bilingue.split("+")
         idioma_trad = (
-            str(getattr(estruturada, "idioma_traducao", "") or "").lower()
+            partes_bilingue[1].lower()
+            if len(partes_bilingue) > 1 and partes_bilingue[1]
+            else str(getattr(estruturada, "idioma_traducao", "") or "").lower()
             if estruturada is not None
             else ""
         )
+
+        def _pares(linhas: list[tuple[int, str]]) -> list[str]:
+            return [
+                f"{_marca(ms)}{_PALAVRA_RE.sub('', texto).strip()}"
+                for (ms_ant, _orig), (ms, texto) in zip(
+                    linhas, linhas[1:], strict=False
+                )
+                if ms == ms_ant and texto.strip()
+            ]
+
+        linhas_finais = linhas_lrc(melhor_lrc, word_sync=word_sync)
+        linhas_traducao = _pares(linhas_finais)
+        if bilingue_marcado_principal and principal:
+            # Principal bilíngue completa vence fonte parcial.
+            pares_principal = _pares(principal)
+            if len(pares_principal) > len(linhas_traducao):
+                linhas_finais = principal
+                linhas_traducao = pares_principal
+        # Pares inequívocos: cada timestamp repetido uma vez.
+        tempos = [ms for ms, _texto in linhas_finais]
+        pares_inequivocos = all(tempos.count(ms) <= 2 for ms in set(tempos))
         if (
-            estruturada is not None
-            and estruturada.tem_traducao
+            linhas_traducao
+            and pares_inequivocos
             and idioma_trad
             and _idioma_compativel(alvo, idioma_trad)
         ):
-            linhas_traducao = [
-                f"{_marca(max(0, int(linha.inicio_ms)))}"
-                f"{_PALAVRA_RE.sub('', str(linha.traducao)).strip()}"
-                for linha in estruturada.linhas
-                if linha.inicio_ms is not None and linha.traducao
-            ]
-            # Só com cobertura completa ou principal já bilíngue:
-            # tradução incompleta não vira campo como se inteira.
-            if linhas_traducao and (
-                bilingue_marcado_principal
-                or (principal and len(linhas_traducao) >= len(principal))
-            ):
-                partes_idioma = idioma_trad.split("-")
-                sufixo = (
-                    idioma_trad
-                    if len(partes_idioma) > 1 and len(partes_idioma[1]) == 4
-                    else partes_idioma[0]
-                )
-                novas_tags[f"LYRICS-{sufixo.upper()}"] = "\n".join(linhas_traducao)
-                alteracoes.append("campo de tradução sincronizado criado")
+            partes_idioma = idioma_trad.split("-")
+            sufixo = (
+                idioma_trad
+                if len(partes_idioma) > 1 and len(partes_idioma[1]) == 4
+                else partes_idioma[0]
+            )
+            novas_tags[f"LYRICS-{sufixo.upper()}"] = "\n".join(linhas_traducao)
+            alteracoes.append("campo de tradução sincronizado criado")
     if quer_lrc_emb and gravada["campo_nome"] and gravada["campo_texto"].strip():
         campo_plain = not _tem_sincronia(gravada["campo_texto"])
         if campo_plain:
@@ -1325,7 +1347,11 @@ def converter_letra_existente(
     if (quer_ttml_emb and not ttml_emb_sincronizado) or (
         quer_ttml_arq and not ttml_arq_sincronizado
     ):
-        texto_ttml = ttml_origem or _filtrar_ttml_sincronizado(ttml_misto_origem)
+        texto_ttml = ttml_origem or (
+            _filtrar_ttml_sincronizado(ttml_misto_origem)
+            if ttml_misto_bilingue or not bilingue
+            else ""
+        )
         if not texto_ttml:
             if estruturada is None or (bilingue and not estruturada.bilingue):
                 try:
