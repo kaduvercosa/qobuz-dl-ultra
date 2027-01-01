@@ -1111,9 +1111,8 @@ def test_pipe_usuario_ashell_nao_recebe_redesenho(monkeypatch):
     leitura, escrita = _os.pipe()
     leitura2, escrita2 = _os.pipe()
     try:
-        canal = _os.fdopen(_os.dup(escrita), "w")
-        monkeypatch.setattr(demora.sys, "stdout", canal)
-        monkeypatch.setattr(demora.sys, "stderr", canal)
+        monkeypatch.setattr(demora.sys, "stdout", _os.fdopen(_os.dup(escrita), "w"))
+        monkeypatch.setattr(demora.sys, "stderr", _os.fdopen(_os.dup(escrita), "w"))
         monkeypatch.setattr(demora, "_eh_ios", lambda: True)
         assert demora._terminal_vivo() is True
         # stderr p/ outro comando: inode próprio, sem redesenho.
@@ -1160,3 +1159,35 @@ def test_rotulo_gigante_tela_estreita_cabe():
     linha = saida[0].removeprefix("\n").removeprefix("\r\033[K")
     assert len(linha) <= 39
     espera.concluir()
+
+
+def test_redirect_um_fluxo_mantem_viva_no_outro_ashell(monkeypatch, tmp_path):
+    """`watch > log`: stderr continua na tela e ganha viva;
+    `2> log`: stdout continua na tela (etapa inline segue viva)."""
+    import os as _os
+
+    from qobuz_dl import ui
+    from qobuz_dl.auxiliares import demora
+
+    leitura, escrita = _os.pipe()
+    try:
+
+        def canal():
+            return _os.fdopen(_os.dup(escrita), "w")
+
+        monkeypatch.setattr(demora, "_eh_ios", lambda: True)
+        monkeypatch.setattr(ui.sys, "platform", "ios")
+        with open(tmp_path / "log.txt", "w", encoding="utf-8") as log:
+            # stdout redirecionado: demora (stderr na tela) vive.
+            monkeypatch.setattr(demora.sys, "stdin", canal())
+            monkeypatch.setattr(demora.sys, "stderr", canal())
+            monkeypatch.setattr(demora.sys, "stdout", log)
+            assert demora._terminal_vivo() is True
+            # stderr redirecionado: etapa (stdout na tela) vive.
+            monkeypatch.setattr(ui.sys, "stdin", canal())
+            monkeypatch.setattr(ui.sys, "stdout", canal())
+            monkeypatch.setattr(ui.sys, "stderr", log)
+            assert ui._status_inline_supported() is True
+    finally:
+        _os.close(leitura)
+        _os.close(escrita)

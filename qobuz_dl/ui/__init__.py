@@ -341,16 +341,23 @@ def _status_inline_supported() -> bool:
         if _stat.S_ISREG(modo):
             return False
         if _stat.S_ISFIFO(modo):
-            # Canal de exibição do a-Shell: stdout/stderr no mesmo
-            # pipe. Pipe do usuário p/ outro comando tem inode
-            # próprio e recebe texto limpo, sem redesenho/ANSI.
+            # Canal de exibição do a-Shell: mesmo pipe de stdin ou
+            # stderr. Pipe do usuário p/ outro comando tem inode
+            # próprio e recebe texto limpo, sem redesenho/ANSI;
+            # redirecionar só stderr não desliga a etapa na tela.
+            mesmo_canal = False
             try:
-                erro = os.fstat(sys.stderr.fileno())
                 saida = os.fstat(sys.stdout.fileno())
-                mesmo_canal = bool(
-                    saida.st_ino
-                    and (saida.st_dev, saida.st_ino) == (erro.st_dev, erro.st_ino)
-                )
+                for outro in (sys.stdin, sys.stderr):
+                    try:
+                        info = os.fstat(outro.fileno())
+                    except Exception:
+                        continue
+                    if saida.st_ino and (saida.st_dev, saida.st_ino) == (
+                        info.st_dev,
+                        info.st_ino,
+                    ):
+                        mesmo_canal = True
             except Exception:
                 mesmo_canal = False
             if not (ios and mesmo_canal):

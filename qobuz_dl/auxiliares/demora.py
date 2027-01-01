@@ -148,22 +148,32 @@ def _eh_ios() -> bool:
     )
 
 
-def _mesmo_canal_exibicao() -> bool:
-    """stdout/stderr no mesmo pipe: canal de exibição do a-Shell.
+def _mesmo_canal_exibicao(fluxo: Any) -> bool:
+    """``fluxo`` no canal de exibição do a-Shell (pipe sem TTY).
 
-    No a-Shell a tela recebe stdout/stderr pelo mesmo canal (pipe
-    sem TTY); pipe aberto pelo usuário p/ outro comando tem inode
-    próprio, diferente do canal da tela no outro fluxo. É o que
-    separa a exibição nativa de um ``| comando``/``2>| comando``.
+    No a-Shell a tela é um canal só p/ stdin/stdout/stderr; pipe
+    aberto pelo usuário p/ outro comando tem inode próprio,
+    diferente do canal da tela nos demais fluxos. Comparar com
+    stdin e com o outro fluxo de saída separa a exibição nativa
+    de ``| comando``/``2>| comando`` sem desligar o progresso do
+    fluxo que continua na tela quando só o outro é redirecionado.
     """
     try:
-        saida = os.fstat(sys.stdout.fileno())
-        erro = os.fstat(sys.stderr.fileno())
+        alvo = os.fstat(fluxo.fileno())
     except Exception:
         return False
-    return bool(
-        saida.st_ino and (saida.st_dev, saida.st_ino) == (erro.st_dev, erro.st_ino)
-    )
+    if not alvo.st_ino:
+        return False
+    for outro in (sys.stdin, sys.stdout, sys.stderr):
+        if outro is fluxo:
+            continue
+        try:
+            info = os.fstat(outro.fileno())
+        except Exception:
+            continue
+        if (info.st_dev, info.st_ino) == (alvo.st_dev, alvo.st_ino):
+            return True
+    return False
 
 
 def _fluxo_redirecionado(fluxo: Any) -> bool:
@@ -177,7 +187,7 @@ def _fluxo_redirecionado(fluxo: Any) -> bool:
     if _stat.S_ISREG(modo):
         return True
     if _stat.S_ISFIFO(modo):
-        return not (_eh_ios() and _mesmo_canal_exibicao())
+        return not (_eh_ios() and _mesmo_canal_exibicao(fluxo))
     return False
 
 
