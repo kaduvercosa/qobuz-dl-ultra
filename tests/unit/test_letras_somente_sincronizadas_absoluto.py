@@ -559,3 +559,56 @@ def test_ttml_misto_xml_id_sem_traducao_orfa(tmp_path):
     gravado = FLAC(str(caminho))["LYRICS_TTML"][0]
     assert 'for="L2"' not in gravado
     assert "órfã" not in gravado
+
+
+def test_campo_nao_grava_espanhol_como_portugues(tmp_path):
+    caminho = _flac(
+        tmp_path,
+        {
+            "LYRICS": (
+                "[00:01.00]Hello world\n[00:01.00]Hola mundo\n"
+                "[00:05.00]Second line\n[00:05.00]Adiós"
+            ),
+            "LYRICS_LANG": "en+es",
+            "LYRICS_BILINGUAL": "1",
+            "LYRICS_TTML": TTML_SYNC,
+        },
+    )
+    conversao_lrc.converter_letra_existente(
+        str(caminho),
+        formato="lrc",
+        local="embutida",
+        criar_campo_ausente=True,
+    )
+    campo = FLAC(str(caminho))["LYRICS-PT"][0]
+    assert "Olá mundo" in campo
+    assert "Hola" not in campo
+    assert "Adiós" not in campo
+
+
+def test_ttml_misto_mono_mantem_palavra_e_ganha_traducao(tmp_path):
+    caminho = _flac(
+        tmp_path,
+        {
+            "LYRICS": "[00:01.00]Hello world\n[00:01.00]Olá mundo",
+            "LYRICS_LANG": "en+pt",
+            "LYRICS_BILINGUAL": "1",
+        },
+    )
+    misto = (
+        '<tt xmlns="http://www.w3.org/ns/ttml" '
+        'xmlns:itunes="http://music.apple.com/lyric-ttml-internal" '
+        'xml:lang="en"><body><div>'
+        '<p begin="1.000" end="3.000" itunes:key="L1">'
+        '<span begin="1.000" end="2.000">Hello</span> '
+        '<span begin="2.000" end="3.000">world</span></p>'
+        "<p>verso sem tempo</p></div></body></tt>"
+    )
+    (tmp_path / "faixa.ttml").write_text(misto, encoding="utf-8")
+    conversao_lrc.converter_letra_existente(
+        str(caminho), formato="ttml", local="embutida", word_sync=True
+    )
+    gravado = FLAC(str(caminho))["LYRICS_TTML"][0]
+    assert "Olá mundo" in gravado
+    assert '<span begin="1.000"' in gravado
+    assert "verso sem tempo" not in gravado

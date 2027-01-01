@@ -778,6 +778,90 @@ def _filtrar_ttml_sincronizado(texto_ttml: str) -> str:
     return ET.tostring(raiz, encoding="unicode")
 
 
+def _mesclar_traducao_ttml(
+    texto_ttml: str, pares: list[tuple[str, str]], idioma_traducao: str
+) -> str:
+    """TTML filtrado + tradução do LRC, preservando spans de palavra."""
+    filtrado = _filtrar_ttml_sincronizado(texto_ttml)
+    if not filtrado or not pares or not idioma_traducao:
+        return ""
+    try:
+        raiz = ET.fromstring(filtrado)
+    except ET.ParseError:
+        return ""
+    ns = "http://www.w3.org/ns/ttml"
+    ns_itunes = "http://music.apple.com/lyric-ttml-internal"
+    ET.register_namespace("", ns)
+    ET.register_namespace("itunes", ns_itunes)
+    ET.register_namespace("ttm", "http://www.w3.org/ns/ttml#metadata")
+
+    def _local(tag: str) -> str:
+        return tag.rsplit("}", 1)[-1]
+
+    def _achar(pai: Any, nome: str) -> Any:
+        for filho in pai:
+            if _local(filho.tag) == nome:
+                return filho
+        return None
+
+    def _criar(pai: Any, nome: str, namespace: str = ns) -> Any:
+        filho = _achar(pai, nome)
+        if filho is None:
+            filho = ET.SubElement(pai, f"{{{namespace}}}{nome}")
+        return filho
+
+    head = _criar(raiz, "head")
+    metadata = _criar(head, "metadata")
+    itunes_meta = _criar(metadata, "iTunesMetadata", ns_itunes)
+    translations = _criar(itunes_meta, "translations", ns_itunes)
+    translation = None
+    for filho in translations:
+        if _local(filho.tag) == "translation" and (
+            filho.get("{http://www.w3.org/XML/1998/namespace}lang") == idioma_traducao
+        ):
+            translation = filho
+            break
+    if translation is None:
+        translation = ET.SubElement(
+            translations, f"{{{ns_itunes}}}translation", {"type": "subtitle"}
+        )
+        translation.set("{http://www.w3.org/XML/1998/namespace}lang", idioma_traducao)
+    versos = [
+        elemento
+        for elemento in raiz.iter()
+        if _local(elemento.tag) == "p" and elemento.get("begin")
+    ]
+    usados: set[int] = set()
+    for original, traducao in pares:
+        alvo = None
+        for indice, verso in enumerate(versos):
+            if indice in usados:
+                continue
+            texto_verso = " ".join("".join(verso.itertext()).split())
+            if texto_verso == " ".join(original.split()):
+                alvo = verso
+                usados.add(indice)
+                break
+        if alvo is None:
+            continue
+        chave = (
+            alvo.get(f"{{{ns_itunes}}}key")
+            or alvo.get("{http://www.w3.org/XML/1998/namespace}id")
+            or alvo.get("key")
+        )
+        if not chave:
+            chave = f"L{len(usados)}"
+            alvo.set("{http://www.w3.org/XML/1998/namespace}id", chave)
+        if any(
+            _local(filho.tag) == "text" and filho.get("for") == chave
+            for filho in translation
+        ):
+            continue
+        texto = ET.SubElement(translation, f"{{{ns_itunes}}}text", {"for": chave})
+        texto.text = traducao
+    return ET.tostring(raiz, encoding="unicode")
+
+
 def converter_letra_existente(
     file_path: str,
     *,
@@ -1276,11 +1360,23 @@ def converter_letra_existente(
         linhas_finais = linhas_lrc(melhor_lrc, word_sync=word_sync)
         linhas_traducao = _pares(linhas_finais)
         if bilingue_marcado_principal and principal:
-            # Principal bilíngue completa vence fonte parcial.
+            # Principal bilíngue completa vence fonte parcial, só
+            # se o idioma dela for o alvo (es não entra em campo pt).
+            partes_principal = gravada["idioma"].split("+")
+            idioma_principal = (
+                partes_principal[1].lower()
+                if len(partes_principal) > 1 and partes_principal[1]
+                else ""
+            )
             pares_principal = _pares(principal)
-            if len(pares_principal) > len(linhas_traducao):
+            if (
+                idioma_principal
+                and _idioma_compativel(alvo, idioma_principal)
+                and len(pares_principal) > len(linhas_traducao)
+            ):
                 linhas_finais = principal
                 linhas_traducao = pares_principal
+                idioma_trad = idioma_principal
         # Pares inequívocos: cada timestamp repetido uma vez.
         tempos = [ms for ms, _texto in linhas_finais]
         pares_inequivocos = all(tempos.count(ms) <= 2 for ms in set(tempos))
@@ -1347,11 +1443,33 @@ def converter_letra_existente(
     if (quer_ttml_emb and not ttml_emb_sincronizado) or (
         quer_ttml_arq and not ttml_arq_sincronizado
     ):
-        texto_ttml = ttml_origem or (
-            _filtrar_ttml_sincronizado(ttml_misto_origem)
-            if ttml_misto_bilingue or not bilingue
-            else ""
-        )
+        if ttml_origem:
+            texto_ttml = ttml_origem
+        elif ttml_misto_bilingue or not bilingue:
+            texto_ttml = _filtrar_ttml_sincronizado(ttml_misto_origem)
+        else:
+            # Misto monolíngue + LRC bilíngue: base é o TTML
+            # (spans de palavra ficam), tradução vem dos pares.
+            linhas_pares = linhas_lrc(melhor_lrc, word_sync=word_sync)
+            pares_texto = [
+                (
+                    _PALAVRA_RE.sub("", original).strip(),
+                    _PALAVRA_RE.sub("", traducao).strip(),
+                )
+                for (ms_ant, original), (ms, traducao) in zip(
+                    linhas_pares, linhas_pares[1:], strict=False
+                )
+                if ms == ms_ant and traducao.strip()
+            ]
+            partes_bilingue = idioma_bilingue.split("+")
+            idioma_trad_ttml = (
+                partes_bilingue[1]
+                if len(partes_bilingue) > 1 and partes_bilingue[1]
+                else alvo
+            )
+            texto_ttml = _mesclar_traducao_ttml(
+                ttml_misto_origem, pares_texto, idioma_trad_ttml
+            )
         if not texto_ttml:
             if estruturada is None or (bilingue and not estruturada.bilingue):
                 try:
