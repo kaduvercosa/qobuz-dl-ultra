@@ -2410,7 +2410,11 @@ class Download:
                 await rodar("escrita", _clean_embed_art, dirn, self.settings)
                 if getattr(self, "fetch_lyrics", False) and not self.no_credits:
                     await rodar(
-                        "escrita", self._append_lyrics_to_booklet, dirn, album_title
+                        "escrita",
+                        self._append_lyrics_to_booklet,
+                        dirn,
+                        album_title,
+                        bool(album_meta.get("parental_warning")),
                     )
 
         except (KeyboardInterrupt, SystemExit) as _interrupcao:
@@ -5645,12 +5649,11 @@ class Download:
         # novo no meio do nome): [E] legado vira 🅴 se já havia
         # marcador e o álbum é explícito; limpo sai sem marcador.
         # O conteúdo (cabeçalho/faixas) leva 🅴 final sempre que
-        # explícito -- ver album/faixas abaixo.
-        _explicito_album = bool(meta.get("parental_warning"))
-        if _explicito_album and tem_marcador(str(album_title)):
-            nome_booklet = titulo_com_marcador(album_title, True)
-        else:
-            nome_booklet = sem_marcadores(str(album_title))
+        # explícito -- ver album/faixas abaixo. Mesmo cálculo em
+        # _append_lyrics_to_booklet (um lugar só).
+        nome_booklet = Download._nome_booklet(
+            album_title, bool(meta.get("parental_warning"))
+        )
         caminho_booklet = _tracklist.caminho_tracklist(
             dirn, nome_booklet, sanitize_filename
         )
@@ -5759,7 +5762,16 @@ class Download:
             cache[chave] = tarefa
         return await asyncio.shield(tarefa)
 
-    def _append_lyrics_to_booklet(self, dirn: Any, album_title: Any) -> None:
+    @staticmethod
+    def _nome_booklet(album_title: Any, explicito: bool) -> str:
+        """Nome-base do booklet: [E] legado vira 🅴 final se explícito."""
+        if explicito and tem_marcador(str(album_title)):
+            return titulo_com_marcador(album_title, True)
+        return sem_marcadores(str(album_title))
+
+    def _append_lyrics_to_booklet(
+        self, dirn: Any, album_title: Any, explicito: bool = False
+    ) -> None:
         """Append lyrics to digital booklet text file (geração no núcleo)."""
         if abort_event.is_set():
             return
@@ -5767,7 +5779,19 @@ class Download:
         from ultra_core.auxiliares import tracklist as _tracklist
 
         try:
-            if _tracklist.anexar_letras(dirn, album_title, sanitizar=sanitize_filename):
+            # Mesmo nome-base da geração: procurar pelo título cru
+            # (``Álbum [E]``) não achava o booklet novo
+            # (``Álbum 🅴 - Tracklist.txt``) e a letra ficava fora.
+            # Booklet legado com o nome cru continua achável.
+            nome_booklet = Download._nome_booklet(album_title, explicito)
+            anexou = _tracklist.anexar_letras(
+                dirn, nome_booklet, sanitizar=sanitize_filename
+            )
+            if not anexou and nome_booklet != str(album_title):
+                anexou = _tracklist.anexar_letras(
+                    dirn, album_title, sanitizar=sanitize_filename
+                )
+            if anexou:
                 ui.ok("Letras formatadas e anexadas ao Digital Booklet.")
         except Exception as e:
             # Anexar letras ao booklet e' um extra; o booklet em si ja'

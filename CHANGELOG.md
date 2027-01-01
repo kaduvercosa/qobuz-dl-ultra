@@ -88,7 +88,15 @@ publicar, renomeie a seção para a nova versão e a data.
   travar, e o diário do `organize` registra cada playlist
   reapontada (hash antes/depois) p/ interrupção no meio do lote
   reconciliar e `--undo` com falha de referência ficar parcial e
-  repetir só o reapontamento. Busca/tracklist também
+  repetir só o reapontamento; playlist já restaurada pelo
+  rollback (hash de antes) não é invertida de novo no `--undo`,
+  nome local com dois-pontos (`Intro: Live.flac`) reaponta como
+  caminho (streaming `https:`/`spotify:` intacto), a letra anexa
+  no booklet pelo mesmo nome canônico da geração (`Álbum [E]` →
+  `Álbum 🅴 - Tracklist.txt`, legado cru só como reserva) e
+  `{album_title_base}`/`{album_version}` do `folder_format`
+  preservam o álbum gravado (pasta não muda pelo marcador da
+  faixa). Busca/tracklist também
   saem com `🅴` final (`[E]` nunca é saída nova, só legado
   deduplicado/movido p/ `🅴`); pasta e COMMENT não mudam.
 

@@ -414,6 +414,11 @@ def _eh_uri_nao_local(valor: str) -> bool:
     texto = str(valor or "").strip()
     if texto.lower().startswith("file:") or _UNIDADE_WINDOWS_RE.match(texto):
         return False
+    # ``C:Faixa.flac`` é caminho relativo à unidade (Windows) e nome
+    # local com dois-pontos+espaço (``Intro: Live.flac``, POSIX) não
+    # é URI válida: URI não leva espaço sem codificar.
+    if re.match(r"^[A-Za-z]:", texto) or " " in texto:
+        return False
     return bool(_URI_RE.match(texto))
 
 
@@ -471,9 +476,10 @@ def _cita_movimento(
         links = dados.get("links") if isinstance(dados, dict) else None
         if not isinstance(links, dict):
             return None
+        # Casa pelo caminho resolvido mesmo com dois-pontos no nome
+        # local; URI de streaming não resolve p/ faixa conhecida.
         return any(
             isinstance(valor, str)
-            and not _eh_uri_nao_local(valor)
             and any(
                 _mesmo_caminho(_resolver_referencia(valor, pasta), antigo)
                 for antigo in antigos
@@ -487,6 +493,13 @@ def _cita_movimento(
         return None
     for linha in texto.splitlines():
         resolvido = _caminho_da_linha_m3u(linha, pasta)
+        if resolvido is None and linha.strip() and not linha.strip().startswith("#"):
+            # Nome local ambíguo com dois-pontos (``Intro:Live.flac``)
+            # só é local se resolver p/ uma faixa conhecida do mapa;
+            # streaming (https:/spotify:) não casa e segue ignorado.
+            candidato = _resolver_referencia(linha.strip(), pasta)
+            if any(_mesmo_caminho(candidato, antigo) for antigo in antigos):
+                resolvido = candidato
         if resolvido is not None and any(
             _mesmo_caminho(resolvido, antigo) for antigo in antigos
         ):
@@ -627,10 +640,12 @@ def planejar_atualizacao_referencias_multiplas(
                 continue
             mudou = False
             for chave, valor in list(links.items()):
-                if not isinstance(valor, str) or _eh_uri_nao_local(valor):
+                if not isinstance(valor, str):
                     continue
                 resolvido = _resolver_referencia(valor, pasta)
                 destino_ref: str | None = destino_de(resolvido)
+                if destino_ref is None and _eh_uri_nao_local(valor):
+                    continue
                 if destino_ref is None and pasta_nova != pasta:
                     destino_ref = resolvido  # só a pasta do índice muda
                 if destino_ref is not None:
@@ -669,6 +684,16 @@ def planejar_atualizacao_referencias_multiplas(
                 destino_linha: str | None = (
                     destino_de(resolvido_linha) if resolvido_linha is not None else None
                 )
+                if destino_linha is None and resolvido_linha is None:
+                    # Ambíguo com dois-pontos: só reaponta se resolver
+                    # p/ faixa conhecida; streaming fica intacto e
+                    # não é recalculado p/ a pasta nova.
+                    texto_linha = conteudo.strip()
+                    if texto_linha and not texto_linha.startswith("#"):
+                        candidato = _resolver_referencia(texto_linha, pasta)
+                        destino_linha = destino_de(candidato)
+                        if destino_linha is not None:
+                            resolvido_linha = candidato
                 if (
                     destino_linha is None
                     and resolvido_linha is not None

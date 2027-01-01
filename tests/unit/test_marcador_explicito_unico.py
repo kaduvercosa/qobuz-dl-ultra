@@ -1811,6 +1811,166 @@ class TestDevin171Novos:
             assert "D:" in resolvido
         assert _caminho_da_linha_m3u("https://example.org/radio", "/tmp") is None
 
+    def test_undo_playlist_ja_restaurada_nao_troca_de_novo(self, tmp_path):
+        # Lote falhou, rollback restaurou a playlist, processo parou
+        # antes de registrar: diário diz aplicada, conteúdo é o de
+        # antes (hash). Undo não pode aplicar o inverso de novo.
+        root = tmp_path / "music"
+        album = root / "Artista" / "Album"
+        album.mkdir(parents=True)
+        base = {
+            "ALBUM": "Album",
+            "ARTIST": "Artista",
+            "ALBUMARTIST": "Artista",
+            "TRACKNUMBER": "1",
+            "TITLE": "X",
+        }
+        _flac_com_tags(
+            album / "X.flac", {**base, "RATING": "Explicit", "QOBUZTRACKID": "111"}
+        )
+        _flac_com_tags(
+            album / "X \U0001f174.flac",
+            {**base, "EXPLICIT": "0", "QOBUZTRACKID": "222"},
+        )
+        playlist = root / "Playlist" / "Mix"
+        playlist.mkdir(parents=True)
+        m3u = playlist / "Mix.m3u8"
+        original = (
+            "#EXTM3U\n../../Artista/Album/X.flac\n"
+            "../../Artista/Album/X \U0001f174.flac\n"
+        )
+        m3u.write_text(original, encoding="utf-8")
+        config = tmp_path / "config"
+        organizer.organize_directory(
+            str(root),
+            folder_format="{album_artist}/{album_title}",
+            track_format="{track_title_base} {explicit}",
+            multiple_disc_track_format=DEFAULT_MULTIPLE_DISC_TRACK,
+            journal_base=str(config),
+        )
+        assert m3u.read_text(encoding="utf-8") != original
+        # Simula a janela: conteúdo restaurado, registro antigo.
+        m3u.write_text(original, encoding="utf-8")
+        runs = config / organizer.JOURNAL_DIRNAME
+        run_dir = next(runs.iterdir())
+        with open(run_dir / "state.jsonl", "a", encoding="utf-8") as handle:
+            handle.write(
+                json.dumps(
+                    {
+                        "referencias_aplicadas": False,
+                        "referencias_aplicadas_arquivos": [str(m3u)],
+                    }
+                )
+                + "\n"
+            )
+
+        desfeito = organizer.undo_run(str(config))
+
+        assert desfeito["restored"] == 2
+        assert m3u.read_text(encoding="utf-8") == original
+        assert FLAC(str(album / "X.flac"))["QOBUZTRACKID"] == ["111"]
+        assert FLAC(str(album / "X \U0001f174.flac"))["QOBUZTRACKID"] == ["222"]
+
+    @pytest.mark.skipif(os.name == "nt", reason="dois-pontos inválido no Windows")
+    def test_playlist_nome_local_com_dois_pontos_reaponta(self, tmp_path):
+        root = tmp_path / "music"
+        album = root / "Artista" / "Album"
+        album.mkdir(parents=True)
+        base = {
+            "ALBUM": "Album",
+            "ARTIST": "Artista",
+            "ALBUMARTIST": "Artista",
+            "RATING": "Explicit",
+        }
+        _flac_com_tags(
+            album / "Intro: Live.flac",
+            {**base, "TITLE": "Intro Live", "TRACKNUMBER": "1"},
+        )
+        _flac_com_tags(album / "A:B.flac", {**base, "TITLE": "AB", "TRACKNUMBER": "2"})
+        m3u = album / "Mix.m3u8"
+        m3u.write_text(
+            "#EXTM3U\nIntro: Live.flac\nA:B.flac\n"
+            "https://example.org/radio\nspotify:track:abc\n",
+            encoding="utf-8",
+        )
+
+        resultado = self._organizar_explicita(root, tmp_path / "config")
+
+        assert resultado["errors"] == 0
+        conteudo = m3u.read_text(encoding="utf-8")
+        assert "01. Intro Live \U0001f174.flac" in conteudo
+        assert "02. AB \U0001f174.flac" in conteudo
+        assert "https://example.org/radio" in conteudo
+        assert "spotify:track:abc" in conteudo
+        assert "Intro: Live.flac" not in conteudo
+        assert "A:B.flac" not in conteudo
+
+    def test_organize_album_title_base_nao_move_pasta(self, tmp_path):
+        root = tmp_path / "music"
+        album = root / "Artista" / "Meu álbum \U0001f174 (Deluxe)"
+        album.mkdir(parents=True)
+        _flac_com_tags(
+            album / "01. X.flac",
+            {
+                "TITLE": "X",
+                "ALBUM": "Meu álbum \U0001f174 (Deluxe)",
+                "ALBUM_VERSION": "Deluxe \U0001f174",
+                "ARTIST": "Artista",
+                "ALBUMARTIST": "Artista",
+                "TRACKNUMBER": "1",
+                "RATING": "Explicit",
+            },
+        )
+        attrs = organizer.metadata_for_file(str(album / "01. X.flac"))
+        assert attrs["album_title_base"] == "Meu álbum \U0001f174 (Deluxe)"
+        assert attrs["album_version"] == "Deluxe \U0001f174"
+
+        resultado = organizer.organize_directory(
+            str(root),
+            folder_format="{album_artist}/{album_title_base}",
+            track_format="{track_number}. {track_title_base} {explicit}",
+            multiple_disc_track_format=DEFAULT_MULTIPLE_DISC_TRACK,
+            journal_base=str(tmp_path / "config"),
+        )
+
+        assert resultado["errors"] == 0
+        assert (album / "01. X \U0001f174.flac").exists()
+        assert not (root / "Artista" / "Meu álbum (Deluxe)").exists()
+
+    def test_booklet_anexa_letras_no_nome_canonico(self, tmp_path, monkeypatch):
+        from ultra_core.auxiliares import tracklist
+
+        from qobuz_dl import downloader
+        from qobuz_dl.downloader import Download
+
+        procurados = []
+
+        def anexar(_dirn, titulo, **_kwargs):
+            procurados.append(titulo)
+            return titulo == "Álbum \U0001f174"
+
+        monkeypatch.setattr(tracklist, "anexar_letras", anexar)
+        monkeypatch.setattr(
+            downloader, "abort_event", type("E", (), {"is_set": lambda self: False})()
+        )
+        Download.__new__(Download)._append_lyrics_to_booklet(
+            str(tmp_path), "Álbum [E]", True
+        )
+        assert procurados == ["Álbum \U0001f174"]
+
+        # Limpo com [E] legado: booklet sem marcador; legado cru é
+        # só reserva quando o canônico não existe.
+        procurados.clear()
+        monkeypatch.setattr(
+            tracklist,
+            "anexar_letras",
+            lambda _d, titulo, **_k: procurados.append(titulo) or titulo == "Álbum [E]",
+        )
+        Download.__new__(Download)._append_lyrics_to_booklet(
+            str(tmp_path), "Álbum [E]", False
+        )
+        assert procurados == ["Álbum", "Álbum [E]"]
+
     def test_busca_e_tracklist_nunca_saem_com_e_legado(self, tmp_path):
         from types import SimpleNamespace
         from unittest.mock import patch

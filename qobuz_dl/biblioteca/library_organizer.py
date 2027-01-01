@@ -442,7 +442,11 @@ def metadata_for_file(path: str, artists_with_comma: Any = ()) -> dict[str, Any]
         "track_title": titulo_canonico,
         "track_title_base": sem_marcadores(title),
         "album_title": album,
-        "album_title_base": sem_marcadores(album),
+        # Pasta intacta: album_title_base/version p/ folder_format
+        # preservam o ALBUM como gravado (🅴 do álbum não some nem
+        # move a pasta); a cópia da faixa em _formatted_destinations
+        # é quem remove marcadores antes de recolocar um no fim.
+        "album_title_base": album,
         "album_artist": album_artist,
         "track_artist": track_artist or album_artist,
         "track_composer": _first(tags, "COMPOSER"),
@@ -455,8 +459,8 @@ def metadata_for_file(path: str, artists_with_comma: Any = ()) -> dict[str, Any]
         "isrc": _first(tags, "ISRC", "TSRC"),
         "year": year,
         "release_date": date,
-        "version": sem_marcadores(_first(tags, "VERSION", "ALBUM_VERSION")),
-        "album_version": sem_marcadores(_first(tags, "ALBUM_VERSION", "VERSION")),
+        "version": _first(tags, "VERSION", "ALBUM_VERSION"),
+        "album_version": _first(tags, "ALBUM_VERSION", "VERSION"),
         "version_tag": "",
         "album_genre": _first(tags, "GENRE"),
         "genre": _first(tags, "GENRE"),
@@ -2440,6 +2444,23 @@ def _rollback_moves_inner(
     }
 
     def _referencia_aplicada(item: dict[str, Any]) -> bool:
+        # Conteúdo atual exatamente o de antes (hash no diário):
+        # já restaurada -- ex.: lote falhou, rollback restaurou a
+        # playlist e o processo parou antes de registrar a
+        # restauração. Confiar no registro antigo e aplicar o
+        # inverso trocaria as entradas de novo (troca de nomes).
+        arquivo = str(item["arquivo"])
+        destino = str(item.get("arquivo_destino") or arquivo)
+        antes_hash = item.get("antes_sha256")
+        depois_hash = item.get("depois_sha256")
+        if antes_hash and antes_hash != depois_hash:
+            for caminho in (arquivo, destino):
+                try:
+                    with open(caminho, "rb") as handle:
+                        if hashlib.sha256(handle.read()).hexdigest() == antes_hash:
+                            return False
+                except OSError:
+                    continue
         # Lote concluído: todas. Interrompido no meio: só as
         # registradas a cada gravação ou cujo conteúdo atual é
         # exatamente o depois planejado (hash no diário) -- as
@@ -2447,11 +2468,8 @@ def _rollback_moves_inner(
         # (troca de nomes trocaria de novo).
         if aplicadas_lote:
             return True
-        arquivo = str(item["arquivo"])
-        destino = str(item.get("arquivo_destino") or arquivo)
         if arquivo in registradas or destino in registradas:
             return True
-        depois_hash = item.get("depois_sha256")
         if depois_hash:
             for caminho in (arquivo, destino):
                 try:
