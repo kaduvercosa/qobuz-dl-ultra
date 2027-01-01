@@ -1046,17 +1046,24 @@ class LyricsEngine(_nucleo.LyricsEngine):
         entregar = getattr(super(), "_deliver", None)
         if exatos is None or not callable(entregar):
             return
-        if self._ttml_existente_preservar(
+        # TTML já gravado melhor/igual que a reserva (ex.: PT
+        # humana do Qobuz) é preservado por destino: proteger o
+        # embutido não cancela a gravação do arquivo, e vice-versa.
+        protegidos = self._ttml_existente_preservar(
             file_path, reserva, ttml_embutida, ttml_arquivo
-        ):
-            # TTML já gravado melhor/igual que a reserva (ex.: PT
-            # humana do Qobuz): a permissão da candidata do LRC não
-            # autoriza sobrescrevê-lo com a reserva EN.
+        )
+        ttml_embutida = ttml_embutida and "embutida" not in protegidos
+        ttml_arquivo = ttml_arquivo and "arquivo" not in protegidos
+        if not (ttml_embutida or ttml_arquivo):
             return
         # Resultado separado: idioma/fonte/tipo do resultado são os
         # do LRC entregue; só os indicadores do TTML são mesclados
         # (senão o retroativo lia es+en e desfazia a melhora do LRC).
-        resultado_ttml: dict[str, Any] = {}
+        resultado_ttml: dict[str, Any] = {
+            "embedded": False,
+            "saved_external": False,
+            "success": False,
+        }
         entregar(
             file_path,
             reserva,
@@ -1086,24 +1093,24 @@ class LyricsEngine(_nucleo.LyricsEngine):
         reserva: Any,
         ttml_embutida: bool,
         ttml_arquivo: bool,
-    ) -> bool:
-        """TTML gravado é melhor/igual que a reserva? Preserva."""
-        textos: list[str] = []
+    ) -> set[str]:
+        """Destinos TTML gravados melhor/igual que a reserva."""
+        textos: dict[str, list[str]] = {"embutida": [], "arquivo": []}
         caminho = str(file_path or "")
         if ttml_embutida and caminho:
             try:
                 if caminho.lower().endswith(".flac"):
-                    textos.extend(
+                    textos["embutida"].extend(
                         str(v or "") for v in (FLAC(caminho).get("LYRICS_TTML") or [])
                     )
                 elif caminho.lower().endswith(".mp3"):
-                    textos.extend(
+                    textos["embutida"].extend(
                         str(frame.text[0])
                         for frame in ID3(caminho).getall("TXXX")
                         if frame.desc == "LYRICS_TTML" and frame.text
                     )
             except Exception:
-                textos = []
+                textos["embutida"] = ["<ilegivel>"]
         if ttml_arquivo and caminho:
             try:
                 with open(
@@ -1111,7 +1118,7 @@ class LyricsEngine(_nucleo.LyricsEngine):
                     encoding="utf-8",
                     errors="ignore",
                 ) as arquivo:
-                    textos.append(arquivo.read())
+                    textos["arquivo"].append(arquivo.read())
             except OSError:
                 pass
         classe_reserva = self._penalidade_candidata(reserva, assumido=False)
@@ -1120,47 +1127,52 @@ class LyricsEngine(_nucleo.LyricsEngine):
             bilingual=bool(getattr(reserva, "bilingual", False)),
             translation_kind=getattr(reserva, "translation_kind", "") or "",
         )
-        for texto in textos:
-            if not texto.strip():
-                continue
-            try:
-                from qobuz_dl.letras.binilyrics import (
-                    parse_ttml,
-                    translation_is_automatic,
-                )
+        protegidos: set[str] = set()
+        for destino_ttml, textos_destino in textos.items():
+            for texto in textos_destino:
+                if not texto.strip():
+                    continue
+                try:
+                    from qobuz_dl.letras.binilyrics import (
+                        parse_ttml,
+                        translation_is_automatic,
+                    )
 
-                documento = parse_ttml(texto)
-            except Exception:
-                return True  # ilegível: preserva, não sobrescreve
-            traducoes = [
-                idioma
-                for idioma, valores in (documento.translations or {}).items()
-                if valores
-            ]
-            tipo = (
-                "automatica"
-                if traducoes and translation_is_automatic(documento, traducoes[0])
-                else "humana"
-                if traducoes
-                else "nenhuma"
-            )
-            classe = self._penalidade(
-                traducoes[0] if traducoes else "",
-                tipo,
-                original=str(documento.language or ""),
-            )
-            if classe < classe_reserva:
-                return True
-            if classe == classe_reserva:
-                marca = _re.search(r"<!--\s*ultra-core:fonte=(.*?)\s*-->", texto)
-                rank = lyrics_source_rank(
-                    marca.group(1).strip() if marca else "",
-                    bilingual=bool(traducoes),
-                    translation_kind=tipo if traducoes else "",
+                    documento = parse_ttml(texto)
+                except Exception:
+                    protegidos.add(destino_ttml)  # ilegível: preserva
+                    break
+                traducoes = [
+                    idioma
+                    for idioma, valores in (documento.translations or {}).items()
+                    if valores
+                ]
+                tipo = (
+                    "automatica"
+                    if traducoes and translation_is_automatic(documento, traducoes[0])
+                    else "humana"
+                    if traducoes
+                    else "nenhuma"
                 )
-                if rank is None or rank_reserva is None or rank <= rank_reserva:
-                    return True
-        return False
+                classe = self._penalidade(
+                    traducoes[0] if traducoes else "",
+                    tipo,
+                    original=str(documento.language or ""),
+                )
+                if classe < classe_reserva:
+                    protegidos.add(destino_ttml)
+                    break
+                if classe == classe_reserva:
+                    marca = _re.search(r"<!--\s*ultra-core:fonte=(.*?)\s*-->", texto)
+                    rank = lyrics_source_rank(
+                        marca.group(1).strip() if marca else "",
+                        bilingual=bool(traducoes),
+                        translation_kind=tipo if traducoes else "",
+                    )
+                    if rank is None or rank_reserva is None or rank <= rank_reserva:
+                        protegidos.add(destino_ttml)
+                        break
+        return protegidos
 
     def _entregar_letra(self, candidate: Any, result: Any, _tw: Any, _ident: Any, track: Any, limitadas: Any, destino: Any) -> Any:  # fmt: skip
         captura = getattr(self._captura_prefetch(), "atual", None)
