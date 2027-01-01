@@ -1926,6 +1926,11 @@ def converter_letra_existente(
                     # Cursor sequencial: verso repetido sem tradução
                     # consome a ocorrência dele; a tradução da 2ª
                     # ocorrência não cai no tempo da 1ª.
+                    # Ordem de reprodução: vários timestamps na
+                    # mesma linha expandem fora de ordem no parser;
+                    # o cursor anda sobre a referência ordenada
+                    # (estável) p/ não pular a ocorrência certa.
+                    referencia = sorted(principal, key=lambda item: item[0])
                     cursor = 0
                     for linha in estruturada.linhas:
                         if linha.inicio_ms is None:
@@ -1934,8 +1939,8 @@ def converter_letra_existente(
                         posicao = next(
                             (
                                 indice
-                                for indice in range(cursor, len(principal))
-                                if _chave_texto_lrc(principal[indice][1]) == chave
+                                for indice in range(cursor, len(referencia))
+                                if _chave_texto_lrc(referencia[indice][1]) == chave
                             ),
                             None,
                         )
@@ -1947,7 +1952,7 @@ def converter_letra_existente(
                         cursor = posicao + 1
                         if linha.traducao:
                             linhas_traducao.append(
-                                f"{_marca(principal[posicao][0])}"
+                                f"{_marca(referencia[posicao][0])}"
                                 f"{_PALAVRA_RE.sub('', str(linha.traducao)).strip()}"
                             )
                 substituta = "\n".join(linhas_traducao)

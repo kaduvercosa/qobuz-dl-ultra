@@ -487,3 +487,36 @@ def test_destino_ttml_aceita_seis_e_oito_campos(tmp_path):
     ):
         textos = engine._ttml_destinos_textos(caminho, destino)
         assert textos.get("embutida") == "<tt>anterior</tt>"
+
+
+def test_campo_plain_sincroniza_na_ocorrencia_certa(tmp_path):
+    # Vários timestamps na mesma linha: a tradução da ocorrência
+    # dos 7s não pode cair nos 9s (ordem de reprodução, não do
+    # arquivo).
+    principal = "[00:01.00][00:07.00]repeat\n[00:05.00]middle\n[00:09.00]repeat\n"
+    ttml = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<tt xmlns="http://www.w3.org/ns/ttml" '
+        'xmlns:itunes="http://music.apple.com/lyric-ttml-internal" '
+        'xml:lang="en"><head><metadata>'
+        '<iTunesMetadata xmlns="http://music.apple.com/lyric-ttml-internal">'
+        '<translations><translation xml:lang="pt-BR" type="subtitle">'
+        '<text for="L1">meio</text><text for="L2">repete</text>'
+        "</translation></translations></iTunesMetadata></metadata></head>"
+        '<body><div><p begin="00:05.000" end="00:06.000" itunes:key="L1">'
+        'middle</p><p begin="00:07.000" end="00:08.000" itunes:key="L2">'
+        "repeat</p></div></body></tt>"
+    )
+    caminho = _flac(
+        tmp_path,
+        {
+            "LYRICS": principal,
+            "LYRICS_LANG": "en",
+            "LYRICS_TTML": ttml,
+            "LYRICS-PT": "meio\nrepete\n",
+        },
+    )
+    _converter(caminho, layout="separadas")
+    campo = _tags(caminho)["LYRICS-PT"][0]
+    assert "[00:07.00]repete" in campo
+    assert "[00:09.00]repete" not in campo
