@@ -68,6 +68,28 @@ _META_RE = re.compile(
     r"^\[(ti|ar|al|by|la|offset|length|re|ve|lyrics_bilingual):", re.IGNORECASE
 )
 _OFFSET_RE = re.compile(r"^\[offset:\s*([+-]?\d+)\s*\]", re.IGNORECASE)
+
+
+def _creditos_exclusivos(texto: str, destinos: list[str]) -> list[str]:
+    """Cabeçalhos informativos de ``texto`` ausentes nos destinos.
+
+    ``[by:]``/``[ti:]`` etc. são conteúdo: remover a cópia plain
+    sem transferir apaga o único crédito. Offset/length são ajuste
+    temporal da cópia antiga e não migram p/ timestamps novos.
+    """
+    creditos = []
+    for linha in str(texto or "").splitlines():
+        limpa = linha.strip()
+        if (
+            _META_RE.match(limpa)
+            and not re.match(r"^\[(offset|length):", limpa, re.IGNORECASE)
+            and all(limpa not in destino for destino in destinos)
+            and limpa not in creditos
+        ):
+            creditos.append(limpa)
+    return creditos
+
+
 _CAMPO_RE = re.compile(r"LYRICS-[A-Z]{2,3}(?:-[A-Z]{4})?")
 
 
@@ -951,6 +973,29 @@ def remover_unsynced_plain(file_path: str) -> bool:
         for texto, quantidade in _cobertura_textos(plain).items()
     ):
         return False
+    creditos = _creditos_exclusivos(gravada["unsynced"], [gravada["principal"]])
+    if creditos:
+        valores = [
+            valor
+            for valor in str(gravada.get("principal_valores") or "").split("\x00")
+            if valor.strip()
+        ]
+        principal_com_credito = "\n".join([*creditos, gravada["principal"]])
+        novo_principal: str | list[str] = (
+            [
+                principal_com_credito,
+                *[
+                    valor
+                    for valor in valores
+                    if valor != gravada["principal"] and valor != principal_com_credito
+                ],
+            ]
+            if len(valores) > 1
+            else principal_com_credito
+        )
+        return _gravar_tags_letra(
+            file_path, {"LYRICS": novo_principal, "UNSYNCEDLYRICS": None}
+        )
     return _gravar_tags_letra(file_path, {"UNSYNCEDLYRICS": None})
 
 
@@ -2027,26 +2072,57 @@ def converter_letra_existente(
                                 resultado.append((originais[ms].pop(0), trad))
                         return resultado
 
-                    ocorrencias = [
-                        ((0, orig), (0, trad))
-                        for orig, trad in _ocorrencias(pares_principal)
-                    ]
-                    candidatas = _ocorrencias(pares)
-                    confirma = bool(candidatas)
-                    for orig, trad in candidatas:
-                        achou = None
-                        for indice, ((_ms_po, orig_p), (_ms_pt, trad_p)) in enumerate(
-                            ocorrencias
-                        ):
-                            if _limpo(orig_p) == _limpo(orig):
-                                achou = indice
-                                if _limpo(trad_p) != _limpo(trad):
-                                    confirma = False
-                                break
-                        if achou is None:
-                            confirma = False
-                            break
-                        ocorrencias.pop(achou)
+                    # Alinha originais candidatos (com e sem
+                    # tradução) às ocorrências do LRC em ordem:
+                    # refrão repetido traduzido só no fim não
+                    # confirma pela ocorrência anterior. Alinhamento
+                    # ambíguo (mais de um possível) não confirma.
+                    def _sequencia(pares_fonte):
+                        trad_por_ms: dict[int, list[str]] = {}
+                        for ms, trad in pares_fonte[1]:
+                            trad_por_ms.setdefault(ms, []).append(trad)
+                        sequencia = []
+                        for ms, orig in pares_fonte[0]:
+                            trad = (
+                                trad_por_ms[ms].pop(0) if trad_por_ms.get(ms) else None
+                            )
+                            sequencia.append((orig, trad))
+                        return sequencia
+
+                    seq_candidata = _sequencia(pares)
+                    seq_principal = _sequencia(pares_principal)
+                    alinhamentos: list[list[int]] = []
+
+                    def _alinhar(i: int, j: int, escolhidos: list[int]) -> None:
+                        if len(alinhamentos) > 1:
+                            return
+                        if i == len(seq_candidata):
+                            alinhamentos.append(list(escolhidos))
+                            return
+                        for k in range(j, len(seq_principal)):
+                            if _limpo(seq_principal[k][0]) == _limpo(
+                                seq_candidata[i][0]
+                            ):
+                                escolhidos.append(k)
+                                _alinhar(i + 1, k + 1, escolhidos)
+                                escolhidos.pop()
+
+                    _alinhar(0, 0, [])
+                    confirma = (
+                        len(alinhamentos) == 1
+                        and any(trad is not None for _orig, trad in seq_candidata)
+                        and all(
+                            trad is None
+                            or (
+                                seq_principal[indice][1] is not None
+                                and _limpo(seq_principal[indice][1] or "")
+                                == _limpo(trad)
+                            )
+                            for (_orig, trad), indice in zip(
+                                seq_candidata, alinhamentos[0], strict=True
+                            )
+                        )
+                    )
                     if confirma:
                         pares = pares_principal
                     else:
@@ -2578,6 +2654,25 @@ def converter_letra_existente(
         # Upgrade seguro: a sincronizada entrou NESTA operação no
         # destino embutido escolhido e cobre o plain; só então o
         # duplicado UNSYNCED sai (formato TTML não apaga LRC).
+        # Crédito exclusivo da cópia plain migra p/ a principal.
+        _destinos_credito = (
+            list(novas_tags["LYRICS"])
+            if isinstance(novas_tags["LYRICS"], list)
+            else [str(novas_tags["LYRICS"])]
+        )
+        _creditos = _creditos_exclusivos(
+            str(gravada.get("unsynced") or ""), _destinos_credito
+        )
+        if _creditos:
+            if isinstance(novas_tags["LYRICS"], list):
+                novas_tags["LYRICS"] = [  # type: ignore[assignment]
+                    "\n".join([*_creditos, novas_tags["LYRICS"][0]]),
+                    *novas_tags["LYRICS"][1:],
+                ]
+            else:
+                novas_tags["LYRICS"] = "\n".join(
+                    [*_creditos, str(novas_tags["LYRICS"])]
+                )
         novas_tags["UNSYNCEDLYRICS"] = None
         alteracoes.append("UNSYNCEDLYRICS plain removido")
 
