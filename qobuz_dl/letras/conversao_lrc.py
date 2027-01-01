@@ -1556,7 +1556,7 @@ def converter_letra_existente(
                     principal_ordenada = sorted(principal, key=lambda item: item[0])
                     cursor = 0
                     consumidas: set[int] = set()
-                    for linha in estruturada.linhas:
+                    for indice_linha, linha in enumerate(estruturada.linhas):
                         if linha.inicio_ms is None:
                             continue
                         chave = _chave_texto_lrc(linha.texto)
@@ -1572,10 +1572,26 @@ def converter_letra_existente(
                         exatas = [
                             indice
                             for indice in candidatas
-                            if principal_ordenada[indice][0] == linha.inicio_ms
+                            if abs(principal_ordenada[indice][0] - linha.inicio_ms)
+                            <= 10
                         ]
+                        restantes = sum(
+                            1
+                            for outra in estruturada.linhas[indice_linha:]
+                            if outra.inicio_ms is not None
+                            and _chave_texto_lrc(outra.texto) == chave
+                        )
                         if exatas:
-                            posicao = exatas[0]
+                            posicao = min(
+                                exatas,
+                                key=lambda indice: abs(
+                                    principal_ordenada[indice][0] - linha.inicio_ms
+                                ),
+                            )
+                        elif len(candidatas) == restantes:
+                            # Todas as ocorrências restantes casam
+                            # pela ordem (arredondamento de ms).
+                            posicao = candidatas[0]
                         elif len(candidatas) == 1:
                             posicao = candidatas[0]
                         elif candidatas and not linha.traducao:
