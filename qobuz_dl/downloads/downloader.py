@@ -72,6 +72,11 @@ from qobuz_dl.auxiliares.diario_erros import (
     registrar_download,
 )
 from qobuz_dl.auxiliares.ffmpeg import ErroFFmpeg, preflight, remux_flac_async
+from qobuz_dl.auxiliares.marcador_explicito import (
+    sem_marcador_final,
+    stem_com_marcador,
+    titulo_versao_canonico,
+)
 from qobuz_dl.auxiliares.utils import (
     album_titulo_completo,
     classify_release_type,
@@ -111,6 +116,7 @@ from qobuz_dl.downloads.storage import (
 from qobuz_dl.downloads.track_identity import (
     STATE_IN_PROGRESS,
     STATE_NEW,
+    adotar_existente_variante_marcador,
     build_name_stems,
     release_claims,
     resolve_output_path,
@@ -4008,6 +4014,7 @@ class Download:
         # Nomes candidatos (do mais simples ao mais específico) para a pasta
         # única de playlist. Preenchido só nesse modo. Veja `track_identity`.
         candidate_stems = None
+        candidate_files: list[str] = []
         formatted_path = ""
         track_id_str = str(track_metadata.get("id") or "").strip()
         # Prefixo "[01/20] " (posição/total na playlist) nos avisos de pulo.
@@ -4028,7 +4035,14 @@ class Download:
                 """Torna um trecho seguro para uso em nome de arquivo."""
                 return limpar_nome(text, legacy_charmap=legacy_flag)
 
-            playlist_base_name = clean_playlist_format.format(**filename_attr)
+            # Playlist não perde o marcador: {track_title} já vem
+            # canônico e o stem simples leva exatamente um 🅴 final
+            # (limpa: nenhum). Nos candidatos com álbum/ID o marcador
+            # vai depois dos sufixos, nunca no meio do nome.
+            playlist_base_name = stem_com_marcador(
+                clean_playlist_format.format(**filename_attr),
+                bool(filename_attr.get("explicit")),
+            )
             formatted_path = _safe_name(playlist_base_name)
             if track_id_str:
                 # O nome só pelo "artista - título" não identifica uma faixa:
@@ -4039,19 +4053,33 @@ class Download:
                     filename_attr.get("album_title"),
                     track_id_str,
                     sanitize=_safe_name,
+                    explicito=bool(filename_attr.get("explicit")),
                 )
 
         def _formatar_nome_faixa(attr: dict) -> str:
-            """Nome da faixa pelo template (reusado na correção pós-fallback)."""
+            """Nome da faixa pelo template (reusado na correção pós-fallback).
+
+            O stem sai com exatamente um 🅴 se explícita (nenhum se
+            limpa), mesmo com template salvo antigo sem {explicit}
+            (multi-disco) ou com {track_title} + {explicit} somando
+            dois.
+            """
+            _explicita = bool(attr.get("explicit"))
             if multiple and self.settings.multiple_disc_one_dir:
-                caminho = limpar_nome(
-                    self.settings.multiple_disc_track_format.format(**attr),
-                    legacy_charmap=legacy_flag,
+                caminho = stem_com_marcador(
+                    limpar_nome(
+                        self.settings.multiple_disc_track_format.format(**attr),
+                        legacy_charmap=legacy_flag,
+                    ),
+                    _explicita,
                 )
             else:
-                base = limpar_nome(
-                    self.track_format.format(**attr),
-                    legacy_charmap=legacy_flag,
+                base = stem_com_marcador(
+                    limpar_nome(
+                        self.track_format.format(**attr),
+                        legacy_charmap=legacy_flag,
+                    ),
+                    _explicita,
                 )
                 total_discos = album_or_track_metadata.get("media_count", 1)
                 if multiple and total_discos > 1:
@@ -4112,6 +4140,23 @@ class Download:
                     "Outra faixa já usa esse nome; salvando como "
                     f"{os.path.basename(final_file)}"
                 )
+
+        if not await rodar("scan", os.path.exists, final_file):
+            # Existente sem o marcador (ou com marcador a mais) na
+            # mesma pasta não baixa duplicado: só adota com prova
+            # forte de ID/ISRC, renomeando p/ o nome canônico.
+            _destinos = candidate_files if candidate_stems else [final_file]
+            _adotado = await rodar(
+                "escrita",
+                lambda: adotar_existente_variante_marcador(
+                    _destinos,
+                    track_id_str,
+                    str(track_metadata.get("isrc") or ""),
+                    _claimed,
+                ),
+            )
+            if _adotado:
+                final_file = _adotado
 
         async def _existente_com_qualidade_real() -> QualidadeReal:
             """Probe do arquivo que já existe: rótulo é o gravado, sem teto."""
@@ -5180,13 +5225,27 @@ class Download:
         _valores_q = valores_template_faixa(
             qualidade_de_stream(stream, tier) if stream is not None else None
         )
+        # Marcador único: título da API com 🅴/[E] não duplica com o
+        # {explicit} do template, e faixa limpa não mantém o símbolo.
+        # track_title já leva o 🅴 (playlist usa {track_title});
+        # track_title_base é a base limpa p/ "{track_title_base}
+        # {explicit}" somar exatamente um.
+        _explicita = bool(track_metadata.get("parental_warning"))
+        _titulo_faixa = titulo_versao_canonico(
+            track_metadata.get("title"),
+            track_metadata.get("version"),
+            _explicita,
+        )
+        _titulo_album = titulo_versao_canonico(
+            album_metadata.get("title"), album_metadata.get("version"), False
+        )
 
         return {
             "artist": track_artist,
             "albumartist": album_artist_str,
-            "tracktitle": _get_title(track_metadata),
-            "album_title": _get_title(album_metadata),
-            "album_title_base": album_metadata.get("title"),
+            "tracktitle": _titulo_faixa,
+            "album_title": _titulo_album,
+            "album_title_base": sem_marcador_final(album_metadata.get("title")),
             "album_artist": album_artist_str,
             "track_id": track_metadata.get("id"),
             "track_artist": track_artist,
@@ -5198,8 +5257,8 @@ class Download:
             "quality_tag": _valores_q["quality_tag"],
             "format": _valores_q["format"],
             "quality": _valores_q["quality"],
-            "track_title": _get_title(track_metadata),
-            "track_title_base": track_metadata.get("title"),
+            "track_title": _titulo_faixa,
+            "track_title_base": sem_marcador_final(track_metadata.get("title")),
             "version": track_metadata.get("version"),
             "year": track_metadata.get("release_date_original", "").split("-")[0],
             "disc_number": f"{track_metadata.get('media_number'):02}",

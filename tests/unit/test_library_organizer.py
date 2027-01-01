@@ -162,7 +162,7 @@ def test_metadata_for_file_reconstroi_placeholders_e_qualidade(monkeypatch):
 
     result = organizer.metadata_for_file("track.flac")
 
-    assert result["track_title"] == "Faixa"
+    assert result["track_title"] == "Faixa 🅴"  # EXPLICIT=yes: um marcador
     assert result["album_title"] == "Álbum"
     assert result["artist"] == "Artista da faixa"
     assert result["album_artist"] == "Artista do álbum"
@@ -327,9 +327,9 @@ def test_dry_run_show_files_exibe_detalhes_relativos(tmp_path, monkeypatch):
     assert all(str(root) not in line for line in output)
 
 
-def test_nao_acrescenta_marcador_explicito_ausente_do_nome_original(
-    tmp_path, monkeypatch
-):
+def test_acrescenta_marcador_explicito_ausente_do_nome_original(tmp_path, monkeypatch):
+    # Só o 🅴 no TITLE já é evidência: o organize ganha exatamente um
+    # marcador no nome (antes perdia); dry-run só planeja.
     root = tmp_path / "music"
     source = root / "Artista" / "Meu álbum" / "08 - Erro Favorito.flac"
     source.parent.mkdir(parents=True)
@@ -341,7 +341,7 @@ def test_nao_acrescenta_marcador_explicito_ausente_do_nome_original(
 
     result = _organizar(root, tmp_path / "config", dry_run=True)
 
-    assert result["planned"] == 0
+    assert result["planned"] == 1
     assert source.exists()
     assert not (source.parent / "08 - Erro Favorito 🅴.flac").exists()
 

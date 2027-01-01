@@ -57,10 +57,22 @@ from mutagen.flac import FLAC
 from ultra_core.pool import run_pool
 
 from qobuz_dl import lyrics_comment, metadata, ui
+from qobuz_dl.auxiliares.marcador_explicito import (
+    evidencia_explicita,
+    renomear_para_destino,
+    renomear_so_marcador,
+    titulo_com_marcador,
+)
 from qobuz_dl.color import GRAY, GREEN, OFF
 from qobuz_dl.color import WARNING as YELLOW
 from qobuz_dl.downloads.executors import escrita_executor, rodar, scan_executor
 from qobuz_dl.http_download import make_client
+from qobuz_dl.playlists.playlist_links import (
+    aplicar_plano_referencias,
+    planejar_atualizacao_referencias,
+    referencias_do_plano,
+    trava_referencias_playlist,
+)
 from qobuz_dl.tags import comentario as _comentario
 from qobuz_dl.tags import link_tags
 from qobuz_dl.tags.sessao_arquivo import SessaoArquivo, leitura_cacheada_ou_none
@@ -901,6 +913,7 @@ class RetagStats(TypedDict):
     apple_embedded: int
     apple_not_found: int
     apple_failed: int
+    renamed: int  # renomeações só de marcador 🅴 (dry-run: as que faria)
     # Para o resumo final: quais campos mais mudaram e o que houve com as capas.
     field_changes: "collections.Counter[str]"
     cover_outcomes: "collections.Counter[str]"
@@ -1583,6 +1596,45 @@ def _dicionario_offline(antes, settings, caminho=None):
             # Sort vazio não apaga o existente: fora do dicionário,
             # a chave é preservada como está.
             del bruto[campo_sort]
+    # Marcador único offline, só do que já está no arquivo: evidência
+    # explícita (advisory/RATING ou 🅴/[E] no TITLE) reconcilia
+    # TITLE/TITLESORT com exatamente um 🅴 e completa o trio
+    # EXPLICIT/ITUNESADVISORY/RATING; sem evidência nada é inventado
+    # (só colapsa marcador repetido) e sinal limpo nunca rebaixa um
+    # marcador presente. ALBUM perde marcador final (é da faixa).
+    evidencia = evidencia_explicita(antes)
+
+    def _canonizar_campo(chave, explicito):
+        if chave not in bruto or chave in removidas:
+            return
+        valor = bruto[chave]
+        if isinstance(valor, (list, tuple)):
+            valores = [str(item) for item in valor]
+            if valores:
+                valores[0] = titulo_com_marcador(valores[0], explicito)
+                bruto[chave] = valores
+        elif str(valor).strip():
+            bruto[chave] = titulo_com_marcador(valor, explicito)
+
+    _canonizar_campo("TITLE", evidencia)
+    _canonizar_campo("ALBUM", False)
+    if evidencia is True:
+        for chave, valor in (
+            ("EXPLICIT", "1"),
+            ("ITUNESADVISORY", "1"),
+            ("RATING", "Explicit"),
+        ):
+            if chave not in removidas:
+                bruto[chave] = valor
+    # Sort continua cópia exata do título/álbum já canonicalizado.
+    for campo_sort, campo_fonte in (("TITLESORT", "TITLE"), ("ALBUMSORT", "ALBUM")):
+        if campo_sort in removidas or campo_fonte in removidas:
+            continue
+        fonte = bruto.get(campo_fonte)
+        if isinstance(fonte, (list, tuple)):
+            fonte = metadata._primeiro_valor(fonte)
+        if fonte and str(fonte).strip():
+            bruto[campo_sort] = str(fonte)
     return metadata._tags_para_nucleo(bruto, None, settings)
 
 
@@ -1863,7 +1915,113 @@ async def _normalizar_offline(
         "before_text": before_text,
         "after_text": after_text,
         "replaygain_detail": replaygain_detalhe,
+        # Evidência do arquivo (antes da reconciliação) p/ renomear
+        # só o marcador sem inventar nem rebaixar.
+        "evidencia_explicita": evidencia_explicita(antes),
     }
+
+
+def _renomear_marcador_sync(file_path, explicito, *, dry_run, journal, raizes=()):
+    """Transação síncrona da renomeação só de marcador.
+
+    Plano completo antes de mover: proteções do nome, referências
+    conhecidas de playlist (.m3u/.m3u8/.playlist_links.json) e plano
+    pendente no journal. Referência não migrável preserva o caminho
+    do áudio; falha ao aplicar referências desfaz o movimento.
+    """
+    destino, relacionados, motivo = renomear_so_marcador(
+        file_path, explicito, dry_run=True
+    )
+    if not destino:
+        return None, motivo
+    plano, motivo_refs = planejar_atualizacao_referencias(
+        file_path, destino, raizes=raizes
+    )
+    if motivo_refs:
+        return None, motivo_refs
+    if dry_run:
+        return destino, ""
+    with trava_referencias_playlist():
+        # Replaneja sob a trava: outra faixa da mesma playlist pode
+        # ter renomeado (e atualizado o .m3u) desde o plano inicial.
+        destino, relacionados, motivo = renomear_so_marcador(
+            file_path, explicito, dry_run=True
+        )
+        if not destino:
+            return None, motivo
+        plano, motivo_refs = planejar_atualizacao_referencias(
+            file_path, destino, raizes=raizes
+        )
+        if motivo_refs:
+            return None, motivo_refs
+        referencias = referencias_do_plano(plano)
+        planejar_journal = getattr(journal, "plan_rename", None) if journal else None
+        if planejar_journal is not None and not planejar_journal(
+            file_path, destino, relacionados, referencias
+        ):
+            return None, (
+                "não foi possível registrar a renomeação para desfazer; "
+                "arquivo preservado"
+            )
+        destino_real, relacionados_reais, motivo = renomear_para_destino(
+            file_path, destino
+        )
+        if not destino_real:
+            cancelar = getattr(journal, "cancel_rename_plan", None) if journal else None
+            if cancelar is not None:
+                cancelar(file_path)
+            return None, motivo
+        motivo_aplicar = aplicar_plano_referencias(plano)
+        if motivo_aplicar:
+            volta, _rel, _motivo_volta = renomear_para_destino(destino_real, file_path)
+            if volta:
+                cancelar = (
+                    getattr(journal, "cancel_rename_plan", None) if journal else None
+                )
+                if cancelar is not None:
+                    cancelar(file_path)
+                return None, motivo_aplicar
+            return None, (
+                f"{motivo_aplicar}; renomeação mantida e registrada para o --undo"
+            )
+        if journal is not None:
+            confirmar = getattr(journal, "confirm_rename", None)
+            if confirmar is not None:
+                confirmar(
+                    file_path,
+                    destino_real,
+                    relacionados_reais,
+                    referencias,
+                )
+            else:
+                registrar = getattr(journal, "record_rename", None)
+                if registrar is not None:
+                    registrar(file_path, destino_real, relacionados_reais)
+        return destino_real, ""
+
+
+async def _renomear_marcador(file_path, explicito, *, dry_run, journal, raizes=()):
+    """Renomeia só o marcador do nome, depois das tags gravadas.
+
+    Devolve ``(destino_ou_None, motivo_recusa)``. No dry-run só
+    confere proteções/referências e devolve o destino que seria
+    usado. A espera é protegida contra cancelamento
+    (``_aguardar_executor``): Ctrl+C durante o movimento aguarda a
+    thread terminar a transação inteira -- plano no journal,
+    movimento, referências e confirmação -- antes de propagar.
+    """
+    loop = asyncio.get_running_loop()
+    return await _aguardar_executor(
+        loop,
+        functools.partial(
+            _renomear_marcador_sync,
+            file_path,
+            explicito,
+            dry_run=dry_run,
+            journal=journal,
+            raizes=tuple(raizes or ()),
+        ),
+    )
 
 
 async def retag_directory(
@@ -2065,6 +2223,7 @@ async def _retag_directory_impl(
         "apple_embedded": 0,
         "apple_not_found": 0,
         "apple_failed": 0,
+        "renamed": 0,
         # Para o resumo final: quais campos mais mudaram e o que houve com as capas.
         "field_changes": collections.Counter(),
         "cover_outcomes": collections.Counter(),
@@ -2411,13 +2570,32 @@ async def _retag_directory_impl(
                     )
                     return
                 changed_keys = resultado["changed_keys"]
-                if resultado["changed"]:
+                # Renomeia só o marcador a partir da evidência do
+                # arquivo: explícita ganha um 🅴; sem evidência/limpa
+                # nunca rebaixa (só colapsa repetição/[E]).
+                evidencia = resultado.get("evidencia_explicita")
+                destino_nome, motivo_nome = await _renomear_marcador(
+                    file_path,
+                    True if evidencia is True else None,
+                    dry_run=dry_run,
+                    journal=journal if not dry_run else None,
+                    raizes=(
+                        directory_path,
+                        getattr(settings, "default_folder", None),
+                        getattr(settings, "library_root", None),
+                    ),
+                )
+                if destino_nome:
+                    stats["renamed"] += 1
+                if resultado["changed"] or destino_nome:
                     stats["updated"] += 1
                     for changed_key in changed_keys:
                         stats["field_changes"][changed_key] += 1
                 else:
                     stats["unchanged"] += 1
-                state_color, state_text = _file_state(bool(changed_keys), False, False)
+                state_color, state_text = _file_state(
+                    bool(changed_keys) or bool(destino_nome), False, bool(motivo_nome)
+                )
                 if dry_run:
                     state_text += " [simulação]"
                 tags_text = (
@@ -2428,15 +2606,47 @@ async def _retag_directory_impl(
                 )
                 # Progresso antes do bloco: o arquivo já concluiu;
                 # se o pipe fechar ao imprimir, a retomada não repete.
+                # Renomeado marca pelo nome novo (incremental não repete).
                 if track_progress:
-                    track_progress.mark(file_path, "not_searched")
+                    track_progress.mark(
+                        destino_nome if destino_nome and not dry_run else file_path,
+                        "not_searched",
+                    )
                 await _bloco(
                     index,
                     name,
-                    _status_do_estado(bool(changed_keys), False, False),
+                    _status_do_estado(
+                        bool(changed_keys) or bool(destino_nome),
+                        False,
+                        bool(motivo_nome),
+                    ),
                     [
                         ui.Par("Resultado", state_text),
                         ui.Par("Tags", tags_text),
+                        *(
+                            [
+                                ui.Par(
+                                    "Arquivo",
+                                    (
+                                        "renomearia só o marcador: "
+                                        if dry_run
+                                        else "renomeado só o marcador: "
+                                    )
+                                    + f"{name} -> {os.path.basename(destino_nome)}",
+                                )
+                            ]
+                            if destino_nome
+                            else (
+                                [
+                                    ui.Par(
+                                        "Arquivo",
+                                        f"não renomeado ({motivo_nome})",
+                                    )
+                                ]
+                                if motivo_nome
+                                else []
+                            )
+                        ),
                         ui.Par("Capa", "não pesquisada (modo offline)"),
                         *(
                             [ui.Par("ReplayGain", resultado["replaygain_detail"])]
@@ -2883,6 +3093,27 @@ async def _retag_directory_impl(
                 stats["apple_embedded"] += 1
                 cover_outcome = "replaced"
 
+            # Renomeia só o marcador pelo parental_warning da API
+            # (explícita: exatamente um 🅴; limpa: nenhum), com as
+            # proteções de renomear_so_marcador. Só-capas não toca
+            # tags nem nome. Dry-run só mostra o que faria.
+            destino_nome = None
+            motivo_nome = ""
+            if not covers_only:
+                destino_nome, motivo_nome = await _renomear_marcador(
+                    file_path,
+                    bool(item.get("parental_warning")),
+                    dry_run=dry_run,
+                    journal=journal if not dry_run else None,
+                    raizes=(
+                        directory_path,
+                        getattr(settings, "default_folder", None),
+                        getattr(settings, "library_root", None),
+                    ),
+                )
+                if destino_nome:
+                    stats["renamed"] += 1
+
             # Os snapshots reais usam as chaves "text" e "art". Alguns
             # chamadores/testes podem fornecer diretamente o mapa de tags;
             # nesse caso, comparar .get("text") compara None com None e perde
@@ -2903,7 +3134,7 @@ async def _retag_directory_impl(
             )
             cover_changed = before.get("art", []) != after.get("art", [])
 
-            if tags_changed or cover_changed:
+            if tags_changed or cover_changed or destino_nome:
                 stats["updated"] += 1
             else:
                 stats["unchanged"] += 1
@@ -2913,7 +3144,9 @@ async def _retag_directory_impl(
                 stats["cover_outcomes"][cover_outcome] += 1
 
             state_color, state_text = _file_state(
-                tags_changed, cover_changed, cover_outcome in _COVER_ATTENTION
+                tags_changed or bool(destino_nome),
+                cover_changed,
+                cover_outcome in _COVER_ATTENTION or bool(motivo_nome),
             )
             if dry_run:
                 state_text += " [simulação]"
@@ -2948,6 +3181,26 @@ async def _retag_directory_impl(
             detalhes = [
                 ui.Par("Resultado", state_text),
                 ui.Par("Tags", tags_text),
+                *(
+                    [
+                        ui.Par(
+                            "Arquivo",
+                            (
+                                "renomearia só o marcador: "
+                                if dry_run
+                                else "renomeado só o marcador: "
+                            )
+                            + f"{os.path.basename(file_path)} -> "
+                            f"{os.path.basename(destino_nome)}",
+                        )
+                    ]
+                    if destino_nome
+                    else (
+                        [ui.Par("Arquivo", f"não renomeado ({motivo_nome})")]
+                        if motivo_nome
+                        else []
+                    )
+                ),
                 ui.Par("Capa", cover_text),
             ]
             if calcular_replaygain:
@@ -2960,13 +3213,19 @@ async def _retag_directory_impl(
                 detalhes.append(sinal_letra)
             # Progresso antes do bloco: o arquivo já foi gravado; se o
             # pipe fechar ao imprimir, a retomada não repete o concluído.
+            # Renomeado marca pelo nome novo (incremental não repete).
             if track_progress:
-                track_progress.mark(file_path, None if tags_only else cover_outcome)
+                track_progress.mark(
+                    destino_nome if destino_nome and not dry_run else file_path,
+                    None if tags_only else cover_outcome,
+                )
             await _bloco(
                 index,
                 name,
                 _status_do_estado(
-                    tags_changed, cover_changed, cover_outcome in _COVER_ATTENTION
+                    tags_changed or bool(destino_nome),
+                    cover_changed,
+                    cover_outcome in _COVER_ATTENTION or bool(motivo_nome),
                 ),
                 detalhes,
                 diffs=(
@@ -3072,6 +3331,14 @@ async def _retag_directory_impl(
                 "capa achada, mas o download/gravação falhou",
             ),
             (
+                "Seriam renomeados (só marcador)"
+                if dry_run
+                else "Renomeados (só marcador)",
+                "renamed",
+                "verde",
+                "nome do arquivo ajustado p/ exatamente um 🅴 (ou nenhum, se limpa)",
+            ),
+            (
                 "Erros",
                 "errors",
                 "vermelho",
@@ -3080,8 +3347,8 @@ async def _retag_directory_impl(
         ):
             if (tags_only or offline) and key.startswith("apple_"):
                 continue  # sem etapa Apple neste modo
-            if key == "skipped_done" and not counts[key]:
-                continue  # só aparece quando houve arquivos pulados
+            if key in ("skipped_done", "renamed") and not counts[key]:
+                continue  # só aparece quando houve pulados/renomeados
             value = counts[key]
             linhas_resumo.append(
                 ui.LinhaResumo(

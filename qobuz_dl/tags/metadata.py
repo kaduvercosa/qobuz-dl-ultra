@@ -40,6 +40,7 @@ from ultra_core.tags import (
 )
 
 from qobuz_dl.apple import links as apple_links
+from qobuz_dl.auxiliares.marcador_explicito import titulo_versao_canonico
 from qobuz_dl.auxiliares.plataforma import mtime_assinatura_confiavel
 from qobuz_dl.auxiliares.utils import (
     classify_release_type,
@@ -2481,8 +2482,11 @@ def _get_tags_to_add(
     protegidos = _nomes_protegidos(qobuz_album, qobuz_item, settings)
 
     if not settings.no_album_title_tag:
-        tags["ALBUM"] = _get_title_with_version(
-            title=qobuz_album.get("title", ""), version=qobuz_album.get("version", "")
+        # Marcador é da faixa, não do álbum: título de álbum vindo da
+        # API com 🅴/[E] final não carrega o símbolo para ALBUM/
+        # ALBUMSORT (pasta não é tocada aqui).
+        tags["ALBUM"] = titulo_versao_canonico(
+            qobuz_album.get("title", ""), qobuz_album.get("version", ""), False
         )
         # Ordenação exata: cópia do ALBUM final, sem código próprio
         # (tirar artigo inicial ordenava "Die ..." na letra errada).
@@ -2493,11 +2497,13 @@ def _get_tags_to_add(
     is_explicit_track = bool(qobuz_item.get("parental_warning", False))
 
     if not settings.no_track_title_tag:
-        track_title = _get_title_with_version(
-            title=qobuz_item.get("title", ""), version=qobuz_item.get("version", "")
+        # Exatamente um 🅴 final se explícita (título da API já com
+        # 🅴/[E] não duplica); limpa não mantém símbolo final da API.
+        track_title = titulo_versao_canonico(
+            qobuz_item.get("title", ""),
+            qobuz_item.get("version", ""),
+            is_explicit_track,
         )
-        if is_explicit_track:
-            track_title += " 🅴"
         tags["TITLE"] = track_title
         # Ordenação exata: cópia do TITLE final (versão e 🅴 inclusos).
         if str(track_title).strip():
