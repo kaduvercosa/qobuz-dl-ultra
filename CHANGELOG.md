@@ -38,12 +38,16 @@ publicar, renomeie a seção para a nova versão e a data.
   forte também recusa.
 
 - **Marcador 🅴 único (sem publicar):** faixa explícita leva
-  exatamente um `🅴` final no nome do arquivo e no
+  exatamente um `🅴` como **último token** do nome do arquivo e do
   `TITLE`/`TITLESORT` — álbum, faixa avulsa, playlist e multi-disco
   (padrão novo com `{explicit}`; template salvo antigo também ganha
   um só) — e faixa limpa não mantém `🅴`/`[E]` final vindo do título
-  da API, sem duplicar quando ele já vem marcado; no arquivo o
-  `🅴` vai depois dos sufixos de álbum/ID/ISRC
+  da API, sem duplicar quando ele já vem marcado; o `🅴` é sempre
+  o último token, independente de template customizado ou de onde
+  `{explicit}` esteja no formato — marcador antes da versão
+  (`X 🅴 (Remix)` → `X (Remix) 🅴` no `TITLE`/`TITLESORT`) ou no
+  meio do nome é movido p/ o fim, depois dos sufixos de
+  álbum/ID/ISRC/versão/qualidade
   (`Artista - X (Álbum) [123] 🅴`), inclusive no truncamento e no
   orçamento de caminho do Windows. `organize`
   idempotente (`01. X 🅴` nunca vira `01. X 🅴 🅴`) e sem perder o
@@ -78,8 +82,15 @@ publicar, renomeie a seção para a nova versão e a data.
   (`cover.jpg`) nunca vira sidecar de faixa chamada `Cover`, o
   offline canonicaliza todos os valores do `TITLE` (original +
   traduzido) e o M3U gerado inclui a faixa reconhecida pelo sync
-  por título+artista sem marcador. Busca/tracklist
-  seguem com `[E]`; pasta e COMMENT não mudam.
+  por título+artista sem marcador; URL de streaming em playlist
+  movida é preservada (não vira caminho local), colisão em pasta
+  longa do Windows preserva o ``(2)`` ou falha com erro claro sem
+  travar, e o diário do `organize` registra cada playlist
+  reapontada (hash antes/depois) p/ interrupção no meio do lote
+  reconciliar e `--undo` com falha de referência ficar parcial e
+  repetir só o reapontamento. Busca/tracklist também
+  saem com `🅴` final (`[E]` nunca é saída nova, só legado
+  deduplicado/movido p/ `🅴`); pasta e COMMENT não mudam.
 
 - **Linha viva única da demora/etapa (sem publicar):** o vigia do
   núcleo não escreve mais direto no terminal disputando a linha com

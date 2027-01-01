@@ -48,7 +48,7 @@ class TestRamoRicoCamposBasicos:
         meta = _extrai(item, "album")
 
         assert meta["artist"] == "Benson Boone"
-        assert meta["title"] == "American Heart (Deluxe) [E]"
+        assert meta["title"] == "American Heart (Deluxe) 🅴"
         assert meta["year"] == "2025"
         assert meta["tracks_count"] == 10
         assert meta["genre"] == "Pop"

@@ -41,10 +41,9 @@ from qobuz_dl.auxiliares.marcador_explicito import (
     mesmo_stem_sem_marcador,
     normalizar_isrc,
     renomear_para_destino,
-    sem_marcador_final,
     sem_marcadores,
     stem_com_marcador,
-    tem_marcador_final,
+    tem_marcador,
 )
 
 logger = logging.getLogger(__name__)
@@ -170,13 +169,13 @@ def resolve_output_path(
         # conteúdo de outra música. Gere um nome determinístico alternativo.
         base, extension = os.path.splitext(candidates[-1])
         suffix = 2
+        alternativas_vistas: set[str] = set()
         while True:
-            # `` (2)`` antes do marcador: 🅴 continua final, nunca
-            # ``X 🅴 (2)``.
-            if tem_marcador_final(base):
-                alternative = (
-                    f"{sem_marcador_final(base)} ({suffix}) {MARCADOR}{extension}"
-                )
+            # `` (2)`` antes do marcador: 🅴 continua último token,
+            # nunca ``X 🅴 (2)`` -- inclusive legado com marcador no
+            # meio (``X 🅴 (Álbum)`` vira ``X (Álbum) (2) 🅴``).
+            if tem_marcador(base):
+                alternative = f"{sem_marcadores(base)} ({suffix}) {MARCADOR}{extension}"
             else:
                 alternative = f"{base} ({suffix}){extension}"
             # Nome alternativo de colisão também respeita o teto do
@@ -191,11 +190,23 @@ def resolve_output_path(
                     track_id=track_id,
                     sistema=sistema,
                 )
-            except ValueError:
-                suffix += 1
-                if suffix > 999:
-                    raise
-                continue
+            except ValueError as exc:
+                # Número maior só ocupa mais orçamento: se o (2) não
+                # cabe distinto, nenhum seguinte cabe. Erro claro em
+                # vez de girar até 999 segurando a trava de reservas.
+                raise ValueError(
+                    "pasta longa demais para gerar nome alternativo "
+                    f"distinto no limite do Windows: {base!r}"
+                ) from exc
+            # Corte que apaga o número devolve sempre o mesmo nome
+            # ocupado: erro claro em vez de girar segurando a trava
+            # de reservas das outras faixas.
+            if _norm(alternative) in alternativas_vistas:
+                raise ValueError(
+                    "pasta longa demais para gerar nome alternativo "
+                    f"distinto no limite do Windows: {alternative!r}"
+                )
+            alternativas_vistas.add(_norm(alternative))
             key = _norm(alternative)
             if key not in _claims and not os.path.exists(alternative):
                 _claims[key] = track_id

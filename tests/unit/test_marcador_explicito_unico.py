@@ -1492,3 +1492,393 @@ class TestDevin171:
             assert resultado["errors"] == 0
             assert (album / esperado).exists()
             assert esperado.count("🅴") == 1
+
+
+class TestMarcadorSempreUltimoToken:
+    """Regra do Eduardo: 🅴 sempre último token, independente do
+    template/versão/ISRC/ID/qualidade; limpa sem marcador nenhum."""
+
+    @pytest.mark.parametrize(
+        ("titulo", "explicito", "esperado"),
+        [
+            ("X 🅴 (Remix)", True, "X (Remix) 🅴"),
+            ("X [E] (Remix)", True, "X (Remix) 🅴"),
+            ("X 🅴 (Remix)", False, "X (Remix)"),
+            ("X 🅴 (Remix)", None, "X (Remix) 🅴"),
+            ("X (Remix) 🅴", True, "X (Remix) 🅴"),
+        ],
+    )
+    def test_titulo_marcador_antes_da_versao_vai_pra_o_fim(
+        self, titulo, explicito, esperado
+    ):
+        assert titulo_com_marcador(titulo, explicito) == esperado
+
+    def test_versao_canonica_sem_duplicar(self):
+        assert titulo_versao_canonico("X 🅴 (Remix)", "Remix", True) == ("X (Remix) 🅴")
+        assert titulo_versao_canonico("X", "Remix 🅴", True) == "X (Remix) 🅴"
+        assert titulo_versao_canonico("X 🅴", "Remix", False) == "X (Remix)"
+
+    def test_evidencia_marcador_antes_da_versao(self):
+        assert evidencia_explicita({"TITLE": "X 🅴 (Remix)"}) is True
+        assert evidencia_explicita({"TITLESORT": "X [E] (Remix)"}) is True
+        # Símbolo colado numa palavra é conteúdo, não evidência.
+        assert evidencia_explicita({"TITLE": "X🅴Y"}) is None
+
+    def test_tags_api_versao_e_limpa(self):
+        explicita = metadata._get_tags_to_add(
+            _album(title="Álbum 🅴 (Deluxe)", version="Deluxe"),
+            _item(title="Faixa 🅴", version="Remix", parental_warning=True),
+            QobuzDLSettings(),
+        )
+        assert explicita["TITLE"] == "Faixa (Remix) 🅴"
+        assert explicita["TITLESORT"] == explicita["TITLE"]
+        assert explicita["ALBUM"] == "Álbum (Deluxe)"
+        assert explicita["ALBUMSORT"] == explicita["ALBUM"]
+
+        limpa = metadata._get_tags_to_add(
+            _album(),
+            _item(title="Faixa 🅴 (Remix)", version="Remix", parental_warning=False),
+            QobuzDLSettings(),
+        )
+        assert limpa["TITLE"] == "Faixa (Remix)"
+        assert limpa["TITLESORT"] == "Faixa (Remix)"
+        assert "🅴" not in limpa["TITLE"]
+
+    @pytest.mark.parametrize(
+        "stem",
+        [
+            "01. X 🅴 (Remix) [USABC1234567]",
+            "Artista - X 🅴 (Álbum) [123]",
+            "X 🅴 [FLAC 24/96]",
+            "X🅴_USABC1234567",
+            "X🅴-123",
+            "X 🅴 - Deluxe",
+        ],
+    )
+    def test_stem_marcador_depois_de_todo_sufixo(self, stem):
+        resultado = stem_com_marcador(stem, True)
+        assert resultado.endswith(" 🅴")
+        assert resultado.count("🅴") == 1
+        assert stem_com_marcador(stem, False).count("🅴") == 0
+
+    def test_organize_template_customizado_explicit_no_meio(self, tmp_path):
+        # {explicit} no meio e ISRC/versão depois: 🅴 continua último.
+        for indice, (formato, titulo, esperado) in enumerate(
+            (
+                (
+                    "{track_number}. {track_title} {explicit} [{isrc}]",
+                    "X 🅴 (Remix)",
+                    "01. X (Remix) [USABC1234567] 🅴.flac",
+                ),
+                (
+                    "{explicit} {track_title_base} ({version}) [{isrc}]",
+                    "X 🅴",
+                    "X (Remix) [USABC1234567] 🅴.flac",
+                ),
+                (
+                    "{track_title}_{isrc}",
+                    "X 🅴 (Remix)",
+                    "X (Remix)_USABC1234567 🅴.flac",
+                ),
+            )
+        ):
+            root = tmp_path / f"caso{indice}"
+            album = root / "Artista" / "Album"
+            album.mkdir(parents=True)
+            _flac_com_tags(
+                album / "X.flac",
+                {
+                    "TITLE": titulo,
+                    "ALBUM": "Album",
+                    "ARTIST": "Artista",
+                    "ALBUMARTIST": "Artista",
+                    "TRACKNUMBER": "1",
+                    "VERSION": "Remix",
+                    "ISRC": "USABC1234567",
+                    "QOBUZTRACKID": "555",
+                },
+            )
+            resultado = organizer.organize_directory(
+                str(root),
+                folder_format="{album_artist}/{album_title}",
+                track_format=formato,
+                multiple_disc_track_format=DEFAULT_MULTIPLE_DISC_TRACK,
+                journal_base=str(tmp_path / f"config{indice}"),
+            )
+            assert resultado["errors"] == 0
+            assert (album / esperado).exists(), list(album.iterdir())
+            assert esperado.count("🅴") == 1
+
+    def test_existente_legado_marcador_no_meio_move_sem_duplicar(self, tmp_path):
+        origem = _flac_com_tags(
+            tmp_path / "01. X 🅴 (Remix) [USABC1234567].flac",
+            {"TITLE": "X 🅴 (Remix)", "QOBUZTRACKID": "555"},
+        )
+        (tmp_path / "01. X 🅴 (Remix) [USABC1234567].lrc").write_text(
+            "[00:01.00]oi\n", encoding="utf-8"
+        )
+        destino = str(tmp_path / "01. X (Remix) [USABC1234567] 🅴.flac")
+        assert adotar_existente_variante_marcador([destino], "555") == destino
+        assert not origem.exists()
+        assert os.path.isfile(destino)
+        assert (tmp_path / "01. X (Remix) [USABC1234567] 🅴.lrc").exists()
+
+    def test_ajustar_nome_move_marcador_pra_o_fim(self):
+        destino = ajustar_nome_faixa(
+            "/pasta", "Artista - X 🅴 (Álbum) [123].flac", sistema="linux"
+        )
+        assert destino.endswith("Artista - X (Álbum) [123] 🅴.flac")
+        # Sem marcador, nome intacto.
+        assert ajustar_nome_faixa("/pasta", "X (Remix).flac", sistema="linux") == (
+            os.path.join("/pasta", "X (Remix).flac")
+        )
+
+    def test_identidade_ignora_posicao_do_marcador(self):
+        assert identidade.chave_texto("X 🅴 (Remix)") == identidade.chave_texto(
+            "X (Remix) 🅴"
+        )
+        assert identidade.separar_titulo("X 🅴 (Remix)")[0] == "X"
+
+
+class TestDevin171Novos:
+    """Achados do Devin na revisão do head integrado do PR #171."""
+
+    def _organizar_explicita(self, root, config):
+        return organizer.organize_directory(
+            str(root),
+            folder_format="{album_artist}/{album_title}",
+            track_format="{track_number}. {track_title_base} {explicit}",
+            multiple_disc_track_format=DEFAULT_MULTIPLE_DISC_TRACK,
+            journal_base=str(config),
+        )
+
+    def _album_com_playlist(self, root):
+        album = root / "Artista" / "Meu álbum"
+        album.mkdir(parents=True)
+        origem = _flac_com_tags(
+            album / "08. Erro Favorito.flac",
+            {
+                "TITLE": "Erro Favorito",
+                "ALBUM": "Meu álbum",
+                "ARTIST": "Artista",
+                "ALBUMARTIST": "Artista",
+                "TRACKNUMBER": "8",
+                "RATING": "Explicit",
+                "QOBUZTRACKID": "555",
+            },
+        )
+        playlist = root / "Playlist" / "Mix"
+        playlist.mkdir(parents=True)
+        m3u = playlist / "Mix.m3u8"
+        m3u.write_text(
+            "#EXTM3U\n../../Artista/Meu álbum/08. Erro Favorito.flac\n",
+            encoding="utf-8",
+        )
+        return origem, album, m3u
+
+    def test_windows_colisao_preserva_numero_ou_erro_claro(self):
+        pasta = "C:\\" + "p" * 242
+        dois = ajustar_nome_faixa(
+            pasta, "X - Song (2) 🅴.flac", track_id="123", sistema="win32"
+        )
+        dez = ajustar_nome_faixa(
+            pasta, "X - Song (10) 🅴.flac", track_id="123", sistema="win32"
+        )
+        assert dois != dez
+        assert dois.endswith(" (2) 🅴.flac")
+        assert dez.endswith(" (10) 🅴.flac")
+        assert len(dez.encode("utf-16-le")) // 2 <= 260
+
+        # Sem orçamento p/ alternativa distinta: erro claro, sem girar.
+        candidato = "C:/" + "p" * 248 + "/X - 🅴.flac"
+        claimed_outra: list = []
+        try:
+            resolve_output_path([candidato], "999", claimed_outra)
+            with pytest.raises(ValueError, match="nome alternativo distinto"):
+                resolve_output_path([candidato], "123", [], sistema="win32")
+        finally:
+            release_claims(claimed_outra)
+
+    def test_uri_streaming_preservada_ao_mover_playlist_do_album(self, tmp_path):
+        root = tmp_path / "music"
+        album = root / "Old" / "Album"
+        album.mkdir(parents=True)
+        _flac_com_tags(
+            album / "01. X.flac",
+            {
+                "TITLE": "X",
+                "ALBUM": "Album",
+                "ARTIST": "Artista",
+                "ALBUMARTIST": "Artista",
+                "TRACKNUMBER": "1",
+                "RATING": "Explicit",
+            },
+        )
+        m3u = album / "Mix.m3u8"
+        m3u.write_text(
+            "#EXTM3U\nhttps://example.org/radio\n01. X.flac\nC:\\Musicas\\Y.flac\n",
+            encoding="utf-8",
+        )
+        config = tmp_path / "config"
+
+        resultado = self._organizar_explicita(root, config)
+
+        assert resultado["errors"] == 0
+        destino = root / "Artista" / "Album" / "Mix.m3u8"
+        assert destino.exists()
+        conteudo = destino.read_text(encoding="utf-8")
+        assert "https://example.org/radio\n" in conteudo
+        assert "01. X 🅴.flac" in conteudo
+        assert "C:\\Musicas\\Y.flac" in conteudo
+
+        organizer.undo_run(str(config))
+
+        assert m3u.exists()
+        conteudo = m3u.read_text(encoding="utf-8")
+        assert "https://example.org/radio\n" in conteudo
+        assert "01. X.flac" in conteudo
+        assert "🅴" not in conteudo
+
+    def test_undo_referencia_falha_fica_parcial_e_repete(self, tmp_path, monkeypatch):
+        root = tmp_path / "music"
+        origem, album, m3u = self._album_com_playlist(root)
+        config = tmp_path / "config"
+        self._organizar_explicita(root, config)
+        assert (album / "08. Erro Favorito 🅴.flac").exists()
+        assert "🅴" in m3u.read_text(encoding="utf-8")
+
+        real = organizer.aplicar_plano_referencias
+        monkeypatch.setattr(
+            organizer,
+            "aplicar_plano_referencias",
+            lambda plano, **kwargs: "playlist sem permissão de escrita",
+        )
+        desfeito = organizer.undo_run(str(config))
+
+        assert desfeito["restored"] >= 1
+        assert desfeito["referencias_erro"] == 1
+        assert origem.exists()
+        assert "🅴" in m3u.read_text(encoding="utf-8")
+        assert organizer.list_runs(str(config))[0]["status"] == "undo_parcial"
+
+        monkeypatch.setattr(organizer, "aplicar_plano_referencias", real)
+        repetido = organizer.undo_run(str(config))
+
+        assert repetido.get("referencias_erro", 0) == 0
+        assert "🅴" not in m3u.read_text(encoding="utf-8")
+        assert "08. Erro Favorito.flac" in m3u.read_text(encoding="utf-8")
+        assert organizer.list_runs(str(config))[0]["status"] == "desfeita"
+
+    def test_interrupcao_no_lote_de_referencias_reconcilia(self, tmp_path, monkeypatch):
+        root = tmp_path / "music"
+        origem, album, m3u = self._album_com_playlist(root)
+        outra_pasta = root / "Playlist" / "Outra"
+        outra_pasta.mkdir(parents=True)
+        outra = outra_pasta / "Outra.m3u8"
+        outra.write_text(
+            "#EXTM3U\n../../Artista/Meu álbum/08. Erro Favorito.flac\n",
+            encoding="utf-8",
+        )
+        original_m3u = m3u.read_text(encoding="utf-8")
+        original_outra = outra.read_text(encoding="utf-8")
+        real = organizer.aplicar_plano_referencias
+
+        def interrompe(plano, **kwargs):
+            # Grava só a primeira playlist e interrompe antes de
+            # registrar o lote (hash do diário reconcilia).
+            real(plano[:1])
+            raise KeyboardInterrupt
+
+        monkeypatch.setattr(organizer, "aplicar_plano_referencias", interrompe)
+        with pytest.raises(KeyboardInterrupt):
+            self._organizar_explicita(root, tmp_path / "config")
+
+        assert origem.exists()
+        assert not (album / "08. Erro Favorito 🅴.flac").exists()
+        assert m3u.read_text(encoding="utf-8") == original_m3u
+        assert outra.read_text(encoding="utf-8") == original_outra
+
+    def test_uri_file_windows_e_streaming(self):
+        from qobuz_dl.playlists.playlist_links import _caminho_da_linha_m3u
+
+        for linha in (
+            "file://D:\\Musicas\\Minha%20Faixa.flac",
+            "file:///D:/Musicas/Minha%20Faixa.flac",
+        ):
+            resolvido = _caminho_da_linha_m3u(linha, "/tmp")
+            assert resolvido is not None
+            assert resolvido.endswith("Minha Faixa.flac")
+            assert "D:" in resolvido
+        assert _caminho_da_linha_m3u("https://example.org/radio", "/tmp") is None
+
+    def test_busca_e_tracklist_nunca_saem_com_e_legado(self, tmp_path):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        from qobuz_dl import core, downloader
+        from qobuz_dl.downloader import Download
+
+        explicito = core.QobuzDL._extract_rich_metadata(
+            None,
+            {
+                "title": "X [E]",
+                "version": "Remix [E]",
+                "parental_warning": True,
+                "artist": {"name": "Artista"},
+            },
+            "track",
+            {},
+        )
+        assert explicito["title"] == "X (Remix) 🅴"
+        limpo = core.QobuzDL._extract_rich_metadata(
+            None,
+            {
+                "title": "X [E]",
+                "parental_warning": False,
+                "artist": {"name": "Artista"},
+            },
+            "track",
+            {},
+        )
+        assert limpo["title"] == "X"
+
+        meta = {
+            "artist": {"name": "Artista"},
+            "parental_warning": True,
+            "tracks": {
+                "items": [
+                    {
+                        "track_number": 1,
+                        "title": "Faixa [E] (Remix)",
+                        "duration": 60,
+                        "parental_warning": True,
+                    },
+                    {
+                        "track_number": 2,
+                        "title": "Limpa [E]",
+                        "duration": 60,
+                        "parental_warning": False,
+                    },
+                ]
+            },
+        }
+        with patch.object(
+            downloader,
+            "sanitize_filename",
+            lambda nome, **k: str(nome).replace("/", "_"),
+        ):
+            Download._generate_tracklist(
+                SimpleNamespace(no_credits=False),
+                meta,
+                str(tmp_path),
+                "Álbum [E]",
+                "FLAC",
+                24,
+                96,
+            )
+        booklet = tmp_path / "Álbum 🅴 - Tracklist.txt"
+        texto = booklet.read_text(encoding="utf-8")
+        assert "ÁLBUM : Álbum 🅴" in texto
+        assert "[01] Faixa (Remix) 🅴" in texto
+        assert "[02] Limpa" in texto
+        assert "[E]" not in texto

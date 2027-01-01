@@ -1,14 +1,19 @@
 """Marcador de explícito (🅴) único em título, tag e nome de arquivo.
 
-Regra da fatia: faixa explícita leva EXATAMENTE um ``🅴`` no fim do
-TITLE/TITLESORT e do nome do arquivo (álbum, faixa avulsa, playlist e
-multi-disco); faixa limpa não leva marcador final nenhum, mesmo quando
-o título da API já vem com ``🅴``/``[E]`` colado. O ultra-core na base
-só tem ``marcador_explicito`` (placeholder ``{explicit}``); a
+Regra da fatia: faixa explícita leva EXATAMENTE um ``🅴`` como
+ÚLTIMO token do TITLE/TITLESORT e do nome do arquivo (álbum, faixa
+avulsa, playlist e multi-disco), independente de template
+customizado ou de onde ``{explicit}``/versão/ISRC/ID/qualidade
+estejam no formato -- marcador no meio é movido p/ o fim, nunca
+duplicado; faixa limpa não leva marcador nenhum, mesmo quando o
+título da API já vem com ``🅴``/``[E]`` colado ou antes da versão.
+O ultra-core na base só tem ``marcador_explicito`` (placeholder
+``{explicit}``); a
 canonicalização mora aqui, fina e pura, até o núcleo ganhá-la.
 
-Não mexe em terminal/busca/tracklist (lá o ``[E]`` continua), nem em
-nome de pasta, nem no COMMENT.
+Busca/tracklist também saem com ``🅴`` final (nunca ``[E]`` novo:
+``[E]`` é só legado de entrada, deduplicado/movido p/ ``🅴`` no fim
+ou removido se limpo). Não mexe em nome de pasta nem no COMMENT.
 """
 
 from __future__ import annotations
@@ -23,16 +28,20 @@ MARCADOR = "🅴"
 # Marcador final repetido, nas duas grafias que a API/arquivo usam.
 _MARCADOR_FINAL = re.compile(r"(?:\s*(?:🅴|\[E\]))+\s*$", re.IGNORECASE)
 
-# Marcador conhecido em qualquer posição do stem: no fim ou antes de um
-# sufixo de nome (``X 🅴 (Álbum)``, ``X 🅴 [ISRC]``, ``X 🅴 [123]``) ou
-# de separador de template colado (``{track_title}-[{isrc}]`` renderiza
-# ``X 🅴-[ISRC]``: o marcador que o próprio título inseriu não pode
-# duplicar com o final). Só token solto: seguido de espaço/fim/fecho,
-# ou precedido de espaço e seguido de pontuação separadora. Símbolo
-# colado numa palavra (``X🅴Y``) é conteúdo do título, não marcador.
+# Marcador conhecido em qualquer posição do stem/título: no fim ou
+# antes de um sufixo de nome (``X 🅴 (Álbum)``, ``X 🅴 [ISRC]``,
+# ``X 🅴 [123]``, ``X 🅴 (Remix)``) ou de separador de template
+# colado (``{track_title}-[{isrc}]`` renderiza ``X 🅴-[ISRC]`` e
+# ``{track_title}_{isrc}`` pode renderizar ``X🅴_US...``: o marcador
+# que o próprio título inseriu não pode duplicar com o final nem
+# ficar no meio). Só token solto: seguido de espaço/fim/fecho,
+# precedido de espaço e seguido de pontuação separadora, ou colado
+# a separador seguido de sufixo (ISRC/ID/versão). Símbolo colado
+# numa palavra (``X🅴Y``) é conteúdo do título, não marcador.
 _MARCADOR_TOKEN = re.compile(
     r"(?:\s*(?:🅴|\[E\]))+(?=\s|$|[)\]])"
-    r"|(?:\s+(?:🅴|\[E\]))+(?=[\-–—_.,;:!?~])",
+    r"|(?:\s+(?:🅴|\[E\]))+(?=[\-–—_.,;:!?~])"
+    r"|(?:🅴|\[E\])+(?=[\-_–—][A-Za-z0-9\[(])",
     re.IGNORECASE,
 )
 
@@ -75,6 +84,15 @@ def tem_marcador_final(texto: Any) -> bool:
     return bool(_MARCADOR_FINAL.search(str(texto or "")))
 
 
+def tem_marcador(texto: Any) -> bool:
+    """True se há marcador conhecido em qualquer posição (token solto).
+
+    ``X 🅴 (Remix)`` e ``X🅴_US...`` contam; símbolo colado numa
+    palavra (``X🅴Y``, conteúdo literal) não.
+    """
+    return bool(_MARCADOR_TOKEN.search(str(texto or "")))
+
+
 def sem_marcadores(texto: Any) -> str:
     """Texto sem marcador conhecido em posição nenhuma do stem.
 
@@ -94,18 +112,19 @@ def titulo_com_marcador(texto: Any, explicito: Optional[bool]) -> str:
     """Título com exatamente um ``🅴`` final, ou nenhum.
 
     ``explicito=None`` (sem evidência): não inventa nem apaga -- só
-    colapsa repetição/grafia ``[E]`` para um ``🅴`` único. Título
-    vazio continua vazio (nunca apagar nem inventar com vazio).
+    move o marcador presente p/ o fim como token único (``X 🅴
+    (Remix)`` vira ``X (Remix) 🅴``). Título vazio continua vazio
+    (nunca apagar nem inventar com vazio).
     """
     bruto = str(texto or "").strip()
     if not bruto:
         return bruto
-    base = sem_marcador_final(bruto)
+    base = sem_marcadores(bruto)
     if explicito is True:
         return f"{base} {MARCADOR}" if base else MARCADOR
     if explicito is False:
         return base
-    if tem_marcador_final(bruto):
+    if tem_marcador(bruto):
         return f"{base} {MARCADOR}" if base else MARCADOR
     return bruto
 
@@ -117,8 +136,8 @@ def titulo_versao_canonico(titulo: Any, versao: Any, explicito: Optional[bool]) 
     ``_get_title_with_version``/``_get_title``); marcador colado na
     versão também não duplica.
     """
-    base = sem_marcador_final(titulo)
-    versao_limpa = sem_marcador_final(versao)
+    base = sem_marcadores(titulo)
+    versao_limpa = sem_marcadores(versao)
     if versao_limpa and versao_limpa.lower() not in base.lower():
         base = f"{base} ({versao_limpa})" if base else f"({versao_limpa})"
     return titulo_com_marcador(base, explicito)
@@ -134,8 +153,9 @@ def _valores(valor: Any) -> list[str]:
 def evidencia_explicita(tags: Mapping[str, Any]) -> Optional[bool]:
     """Evidência de explícito nas tags do arquivo, sem inventar.
 
-    True se qualquer sinal diz explícito (marcador final no
-    TITLE/TITLESORT, ``EXPLICIT``/``ITUNESADVISORY``=1,
+    True se qualquer sinal diz explícito (marcador no
+    TITLE/TITLESORT em qualquer posição -- ``X 🅴 (Remix)`` também
+    prova --, ``EXPLICIT``/``ITUNESADVISORY``=1,
     ``RATING``=Explicit); False só com sinal limpo explícito
     (0/false/clean, ITUNESADVISORY=2); None sem sinal nenhum.
     Sinal explícito vence sinal limpo contraditório: reconciliar
@@ -144,7 +164,7 @@ def evidencia_explicita(tags: Mapping[str, Any]) -> Optional[bool]:
     limpo = False
     for chave in ("TITLE", "TITLESORT"):
         for valor in _valores(tags.get(chave)):
-            if tem_marcador_final(valor):
+            if tem_marcador(valor):
                 return True
     for chave in ("EXPLICIT", "ITUNESADVISORY", "RATING"):
         for valor in _valores(tags.get(chave)):
@@ -175,7 +195,7 @@ def stem_com_marcador(stem: Any, explicito: Optional[bool]) -> str:
         return f"{base} {MARCADOR}" if base else MARCADOR
     if explicito is False:
         return base
-    if _MARCADOR_TOKEN.search(bruto):
+    if tem_marcador(bruto):
         return f"{base} {MARCADOR}" if base else MARCADOR
     return bruto
 
@@ -353,6 +373,7 @@ __all__ = [
     "sem_marcador_final",
     "sem_marcadores",
     "stem_com_marcador",
+    "tem_marcador",
     "tem_marcador_final",
     "titulo_com_marcador",
     "titulo_versao_canonico",

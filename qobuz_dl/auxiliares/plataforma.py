@@ -39,7 +39,8 @@ from typing import Any
 from qobuz_dl.auxiliares.marcador_explicito import (
     MARCADOR,
     sem_marcadores,
-    tem_marcador_final,
+    stem_com_marcador,
+    tem_marcador,
 )
 
 try:  # núcleo com a fatia cross-platform (pós-PR #34, ainda sem publicar)
@@ -460,6 +461,15 @@ def ajustar_nome_faixa(
     recolocado depois do ``[id]`` (``... [id] 🅴.flac``), nunca
     cortado nem deixado no meio do nome.
     """
+    # Marcador sempre como último token do stem, mesmo fora do
+    # Windows e mesmo cabendo: legado ``X 🅴 (Álbum) [123].flac``
+    # sai ``X (Álbum) [123] 🅴.flac``; sem marcador, nome intacto.
+    subpasta, nome = os.path.split(relativo)
+    raiz, ext = os.path.splitext(nome)
+    explicita = tem_marcador(raiz)
+    if explicita:
+        relativo = os.path.join(subpasta, stem_com_marcador(raiz, True) + ext)
+        raiz, ext = os.path.splitext(os.path.basename(relativo))
     destino = os.path.join(pasta, relativo)
     # Orçamento em unidades UTF-16: 🅴 vale 2, não 1 (ver
     # ``_unidades_utf16``) -- na fronteira, ``len`` aprovava caminho
@@ -468,11 +478,17 @@ def ajustar_nome_faixa(
         return destino
     # Subpasta relativa (disco) fica intacta: só o nome do arquivo
     # encurta, com a subpasta contada no orçamento.
-    subpasta, nome = os.path.split(relativo)
-    raiz, ext = os.path.splitext(nome)
-    explicita = tem_marcador_final(raiz)
     raiz_base = sem_marcadores(raiz) if explicita else raiz
     sufixo_marcador = f" {MARCADOR}" if explicita else ""
+    # Sufixo de colisão `` (2)``/`` (10)`` é identidade do candidato
+    # alternativo: reservado no orçamento como o [id]/marcador --
+    # cortá-lo fazia toda alternativa virar o mesmo nome ocupado e
+    # o resolvedor de colisão girar sem fim na pasta longa.
+    _colisao = re.search(r"^(.*)( \(\d+\))$", raiz_base)
+    sufixo_colisao = ""
+    if _colisao and _colisao.group(1).strip():
+        raiz_base = _colisao.group(1)
+        sufixo_colisao = _colisao.group(2)
     # Candidato de playlist já traz o ``[id]`` no stem: não duplicar.
     sufixo_id = (
         f" [{track_id}]" if track_id and f"[{track_id}]" not in raiz_base else ""
@@ -486,6 +502,7 @@ def ajustar_nome_faixa(
             - 1
             - _unidades_utf16(ext)
             - _unidades_utf16(sufixo)
+            - _unidades_utf16(sufixo_colisao)
             - _unidades_utf16(sufixo_marcador)
         )
 
@@ -504,7 +521,9 @@ def ajustar_nome_faixa(
             orcamento = orcamento_para(sufixo_id)
         if orcamento < 1:
             # Só a identidade cabe: nome é o hash curto + extensão.
-            destino_curto = os.path.join(prefixo, f"{curto}{sufixo_marcador}{ext}")
+            destino_curto = os.path.join(
+                prefixo, f"{curto}{sufixo_colisao}{sufixo_marcador}{ext}"
+            )
             if _unidades_utf16(destino_curto) <= LIMITE_CAMINHO_WINDOWS:
                 return destino_curto
             if orcamento_para("") >= 1:
@@ -527,7 +546,9 @@ def ajustar_nome_faixa(
     base = truncar_componente_bytes(raiz_base, orcamento)
     while _unidades_utf16(base) > orcamento:
         base = base[:-1].rstrip(" .") or base[:-1]
-    return os.path.join(prefixo, f"{base}{sufixo_id}{sufixo_marcador}{ext}")
+    return os.path.join(
+        prefixo, f"{base}{sufixo_id}{sufixo_colisao}{sufixo_marcador}{ext}"
+    )
 
 
 def ajustar_candidatos_faixa(

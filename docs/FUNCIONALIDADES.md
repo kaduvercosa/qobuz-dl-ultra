@@ -144,7 +144,7 @@ O Qobuz-DL Ultra permite profunda personalização da estrutura da sua bibliotec
   `🅴` se a faixa tiver aviso parental no Qobuz; limpa fica vazia. Nome do arquivo (álbum, faixa, playlist e multi-disco) e `TITLE`/`TITLESORT` levam exatamente um `🅴` final se explícita — no arquivo depois dos sufixos de álbum/ID/ISRC — e nenhum se limpa, mesmo com `🅴`/`[E]` no título da API; `organize` é idempotente, o `tags` renomeia só o marcador (sidecars junto, referências conhecidas em `.m3u`/`.m3u8`/`.playlist_links.json` reapontadas e devolvidas no `--undo`; referência não migrável preserva o caminho; `--dry-run` mostra), o `tags --offline` reconcilia TITLE×advisory do próprio arquivo sem inventar nem rebaixar, e arquivo existente sem marcador com ID/ISRC conferido não baixa duplicado nem ocupa destino reservado por outra faixa. **Você pode aplicar isso permanentemente adicionando as variáveis ao seu arquivo `config.ini`, ou temporariamente via CLI usando as flags `-ff` e `-tf`.**
 
 ```bash
-  *Exemplo de Pasta:* `folder_format = {artist} - {album} {ExplicitFlag}` ➔ `Eminem - The Eminem Show [E]`
+  *Exemplo de Pasta:* `folder_format = {artist} - {album} {ExplicitFlag}` ➔ `Eminem - The Eminem Show 🅴`
   *Exemplo de Faixa:* `track_format = {track_number} - {track_title} {ExplicitFlag}` ➔ `02 - Without Me 🅴.flac`
 ```
  

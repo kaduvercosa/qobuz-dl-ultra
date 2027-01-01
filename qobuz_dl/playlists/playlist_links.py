@@ -30,6 +30,7 @@ import contextlib
 import json
 import logging
 import os
+import re
 import sqlite3
 import tempfile
 import threading
@@ -398,15 +399,45 @@ def _nova_referencia(valor: str, pasta: str, novo: str) -> str:
     return relativo
 
 
+_URI_RE = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:")
+_UNIDADE_WINDOWS_RE = re.compile(r"^[A-Za-z]:[\\/]")
+
+
+def _eh_uri_nao_local(valor: str) -> bool:
+    """URI de streaming/outro esquema (https:, rtsp:, spotify:...).
+
+    Não é caminho local: reapontar/recaucular p/ a pasta nova
+    quebrava a entrada (``https://`` virava ``https:/`` relativo).
+    ``file:`` é local e letra de unidade do Windows (``C:\\``)
+    não é esquema.
+    """
+    texto = str(valor or "").strip()
+    if texto.lower().startswith("file:") or _UNIDADE_WINDOWS_RE.match(texto):
+        return False
+    return bool(_URI_RE.match(texto))
+
+
 def _caminho_da_linha_m3u(linha: str, pasta: str) -> str | None:
     texto = linha.strip()
     if not texto or texto.startswith("#"):
         return None
+    if _eh_uri_nao_local(texto):
+        return None
     if texto.lower().startswith("file:"):
-        partes = urllib.parse.urlsplit(texto)
+        # URI gravada no Windows pode vir com barras invertidas
+        # (``file://D:\\Musicas\\Minha%20Faixa.flac``): sem
+        # normalizar, o caminho resolvido não casa com a faixa e a
+        # playlist simbólica não bloqueia a renomeação.
+        partes = urllib.parse.urlsplit(texto.replace("\\", "/"))
         caminho = urllib.request.url2pathname(partes.path)
         if partes.netloc and partes.netloc not in ("", "localhost"):
-            caminho = f"//{partes.netloc}{caminho}"
+            # ``file://D:/...``: a "rede" é a letra da unidade.
+            if re.fullmatch(r"[A-Za-z]:", partes.netloc):
+                caminho = f"{partes.netloc}{caminho}"
+            else:
+                caminho = f"//{partes.netloc}{caminho}"
+        if re.match(r"^/[A-Za-z]:/", caminho):
+            caminho = caminho[1:]
         return os.path.abspath(caminho)
     return _resolver_referencia(texto, pasta)
 
@@ -442,6 +473,7 @@ def _cita_movimento(
             return None
         return any(
             isinstance(valor, str)
+            and not _eh_uri_nao_local(valor)
             and any(
                 _mesmo_caminho(_resolver_referencia(valor, pasta), antigo)
                 for antigo in antigos
@@ -595,7 +627,7 @@ def planejar_atualizacao_referencias_multiplas(
                 continue
             mudou = False
             for chave, valor in list(links.items()):
-                if not isinstance(valor, str):
+                if not isinstance(valor, str) or _eh_uri_nao_local(valor):
                     continue
                 resolvido = _resolver_referencia(valor, pasta)
                 destino_ref: str | None = destino_de(resolvido)
@@ -717,13 +749,36 @@ def _gravar_bytes_atomico(arquivo: str, dados: bytes) -> None:
         raise
 
 
-def aplicar_plano_referencias(plano: Any) -> str:
+def aplicar_plano_referencias(plano: Any, *, ao_mudar: Any = None) -> str:
     """Aplica o plano; falha no meio desfaz os já aplicados.
 
     Devolve motivo vazio no sucesso. Arquivo que mudou desde o plano
     (outra escrita) não é sobrescrito: o plano inteiro é recusado.
+    ``ao_mudar(arquivo, aplicado)`` é chamado (e quem chama persiste)
+    logo após cada substituição e após cada desfazer: interrupção
+    (Ctrl+C/kill) no meio do lote deixa registro de quais playlists
+    já foram gravadas p/ a recuperação reconciliar, em vez de só o
+    lote inteiro marcado no fim. Interrupção também tenta desfazer
+    os já aplicados antes de propagar.
     """
     aplicados: list[dict[str, Any]] = []
+
+    def _desfazer_aplicados() -> str:
+        motivo = ""
+        for feito in reversed(aplicados):
+            try:
+                _gravar_bytes_atomico(str(feito["arquivo"]), feito["antes"])
+            except OSError as erro_rollback:
+                motivo += (
+                    "; desfazer "
+                    f"{os.path.basename(str(feito['arquivo']))} também "
+                    f"falhou: {erro_rollback}"
+                )
+            else:
+                if ao_mudar is not None:
+                    ao_mudar(str(feito["arquivo"]), False)
+        return motivo
+
     for item in plano or ():
         arquivo = str(item["arquivo"])
         try:
@@ -735,21 +790,18 @@ def aplicar_plano_referencias(plano: Any) -> str:
                 raise OSError("referência mudou durante a renomeação")
             _gravar_bytes_atomico(arquivo, item["depois"])
             aplicados.append(item)
+            if ao_mudar is not None:
+                ao_mudar(arquivo, True)
         except OSError as exc:
             motivo = (
                 "não foi possível atualizar a referência de playlist "
                 f"{os.path.basename(arquivo)}: {exc}"
             )
-            for feito in reversed(aplicados):
-                try:
-                    _gravar_bytes_atomico(str(feito["arquivo"]), feito["antes"])
-                except OSError as erro_rollback:
-                    motivo += (
-                        "; desfazer "
-                        f"{os.path.basename(str(feito['arquivo']))} também "
-                        f"falhou: {erro_rollback}"
-                    )
+            motivo += _desfazer_aplicados()
             return motivo
+        except BaseException:
+            _desfazer_aplicados()
+            raise
     return ""
 
 

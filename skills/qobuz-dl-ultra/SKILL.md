@@ -104,7 +104,8 @@ no PyPI e o que a `master` tem além da tag (na última sincronização,
   tags e retomável), offline reconcilia do arquivo sem
   inventar/rebaixar; existente sem marcador só é adotado com prova
   forte de ID/ISRC e sem ocupar destino reservado por outra faixa.
-  Busca/tracklist seguem `[E]`; pasta/COMMENT intactos. Helper
+  Busca/tracklist também `🅴` final (`[E]` só legado, nunca saída
+  nova); pasta/COMMENT intactos. Helper
   local fino em `auxiliares/marcador_explicito.py` até o núcleo
   ganhá-lo.
 - **Extras opcionais** (`rapidfuzz`, `Pillow`, `numpy`, `cryptography`,

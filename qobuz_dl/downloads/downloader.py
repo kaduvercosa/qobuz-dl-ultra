@@ -73,8 +73,10 @@ from qobuz_dl.auxiliares.diario_erros import (
 )
 from qobuz_dl.auxiliares.ffmpeg import ErroFFmpeg, preflight, remux_flac_async
 from qobuz_dl.auxiliares.marcador_explicito import (
-    sem_marcador_final,
+    sem_marcadores,
     stem_com_marcador,
+    tem_marcador,
+    titulo_com_marcador,
     titulo_versao_canonico,
 )
 from qobuz_dl.auxiliares.utils import (
@@ -4030,9 +4032,20 @@ class Download:
             # viraria ``X 🅴-[ISRC]``): stem_com_marcador recoloca
             # exatamente um 🅴 no fim, depois dos sufixos.
             limpo = dict(attr)
-            for chave in ("track_title", "tracktitle"):
+            # Toda chave que pode carregar o marcador (título, base,
+            # álbum, versão) renderiza sem ele: o 🅴 é recolocado
+            # como último token do stem, depois de qualquer sufixo
+            # do template customizado (ISRC/ID/qualidade/versão).
+            for chave in (
+                "track_title",
+                "tracktitle",
+                "track_title_base",
+                "album_title",
+                "album_title_base",
+                "version",
+            ):
                 if limpo.get(chave):
-                    limpo[chave] = sem_marcador_final(limpo[chave])
+                    limpo[chave] = sem_marcadores(limpo[chave])
             limpo["explicit"] = ""
             limpo["ExplicitFlag"] = ""
             return limpo
@@ -5285,7 +5298,7 @@ class Download:
             "albumartist": album_artist_str,
             "tracktitle": _titulo_faixa,
             "album_title": _titulo_album,
-            "album_title_base": sem_marcador_final(album_metadata.get("title")),
+            "album_title_base": sem_marcadores(album_metadata.get("title")),
             "album_artist": album_artist_str,
             "track_id": track_metadata.get("id"),
             "track_artist": track_artist,
@@ -5298,8 +5311,12 @@ class Download:
             "format": _valores_q["format"],
             "quality": _valores_q["quality"],
             "track_title": _titulo_faixa,
-            "track_title_base": sem_marcador_final(track_metadata.get("title")),
-            "version": track_metadata.get("version"),
+            "track_title_base": sem_marcadores(track_metadata.get("title")),
+            "version": (
+                sem_marcadores(track_metadata.get("version"))
+                if track_metadata.get("version")
+                else track_metadata.get("version")
+            ),
             "year": track_metadata.get("release_date_original", "").split("-")[0],
             "disc_number": f"{track_metadata.get('media_number'):02}",
             "release_date": track_metadata.get("release_date_original"),
@@ -5624,9 +5641,20 @@ class Download:
 
         from ultra_core.auxiliares import tracklist as _tracklist
 
-        if os.path.isfile(
-            _tracklist.caminho_tracklist(dirn, album_title, sanitize_filename)
-        ):
+        # Nome do booklet estável (como antes, sem ganhar marcador
+        # novo no meio do nome): [E] legado vira 🅴 se já havia
+        # marcador e o álbum é explícito; limpo sai sem marcador.
+        # O conteúdo (cabeçalho/faixas) leva 🅴 final sempre que
+        # explícito -- ver album/faixas abaixo.
+        _explicito_album = bool(meta.get("parental_warning"))
+        if _explicito_album and tem_marcador(str(album_title)):
+            nome_booklet = titulo_com_marcador(album_title, True)
+        else:
+            nome_booklet = sem_marcadores(str(album_title))
+        caminho_booklet = _tracklist.caminho_tracklist(
+            dirn, nome_booklet, sanitize_filename
+        )
+        if os.path.isfile(caminho_booklet):
             return
 
         ui.step("Gerando Digital Booklet...")
@@ -5639,8 +5667,15 @@ class Download:
             else raw_genre
         )
         tracks = meta.get("tracks", {}).get("items", [])
+        # Saída nova do qobuz é sempre 🅴 como último token, nunca
+        # [E] (o gerador do núcleo ainda formata [E] a partir do
+        # bool): o marcador vai já canonicalizado no título e o
+        # bool vai desligado p/ não duplicar. [E]/🅴 legado no
+        # título é deduplicado/movido p/ o fim ou removido se limpo.
         album = {
-            "titulo": album_title,
+            "titulo": titulo_com_marcador(
+                album_title, bool(meta.get("parental_warning"))
+            ),
             "artista": artist_name,
             "compositor": _safe_get(meta, "composer", "name", default="N/A"),
             "rotulo": _safe_get(meta, "label", "name", default="Independent"),
@@ -5650,15 +5685,18 @@ class Download:
             # agrupado), nunca a maior faixa como o álbum inteiro.
             "qualidade": qualidade_rotulo
             or f"{file_format} ({bit_depth}-Bit / {sampling_rate} kHz)",
-            "explicito": bool(meta.get("parental_warning")),
+            "explicito": False,
             "total_discos": meta.get("media_count") or 1,
             "descricao": meta.get("description"),
             "faixas": [
                 {
                     "numero": track.get("track_number", 0),
                     "disco": track.get("media_number", 1),
-                    "titulo": track.get("title", "Unknown Title"),
-                    "explicito": bool(track.get("parental_warning")),
+                    "titulo": titulo_com_marcador(
+                        track.get("title", "Unknown Title"),
+                        bool(track.get("parental_warning")),
+                    ),
+                    "explicito": False,
                     "duracao": int(track.get("duration", 0)),
                     "creditos": [
                         line.strip()
@@ -5677,7 +5715,17 @@ class Download:
             ],
         }
         try:
-            _tracklist.gerar_tracklist(dirn, album, sanitizar=sanitize_filename)
+            gerado = _tracklist.gerar_tracklist(
+                dirn, album, sanitizar=sanitize_filename
+            )
+            # O gerador nomeia pelo título (com 🅴); devolve ao nome
+            # estável do booklet p/ anexar_letras e a próxima
+            # execução acharem o mesmo arquivo.
+            if gerado and gerado != caminho_booklet:
+                if os.path.isfile(caminho_booklet):
+                    os.remove(gerado)
+                else:
+                    os.replace(gerado, caminho_booklet)
             ui.ok(
                 f" {ui.tree_last()} Concluído: Digital Booklet.txt (Credits & Review)"
             )
