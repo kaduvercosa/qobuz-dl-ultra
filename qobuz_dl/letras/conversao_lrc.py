@@ -2015,13 +2015,28 @@ def converter_letra_existente(
                     def _limpo(texto: str) -> str:
                         return _PALAVRA_RE.sub("", texto).strip()
 
-                    ocorrencias = list(
-                        zip(pares_principal[0], pares_principal[1], strict=False)
-                    )
+                    # Pares pelo timestamp compartilhado: verso sem
+                    # tradução no TTML não desloca os seguintes
+                    # (listas original/tradução têm tamanhos
+                    # diferentes quando há lacuna).
+                    def _por_tempo(
+                        fonte: tuple[list[tuple[int, str]], list[tuple[int, str]]],
+                    ) -> list[tuple[tuple[int, str], tuple[int, str]]]:
+                        originais = list(fonte[0])
+                        pares_tempo = []
+                        for ms_trad, trad in fonte[1]:
+                            for indice_o, (ms_o, orig_o) in enumerate(originais):
+                                if ms_o == ms_trad:
+                                    pares_tempo.append(
+                                        ((ms_o, orig_o), (ms_trad, trad))
+                                    )
+                                    originais.pop(indice_o)
+                                    break
+                        return pares_tempo
+
+                    ocorrencias = _por_tempo(pares_principal)
                     confirma = bool(pares[1])
-                    for (_ms_o, orig), (_ms_t, trad) in zip(
-                        pares[0], pares[1], strict=False
-                    ):
+                    for (_ms_o, orig), (_ms_t, trad) in _por_tempo(pares):
                         achou = None
                         for indice, ((_ms_po, orig_p), (_ms_pt, trad_p)) in enumerate(
                             ocorrencias
@@ -2552,7 +2567,13 @@ def converter_letra_existente(
         and not gravada.get("unsynced_preservar")
         and "LYRICS" in novas_tags
         and all(
-            _cobertura_textos(linhas_lrc(str(novas_tags["LYRICS"])))[texto]
+            _cobertura_textos(
+                linhas_lrc(
+                    novas_tags["LYRICS"][0]
+                    if isinstance(novas_tags["LYRICS"], list)
+                    else str(novas_tags["LYRICS"])
+                )
+            )[texto]
             >= quantidade
             for texto, quantidade in _cobertura_textos(unsynced_plain).items()
         )
