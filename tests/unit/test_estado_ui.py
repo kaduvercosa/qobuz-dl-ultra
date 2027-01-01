@@ -33,6 +33,7 @@ def test_campos_e_padroes():
         "layout_interativo",
         "pending_status",
         "ultima_linha_vazia",
+        "teve_saida",
         "espelho",
     }
     novo = ui.EstadoUI()
@@ -137,3 +138,38 @@ def test_nenhum_codigo_ou_teste_usa_os_nomes_antigos():
 def test_ui_nao_usa_global_para_o_estado():
     fonte = (RAIZ / "qobuz_dl" / "ui" / "__init__.py").read_text(encoding="utf-8")
     assert not re.search(r"(?m)^\s*global\s+_", fonte)
+
+
+def test_step_inline_atualiza_no_lugar_branco_so_antes(capsys, monkeypatch):
+    """Etapa viva: branco antes só na primeira, redesenho sobrescreve
+    a mesma linha (sem salto/branco repetido) e a permanente seguinte
+    substitui a etapa na mesma linha, sem branco interno."""
+    monkeypatch.setattr(ui, "_status_inline_supported", lambda: True)
+    ui.emit("antes")
+    ui.step_inline("Indexando 1/3")
+    ui.step_inline("Indexando 2/3")
+    ui.step_inline("Indexando 3/3")
+    ui.emit("depois")
+    saida = capsys.readouterr().out
+    assert "\n\n\n" not in saida  # nunca dois brancos seguidos
+    assert "antes\n\n" in saida
+    # Redesenhos no lugar: \r apaga sem avançar de linha.
+    assert saida.count("\r\x1b[2K") == 3
+    assert "\r\x1b[2Kdepois" in saida
+    assert ui.estado.pending_status is False
+
+
+def test_bloco_baixando_concluido_sem_branco_interno(capsys, monkeypatch):
+    """Foto: entre ``Baixando: nome`` e ``Concluído`` não há branco;
+    respiro só entre blocos (separador) e painel."""
+    monkeypatch.setattr(ui, "_status_inline_supported", lambda: True)
+    ui.emit("[01/01] Baixando: Faixa")
+    ui.step_inline("Baixando áudio")
+    ui.emit("└─ Concluído: Faixa")
+    ui.separator()
+    ui.emit("[01/01] Baixando: Outra")
+    saida = capsys.readouterr().out
+    assert "Baixando: Faixa\n\n" in saida  # branco antes da etapa
+    assert "\r\x1b[2K└─ Concluído: Faixa\n" in saida
+    assert "Concluído: Faixa\n\n[01/01] Baixando: Outra" in saida
+    assert "\n\n\n" not in saida

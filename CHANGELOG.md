@@ -15,6 +15,22 @@ publicar, renomeie a seção para a nova versão e a data.
 
 ## Não lançado
 
+- **Linha viva única da demora/etapa (sem publicar):** o vigia do
+  núcleo não escreve mais direto no terminal disputando a linha com
+  o vigia local (um apagava a linha do outro e a permanente saía
+  duplicada): a saída dele passa pelo slot transitório único local,
+  como a arbitragem do deezer -- uma linha só, atualizada no mesmo
+  lugar, com um branco antes e respiro só entre blocos/painel:
+  a permanente que substitui a viva (`Capa salva`) entra na mesma
+  linha, sem `\n` extra, e `Baixando`/`Concluído` não ganham
+  branco interno; sem salto nem apagar a tela. Etapa inline (`step_inline`) redesenha no lugar
+  (antes cada atualização avançava de linha deixando branco) e a
+  demora genérica não disputa enquanto ela está na tela. No
+  a-Shell/iPad o stderr sem TTY não desliga mais a linha viva
+  (vale stdout TTY/iOS, log redirecionado continua sem transitória)
+  e a linha nunca ocupa a última coluna, que no a-Shell quebrava e
+  transformava cada redesenho em permanente repetida.
+
 - **`tags`: pergunta, streaming e só capas sem divergência (sem
   publicar):** a pergunta tags/capas só aparece em terminal
   interativo (stdin e stdout TTY) sem flag de modo, depois de

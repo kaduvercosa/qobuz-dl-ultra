@@ -270,6 +270,9 @@ class EstadoUI:
     layout_interativo: str = "auto"
     pending_status: bool = False
     ultima_linha_vazia: bool = False
+    # Já saiu alguma linha: a linha viva (etapa/demora) só ganha o
+    # branco antes se há saída acima dela, nunca no topo da tela.
+    teve_saida: bool = False
     espelho: Any = None
 
 
@@ -320,8 +323,24 @@ def _write_locked(text: Any, end: str) -> None:
 
 
 def _status_inline_supported() -> bool:
+    """Etapa inline sobrescritível: TTY ou a-Shell/iOS.
+
+    No a-Shell o stdout pode não ser TTY; sem a exceção iOS cada
+    atualização da etapa virava linha permanente repetida. Saída
+    redirecionada p/ arquivo/pipe (fora do iOS) continua sem
+    transitória: o log não acumula redesenhos.
+    """
     try:
-        return bool(sys.stdout.isatty())
+        import stat as _stat
+
+        modo = os.fstat(sys.stdout.fileno()).st_mode
+        ios = sys.platform == "ios" or (
+            sys.platform == "darwin"
+            and "/Containers/Data/Application/" in os.path.expanduser("~")
+        )
+        if _stat.S_ISREG(modo) or (_stat.S_ISFIFO(modo) and not ios):
+            return False
+        return bool(sys.stdout.isatty()) or ios
     except Exception:
         return False
 
@@ -369,6 +388,7 @@ class _TerminalQobuz(TerminalUI):
     espelho = _propriedade_estado("espelho")
     _pending_status = _propriedade_estado("pending_status", bool)
     _ultima_linha_vazia = _propriedade_estado("ultima_linha_vazia", bool)
+    _teve_saida = _propriedade_estado("teve_saida", bool)
     _cor_forcada = _propriedade_estado("color_enabled")
     _unicode_forcado = _propriedade_estado("unicode_enabled")
 
@@ -491,16 +511,50 @@ class _TerminalQobuz(TerminalUI):
             return
         super().emit_always(texto, end=end)
 
-    def _limpar_pendente(self) -> None:
-        super()._limpar_pendente()
-        # Ponte local (igual ao tidal): a viva do vigia de demora do
-        # programa mora no stderr sem "\n"; o terminal do núcleo só
-        # limpa a do vigia dele. Sem limpar a local antes de qualquer
-        # linha permanente, o print cola no fim dela e as duas viram
-        # uma linha física só. A espera redesenha no tick seguinte.
+    def _registrar(self, texto: Any, fim: str) -> None:
+        super()._registrar(texto, fim)
+        self._ultima_linha_vazia = fim == "\n" and (
+            str(texto) == "" or str(texto).endswith("\n")
+        )
+        self._teve_saida = self._teve_saida or bool(str(texto)) or bool(fim)
+
+    # Núcleo novo já chama com ``avancar``; o publicado, sem. O
+    # parâmetro com padrão aceita os dois (mypy vê só o publicado).
+    def _limpar_pendente(self, *, avancar: bool = False) -> bool:  # type: ignore[override]
+        # Não delega a etapa pendente ao núcleo: no núcleo novo o
+        # padrão avança de linha a cada redesenho (salto + branco
+        # repetido) e no publicado nem existe ``avancar``. Aqui:
+        # redesenho e permanente apagam no lugar: a permanente
+        # (``Capa salva``, ``Concluído``) substitui a viva/etapa na
+        # mesma linha, sem ``\n`` extra nem branco dentro do bloco;
+        # respiro só entre blocos/painel, pelo separador.
+        mod_viva = sys.modules.get("qobuz_dl.auxiliares.demora")
+        viva_na_tela = bool(mod_viva is not None and mod_viva.tem_linha_viva())
+        if self._pending_status:
+            self._pending_status = False
+            # Viva da demora na mesma linha física (substituiu a
+            # etapa): quem avança é a limpeza dela, uma vez só --
+            # avançar aqui também deixaria dois brancos seguidos.
+            avancar_etapa = avancar and not viva_na_tela
+            try:
+                sys.stdout.write("\r\033[2K" + ("\n" if avancar_etapa else ""))
+                sys.stdout.flush()
+            except Exception:
+                pass
+            self._ultima_linha_vazia = avancar_etapa
+            mod_etapa = sys.modules.get("qobuz_dl.auxiliares.demora")
+            if mod_etapa is not None:
+                mod_etapa.definir_etapa_ativa(False)
+        # A viva da demora (stderr, sem "\n") também sai antes de
+        # qualquer linha permanente: sem isto o print cola no fim
+        # dela e as duas viram uma linha física só. O slot único
+        # local arbitra também a linha do vigia do núcleo (a
+        # limpeza dele volta pelo escritor arbitrado, sem duplicar
+        # branco). A espera redesenha no tick seguinte, abaixo.
         mod = sys.modules.get("qobuz_dl.auxiliares.demora")
         if mod is not None:
-            mod.limpar_linha_viva()
+            return bool(mod.limpar_linha_viva(avancar=avancar))
+        return False
 
     def step_inline(self, mensagem: Any) -> None:
         if self.quiet:
@@ -509,14 +563,30 @@ class _TerminalQobuz(TerminalUI):
             self.step(mensagem)
             return
         with self.print_lock:
-            self._limpar_pendente()
+            primeira = not self._pending_status
+            apagou_viva = self._limpar_pendente(avancar=False)
             linha = self._tagged(globals()["HIGHLIGHT"], "*", mensagem)[0]
-            globals()["_write_locked"](linha, "")
+            # Um branco antes só na primeira vez e se já houve
+            # saída acima; atualização (ou troca com a viva da
+            # demora, que já tinha o branco dela) sobrescreve no
+            # mesmo lugar, sem salto nem branco duplicado.
+            separar = (
+                primeira
+                and not apagou_viva
+                and self._teve_saida
+                and not self._ultima_linha_vazia
+            )
+            globals()["_write_locked"](("\n" if separar else "") + linha, "")
             try:
                 sys.stdout.flush()
             except Exception:
                 pass  # flush best-effort do status pendente
             self._pending_status = True
+            self._teve_saida = True
+            self._ultima_linha_vazia = False
+            mod = sys.modules.get("qobuz_dl.auxiliares.demora")
+            if mod is not None:
+                mod.definir_etapa_ativa(True)
 
     # -- mensagens: divergências preservadas --------------------------------
     def _emit_kind(self, kind: str, mensagem: Any) -> None:
