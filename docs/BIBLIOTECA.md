@@ -77,7 +77,7 @@ A Edição Ultra inclui poderosos gerenciadores de biblioteca local para acompan
 |:--- |:--- |:--- |:--- |
 | *(nenhuma)* ou `--both` | _regrava_ | _troca quando validada_ | _SIM_ |
 | `--tags-only` | _regrava_ | _**não é tocada** (a embutida e as linhas de capa do comentário ficam como estão)_ | _**NÃO**_ |
-| `--covers-only` | _**não é tocada**_ | _troca quando validada e de resolução maior (a origem/tamanho vai para o comentário e para `COVER-SOURCE`)_ | _SIM_ |
+| `--covers-only` | _**nenhuma tag é regravada** (nem links, nem `COVER_SOURCE`)_ | _troca quando validada e de resolução maior (só a origem/tamanho no trecho da capa do comentário)_ | _SIM_ |
 
   As três opções são excludentes entre si. Em `--tags-only` o log mostra `Modo: SOMENTE TAGS`, a linha `Capa` aparece como `não tocada` e o resumo omite as contagens da Apple.
 
@@ -110,7 +110,7 @@ A Edição Ultra inclui poderosos gerenciadores de biblioteca local para acompan
   python -m qobuz_dl tags "/caminho/para/sua/pasta/local/de/musica" --suggest-names
   ```
 
-  **Escolha do modo.** Rodando o `tags` num terminal, sem `--tags-only`, `--covers-only` ou `--both`, ele pergunta o que atualizar (tags e capas / só tags / só capas; Enter = tags e capas). Em scripts, cron ou pipes (sem terminal interativo) não pergunta nada e usa o padrão.
+  **Escolha do modo.** Rodando o `tags` num terminal interativo, sem `--tags-only`, `--covers-only` ou `--both`, ele pergunta o que atualizar (tags e capas / só tags / só capas; Enter = tags e capas) -- depois de validar a pasta e fazer o login. `--quiet`, `--dry-run`, `--offline`, `--report`, JSON, Atalho, scripts, cron e pipes não perguntam e usam o padrão. Ctrl+C/EOF cancela sem gravar nada (o padrão nunca entra sem Enter), resposta inválida pergunta de novo e o vigia de demora fica pausado durante a pergunta.
 
   **Retomar e rodar só o que mudou (`--resume`, `--incremental`).** Em bibliotecas grandes uma execução pode levar horas e ser interrompida (CTRL+C, rede, bateria). O `tags` anota, por pasta e por modo, cada arquivo que terminou de processar:
 

@@ -895,6 +895,36 @@ class VigiaDemora:
         else:
             espera.concluir()
 
+    @contextlib.contextmanager
+    def pausar(self) -> Iterator[None]:
+        """Pausa o vigia enquanto o usuário responde a uma pergunta.
+
+        Sem linha viva/permanente antes da resposta e sem contar o
+        tempo de pensar como demora: ao sair, o início (e os prazos)
+        das esperas ativas anda o tempo pausado, então o ``Aguardando``
+        não dispara na hora em que a resposta chega. O estado
+        anterior de ``ativo`` volta no fim, inclusive em Ctrl+C/EOF.
+        """
+        anterior = self.config.ativo
+        inicio_pausa = self._agora()
+        self.config.ativo = False
+        self._limpar_viva()
+        try:
+            yield
+        finally:
+            pausa = max(0.0, self._agora() - inicio_pausa)
+            if pausa:
+                with self._trava:
+                    for registro in self._ativos.values():
+                        registro.inicio += pausa
+                        for campo in ("espera_ate", "validade_ate", "prazo_ate"):
+                            valor = getattr(registro, campo, None)
+                            if valor is not None:
+                                setattr(registro, campo, valor + pausa)
+                        if registro.ultimo_byte is not None:
+                            registro.ultimo_byte += pausa
+            self.config.ativo = anterior
+
     @contextlib.asynccontextmanager
     async def vigiar_async(self, operacao: str, **kwargs: Any):
         espera = self.iniciar(operacao, **kwargs)
@@ -1013,6 +1043,23 @@ def reiniciar_demora_para_testes() -> None:
     if callable(reiniciar):
         with contextlib.suppress(Exception):
             reiniciar()
+
+
+@contextlib.contextmanager
+def pausar_demora() -> Iterator[None]:
+    """Pausa o vigia local e o do núcleo (pergunta ao usuário).
+
+    Ver :meth:`VigiaDemora.pausar`: nada de ``Aguardando`` antes da
+    resposta nem contando o tempo de pensar depois dela.
+    """
+    vigia = vigia_padrao()
+    anterior = vigia.config.ativo
+    with vigia.pausar():
+        configurar_demora(ativo=False)
+        try:
+            yield
+        finally:
+            configurar_demora(ativo=anterior)
 
 
 def vigiar(operacao: str, **kwargs: Any):

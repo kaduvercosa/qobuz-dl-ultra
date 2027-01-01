@@ -193,6 +193,26 @@ async def test_perguntar_async_roda_em_thread_com_o_mesmo_prompt(monkeypatch):
     assert vistos["thread"] != threading.get_ident()
 
 
+async def test_perguntar_async_no_ios_le_na_thread_principal(monkeypatch):
+    # a-Shell: ios_system só registra a thread principal; prompt em
+    # thread nova sumia e o stdin voltava EOF (pergunta do tags
+    # seguia sozinha pelo padrão).
+    from qobuz_dl.auxiliares import executores
+
+    vistos = {}
+
+    def entrada(prompt=""):
+        vistos["prompt"] = prompt
+        vistos["thread"] = threading.get_ident()
+        return "3"
+
+    monkeypatch.setattr(executores, "_eh_ios", lambda: True)
+    monkeypatch.setattr(builtins, "input", entrada)
+    assert await perguntar_async("Escolha [1-3, Enter = 1]: ") == "3"
+    assert vistos["prompt"] == "Escolha [1-3, Enter = 1]: "
+    assert vistos["thread"] == threading.get_ident()
+
+
 async def test_perguntar_async_eof_propaga(monkeypatch):
     def entrada(prompt=""):
         raise EOFError

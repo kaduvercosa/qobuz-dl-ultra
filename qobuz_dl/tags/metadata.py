@@ -2217,6 +2217,58 @@ def aplicar_link_tags_do_comentario(filename: Any, settings: Any = None) -> bool
     return False
 
 
+def _comentario_so_capa(comentario_atual: Any, valores: dict) -> str:
+    """COMMENT com SÓ os slots de capa (06.1/06.2) trocados no lugar.
+
+    Todo o resto fica exatamente como estava -- mesma ordem, mesmo
+    texto, sem canonicalizar nem tocar links/letra/nota: o modo só
+    capas não regrava tag nenhuma além do trecho da capa no COMMENT.
+    Slot de capa ausente entra no fim; duplicata de capa sai.
+    """
+    linhas: list[str] = []
+    enderecos: list[str] = []
+    vistos: set[str] = set()
+    for linha in _comentario.analisar_comentario(comentario_atual):
+        slot = getattr(linha, "slot", "")
+        if slot in valores:
+            if slot in vistos:
+                continue
+            vistos.add(slot)
+            rotulo = _comentario.rotulo_do_slot(slot, servico="Qobuz")
+            linhas.append(f"{rotulo}: {valores[slot]}")
+            enderecos.append("06")
+        elif str(getattr(linha, "texto", "") or "").strip():
+            linhas.append(str(linha.texto))
+            enderecos.append(str(getattr(linha, "endereco", "") or "08")[:2])
+    for slot in ("capa_embutida", "capa"):
+        if slot in valores and slot not in vistos:
+            rotulo = _comentario.rotulo_do_slot(slot, servico="Qobuz")
+            # Slot ausente entra junto do outro slot de capa, se
+            # houver; senão no endereço dele (antes da letra 07 e da
+            # nota 08 do fim), sem reordenar linha que já existia.
+            capa_existente = [
+                i for i, endereco in enumerate(enderecos) if endereco == "06"
+            ]
+            if capa_existente:
+                posicao = (
+                    capa_existente[0]
+                    if slot == "capa_embutida"
+                    else capa_existente[-1] + 1
+                )
+            else:
+                posicao = next(
+                    (
+                        i
+                        for i, endereco in enumerate(enderecos)
+                        if endereco in ("07", "08")
+                    ),
+                    len(linhas),
+                )
+            linhas.insert(posicao, f"{rotulo}: {valores[slot]}")
+            enderecos.insert(posicao, "06")
+    return "\n".join(linhas)
+
+
 def replace_cover_only(
     filename: Any,
     cover_path: Any,
@@ -2227,102 +2279,41 @@ def replace_cover_only(
 ) -> bool:
     """Troca SOMENTE a imagem embutida (modo `tags --covers-only`).
 
-    Não regrava tags de metadados. Só acompanha a capa: os slots
-    06.1/06.2 trocam no lugar e, com álbum/item, os links Qobuz (04)
-    e Apple (05) entram nos slots deles NA MESMA sessão/save -- o
-    covers-only não abre nem salva o arquivo duas vezes (capa e
-    depois links). Sem capa nova mas com álbum/item, atualiza só os
-    links (save só se algo mudar; reordenação pura não regrava neste
-    caminho parcial). O restante do COMMENT fica nos endereços dele
-    (nota em 08, letra em 07). Devolve True se a capa trocou.
+    Nenhuma tag é regravada -- nem links Qobuz/Apple, nem
+    ``COVER_SOURCE``: só acompanha a capa o trecho dela no COMMENT
+    (slots 06.1/06.2, trocados no lugar; o resto do COMMENT fica
+    byte a byte). Sem capa nova, nada é aberto nem salvo.
+    ``qobuz_album``/``qobuz_item`` ficam aceitos por compatibilidade
+    e são ignorados. Devolve True se a capa trocou.
     """
-    tem_capa = bool(cover_path) and os.path.isfile(cover_path)
-    tem_links = bool(qobuz_album) and bool(qobuz_item)
-    if not tem_capa and not tem_links:
+    del qobuz_album, qobuz_item  # só capas: links não entram neste modo
+    if not cover_path or not os.path.isfile(cover_path):
         return False
 
     req_size = getattr(settings, "embedded_art_size", "unknown")
-    size_text = (
-        humanize.naturalsize(os.path.getsize(cover_path), binary=True)
-        if tem_capa
-        else ""
-    )
+    size_text = humanize.naturalsize(os.path.getsize(cover_path), binary=True)
     root_dir = os.path.dirname(os.path.abspath(filename))
     extension = os.path.splitext(filename)[1].lower()
-    # A capa trocou: COVER_SOURCE e linha acompanham sempre -- a fonte
-    # informada ou "Desconhecida", nunca a fonte antiga mentindo sobre
-    # a capa nova (nem no MP3, que antes não atualizava a tag).
     fonte_capa = cover_source or COVER_SOURCE_UNKNOWN
-
-    def valores(comentario_atual: Any) -> dict[str, str]:
-        resultado: dict[str, str] = {}
-        if tem_capa:
-            resultado.update(_valores_capa(size_text, req_size, fonte_capa))
-        if tem_links:
-            try:
-                resultado.update(
-                    _slots_de_linhas(
-                        _linhas_links_qobuz(
-                            qobuz_item.get("id"),
-                            qobuz_album.get("id"),
-                            _id_do_artista(qobuz_album, qobuz_item),
-                        )
-                    )
-                )
-                resultado.update(
-                    _valores_links_apple(qobuz_album, qobuz_item, comentario_atual)
-                )
-            except Exception:
-                # Links são complementares: falha neles não invalida
-                # a troca da capa (mesmo isolamento de antes, quando
-                # links eram uma segunda chamada capturada à parte).
-                logger.debug(
-                    "Falha ao montar links no covers-only de %s",
-                    filename,
-                    exc_info=True,
-                )
-        return resultado
-
-    def comentario_final(comentario_atual: Any) -> str:
-        novo = _montar_comentario_final(comentario_atual, valores(comentario_atual))
-        if not tem_capa and _comentario.comentarios_equivalentes(
-            comentario_atual, novo
-        ):
-            # Só links e reordenação pura: COMMENT fica como estava.
-            return _texto_como_estava(comentario_atual)
-        return novo
+    valores = _valores_capa(size_text, req_size, fonte_capa)
 
     if extension == ".mp3":
         sessao = SessaoArquivo(filename, link_tags.VOCABULARIO, preferir_local=True)
         audio = sessao.audio
-        capa_trocou = False
-        if tem_capa:
-            previous_apic = [f for k, f in audio.items() if k.startswith("APIC")]
-            _embed_id3_img(root_dir, audio, cover_override=cover_path)
-            if [k for k in audio.keys() if k.startswith("APIC")]:
-                capa_trocou = True
-            else:
-                # Falha ao ler a nova imagem: devolve a capa que já
-                # existia e segue só com os links, como antes.
-                for frame in previous_apic:
-                    audio.add(frame)
-                tem_capa = False
+        previous_apic = [f for k, f in audio.items() if k.startswith("APIC")]
+        _embed_id3_img(root_dir, audio, cover_override=cover_path)
+        if not [k for k in audio.keys() if k.startswith("APIC")]:
+            # Falha ao ler a nova imagem: devolve a capa que já
+            # existia e não salva nada.
+            for frame in previous_apic:
+                audio.add(frame)
+            return False
         comentario_atual = _id3_comment_text(audio)
         # Sem "Cover:" novo: capa nova sai "Capa embutida:" (06.1),
         # igual ao FLAC; o legado continua lido pelo slot.
-        novo = comentario_final(comentario_atual)
+        novo = _comentario_so_capa(comentario_atual, valores)
         if novo != comentario_atual:
             novo = _separador_mp3(comentario_atual, novo).join(novo.splitlines())
-        if capa_trocou:
-            audio.pop(f"TXXX:{COVER_SOURCE_TAG}", None)
-            for frame in list(audio.getall("TXXX")):
-                if frame.desc.upper() == COVER_SOURCE_TAG:
-                    del audio[frame.HashKey]
-            audio.add(id3.TXXX(encoding=3, desc=COVER_SOURCE_TAG, text=[fonte_capa]))
-        links_mudaram = _aplicar_links_id3(audio, novo, settings)
-        if not capa_trocou and novo == comentario_atual and not links_mudaram:
-            return False
-        if novo != comentario_atual:
             comm_frame = _id3_comment_frame(audio)
             if comm_frame is not None:
                 comm_frame.text = [novo]
@@ -2332,34 +2323,25 @@ def replace_cover_only(
         # frames multivalorados.
         version = audio.version[1] if sessao.tinha_cabecalho_id3 else 3
         sessao.salvar(v2_version=version if version in (3, 4) else 4)
-        return capa_trocou
+        return True
 
     sessao = SessaoArquivo(filename, link_tags.VOCABULARIO, preferir_local=True)
     flac_audio = sessao.audio
-    capa_trocou = False
-    if tem_capa:
-        previous_pictures = list(flac_audio.pictures)
-        _embed_flac_img(root_dir, flac_audio, cover_override=cover_path)
-        if flac_audio.pictures:
-            capa_trocou = True
-        else:
-            # _embed_flac_img limpa as imagens antes de embutir; se
-            # falhou, restaura e segue só com os links.
-            for picture in previous_pictures:
-                flac_audio.add_picture(picture)
-            tem_capa = False
+    previous_pictures = list(flac_audio.pictures)
+    _embed_flac_img(root_dir, flac_audio, cover_override=cover_path)
+    if not flac_audio.pictures:
+        # _embed_flac_img limpa as imagens antes de embutir; se
+        # falhou, restaura e não salva nada.
+        for picture in previous_pictures:
+            flac_audio.add_picture(picture)
+        return False
     comentario_flac: Any = flac_audio.get("COMMENT") or []
     texto_atual = _texto_como_estava(comentario_flac)
-    novo_comentario = comentario_final(comentario_flac)
-    links_mudaram = _aplicar_links_flac(flac_audio, novo_comentario, settings)
-    if not capa_trocou and novo_comentario == texto_atual and not links_mudaram:
-        return False
-    if capa_trocou:
-        flac_audio[COVER_SOURCE_TAG] = fonte_capa
+    novo_comentario = _comentario_so_capa(comentario_flac, valores)
     if novo_comentario != texto_atual:
         flac_audio["COMMENT"] = novo_comentario
     sessao.salvar(padding=lambda info: 8192)
-    return capa_trocou
+    return True
 
 
 def update_service_links_only(
@@ -2367,7 +2349,8 @@ def update_service_links_only(
 ) -> bool:
     """Atualiza somente links Qobuz/Apple no COMMENT, preservando o restante.
 
-    Usado por ``tags --covers-only`` mesmo quando a capa atual é mantida.
+    Compatibilidade: o ``tags --covers-only`` não usa mais este
+    caminho (só capas não regrava links); quem chama é teste/legado.
     Links Qobuz (04) são montados pelos IDs já presentes nos metadados;
     links Apple (05) vêm da mesma busca de capa (sem uma segunda
     consulta) ou são preservados. Cada link troca no slot dele; link

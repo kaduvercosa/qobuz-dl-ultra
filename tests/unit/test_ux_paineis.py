@@ -129,12 +129,14 @@ class TestEscolhaDoModo:
         monkeypatch.setattr(sys, "stdout", io.StringIO())
         monkeypatch.setattr(sys.stdout, "isatty", lambda: interativo, raising=False)
         pedidos = []
+        respostas = list(resposta) if isinstance(resposta, list) else None
 
         def entrada(prompt=""):
             pedidos.append(prompt)
-            if isinstance(resposta, BaseException):
-                raise resposta
-            return resposta
+            atual = respostas.pop(0) if respostas is not None else resposta
+            if isinstance(atual, BaseException):
+                raise atual
+            return atual
 
         monkeypatch.setattr("builtins.input", entrada)
         return pedidos
@@ -154,18 +156,33 @@ class TestEscolhaDoModo:
         asyncio.run(cli._choose_tags_mode(args))
         assert (args.tags_only, args.covers_only) == (tags_only, covers_only)
 
-    def test_resposta_invalida_usa_o_padrao(self, monkeypatch):
-        self._terminal(monkeypatch, "banana")
+    def test_resposta_invalida_pergunta_de_novo_sem_padrao(self, monkeypatch):
+        # Inválida não cai no padrão: pergunta outra vez até uma
+        # resposta válida (aqui, 3 = só capas).
+        pedidos = self._terminal(monkeypatch, ["banana", "3"])
         args = self._args()
-        asyncio.run(cli._choose_tags_mode(args))
-        assert not args.tags_only and not args.covers_only
+        assert asyncio.run(cli._choose_tags_mode(args)) is True
+        assert args.covers_only and not args.tags_only
+        assert pedidos == ["Escolha [1-3, Enter = 1]: "] * 2
 
     @pytest.mark.parametrize("erro", [EOFError(), KeyboardInterrupt()])
-    def test_fim_da_entrada_usa_o_padrao(self, monkeypatch, erro):
+    def test_fim_da_entrada_cancela_sem_padrao(self, monkeypatch, erro):
+        # Ctrl+C/EOF cancela (False): o padrão nunca entra sem Enter
+        # -- era o bug do a-Shell, onde o EOF seguia sozinho.
         self._terminal(monkeypatch, erro)
         args = self._args()
-        asyncio.run(cli._choose_tags_mode(args))
+        assert asyncio.run(cli._choose_tags_mode(args)) is False
         assert not args.tags_only and not args.covers_only
+
+    @pytest.mark.parametrize(
+        "flag",
+        ["quiet", "dry_run", "offline", "report", "json", "progress_json", "atalho"],
+    )
+    def test_nao_pergunta_nos_modos_sem_pergunta(self, monkeypatch, flag):
+        pedidos = self._terminal(monkeypatch, "2")
+        args = self._args(**{flag: True})
+        assert asyncio.run(cli._choose_tags_mode(args)) is True
+        assert pedidos == [] and not args.tags_only
 
     def test_nao_pergunta_sem_terminal(self, monkeypatch):
         pedidos = self._terminal(monkeypatch, "2", interativo=False)

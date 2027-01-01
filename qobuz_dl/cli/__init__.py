@@ -628,40 +628,81 @@ def auth_failure_hint(exc: BaseException) -> str:
     return "Rode: qobuz-dl doctor para diagnosticar o ambiente e a configuração."
 
 
-async def _choose_tags_mode(arguments: Any) -> None:
-    """Pergunta o que o `tags` deve atualizar quando o usuário não disse (só em terminal).
+async def _choose_tags_mode(arguments: Any) -> bool:
+    """Pergunta o que o `tags` deve atualizar quando o usuário não disse.
 
-    Sem terminal interativo (script, cron, pipe) ou com --tags-only/--covers-only/
-    --both, não pergunta nada e o padrão (tags e capas) continua valendo.
+    Só em terminal interativo (stdin E stdout TTY) e sem flag de modo:
+    --tags-only/--covers-only/--both, --quiet, --dry-run, --offline,
+    --report, --json/--progress-json e Atalho nunca perguntam (o
+    padrão tags e capas continua valendo nesses caminhos). Quem chama
+    valida a pasta e faz o login ANTES de perguntar.
+
+    Devolve False se o usuário cancelar (Ctrl+C/EOF): nada é gravado
+    e o padrão NUNCA entra sem Enter -- EOF não é Enter (no a-Shell o
+    prompt em thread voltava EOF e o programa seguia sozinho).
+    Resposta inválida pergunta de novo, sem cair no padrão. O vigia
+    de demora fica pausado durante a pergunta: nada de ``Aguardando``
+    antes da resposta nem contando o tempo de pensar.
     """
     if (
-        getattr(arguments, "tags_only", False)
-        or getattr(arguments, "covers_only", False)
-        or getattr(arguments, "both", False)
+        any(
+            getattr(arguments, nome, False)
+            for nome in (
+                "tags_only",
+                "covers_only",
+                "both",
+                "quiet",
+                "dry_run",
+                "offline",
+                "report",
+                "json",
+                "progress_json",
+                "atalho",
+                "suggest_names",
+                "undo",
+                "undo_list",
+            )
+        )
+        or getattr(ui.estado, "atalho", False)
+        or getattr(ui.estado, "quiet", False)
     ):
-        return
+        return True
     try:
         interactive = sys.stdin.isatty() and sys.stdout.isatty()
     except (AttributeError, ValueError):
         interactive = False
     if not interactive:
-        return
-    ui.emit_always("")
-    ui.emit_always("O que atualizar?")
-    ui.emit_always("  1) tags e capas   (padrão)")
-    ui.emit_always("  2) só tags        (a capa não é pesquisada nem alterada)")
-    ui.emit_always("  3) só capas       (nenhuma tag é regravada)")
-    try:
-        answer = (await perguntar_async("Escolha [1-3, Enter = 1]: ")).strip()
-    except (EOFError, KeyboardInterrupt):
-        answer = ""
+        return True
+    from qobuz_dl.auxiliares.demora import pausar_demora
+
+    with pausar_demora():
         ui.emit_always("")
-    if answer == "2":
-        arguments.tags_only = True
-    elif answer == "3":
-        arguments.covers_only = True
-    elif answer not in ("", "1"):
-        ui.warn(f"Opção '{answer}' não reconhecida: usando tags e capas.")
+        ui.emit_always("O que atualizar?")
+        ui.emit_always("  1) tags e capas   (padrão)")
+        ui.emit_always("  2) só tags        (a capa não é pesquisada nem alterada)")
+        ui.emit_always(
+            "  3) só capas       (nenhuma tag é regravada, só a capa e o "
+            "trecho dela no COMMENT)"
+        )
+        while True:
+            try:
+                answer = (await perguntar_async("Escolha [1-3, Enter = 1]: ")).strip()
+            except (EOFError, KeyboardInterrupt):
+                ui.emit_always("")
+                ui.warn("Operação cancelada: nada foi alterado.")
+                return False
+            except asyncio.CancelledError:
+                ui.warn("Operação cancelada: nada foi alterado.")
+                return False
+            if answer in ("", "1"):
+                return True
+            if answer == "2":
+                arguments.tags_only = True
+                return True
+            if answer == "3":
+                arguments.covers_only = True
+                return True
+            ui.warn(f"Opção '{answer}' não reconhecida: escolha 1, 2 ou 3.")
 
 
 def _handle_tags_report(target_dir: str, destination: str) -> int:
@@ -4510,8 +4551,11 @@ async def _async_main_sem_vigia() -> None:
         if getattr(arguments, "report", None):
             sys.exit(_handle_tags_report(target_dir, arguments.report))
         tags_offline = bool(getattr(arguments, "offline", False))
-        if not tags_offline:
-            await _choose_tags_mode(arguments)
+        # Pasta validada antes de login e da pergunta tags/capas:
+        # pasta errada não pede escolha nem autentica à toa.
+        if not os.path.isdir(target_dir):
+            ui.error(f"Pasta não encontrada: {target_dir}")
+            sys.exit(1)
         tags_client = None
         if not tags_offline and not _tem_credenciais(email, password, token):
             _erro_nao_logado()
@@ -4533,6 +4577,12 @@ async def _async_main_sem_vigia() -> None:
                 )
                 ui.detail(auth_failure_hint(e))
                 sys.exit(1)
+        # Pergunta depois de pasta e login validados; cancelar
+        # (Ctrl+C/EOF) sai sem gravar nada, nunca pelo padrão.
+        if not tags_offline and not await _choose_tags_mode(arguments):
+            if tags_client is not None:
+                await tags_client.close()
+            sys.exit(130)
         if getattr(arguments, "force_covers", False):
             if tags_offline:
                 ui.warn(

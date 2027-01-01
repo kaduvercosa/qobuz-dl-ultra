@@ -8,9 +8,9 @@ Dois comportamentos do comando `tags` que apareciam no log como
 1. Sem capa nova (`em_image=False`) o COMMENT era regravado SEM as linhas
    "Capa embutida: ..." / "Capa: ...". A origem da capa ia embora a cada
    retag. `preserve_cover_info=True` mantém essas linhas.
-2. Modo `--covers-only`: `replace_cover_only` troca só a imagem (e o que
-   descreve a capa); os links Apple podem ser atualizados isoladamente no
-   COMMENT, sem regravar as demais tags.
+2. Modo `--covers-only`: `replace_cover_only` troca só a imagem e o
+   trecho dela no COMMENT; nenhuma tag é regravada (nem links, nem
+   COVER_SOURCE) e o resto do COMMENT fica como estava.
 
 `replace_cover_only`/`update_service_links_only` rodam com fakes (caminhos
 locais); `tag_flac`/`tag_mp3` usam arquivos reais mínimos, como em
@@ -276,7 +276,9 @@ class TestReplaceCoverOnlyFlac:
         # Nenhuma tag de metadados foi tocada:
         assert fake["TITLE"] == "Titulo Original"
         assert fake["ARTIST"] == ["Fulano", "Ciclano"]
-        assert fake["COVER_SOURCE"] == "Apple/iTunes"
+        # Só capas não regrava tag nenhuma: nem COVER_SOURCE (a fonte
+        # mora só no trecho da capa do COMMENT).
+        assert "COVER_SOURCE" not in fake
         linhas = fake["COMMENT"].splitlines()
         assert "Fonte: Qobuz" in linhas and "Tipo: Album" in linhas
         assert [ln for ln in linhas if ln.startswith("Capa:")] == ["Capa: Apple/iTunes"]
@@ -284,6 +286,33 @@ class TestReplaceCoverOnlyFlac:
         assert len(embutida) == 1
         assert "Original" in embutida[0] and "Solicitada: org" in embutida[0]
         assert "10 KiB | Redimensionada" not in fake["COMMENT"]
+
+    def test_so_capas_nao_toca_links_nem_reordena_comment(self, monkeypatch, tmp_path):
+        fake, audio, capa = self._preparar(monkeypatch, tmp_path)
+        fake["COMMENT"] = (
+            "minha nota\n"
+            "Faixa Qobuz: https://open.qobuz.com/track/1\n"
+            "Capa: Qobuz\n"
+            "Fonte: Qobuz"
+        )
+        ok = metadata.replace_cover_only(
+            audio,
+            capa,
+            cover_source="Apple/iTunes",
+            settings=SimpleNamespace(embedded_art_size="org"),
+            qobuz_album={"id": 999},
+            qobuz_item={"id": 555},
+        )
+        assert ok is True
+        linhas = fake["COMMENT"].splitlines()
+        # Links e ordem intactos; só os slots de capa mudaram/entraram.
+        assert linhas[0] == "minha nota"
+        assert "Faixa Qobuz: https://open.qobuz.com/track/1" in linhas
+        assert "track/555" not in fake["COMMENT"]
+        assert "album/999" not in fake["COMMENT"]
+        assert "Capa: Apple/iTunes" in linhas
+        assert linhas[-1] == "Fonte: Qobuz"
+        assert "COVER_SOURCE" not in fake
 
     def test_sem_arquivo_de_capa_nao_faz_nada(self, monkeypatch, tmp_path):
         fake, audio, _ = self._preparar(monkeypatch, tmp_path)

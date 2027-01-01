@@ -288,7 +288,7 @@ class TestCommentPreservaLinhasDoUsuario:
 
 
 class TestCoverSourceAcompanhaACapa:
-    def test_covers_only_mp3_atualiza_txxx_e_linha(self, tmp_path):
+    def test_covers_only_mp3_so_comment_da_capa_txxx_intacto(self, tmp_path):
         origem = _mp3_minimo(tmp_path / "a.mp3")
         audio = id3.ID3(origem)
         audio.add(id3.TXXX(encoding=3, desc="COVER_SOURCE", text=["Qobuz"]))
@@ -306,10 +306,12 @@ class TestCoverSourceAcompanhaACapa:
             settings=QobuzDLSettings(),
         )
         audio = id3.ID3(origem)
-        assert audio["TXXX:COVER_SOURCE"].text == ["Apple/iTunes"]
+        # Só capas não regrava tags: COVER_SOURCE fica como estava,
+        # só o slot da capa no COMMENT acompanha a capa nova.
+        assert audio["TXXX:COVER_SOURCE"].text == ["Qobuz"]
         assert "Capa: Apple/iTunes" in audio.getall("COMM")[0].text[0]
 
-    def test_covers_only_sem_fonte_vira_desconhecida_nos_dois(self, tmp_path):
+    def test_covers_only_sem_fonte_so_comment_vira_desconhecida(self, tmp_path):
         origem = _mp3_minimo(tmp_path / "a.mp3")
         audio = id3.ID3(origem)
         audio.add(id3.TXXX(encoding=3, desc="COVER_SOURCE", text=["Qobuz"]))
@@ -326,7 +328,7 @@ class TestCoverSourceAcompanhaACapa:
             settings=QobuzDLSettings(),
         )
         audio = id3.ID3(origem)
-        assert audio["TXXX:COVER_SOURCE"].text == ["Desconhecida"]
+        assert audio["TXXX:COVER_SOURCE"].text == ["Qobuz"]
         assert "Capa: Desconhecida" in audio.getall("COMM")[0].text[0]
 
         origem = _flac_minimo(tmp_path / "a.flac")
@@ -341,7 +343,7 @@ class TestCoverSourceAcompanhaACapa:
             settings=QobuzDLSettings(),
         )
         audio = FLAC(origem)
-        assert audio["COVER_SOURCE"] == ["Desconhecida"]
+        assert audio["COVER_SOURCE"] == ["Qobuz"]
         assert "Capa: Desconhecida" in audio["COMMENT"][0]
 
     def test_tag_mp3_com_capa_grava_txxx(self, tmp_path):

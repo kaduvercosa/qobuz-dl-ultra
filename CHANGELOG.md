@@ -15,6 +15,23 @@ publicar, renomeie a seção para a nova versão e a data.
 
 ## Não lançado
 
+- **`tags`: pergunta, streaming e só capas sem divergência (sem
+  publicar):** a pergunta tags/capas só aparece em terminal
+  interativo (stdin e stdout TTY) sem flag de modo, depois de
+  validar pasta e login; `--quiet`/`--dry-run`/`--offline`/
+  `--report`/JSON/Atalho nunca perguntam. Ctrl+C/EOF cancela sem
+  gravar (o padrão nunca entra sem Enter -- no a-Shell o prompt em
+  thread sumia, o stdin voltava EOF e o programa seguia sozinho;
+  agora a leitura no iOS é na thread principal), resposta inválida
+  pergunta de novo e o vigia de demora fica pausado durante a
+  pergunta (nada de `Aguardando` antes da resposta nem contando o
+  tempo de pensar). O streaming sai na ordem certa por álbum
+  (painel uma vez, faixas na ordem dentro dele, flush quando a vez
+  chega, sem segurar worker), não mais na ordem de conclusão. E o
+  modo só capas não regrava tag nenhuma -- nem links Qobuz/Apple,
+  nem `COVER_SOURCE`: só a imagem e o trecho dela no `COMMENT`,
+  com o resto do comentário intacto.
+
 - **Dependências com limites seguros (sem publicar):** `httpx[http2,socks]>=0.29,<1`
   no núcleo (constraint do a-Shell em `httpx==0.29.0`, Python puro),
   `pytest>=9,<10` no extra `dev`, `setuptools>=77,<85` no build e

@@ -15,6 +15,8 @@ pode ser importado pela fila do Atalho sem custo.
 from __future__ import annotations
 
 import contextvars
+import os
+import sys
 import threading
 from collections.abc import Callable, Mapping
 from functools import partial
@@ -66,6 +68,21 @@ def iniciar_isolada(
 _TRAVA_PROMPT = threading.Lock()
 
 
+def _eh_ios() -> bool:
+    """iOS/a-Shell pelo critério leve (igual `_partida.eh_ios`).
+
+    ``sys.platform`` é ``ios`` nos builds novos, mas no a-Shell também
+    aparece ``darwin`` com o ``HOME`` dentro do container do app.
+    """
+    plataforma = str(sys.platform)
+    if plataforma == "ios":
+        return True
+    if plataforma != "darwin":
+        return False
+    lar = os.path.expanduser("~").replace("\\", "/")
+    return "/Containers/Data/Application/" in lar
+
+
 def _ler_prompt(prompt: str) -> str:
     with _TRAVA_PROMPT:
         return input(prompt)
@@ -84,8 +101,25 @@ async def perguntar_async(prompt: str = "") -> str:
     ``input()`` direto; cancelar a espera (Ctrl+C) levanta
     ``CancelledError`` em quem espera e o processo sai sem esperar
     a leitura, que continua dona do stdin até responder.
+
+    No iOS/a-Shell a leitura é na thread principal: o ios_system só
+    registra a primeira thread do processo, então o prompt numa
+    thread nova não aparecia e o stdin dela voltava EOF na hora --
+    a pergunta do `tags` sumia e o programa seguia sozinho pelo
+    padrão. O laço espera a resposta (é o usuário digitando; quem
+    pergunta pausa o vigia de demora antes).
     """
     import asyncio
+
+    # Opções já impressas precisam estar na tela antes do prompt,
+    # mesmo com stdout em buffer (a-Shell).
+    try:
+        sys.stdout.flush()
+    except (AttributeError, OSError, ValueError):
+        pass
+    if _eh_ios():
+        # async-audit: accept[async-bloqueio] — ios_system só registra a thread principal; prompt em thread some/EOF no a-Shell.
+        return _ler_prompt(prompt)
 
     laco = asyncio.get_running_loop()
     futuro: asyncio.Future = laco.create_future()
