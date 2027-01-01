@@ -83,10 +83,19 @@ publicar, renomeie a seção para a nova versão e a data.
 - **Auditoria semanal compartilhada (sem publicar; PyPI segue 2.8.3):** novo chamador `auditoria-semanal.yml` (segunda 09:00 America/Recife + manual, fora de PR/push) do workflow reutilizável do ultra-core fixado por SHA do merge, com foco principal em assincronicidade (bloqueios no laço, pools/filas sem teto, tasks e `to_thread`/`rodar`), docs x versão, marcadores, workflows e pin; única alteração automática é correção segura do Ruff, havendo diff abre/atualiza um PR `auditoria/semanal` com motivo/melhoria/evidência e validação redisparada, sem diff nenhum PR, nunca merge automático. Modelo colável idêntico (13 workflows). Sem tag/release/PyPI/wiki nesta fatia.
 
 ### Corrigido
-- **Changelog da primeira release:** revisão Git agora termina em `--`,
+- **Changelog da primeira release (sem publicar):** sem tag anterior, o
+  workflow reutilizável sinaliza o início do histórico e o gerador coleta
+  todos os commits desde o commit raiz, comparando os arquivos contra a
+  árvore vazia, sem tag-base artificial. A revisão Git termina em `--`,
   evitando que uma tag com nome igual a uma pasta seja interpretada como
-  caminho. A tag anterior é escolhida entre todas as tags alcançáveis dos
-  pais do commit, excluindo tags no próprio commit da release.
+  caminho. A tag anterior é a alcançável mais próxima do commit da
+  release (menor intervalo, todos os pais), excluindo tags no próprio
+  commit, sem escolher uma antiga só pelo nome/prefixo `v`. O workflow
+  resolve o gerador compartilhado em `.changelog-action/tools` quando
+  chamado por outro repositório e o modelo colável segue idêntico. O CI
+  testa o `ultra-core` editável fixado no SHA revisado
+  `d4e741b213a4882e8e555cfb8592a4e69ad31468`, sem alterar o pin de
+  runtime `ultra-core>=0.10.6,<0.11`.
 - **DEBUG sem despejar transporte HTTP/2 (na `master` ainda não lançada):** os loggers `hpack` e `h2` entram na lista dos ruidosos mantidos em WARNING mesmo com DEBUG explícito da aplicação, p/ não despejar valores de URL assinada/cabeçalhos no log; regressão cobre DEBUG explícito e os loggers filhos (`hpack.hpack`, `httpcore.http2`).
 - **Compatibilidade com o ultra-core 0.10.8 (na `master` ainda não lançada; sem tag/release/PyPI/wiki):** o shim `qobuz_dl/letras/mxm_traducao.py` não importa mais `_VOCABLE_RE` explicitamente -- o núcleo novo trocou a regex de vocalizações por segmentação linear (`_VOCABLE_SYLLABLES`/`_token_vocable`) e o import quebrava a coleta de testes/CI com o pin `ultra-core>=0.10.6,<0.11` resolvendo p/ 0.10.8. O shim segue reexportando o que a versão instalada tiver, antiga ou nova, com regressão cobrindo `is_vocable_only`. Na mesma correção: a ponte do diário de erros tipa os nomes do núcleo como opcionais (o mypy com o 0.10.8 recusava o ramo do núcleo antigo, que segue suportado) e os testes do `_mxm_meta` (identidade nova do matcher), do respiro depois da caixa (um branco só nas duas versões) e do `--delay` (registro no vigia, sem mockar o `asyncio.sleep` global) valem com o núcleo antigo e com o novo, pin inalterado.
 - **Resumo de fallback consistente (na `master` ainda não lançada):** contagem e qualidade do diagnóstico agora usam o mesmo conjunto — somente faixas realmente baixadas com fallback — sem misturar a qualidade das demais faixas do álbum.
