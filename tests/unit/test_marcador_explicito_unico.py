@@ -2421,3 +2421,39 @@ class TestDevin171Novos:
         assert len(linhas) == 2
         assert linhas[0] != linhas[1]
         assert mix.read_text(encoding="utf-8") == "#EXTM3U\n01. Z.flac\n"
+
+    def test_undo_parcial_playlist_base_origem_homonima(self, tmp_path):
+        root = tmp_path / "music"
+        for album_nome in ("A", "B"):
+            pasta = root / album_nome
+            pasta.mkdir(parents=True)
+            _flac_com_tags(
+                pasta / "01. Intro.flac",
+                {
+                    "ALBUM": album_nome,
+                    "ARTIST": "Artista",
+                    "ALBUMARTIST": "Artista",
+                    "TITLE": "Intro",
+                    "TRACKNUMBER": "1",
+                    "RATING": "Explicit",
+                },
+            )
+            (pasta / "Mix.m3u8").write_text(
+                "#EXTM3U\n01. Intro.flac\n", encoding="utf-8"
+            )
+        config = tmp_path / "config"
+        self._organizar_explicita(root, config)
+        assert (root / "Artista" / "A" / "01. Intro 🅴.flac").exists()
+
+        (root / "A").mkdir(parents=True, exist_ok=True)
+        (root / "A" / "01. Intro.flac").write_bytes(b"copia")
+        organizer.undo_run(str(config))
+        mix_a = root / "A" / "Mix.m3u8"
+        assert mix_a.exists()
+        assert "../Artista/A/01. Intro 🅴.flac" in mix_a.read_text(encoding="utf-8")
+
+        (root / "A" / "01. Intro.flac").unlink()
+        organizer.undo_run(str(config))
+
+        assert (root / "A" / "01. Intro.flac").exists()
+        assert mix_a.read_text(encoding="utf-8") == "#EXTM3U\n01. Intro.flac\n"

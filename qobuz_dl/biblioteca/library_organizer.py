@@ -2080,6 +2080,7 @@ class _JournalAppendOnly:
             "referencias_desfeitas_para",
             "referencias_revertidas_arquivos",
             "referencias_revertidas_pares",
+            "referencias_base_origem_arquivos",
             "referencias_erro",
         ):
             if campo in journal:
@@ -2155,6 +2156,7 @@ def _ler_journal(run_dir: str) -> dict[str, Any]:
                 "referencias_desfeitas_para",
                 "referencias_revertidas_arquivos",
                 "referencias_revertidas_pares",
+                "referencias_base_origem_arquivos",
                 "referencias_erro",
             ):
                 if campo in registro:
@@ -2525,6 +2527,12 @@ def _rollback_moves_inner(
         for par in (journal.get("referencias_revertidas_pares") or [])
         if isinstance(par, (list, tuple)) and len(par) == 2
     }
+    # Playlists já gravadas com relativos à pasta de origem (undo
+    # parcial recalculou mesmo sem reconhecer movimento citado):
+    # base da repetição é a origem, não a pasta do organize.
+    base_origem = {
+        str(item) for item in (journal.get("referencias_base_origem_arquivos") or [])
+    }
     faixas_pendentes = any(
         entry.get("tipo") == "faixa" and entry.get("undo_state") != "undone"
         for entry in moves
@@ -2546,6 +2554,7 @@ def _rollback_moves_inner(
             plano_refs: list[dict[str, Any]] = []
             motivo_refs = ""
             pares_novos: set[tuple[str, str]] = set()
+            base_origem_nova: set[str] = set()
             for item in referencias_aplicadas_journal:
                 arquivo_item = str(item["arquivo"])
                 pendentes_item = [
@@ -2555,7 +2564,7 @@ def _rollback_moves_inner(
                 ]
                 if not pendentes_item:
                     continue
-                ja_parcial = any(
+                ja_parcial = arquivo_item in base_origem or any(
                     arquivo_par == arquivo_item
                     for arquivo_par, _destino_par in pares_revertidos
                 )
@@ -2583,6 +2592,7 @@ def _rollback_moves_inner(
                 # conteúdo dela -- nunca o produto playlist x todas
                 # as faixas (diário inflado sem conflito nenhum).
                 for plano_arquivo in plano_item:
+                    base_origem_nova.add(arquivo_item)
                     for destino in plano_arquivo.get("movimentos") or []:
                         pares_novos.add((arquivo_item, str(destino)))
             if not motivo_refs:
@@ -2605,6 +2615,9 @@ def _rollback_moves_inner(
                     # diário não carrega produto nenhum.
                     journal["referencias_revertidas_pares"] = sorted(
                         pares_revertidos | pares_novos
+                    )
+                    journal["referencias_base_origem_arquivos"] = sorted(
+                        base_origem | base_origem_nova
                     )
                 if not faixas_pendentes and not referencias_pendentes:
                     journal["referencias_revertidas_arquivos"] = sorted(
@@ -2798,6 +2811,7 @@ def organize_directory(
         "referencias_desfeitas_para": [],
         "referencias_revertidas_arquivos": [],
         "referencias_revertidas_pares": [],
+        "referencias_base_origem_arquivos": [],
         "referencias_erro": "",
     }
     moved = 0

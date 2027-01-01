@@ -572,7 +572,7 @@ def planejar_atualizacao_referencias_multiplas(
     antigos = [antigo for antigo, _novo in pares]
     # Destino por grafia exata primeiro; grafia alternativa da mesma
     # entrada (APFS) só entre candidatos de mesmo nome dobrado.
-    por_chave = {_chave_caminho(antigo): novo for antigo, novo in pares}
+    por_chave = {_chave_caminho(antigo): (antigo, novo) for antigo, novo in pares}
     por_nome: dict[str, list[tuple[str, str]]] = {}
     for antigo, novo in pares:
         chave_nome = unicodedata.normalize("NFC", os.path.basename(antigo)).casefold()
@@ -581,10 +581,7 @@ def planejar_atualizacao_referencias_multiplas(
     def par_de(resolvido: str) -> tuple[str, str] | None:
         direto = por_chave.get(_chave_caminho(resolvido))
         if direto is not None:
-            antigo = next(
-                antigo for antigo, _novo in pares if _mesmo_caminho(resolvido, antigo)
-            )
-            return antigo, direto
+            return direto
         chave_nome = unicodedata.normalize(
             "NFC", os.path.basename(resolvido)
         ).casefold()
