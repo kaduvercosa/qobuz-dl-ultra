@@ -242,7 +242,7 @@ def _bil(a, b):
     )
 
 
-def _motor_real(provedores):
+def _motor_real(provedores, *, formato="lrc", local="embutida", auto=False):
     from unittest.mock import MagicMock
 
     from qobuz_dl.configuracao.settings import QobuzDLSettings
@@ -250,7 +250,10 @@ def _motor_real(provedores):
     motor = le.LyricsEngine(
         session=MagicMock(),
         settings=QobuzDLSettings(
-            lyrics_translation_lang="pt-BR", lyrics_auto_translation=False
+            lyrics_translation_lang="pt-BR",
+            lyrics_auto_translation=auto,
+            lyrics_format=formato,
+            lyrics_location=local,
         ),
     )
     motor._inject_metadata = MagicMock(return_value=True)
@@ -466,6 +469,14 @@ def test_reserva_ttml_valida_nao_e_descartada_por_offset():
             == "seguir"
         )
         assert estado["reserva"] is reserva
+        # Ambos: disputa o LRC e a reserva fica p/ completar o TTML.
+        motor.settings.lyrics_format = "ambos"
+        assert (
+            motor._acao_da_candidata(com_offset, "_provider_unison", True, True)
+            == "reserva"
+        )
+        assert estado["reserva_ttml"] is reserva
+        estado["reserva"] = reserva
         # Sem TTML na saída, a automática presumida substitui.
         motor.settings.lyrics_format = "lrc"
         assert (
@@ -552,4 +563,45 @@ async def test_tag_de_idioma_errada_nao_bloqueia_traducao(tmp_path, monkeypatch)
             "translation_kind": "humana",
         },
     )
+    assert FLAC(caminho)["LYRICS_LANG"][0] == "es+pt"
+
+
+def test_ambos_lrc_pt_automatica_e_ttml_en_humana(tmp_path):
+    # Formato ambos: candidata PT automática com [offset:] não gera
+    # TTML, mas vence no LRC; a reserva EN humana completa o TTML.
+    from mutagen.flac import FLAC
+
+    caminho = _flac_com_letra(tmp_path, lang="es", fonte="Qobuz", texto=_ES)
+    audio = FLAC(caminho)
+    audio["LYRICS_BILINGUAL"] = ["0"]
+    audio.save()
+    motor = _motor_real(
+        {
+            "_provider_qobuz": _cand_real(_bil(_ES, _EN), "Qobuz", "es+en", "humana"),
+            "_provider_unison": _cand_real(
+                "[offset:200]\n" + _bil(_ES, _PT),
+                "Unison",
+                "es+pt",
+                "automatica",
+            ),
+        },
+        formato="ambos",
+        local="ambos",
+        auto=True,
+    )
+    motor._inject_metadata = le.LyricsEngine._inject_metadata.__get__(motor)
+    motor._save_lrc_file = le.LyricsEngine._save_lrc_file.__get__(motor)
+    resultado = motor.fetch_and_inject(
+        str(caminho),
+        "Artista",
+        "Faixa",
+        "Album",
+        lyrics_format="ambos",
+        lyrics_location="ambos",
+    )
+    assert resultado["success"] is True
+    lrc = (tmp_path / "faixa.lrc").read_text(encoding="utf-8")
+    ttml = (tmp_path / "faixa.ttml").read_text(encoding="utf-8")
+    assert "ola mundo" in lrc
+    assert "hello world" in ttml
     assert FLAC(caminho)["LYRICS_LANG"][0] == "es+pt"

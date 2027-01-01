@@ -622,6 +622,9 @@ class LyricsEngine(_nucleo.LyricsEngine):
                     # automática presumida) não descarta a reserva
                     # que gera TTML -- a entrega dela falharia e a
                     # reserva substituída não volta na retomada.
+                    # Só TTML: mantém a reserva. Ambos: a candidata
+                    # disputa o LRC (reserva nova) e a antiga fica
+                    # guardada p/ completar só o TTML na entrega.
                     formato = str(
                         getattr(getattr(self, "settings", None), "lyrics_format", "")
                         or ""
@@ -633,7 +636,12 @@ class LyricsEngine(_nucleo.LyricsEngine):
                         and estruturada(candidate) is None
                         and estruturada(reserva) is not None
                     ):
-                        return "seguir"
+                        if formato == "ttml":
+                            return "seguir"
+                        if estado is not None:
+                            estado["reserva_ttml"] = reserva
+                            estado["reserva"] = candidate
+                        return "reserva"
                     if estado is not None:
                         estado["reserva"] = candidate
                     return "reserva"
@@ -1012,8 +1020,53 @@ class LyricsEngine(_nucleo.LyricsEngine):
             self.__dict__["_prefetch_local"] = local
         return local
 
+    def _completar_ttml_reserva(
+        self, file_path: Any, result: Any, reserva: Any, destino: Any
+    ) -> None:
+        """Grava só o TTML da reserva guardada (formato ``ambos``).
+
+        A candidata preferida no LRC não gerava TTML (offset); sem
+        isto o TTML sairia com a tradução de reserva nos dois
+        formatos ou não sairia. Destino TTML fora da escolha, TTML
+        já entregue ou núcleo sem destinos exatos: nada a fazer.
+        """
+        if reserva is None or not isinstance(result, dict):
+            return
+        if result.get("saved_ttml") or result.get("embedded_ttml"):
+            return
+        try:
+            _fp, _embed, _lrc, dry, save_ttml, destinos = destino
+        except (TypeError, ValueError):
+            return
+        ttml_embutida = bool(getattr(destinos, "ttml_embutida", False))
+        ttml_arquivo = bool(getattr(destinos, "ttml_arquivo", save_ttml))
+        if not (ttml_embutida or ttml_arquivo):
+            return
+        exatos = getattr(_nucleo, "_DestinosExatos", None)
+        entregar = getattr(super(), "_deliver", None)
+        if exatos is None or not callable(entregar):
+            return
+        entregar(
+            file_path,
+            reserva,
+            result,
+            embed_lyrics=False,
+            save_lrc=False,
+            dry_run=bool(dry),
+            save_ttml=True,
+            destinos=exatos(
+                _lrc_embutida=False,
+                _lrc_arquivo=False,
+                _ttml_embutida=ttml_embutida,
+                _ttml_arquivo=ttml_arquivo,
+                formato="ambos",
+                local=str(getattr(destinos, "local", "ambos") or "ambos"),
+            ),
+        )
+
     def _entregar_letra(self, candidate: Any, result: Any, _tw: Any, _ident: Any, track: Any, limitadas: Any, destino: Any) -> Any:  # fmt: skip
         captura = getattr(self._captura_prefetch(), "atual", None)
+        estado = _CASCATA.get() or {}
         if captura is not None:
             captura.update(
                 tipo="entrega",
@@ -1023,11 +1076,16 @@ class LyricsEngine(_nucleo.LyricsEngine):
                 track=track,
                 limitadas=list(limitadas or []),
                 destino=destino,
+                reserva_ttml=estado.get("reserva_ttml"),
             )
             return result
-        return super()._entregar_letra(
+        entregue = super()._entregar_letra(
             candidate, result, _tw, _ident, track, limitadas, destino
         )
+        reserva_ttml = estado.pop("reserva_ttml", None)
+        if reserva_ttml is not None:
+            self._completar_ttml_reserva(destino[0], result, reserva_ttml, destino)
+        return entregue
 
     def _avisar_sem_letra(self, result: Any, _tw: Any, _ident: Any, last_error: Any, limitadas: Any) -> Any:  # fmt: skip
         captura = getattr(self._captura_prefetch(), "atual", None)
@@ -1099,15 +1157,23 @@ class LyricsEngine(_nucleo.LyricsEngine):
         try:
             if captura.get("tipo") == "entrega":
                 _fp, embed, save_lrc, _dry, save_ttml, destinos = captura["destino"]
-                return super()._entregar_letra(
+                destino = (file_path, embed, save_lrc, False, save_ttml, destinos)
+                entregue = super()._entregar_letra(
                     captura["candidate"],
                     captura["result"],
                     _tw,
                     captura["ident"],
                     captura["track"],
                     captura["limitadas"],
-                    (file_path, embed, save_lrc, False, save_ttml, destinos),
+                    destino,
                 )
+                self._completar_ttml_reserva(
+                    file_path,
+                    captura["result"],
+                    captura.get("reserva_ttml"),
+                    destino,
+                )
+                return entregue
             result = captura["result"]
             super()._avisar_sem_letra(
                 result,
