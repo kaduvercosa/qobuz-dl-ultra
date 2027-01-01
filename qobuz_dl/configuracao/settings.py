@@ -298,6 +298,59 @@ def resolver_lyrics_word_sync(arguments, config, section) -> bool:
         return _bool_config(config.get(section, "lyrics_word_sync", fallback="false"))
 
 
+LAYOUTS_TRADUCAO_LETRA = ("juntas", "separadas")
+
+
+def normalizar_layout_traducao(valor) -> str:
+    """Layout da tradução: ``juntas`` (padrão) ou ``separadas``.
+
+    ``juntas``: original e tradução intercalados em ``LYRICS``, no
+    mesmo timestamp (o que o Neutron mostra uma abaixo da outra),
+    sem campo ``LYRICS-<LANG>`` duplicado. ``separadas``: ``LYRICS``
+    só com o original sincronizado e ``LYRICS-<LANG>`` só com a
+    tradução sincronizada, sem duplicar em nenhum dos dois (no
+    Neutron, nesse modo, só o original aparece). Valor inválido é
+    erro claro nomeando os aceitos -- nunca fallback silencioso.
+    """
+    texto = str(valor or "").strip().lower()
+    if texto in LAYOUTS_TRADUCAO_LETRA:
+        return texto
+    raise ValueError(
+        f"lyrics_translation_layout inválido: {valor!r} (aceitos: juntas, separadas)"
+    )
+
+
+def resolver_lyrics_translation_layout(arguments, config, section) -> str:
+    """Layout efetivo da tradução: CLI > layout > compat > ``juntas``.
+
+    ``--lyrics-translation-layout`` da sessão vence;
+    ``lyrics_translation_layout`` explícito no config.ini vence a
+    chave de compatibilidade do núcleo
+    ``lyrics_separate_translation`` (``true`` = separadas,
+    ``false`` = juntas); sem nenhuma das duas, o padrão é juntas.
+    """
+    da_cli = getattr(arguments, "lyrics_translation_layout", None)
+    if da_cli:
+        return normalizar_layout_traducao(da_cli)
+    if config.has_option(section, "lyrics_translation_layout"):
+        bruto = config.get(section, "lyrics_translation_layout", fallback="")
+        if str(bruto or "").strip():
+            return normalizar_layout_traducao(bruto)
+    if config.has_option(section, "lyrics_separate_translation"):
+        try:
+            separada = bool(
+                config.getboolean(
+                    section, "lyrics_separate_translation", fallback=False
+                )
+            )
+        except Exception:
+            separada = _bool_config(
+                config.get(section, "lyrics_separate_translation", fallback="false")
+            )
+        return "separadas" if separada else "juntas"
+    return "juntas"
+
+
 # # Estado imutável por convenção durante uma operação; downloader e tagging leem estes atributos.
 def _flag_ou_config(arguments: Any, config: Any, section: str, nome: str) -> bool:
     """True se a flag foi passada na linha de comando ou ligada no config.ini."""
@@ -416,6 +469,8 @@ class QobuzDLSettings:
     adaptive_workers: bool
     only_synced_lyrics: bool
     lyrics_word_sync: bool
+    lyrics_translation_layout: str  # juntas (padrão) | separadas
+    lyrics_separate_translation: bool  # compat núcleo: separadas=True
     lyrics_auto_translation: bool
     lyrics_providers: tuple[str, ...]  # () = todas as fontes da cascata
 
@@ -599,6 +654,23 @@ class QobuzDLSettings:
         # Kwarg/config/flag ``false`` antigo não reabre plain.
         self.only_synced_lyrics = True
         self.lyrics_word_sync = _bool_config(kwargs.get("lyrics_word_sync", False))
+        # Layout da tradução: juntas (padrão, principal intercalada
+        # no mesmo timestamp p/ o Neutron, sem campo duplicado) ou
+        # separadas (LYRICS só original + LYRICS-<LANG> só tradução).
+        # Kwarg de compatibilidade do núcleo
+        # (lyrics_separate_translation) só entra sem layout explícito.
+        _layout_bruto = kwargs.get("lyrics_translation_layout")
+        if _layout_bruto:
+            self.lyrics_translation_layout = normalizar_layout_traducao(_layout_bruto)
+        elif "lyrics_separate_translation" in kwargs:
+            self.lyrics_translation_layout = (
+                "separadas"
+                if _bool_config(kwargs.get("lyrics_separate_translation"))
+                else "juntas"
+            )
+        else:
+            self.lyrics_translation_layout = "juntas"
+        self.lyrics_separate_translation = self.lyrics_translation_layout == "separadas"
         # Opt-in: só traduz automaticamente (Google web não oficial)
         # quando ligado explicitamente; padrão desligado.
         self.lyrics_auto_translation = bool(
@@ -678,8 +750,25 @@ class QobuzDLSettings:
             )
 
     def destinos_da_letra(self) -> DestinosLetra:
-        """Matriz formato x local resolvida (quatro destinos)."""
-        return DestinosLetra(formato=self.lyrics_format, local=self.lyrics_location)
+        """Matriz formato x local resolvida (quatro destinos).
+
+        O layout separadas só muda a LRC embutida (original em
+        ``LYRICS``, tradução em ``LYRICS-<LANG>``); sidecar ``.lrc``
+        continua juntas (arquivo único) e TTML leva a tradução no
+        cabeçalho, sem duplicar em nenhum destino. Núcleo antigo sem
+        ``traducao_separada`` recebe a matriz de sempre e a ponte
+        local (conversão/entrega) aplica o layout.
+        """
+        try:
+            return DestinosLetra(
+                formato=self.lyrics_format,
+                local=self.lyrics_location,
+                traducao_separada=bool(
+                    getattr(self, "lyrics_separate_translation", False)
+                ),
+            )
+        except TypeError:
+            return DestinosLetra(formato=self.lyrics_format, local=self.lyrics_location)
 
     def texto_destino_letra(self) -> str:
         """Destino da letra em texto curto (cabeçalho/resumo)."""
@@ -936,6 +1025,11 @@ class QobuzDLSettings:
             # lyrics_word_sync: false = linha por linha (padrão);
             # true = palavra por palavra, tradução no mesmo timestamp.
             "lyrics_word_sync": resolver_lyrics_word_sync(arguments, config, section),
+            # Layout da tradução: juntas (padrão) | separadas; layout
+            # explícito vence lyrics_separate_translation (compat).
+            "lyrics_translation_layout": resolver_lyrics_translation_layout(
+                arguments, config, section
+            ),
             # --lyrics-auto-translation liga só nesta sessão; senão vale
             # lyrics_auto_translation do config.ini (padrão false).
             "lyrics_auto_translation": _merge_bool_opt_in(

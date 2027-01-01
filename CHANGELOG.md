@@ -15,6 +15,28 @@ publicar, renomeie a seção para a nova versão e a data.
 
 ## Não lançado
 
+- **Layout da tradução juntas/separadas (sem publicar; PyPI segue
+  2.8.3):** `lyrics_translation_layout = juntas|separadas`, padrão
+  juntas -- original e tradução intercalados em `LYRICS` no mesmo
+  timestamp, padrão de fato dos players (Neutron), sem campo
+  `LYRICS-<LANG>` duplicado. Separadas é opt-in com aviso explícito
+  (config exemplo/help/preferências/assistente/doctor): `LYRICS` só
+  original e `LYRICS-<LANG>` só tradução, sem duplicar, mas nenhum
+  player comum lê o campo e a tradução fica invisível na maioria
+  (no Neutron, só o original). O layout só muda a LRC embutida:
+  sidecar `.lrc` continua juntas e TTML leva a tradução no
+  cabeçalho, em qualquer formato x local. Compatibilidade com o
+  núcleo: `lyrics_separate_translation=true/false` equivale a
+  separadas/juntas e o layout explícito vence; `config completar`
+  acrescenta juntas sem sobrescrever a compat já gravada. Flag
+  `--lyrics-translation-layout` no download/`lyrics`/`watch`.
+  Migração do já gravado só com `--force` (ou entrega nova): sem
+  force o existente fica e o upgrade sincronizado/idioma-alvo já
+  nasce no layout; `--force` em juntas remove só o campo exatamente
+  igual à tradução da principal, preservando alternativa diferente,
+  outro idioma, multivalor restante e word-sync só no campo (FLAC
+  Vorbis, MP3 TXXX preservando USLT, M4A freeform pelo núcleo).
+
 - **Só letra sincronizada, regra absoluta + LrcRed forte (sem
   publicar; PyPI segue 2.8.3):** plain nunca é gravada, em nenhuma
   hipótese -- download/fila/`retry`/delegado, `lyrics`/`--force`,
@@ -88,7 +110,7 @@ publicar, renomeie a seção para a nova versão e a data.
   travar, e o diário do `organize` registra cada playlist
   reapontada (hash antes/depois) p/ interrupção no meio do lote
   reconciliar e `--undo` com falha de referência ficar parcial e
-  repetir só o reapontamento; playlist já restaurada pelo
+  repetir só o reapontamento (undo parcial com faixa bloqueada registra progresso por playlist×faixa e a repetição corrige a referência que faltava, sem recalcular as já corrigidas); playlist já restaurada pelo
   rollback (hash de antes) não é invertida de novo no `--undo`,
   nome local com dois-pontos (`Intro: Live.flac`) reaponta como
   caminho (streaming `https:`/`spotify:` intacto, inclusive URL

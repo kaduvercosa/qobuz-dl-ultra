@@ -474,6 +474,7 @@ GRUPOS_DOWNLOAD = [
             "--no-lyrics-auto-translation",
             "--lyrics-format",
             "--lyrics-location",
+            "--lyrics-translation-layout",
         ],
     ),
     (

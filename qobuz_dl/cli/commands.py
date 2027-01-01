@@ -670,6 +670,17 @@ def _add_formato_local_letra_args(parser: Any) -> None:
         metavar="LOCAL",
         help="local da letra: embutida, arquivo ou ambos (padrão: embutida; ou lyrics_location)",
     )
+    parser.add_argument(
+        "--lyrics-translation-layout",
+        dest="lyrics_translation_layout",
+        choices=["juntas", "separadas"],
+        default=argparse.SUPPRESS,
+        metavar="LAYOUT",
+        help=(
+            "tradução juntas (padrão) ou separadas "
+            "(campo LYRICS-<LANG>; player comum não lê)"
+        ),
+    )
 
 
 def lyrics_args(subparsers: Any, default_folder: Any = None) -> Any:
@@ -2459,6 +2470,7 @@ def watch_args(subparsers: Any) -> Any:
     _add_only_synced_lyrics_args(wt)
     _add_lyrics_word_sync_args(wt)
     _add_traducao_automatica_arg(wt)
+    _add_formato_local_letra_args(wt)
     return wt
 
 

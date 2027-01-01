@@ -86,6 +86,7 @@ Busca interativa: procura e escolhe o que baixar na hora.
 | `--no-lyrics-auto-translation` |  | desliga a tradução automática nesta sessão (nada vai ao Google) |  |
 | `--lyrics-format` | `FORMATO` | formato da letra: lrc, ttml ou ambos (padrão: lrc; ou lyrics_format no config) |  |
 | `--lyrics-location` | `LOCAL` | local da letra: embutida, arquivo ou ambos (padrão: embutida; ou lyrics_location) |  |
+| `--lyrics-translation-layout` | `LAYOUT` | tradução juntas (padrão) ou separadas (campo LYRICS-<LANG>; player comum não lê) |  |
 | `--multi-tags` |  | artistas/compositores/gêneros como tags múltiplas; desligado, texto "A, B" |  |
 | `--no-multi-tags` |  | artistas/compositores/gêneros como texto único "A, B" nesta sessão |  |
 | `--booklet-only` |  | baixa só o encarte digital e os PDFs extras, sem as faixas |  |
@@ -212,6 +213,7 @@ Baixa por URL do Qobuz ou arquivo de URLs (@fila baixa a fila).
 | `--no-lyrics-auto-translation` |  | desliga a tradução automática nesta sessão (nada vai ao Google) |  |
 | `--lyrics-format` | `FORMATO` | formato da letra: lrc, ttml ou ambos (padrão: lrc; ou lyrics_format no config) |  |
 | `--lyrics-location` | `LOCAL` | local da letra: embutida, arquivo ou ambos (padrão: embutida; ou lyrics_location) |  |
+| `--lyrics-translation-layout` | `LAYOUT` | tradução juntas (padrão) ou separadas (campo LYRICS-<LANG>; player comum não lê) |  |
 | `--multi-tags` |  | artistas/compositores/gêneros como tags múltiplas; desligado, texto "A, B" |  |
 | `--no-multi-tags` |  | artistas/compositores/gêneros como texto único "A, B" nesta sessão |  |
 | `--booklet-only` |  | baixa só o encarte digital e os PDFs extras, sem as faixas |  |
@@ -411,6 +413,7 @@ Baixa os primeiros resultados de uma busca, sem passar URL.
 | `--no-lyrics-auto-translation` |  | desliga a tradução automática nesta sessão (nada vai ao Google) |  |
 | `--lyrics-format` | `FORMATO` | formato da letra: lrc, ttml ou ambos (padrão: lrc; ou lyrics_format no config) |  |
 | `--lyrics-location` | `LOCAL` | local da letra: embutida, arquivo ou ambos (padrão: embutida; ou lyrics_location) |  |
+| `--lyrics-translation-layout` | `LAYOUT` | tradução juntas (padrão) ou separadas (campo LYRICS-<LANG>; player comum não lê) |  |
 | `--multi-tags` |  | artistas/compositores/gêneros como tags múltiplas; desligado, texto "A, B" |  |
 | `--no-multi-tags` |  | artistas/compositores/gêneros como texto único "A, B" nesta sessão |  |
 | `--booklet-only` |  | baixa só o encarte digital e os PDFs extras, sem as faixas |  |
@@ -506,6 +509,7 @@ Injeta letras e traduções que faltam nos arquivos de uma pasta.
 | `--no-lyrics-auto-translation` |  | desliga a tradução automática nesta sessão (nada vai ao Google) |  |
 | `--lyrics-format` | `FORMATO` | formato da letra: lrc, ttml ou ambos (padrão: lrc; ou lyrics_format no config) |  |
 | `--lyrics-location` | `LOCAL` | local da letra: embutida, arquivo ou ambos (padrão: embutida; ou lyrics_location) |  |
+| `--lyrics-translation-layout` | `LAYOUT` | tradução juntas (padrão) ou separadas (campo LYRICS-<LANG>; player comum não lê) |  |
 | `--force` |  | substitui letras já existentes (com a configuração atual) |  |
 | `--limit` | `N` | processa no máximo N arquivos |  |
 | `--max-workers`, `--concurrency` | `N` | arquivos por vez (padrão e máximo: 3; 1 = sequencial; ou max_workers no config) |  |
@@ -613,6 +617,7 @@ Sincroniza uma pasta com uma playlist: baixa o que falta, remove o que saiu.
 | `--no-lyrics-auto-translation` |  | desliga a tradução automática nesta sessão (nada vai ao Google) |  |
 | `--lyrics-format` | `FORMATO` | formato da letra: lrc, ttml ou ambos (padrão: lrc; ou lyrics_format no config) |  |
 | `--lyrics-location` | `LOCAL` | local da letra: embutida, arquivo ou ambos (padrão: embutida; ou lyrics_location) |  |
+| `--lyrics-translation-layout` | `LAYOUT` | tradução juntas (padrão) ou separadas (campo LYRICS-<LANG>; player comum não lê) |  |
 | `--multi-tags` |  | artistas/compositores/gêneros como tags múltiplas; desligado, texto "A, B" |  |
 | `--no-multi-tags` |  | artistas/compositores/gêneros como texto único "A, B" nesta sessão |  |
 | `--booklet-only` |  | baixa só o encarte digital e os PDFs extras, sem as faixas |  |
@@ -848,6 +853,7 @@ Sincroniza os favoritos com o catálogo local e baixa o que falta.
 | `--no-lyrics-auto-translation` |  | desliga a tradução automática nesta sessão (nada vai ao Google) |  |
 | `--lyrics-format` | `FORMATO` | formato da letra: lrc, ttml ou ambos (padrão: lrc; ou lyrics_format no config) |  |
 | `--lyrics-location` | `LOCAL` | local da letra: embutida, arquivo ou ambos (padrão: embutida; ou lyrics_location) |  |
+| `--lyrics-translation-layout` | `LAYOUT` | tradução juntas (padrão) ou separadas (campo LYRICS-<LANG>; player comum não lê) |  |
 | `--multi-tags` |  | artistas/compositores/gêneros como tags múltiplas; desligado, texto "A, B" |  |
 | `--no-multi-tags` |  | artistas/compositores/gêneros como texto único "A, B" nesta sessão |  |
 | `--booklet-only` |  | baixa só o encarte digital e os PDFs extras, sem as faixas |  |
@@ -1235,6 +1241,9 @@ Observa a pasta e injeta letras em arquivos novos.
 | `--no-lyrics-word-sync` |  | letra linha por linha nesta sessão (padrão; Neutron) |  |
 | `--lyrics-auto-translation` |  | tradução do Google (opt-in; envia as linhas ao Google; só sem tradução humana) |  |
 | `--no-lyrics-auto-translation` |  | desliga a tradução automática nesta sessão (nada vai ao Google) |  |
+| `--lyrics-format` | `FORMATO` | formato da letra: lrc, ttml ou ambos (padrão: lrc; ou lyrics_format no config) |  |
+| `--lyrics-location` | `LOCAL` | local da letra: embutida, arquivo ou ambos (padrão: embutida; ou lyrics_location) |  |
+| `--lyrics-translation-layout` | `LAYOUT` | tradução juntas (padrão) ou separadas (campo LYRICS-<LANG>; player comum não lê) |  |
 | `-v`, `--verbose` |  | mostra mensagens de diagnóstico (nível DEBUG) |  |
 | `--quiet` |  | só avisos e erros, sem barra de progresso (cron/scripts) |  |
 | `--no-color` |  | desliga as cores ANSI (respeita também a variável NO_COLOR) |  |
