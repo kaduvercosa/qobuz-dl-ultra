@@ -176,7 +176,7 @@ class TestLyricsLimitForce:
         monkeypatch.setattr(
             retro_tagger,
             "inspect_existing_lyrics",
-            lambda p: {
+            lambda p, *_a: {
                 "has_lyrics": True,
                 "is_synced": True,
                 "is_bilingual": False,

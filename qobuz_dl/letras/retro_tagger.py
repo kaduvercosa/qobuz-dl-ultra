@@ -259,7 +259,40 @@ def _idioma_alvo_presente(alvo: str, existentes: set[str]) -> bool:
     return False
 
 
-def inspect_existing_lyrics(file_path: str) -> dict:
+def _melhor_traducao_ttml(
+    documento: Any, alvo: Any = "pt-BR", auto_opt_in: bool = False
+) -> tuple[str, str] | None:
+    """Melhor tradução de um TTML multilíngue (idioma, tipo).
+
+    PT humana pode ser a segunda tradução (após alemão): ler só a
+    primeira rebaixava o documento e autorizava sobrescrita.
+    """
+    from qobuz_dl.letras.binilyrics import translation_is_automatic
+
+    original = str(documento.language or "").strip().lower()
+    opcoes = []
+    for idioma, textos in (documento.translations or {}).items():
+        if not textos:
+            continue
+        tipo = "automatica" if translation_is_automatic(documento, idioma) else "humana"
+        opcoes.append(
+            (
+                _penalidade_hierarquia(
+                    f"{original}+{idioma}", tipo, True, alvo, auto_opt_in
+                ),
+                str(idioma),
+                tipo,
+            )
+        )
+    if not opcoes:
+        return None
+    _classe, idioma, tipo = min(opcoes)
+    return idioma, tipo
+
+
+def inspect_existing_lyrics(
+    file_path: str, alvo: Any = "pt-BR", auto_opt_in: bool = False
+) -> dict:
     """
     Inspeciona letras embutidas e sidecars .lrc/.ttml/.txt, sem modificar.
     """
@@ -373,6 +406,7 @@ def inspect_existing_lyrics(file_path: str) -> dict:
     file_lyrics = ""
     file_lang = None
     file_source = None
+    file_kind = ""
     if os.path.exists(lrc_path):
         try:
             with open(lrc_path, encoding="utf-8", errors="ignore") as f:
@@ -383,6 +417,8 @@ def inspect_existing_lyrics(file_path: str) -> dict:
             m = re.search(r"\[by:\s*([^\]\n]+?)\s*\]", file_lyrics)
             if m:
                 file_source = m.group(1).strip() or None
+            if re.search(r"\[tr:\s*autom[aá]tica\s*\]", file_lyrics, re.IGNORECASE):
+                file_kind = "automatica"
         except Exception as e:
             logger.debug(f"Falha ao ler arquivo .lrc externo: {e}")
     elif os.path.exists(txt_path) and "Tracklist" not in txt_path:
@@ -398,6 +434,7 @@ def inspect_existing_lyrics(file_path: str) -> dict:
     # não tratar a faixa como vazia e gravar por cima sem comparar.
     ttml_bilingue = False
     ttml_only = False
+    tipo_ttml = ""
     if not lyrics_content and (embedded_ttml.strip() or os.path.exists(ttml_path)):
         texto_ttml = embedded_ttml
         if not texto_ttml.strip():
@@ -415,15 +452,12 @@ def inspect_existing_lyrics(file_path: str) -> dict:
                 lyrics_content = to_line_lrc(documento).strip()
                 if not embedded_lang and documento.language:
                     embedded_lang = str(documento.language).strip().lower() or None
-                traducoes = [
-                    idioma
-                    for idioma, textos in (documento.translations or {}).items()
-                    if textos
-                ]
-                if traducoes:
+                melhor = _melhor_traducao_ttml(documento, alvo, auto_opt_in)
+                if melhor:
                     ttml_bilingue = True
+                    tipo_ttml = melhor[1]
                     if embedded_lang and "+" not in embedded_lang:
-                        embedded_lang = f"{embedded_lang}+{traducoes[0].lower()}"
+                        embedded_lang = f"{embedded_lang}+{melhor[0].lower()}"
         except Exception as e:
             logger.debug(f"Falha ao ler TTML existente de {file_path}: {e}")
     has_lyrics = bool(lyrics_content)
@@ -474,12 +508,111 @@ def inspect_existing_lyrics(file_path: str) -> dict:
     # retroativo trataria a automática como humana e nunca trocaria.
     traducao_automatica = bool(
         is_bilingual
-        and any(
-            "tradução automática" in str(texto).lower()
-            or "traducao automatica" in str(texto).lower()
-            for texto in comment_texts
+        and (
+            tipo_ttml == "automatica"
+            or any(
+                "tradução automática" in str(texto).lower()
+                or "traducao automatica" in str(texto).lower()
+                for texto in comment_texts
+            )
         )
     )
+
+    # Estado por destino (head/.lrc/.ttml, os campos do snapshot):
+    # destinos divergentes (embutida es+en, .lrc es+pt humana) não
+    # podem ser comparados só pelo idioma embutido -- a candidata
+    # que melhora um destino rebaixaria o outro. Bilíngue do .lrc
+    # sem marca [tr:] conta humana p/ proteção, como no núcleo.
+    def _destino(
+        texto: Any,
+        idioma: Any,
+        fonte: Any,
+        bilingue: bool,
+        tipo: str,
+        *,
+        detectar: bool = True,
+    ) -> Any:
+        if not str(texto or "").strip():
+            return None
+        if detectar and not bilingue:
+            # Tag de idioma errada (diz pt, texto em espanhol) não
+            # pode fingir que o destino já está no alvo: o idioma
+            # detectado do texto monolíngue manda, como no global.
+            detectado = _detectar_idioma(_linhas_sem_tempo(str(texto)))
+            if detectado and _base_idioma(idioma) != detectado:
+                idioma = detectado
+        return {
+            "has_lyrics": True,
+            "is_bilingual": bilingue,
+            "is_synced": has_lrc_timestamps(str(texto)),
+            "language": idioma,
+            "source": fonte,
+            "translation_kind": tipo,
+        }
+
+    head_bilingue = bool(
+        embedded_bilingual
+        or (embedded_lang and "+" in embedded_lang)
+        or _has_repeated_timestamp(embedded)
+    )
+    lrc_bilingue = bool(
+        (file_lang and "+" in file_lang) or _has_repeated_timestamp(file_lyrics)
+    )
+    destinos_letra = {
+        "head": _destino(
+            embedded or embedded_ttml,
+            embedded_lang,
+            embedded_source or comment_source,
+            head_bilingue or ttml_bilingue,
+            tipo_ttml
+            if ttml_only and not embedded and tipo_ttml
+            else "automatica"
+            if traducao_automatica
+            else "humana"
+            if head_bilingue or ttml_bilingue
+            else "",
+            detectar=bool(embedded),
+        ),
+        "lrc": _destino(
+            file_lyrics,
+            file_lang,
+            file_source,
+            lrc_bilingue,
+            file_kind or ("humana" if lrc_bilingue else ""),
+        ),
+        "ttml": None,
+    }
+    if os.path.exists(ttml_path):
+        try:
+            with open(ttml_path, encoding="utf-8", errors="ignore") as f:
+                texto_ttml_sidecar = f.read()
+            from qobuz_dl.letras.binilyrics import (
+                parse_ttml,
+            )
+
+            documento_sidecar = parse_ttml(texto_ttml_sidecar)
+            melhor_sidecar = _melhor_traducao_ttml(documento_sidecar, alvo, auto_opt_in)
+            idioma_ttml = str(documento_sidecar.language or "").strip().lower()
+            if melhor_sidecar and "+" not in idioma_ttml:
+                idioma_ttml = f"{idioma_ttml}+{melhor_sidecar[0].lower()}"
+            marca_fonte = re.search(
+                r"<!--\s*ultra-core:fonte=(.*?)\s*-->", texto_ttml_sidecar
+            )
+            destinos_letra["ttml"] = _destino(
+                texto_ttml_sidecar,
+                idioma_ttml or None,
+                marca_fonte.group(1).strip() if marca_fonte else None,
+                bool(melhor_sidecar),
+                melhor_sidecar[1] if melhor_sidecar else "",
+                detectar=False,
+            )
+            if destinos_letra["ttml"] is not None:
+                destinos_letra["ttml"]["is_synced"] = any(
+                    linha.text and linha.begin is not None
+                    for linha in documento_sidecar.lines
+                )
+        except Exception as e:
+            logger.debug(f"Falha ao ler TTML sidecar de {file_path}: {e}")
     return {
         "has_lyrics": has_lyrics,
         "is_bilingual": is_bilingual,
@@ -507,6 +640,7 @@ def inspect_existing_lyrics(file_path: str) -> dict:
         "ttml_only": ttml_only,
         "campo_traducao": campo_traducao,
         "language": language,
+        "destinos_letra": destinos_letra,
     }
 
 
@@ -1894,7 +2028,11 @@ async def process_retroactive_lyrics_async(
                 lambda caminho, extensao: (
                     _read_basic_tags(caminho, extensao),
                     _lyrics_lookup_hints(caminho),
-                    inspect_existing_lyrics(caminho),
+                    inspect_existing_lyrics(
+                        caminho,
+                        target_lang,
+                        bool(getattr(settings, "lyrics_auto_translation", False)),
+                    ),
                     extract_track_id(caminho),
                 ),
                 file_path,
@@ -1961,7 +2099,13 @@ async def process_retroactive_lyrics_async(
                 # A conversão local pode ter subido a existente p/
                 # bilíngue: as decisões abaixo leem o estado novo,
                 # não o de antes (senão buscaria/trocaria à toa).
-                lyrics_state = await rodar("scan", inspect_existing_lyrics, file_path)
+                lyrics_state = await rodar(
+                    "scan",
+                    inspect_existing_lyrics,
+                    file_path,
+                    target_lang,
+                    bool(getattr(settings, "lyrics_auto_translation", False)),
+                )
                 has_lyrics = lyrics_state["has_lyrics"]
                 is_bilingual = lyrics_state["is_bilingual"]
                 existing_lang = str(lyrics_state.get("language") or "").lower()
@@ -2050,7 +2194,31 @@ async def process_retroactive_lyrics_async(
 
             # Só TTML, sincronizado e com os destinos TTML pedidos já
             # presentes: é a letra existente (inclusive ajustada à mão);
-            # sem --force, não busca nem grava por cima.
+            # sem --force, não busca nem grava por cima. Exceção:
+            # tradução automática no alvo num destino pedido ainda
+            # busca a humana (não encerra como completa).
+            _destinos_estado = lyrics_state.get("destinos_letra") or {}
+            _pedidos = []
+            if lyrics_location in ("ambos", "embutida"):
+                _pedidos.append(_destinos_estado.get("head"))
+            if lyrics_location in ("ambos", "arquivo"):
+                _pedidos.append(_destinos_estado.get("ttml"))
+            _automatica_no_alvo = bool(
+                target_lang
+                and any(
+                    isinstance(destino, dict)
+                    and destino.get("translation_kind") == "automatica"
+                    and _idioma_alvo_presente(
+                        target_lang,
+                        {
+                            parte.strip()
+                            for parte in str(destino.get("language") or "").split("+")
+                            if parte.strip()
+                        },
+                    )
+                    for destino in _pedidos
+                )
+            )
             if (
                 not refazer_pausas
                 and not force
@@ -2063,6 +2231,7 @@ async def process_retroactive_lyrics_async(
                     and target_lang
                     and not idioma_alvo_presente
                 )
+                and not _automatica_no_alvo
                 and (
                     lyrics_location == "ambos"
                     and lyrics_state.get("ttml_embedded")
@@ -2256,46 +2425,66 @@ async def process_retroactive_lyrics_async(
                     and not humana_garantida
                     and lyrics_state.get("translation_kind") == "automatica"
                 )
+                # Destinos que esta gravação pode tocar, com o estado
+                # de cada um: comparar só pelo idioma embutido fazia
+                # a PT automática (melhora a embutida es+en) sobrescrever
+                # o .lrc es+pt humano. Destino rebaixado pela candidata
+                # é restaurado do snapshot; o melhorado fica.
+                destinos_escritos = [
+                    campo
+                    for campo, ativo in (
+                        ("head", embed_lyrics),
+                        ("lrc", save_lrc),
+                        ("ttml", save_ttml),
+                    )
+                    if ativo
+                ]
+                estados_destino = lyrics_state.get("destinos_letra") or {}
+                proteger_destinos = (
+                    sum(
+                        1
+                        for campo in destinos_escritos
+                        if (estados_destino.get(campo) or {}).get("has_lyrics")
+                    )
+                    >= 2
+                )
+                destinos_rebaixados: set[str] = set()
 
                 def _aceita(res: Any, suporta_tipo: bool) -> bool:
+                    nonlocal destinos_rebaixados
+                    destinos_rebaixados = set()
                     if not res.get("success"):
                         return False
-                    if rank_maximo is not None:
-                        # O teto rank+1 aceita empate, mas o desempate por
-                        # tradução do núcleo deixaria passar fonte um nível
-                        # pior com tradução automática: confere o rank real
-                        # entregue e recusa (restaurando) se rebaixar.
-                        try:
-                            rank_entregue = lyrics_source_rank(
-                                res.get("source"),
-                                bilingual=bool(res.get("bilingual")),
-                                translation_kind=res.get("translation_kind") or "",
-                            )
-                        except TypeError:
-                            rank_entregue = lyrics_source_rank(
-                                res.get("source"),
-                                bilingual=bool(res.get("bilingual"))
-                                and res.get("translation_kind") != "automatica",
-                            )
-                        if rank_entregue is None or rank_entregue > rank_maximo:
-                            return False
                     tipo = str(res.get("translation_kind") or "")
-                    # Nunca rebaixa: bilíngue existente só sai por
-                    # bilíngue, sincronizada só por sincronizada --
-                    # candidata nova que não serve mantém a atual
-                    # (e o --force converte a atual localmente).
-                    if lyrics_state.get("is_bilingual") and not res.get("bilingual"):
-                        return False
-                    if lyrics_state.get("is_synced") and not res.get("synchronized"):
-                        return False
-                    # Hierarquia de idioma: candidata de penalidade
-                    # maior que a gravada nunca entra, nem com
-                    # --force (PT humana não sai por EN/monolíngue;
-                    # PT automática opt-in não sai por EN humana).
-                    if lyrics_state.get("has_lyrics") and lyrics_state.get("is_synced"):
-                        auto_opt_in = bool(
-                            getattr(settings, "lyrics_auto_translation", False)
+                    try:
+                        rank_entregue = lyrics_source_rank(
+                            res.get("source"),
+                            bilingual=bool(res.get("bilingual")),
+                            translation_kind=tipo,
                         )
+                    except TypeError:
+                        rank_entregue = lyrics_source_rank(
+                            res.get("source"),
+                            bilingual=bool(res.get("bilingual"))
+                            and tipo != "automatica",
+                        )
+                    # Hierarquia de idioma por destino: classe menor
+                    # melhora (rank pior passa -- o --force não pode
+                    # impedir a melhora que o lyrics sem --force
+                    # faria); classe maior rebaixa aquele destino;
+                    # empate de classe decide no rank.
+                    auto_opt_in = bool(
+                        getattr(settings, "lyrics_auto_translation", False)
+                    )
+                    nova = _penalidade_hierarquia(
+                        res.get("language"),
+                        tipo,
+                        bool(res.get("bilingual")),
+                        target_lang,
+                        auto_opt_in,
+                    )
+                    atual = None
+                    if lyrics_state.get("has_lyrics") and lyrics_state.get("is_synced"):
                         atual = _penalidade_hierarquia(
                             existing_lang,
                             lyrics_state.get("translation_kind"),
@@ -2303,15 +2492,78 @@ async def process_retroactive_lyrics_async(
                             target_lang,
                             auto_opt_in,
                         )
-                        nova = _penalidade_hierarquia(
-                            res.get("language"),
-                            tipo,
-                            bool(res.get("bilingual")),
+                    melhora_algum = atual is None or nova < atual
+                    for campo in destinos_escritos:
+                        if campo not in estados_destino:
+                            continue  # sem estado por destino: vale o global
+                        estado = estados_destino.get(campo)
+                        if not estado or not estado.get("has_lyrics"):
+                            melhora_algum = True  # preencher vazio não rebaixa
+                            continue
+                        if not estado.get("is_synced"):
+                            # Texto simples bilíngue também é tradução
+                            # a preservar: sincronizada monolíngue
+                            # melhora o outro destino, mas este volta
+                            # do snapshot em vez de perder a tradução.
+                            if estado.get("is_bilingual") and not res.get("bilingual"):
+                                destinos_rebaixados.add(campo)
+                            elif res.get("synchronized"):
+                                melhora_algum = True
+                            continue
+                        classe = _penalidade_hierarquia(
+                            estado.get("language"),
+                            estado.get("translation_kind"),
+                            bool(estado.get("is_bilingual")),
                             target_lang,
                             auto_opt_in,
                         )
-                        if nova > atual:
+                        rank_destino = _rank_letra_atual(estado)
+                        if (
+                            nova > classe
+                            or (estado.get("is_bilingual") and not res.get("bilingual"))
+                            or not res.get("synchronized")
+                            or (
+                                nova == classe
+                                and rank_destino is not None
+                                and rank_entregue is not None
+                                and rank_entregue > rank_destino
+                            )
+                        ):
+                            destinos_rebaixados.add(campo)
+                        elif nova < classe or (
+                            nova == classe
+                            and (
+                                rank_destino is None
+                                or rank_entregue is None
+                                or rank_entregue <= rank_destino
+                            )
+                        ):
+                            melhora_algum = True
+                    if destinos_rebaixados and not melhora_algum:
+                        return False
+                    if atual is not None and nova > atual and not melhora_algum:
+                        # PT humana não sai por EN/monolíngue; PT
+                        # automática opt-in não sai por EN humana --
+                        # nem com --force, se nada melhora.
+                        return False
+                    if rank_maximo is not None and (atual is None or nova >= atual):
+                        # Empate/pior na hierarquia: o teto de rank do
+                        # --force continua (fonte pior não renova).
+                        # Melhora de classe passa mesmo de rank pior.
+                        if rank_entregue is None or rank_entregue > rank_maximo:
                             return False
+                    # Nunca rebaixa o destino principal: bilíngue
+                    # existente só sai por bilíngue, sincronizada só
+                    # por sincronizada (destino secundário rebaixado
+                    # é restaurado, não bloqueia a melhora do outro).
+                    if (
+                        lyrics_state.get("is_bilingual")
+                        and not res.get("bilingual")
+                        and not destinos_rebaixados
+                    ):
+                        return False
+                    if lyrics_state.get("is_synced") and not res.get("synchronized"):
+                        return False
                     if exigir_humana and not (
                         tipo == "humana"
                         or (not suporta_tipo and bool(res.get("bilingual")))
@@ -2351,6 +2603,7 @@ async def process_retroactive_lyrics_async(
                         or exigir_traducao
                         or rank_maximo is not None
                         or proteger_bilingue
+                        or proteger_destinos
                     ) and not dry_run:
                         snap_local = _snapshot_letra(file_path)
                         # Sem cópia verificável do que o motor altera, não
@@ -2439,6 +2692,7 @@ async def process_retroactive_lyrics_async(
                         or exigir_traducao
                         or rank_maximo is not None
                         or proteger_bilingue
+                        or proteger_destinos
                     ) and not _aceita(res, suporta_tipo):
                         # Restaura mesclando por destino: volta à
                         # normalização local (antes dos derivados do
@@ -2491,6 +2745,31 @@ async def process_retroactive_lyrics_async(
                             ),
                             only_synced=bool(
                                 getattr(settings, "only_synced_lyrics", True)
+                            ),
+                        )
+                    if (
+                        res.get("success")
+                        and not dry_run
+                        and destinos_rebaixados
+                        and snap_local is not None
+                    ):
+                        # Candidata aceita pela melhora de um destino
+                        # não rebaixa o outro: restaura só os destinos
+                        # rebaixados (ex.: .lrc es+pt humano) do
+                        # snapshot de antes do motor, mantendo o
+                        # destino melhorado (embutida es+en -> PT).
+                        from qobuz_dl import lyrics_journal as _lj
+
+                        atual_snap = _snapshot_letra(file_path)
+                        _restaurar_snapshot_letra(
+                            file_path,
+                            _lj.Snapshot(
+                                *(
+                                    getattr(snap_local, campo)
+                                    if campo in destinos_rebaixados
+                                    else getattr(atual_snap, campo)
+                                    for campo in ("head", "lrc", "ttml")
+                                )
                             ),
                         )
                     if diario and snap is not None:
