@@ -970,3 +970,40 @@ def test_ttml_multilingue_preserva_humana_extra(tmp_path):
     assert "ola mundo" in ttml_final
     assert "hallo welt" in ttml_final
     assert 'xml:lang="de"' in ttml_final
+
+
+def test_mescla_ttml_remapeia_verso_inserido():
+    # Verso novo no início desloca L1/L2: a tradução de segue o
+    # verso "adios" (agora L3), não a chave antiga L2.
+    antes = (
+        '<tt xmlns="http://www.w3.org/ns/ttml" '
+        'xmlns:itunes="http://music.apple.com/lyric-ttml-internal" '
+        'xml:lang="es"><head><metadata>'
+        '<iTunesMetadata xmlns="http://music.apple.com/lyric-ttml-internal">'
+        "<translations>"
+        '<translation type="subtitle" xml:lang="de">'
+        '<text for="L2">auf wiedersehen</text></translation>'
+        "</translations></iTunesMetadata></metadata></head>"
+        "<body><div>"
+        '<p begin="00:01.000" end="00:02.000" itunes:key="L1">hola</p>'
+        '<p begin="00:03.000" end="00:04.000" itunes:key="L2">adios</p>'
+        "</div></body></tt>"
+    )
+    depois = (
+        '<tt xmlns="http://www.w3.org/ns/ttml" '
+        'xmlns:itunes="http://music.apple.com/lyric-ttml-internal" '
+        'xml:lang="es"><head><metadata>'
+        '<iTunesMetadata xmlns="http://music.apple.com/lyric-ttml-internal">'
+        "<translations>"
+        '<translation type="subtitle" xml:lang="pt-BR">'
+        '<text for="L2">ola</text><text for="L3">adeus</text></translation>'
+        "</translations></iTunesMetadata></metadata></head>"
+        "<body><div>"
+        '<p begin="00:00.500" end="00:01.000" itunes:key="L1">la la</p>'
+        '<p begin="00:01.000" end="00:02.000" itunes:key="L2">hola</p>'
+        '<p begin="00:03.000" end="00:04.000" itunes:key="L3">adios</p>'
+        "</div></body></tt>"
+    )
+    mesclado = le._mesclar_ttml_textos(antes, depois)
+    assert mesclado is not None
+    assert 'for="L3">auf wiedersehen' in mesclado

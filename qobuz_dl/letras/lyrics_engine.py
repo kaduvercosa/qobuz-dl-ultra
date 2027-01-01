@@ -434,17 +434,48 @@ def _mesclar_ttml_textos(antes: str, depois: str) -> str | None:
         raiz_depois = ET.fromstring(depois)
     except ET.ParseError:
         return None
-    chaves = {
-        valor
-        for elemento in raiz_depois.iter()
-        if local(elemento.tag) == "p"
-        for valor in (
-            elemento.get(f"{{{itunes_ns}}}key"),
-            elemento.get("id"),
-            elemento.get("{http://www.w3.org/XML/1998/namespace}id"),
-        )
-        if valor
-    }
+
+    def segundos(valor: str) -> float | None:
+        partes = valor.strip().split(":")
+        try:
+            numeros = [float(parte) for parte in partes]
+        except ValueError:
+            return None
+        total = 0.0
+        for numero in numeros:
+            total = total * 60 + numero
+        return total
+
+    def linhas(raiz: Any) -> dict[str, tuple[str, float | None]]:
+        resultado: dict[str, tuple[str, float | None]] = {}
+        for elemento in raiz.iter():
+            if local(elemento.tag) != "p":
+                continue
+            chave = (
+                elemento.get(f"{{{itunes_ns}}}key")
+                or elemento.get("id")
+                or elemento.get("{http://www.w3.org/XML/1998/namespace}id")
+            )
+            if chave:
+                texto = " ".join("".join(elemento.itertext()).split()).lower()
+                resultado[chave] = (texto, segundos(str(elemento.get("begin") or "")))
+        return resultado
+
+    linhas_antes = linhas(raiz_antes)
+    linhas_depois = linhas(raiz_depois)
+    # Chave é posicional (L1, L2...): verso inserido desloca as
+    # seguintes. Remapeia pelo verso (texto + tempo), nunca pela
+    # chave antiga crua.
+    mapa: dict[str, str] = {}
+    for chave_antes, (texto, begin) in linhas_antes.items():
+        candidatas = [
+            chave
+            for chave, (texto_novo, begin_novo) in linhas_depois.items()
+            if texto_novo == texto
+            and (begin is None or begin_novo is None or abs(begin_novo - begin) < 0.01)
+        ]
+        if len(candidatas) == 1:
+            mapa[chave_antes] = candidatas[0]
     presentes = {
         str(elemento.get(xml_lang) or "").lower()
         for elemento in raiz_depois.iter()
@@ -464,9 +495,13 @@ def _mesclar_ttml_textos(antes: str, depois: str) -> str | None:
             for filho in elemento.iter()
             if local(filho.tag) == "text" and filho.get("for")
         }
-        if referencias and not referencias <= chaves:
+        if referencias and not referencias <= set(mapa):
             continue  # sem alinhamento seguro das linhas
-        extras.append(copy.deepcopy(elemento))
+        copia = copy.deepcopy(elemento)
+        for filho in copia.iter():
+            if local(filho.tag) == "text" and filho.get("for") in mapa:
+                filho.set("for", mapa[str(filho.get("for"))])
+        extras.append(copia)
     if not extras:
         return None
     container = next(
@@ -1316,12 +1351,9 @@ class LyricsEngine(_nucleo.LyricsEngine):
                 continue
             try:
                 if nome == "arquivo":
-                    with open(
-                        caminho.rsplit(".", 1)[0] + ".ttml",
-                        "w",
-                        encoding="utf-8",
-                    ) as arquivo:
-                        arquivo.write(mesclado)
+                    from qobuz_dl.downloads.fileio import atomic_write_text
+
+                    atomic_write_text(caminho.rsplit(".", 1)[0] + ".ttml", mesclado)
                 elif caminho.lower().endswith(".flac"):
                     audio = FLAC(caminho)
                     audio["LYRICS_TTML"] = [mesclado]
