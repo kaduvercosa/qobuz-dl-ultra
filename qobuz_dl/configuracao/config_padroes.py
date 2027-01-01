@@ -122,6 +122,14 @@ _PADROES_QOBUZ: dict[str, str] = {
     "lyrics_format": "lrc",
     "lyrics_location": "embutida",
     "lyrics_word_sync": "false",
+    # Layout da tradução: juntas (padrão; original+tradução
+    # intercalados em LYRICS, mesmo timestamp, Neutron, sem campo
+    # duplicado) ou separadas (LYRICS só original, LYRICS-<LANG> só
+    # tradução). A chave de compatibilidade do núcleo
+    # lyrics_separate_translation (true=separadas, false=juntas) é
+    # aceita na leitura, mas quem completa é o layout -- e ele não
+    # nasce por cima de um lyrics_separate_translation já gravado.
+    "lyrics_translation_layout": "juntas",
     # Tradução automática opt-in (Google Tradutor web não oficial;
     # padrão desligado, igual ao tidal-dl-ultra). Com o ultra-core
     # publicado 0.9.2 a chave é extra local; no núcleo novo ela é comum.
@@ -196,7 +204,7 @@ _EXTRAS_QOBUZ: tuple[ChaveConfig, ...] = tuple(
         maximo=365 if nome == "trash_retention_days" else None,
     )
     for nome, valor in _PADROES_QOBUZ.items()
-    if nome not in _COMUNS
+    if nome not in _COMUNS and nome != "lyrics_translation_layout"
 ) + (
     # Overrides de chaves comuns (ver cabeçalho): herdam tipo/validação
     # do núcleo, mudando só default/completável/migração onde anotado.
@@ -248,6 +256,39 @@ _EXTRAS_QOBUZ: tuple[ChaveConfig, ...] = tuple(
         <= set(_COMUNS)
         else ()
     ),
+    # Layout da tradução (juntas|separadas): lista fechada validada
+    # no get/set; separadas só muda a LRC embutida (sidecar .lrc
+    # continua juntas, TTML leva a tradução no cabeçalho).
+    ChaveConfig(
+        "lyrics_translation_layout",
+        "escolha",
+        "juntas",
+        opcoes=("juntas", "separadas"),
+        descricao=(
+            "layout da tradução: juntas (principal intercalada, "
+            "Neutron) ou separadas (LYRICS original + LYRICS-<LANG> tradução)"
+        ),
+    ),
+    # Compatibilidade do núcleo: true=separadas, false=juntas.
+    # Aceita no get/set e na leitura; nunca completada sozinha
+    # (quem completa é lyrics_translation_layout). Com núcleo novo
+    # ela já é comum e o override só fixa não-completável.
+    *(
+        (replace(_COMUNS["lyrics_separate_translation"], completavel=False),)
+        if "lyrics_separate_translation" in _COMUNS
+        else (
+            ChaveConfig(
+                "lyrics_separate_translation",
+                "bool",
+                "false",
+                completavel=False,
+                descricao=(
+                    "compatibilidade: true = separadas, false = juntas "
+                    "(lyrics_translation_layout explícito vence)"
+                ),
+            ),
+        )
+    ),
     replace(_COMUNS["lyrics"], completavel=False),
     replace(_COMUNS["save_lrc"], completavel=False),
     replace(_COMUNS["lyrics_translation_lang"], padrao="pt-BR", completavel=False),
@@ -293,6 +334,9 @@ FORA_DA_TABELA: frozenset[str] = frozenset(
         "save_lrc",
         "fetch_translation",
         "lyrics_translation_lang",
+        # Compatibilidade do núcleo (true=separadas): lida, nunca
+        # completada -- quem completa é lyrics_translation_layout.
+        "lyrics_separate_translation",
         "disable_keyring",
         "email",
         "password",
@@ -321,9 +365,14 @@ def faltando(cfg: configparser.ConfigParser, secao: str) -> dict[str, str]:
     """Opções completáveis ausentes (chave antiga presente conta como presente
     só nas migrações do núcleo, ex.: cover_size cobre os tamanhos de capa)."""
     do_nucleo = _faltando_nucleo(cfg, secao, extras=_EXTRAS_QOBUZ)
-    return {
+    faltam = {
         chave: CONFIG_PADROES[chave] for chave in CONFIG_PADROES if chave in do_nucleo
     }
+    if cfg.has_option(secao, "lyrics_separate_translation"):
+        # Compat já gravada manda na leitura (true=separadas);
+        # completar juntas por cima trocaria o layout sem escolha.
+        faltam.pop("lyrics_translation_layout", None)
+    return faltam
 
 
 def preencher(secao_cfg: configparser.SectionProxy) -> list[str]:
@@ -333,6 +382,8 @@ def preencher(secao_cfg: configparser.SectionProxy) -> list[str]:
     legado explícito (``lyrics_ttml``/``lyrics``/``save_lrc``/
     ``embed_lyrics``/``no_lrc_files``): a leitura migra o legado e
     gravar o padrão mudaria o destino de quem já tinha escolha.
+    Idem ``lyrics_translation_layout`` sobre a compatibilidade
+    ``lyrics_separate_translation`` já gravada.
     """
     acrescentadas: list[str] = []
     legado_letra = any(
@@ -348,6 +399,13 @@ def preencher(secao_cfg: configparser.SectionProxy) -> list[str]:
     )
     for chave, valor in CONFIG_PADROES.items():
         if chave in ("lyrics_format", "lyrics_location") and legado_letra:
+            continue
+        if (
+            chave == "lyrics_translation_layout"
+            and "lyrics_separate_translation" in secao_cfg
+        ):
+            # Compat já gravada manda na leitura; gravar juntas por
+            # cima mudaria separadas de quem usa a chave do núcleo.
             continue
         if chave not in secao_cfg:
             secao_cfg[chave] = valor

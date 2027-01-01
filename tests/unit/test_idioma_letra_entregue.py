@@ -121,11 +121,12 @@ def test_bilingue_en_pt_de_verdade_continua(tmp_path):
     )
     assert resultado["language"] == "en+pt"
     assert resultado["bilingual"] is True
-    assert resultado["translation_field"] == "LYRICS-PT"
+    # Juntas (padrão): sem campo duplicado, tradução intercalada.
+    assert resultado["translation_field"] is None
     assert audio["LYRICS_LANG"] == ["en+pt"]
     assert "bilíngue EN+PT" in audio["COMMENT"][0]
-    assert "campo LYRICS-PT" in audio["COMMENT"][0]
-    assert audio["LYRICS-PT"]
+    assert "campo LYRICS-PT" not in audio["COMMENT"][0]
+    assert "LYRICS-PT" not in audio
 
 
 @pytest.mark.unit
@@ -238,8 +239,9 @@ def test_ttml_en_bilingue_e_unknown(tmp_path):
         quiet=True,
     )
     assert resultado["language"] == "en+pt"
-    assert resultado["translation_field"] == "LYRICS-PT"
+    assert resultado["translation_field"] is None
     audio = FLAC(str(caminho))
+    assert "LYRICS-PT" not in audio
     ttml = audio["LYRICS_TTML"][0]
     assert 'xml:lang="en">' in ttml or 'xml:lang="en"' in ttml.split("<head>")[0]
     assert 'xml:lang="pt-BR"' in ttml  # tradução

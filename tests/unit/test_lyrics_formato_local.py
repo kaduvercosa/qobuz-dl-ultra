@@ -288,22 +288,45 @@ def _flac_com_letra(tmp_path, nome="faixa.flac"):
     return caminho
 
 
-def test_derivados_completa_campo_ttml_e_sidecars_sem_apagar(tmp_path):
+def test_derivados_completa_ttml_e_sidecars_sem_campo_no_padrao(tmp_path):
+    # Juntas (padrão): principal intercalada mesmo timestamp, sem
+    # campo LYRICS-PT duplicado (nenhum player comum lê o campo).
     caminho = _flac_com_letra(tmp_path)
     settings = QobuzDLSettings(lyrics_format="ambos", lyrics_location="ambos")
     alterou, texto = retro_tagger._aplicar_derivados_da_letra(caminho, settings)
     assert alterou is True
-    assert "LYRICS-PT" in texto
+    assert "LYRICS-PT" not in texto
     audio = FLAC(caminho)
-    # Principal intacta, intercalada no mesmo timestamp.
     assert audio["LYRICS"][0] == LRC_BILINGUE
-    assert "Olá mundo" in audio["LYRICS-PT"][0]
+    assert "LYRICS-PT" not in audio
     assert "<tt" in audio["LYRICS_TTML"][0]
     assert os.path.isfile(os.path.splitext(caminho)[0] + ".lrc")
     assert os.path.isfile(os.path.splitext(caminho)[0] + ".ttml")
     # Idempotente: segunda vez não altera.
     alterou2, _ = retro_tagger._aplicar_derivados_da_letra(caminho, settings)
     assert alterou2 is False
+
+
+def test_derivados_separadas_completa_campo_sem_duplicar(tmp_path):
+    # Separadas (opt-in) + --force migra: principal só original,
+    # campo só tradução; sidecar .lrc continua juntas.
+    caminho = _flac_com_letra(tmp_path)
+    settings = QobuzDLSettings(
+        lyrics_format="ambos",
+        lyrics_location="ambos",
+        lyrics_translation_layout="separadas",
+    )
+    alterou, _texto = retro_tagger._aplicar_derivados_da_letra(
+        caminho, settings, forcar=True
+    )
+    assert alterou is True
+    audio = FLAC(caminho)
+    assert "Olá mundo" not in audio["LYRICS"][0]
+    assert "Hello world" in audio["LYRICS"][0]
+    assert "Olá mundo" in audio["LYRICS-PT"][0]
+    assert "Hello world" not in audio["LYRICS-PT"][0]
+    sidecar = open(os.path.splitext(caminho)[0] + ".lrc", encoding="utf-8").read()
+    assert "Hello world" in sidecar and "Olá mundo" in sidecar
 
 
 def test_derivados_fora_da_matriz_nao_apaga_existente(tmp_path):
@@ -336,8 +359,12 @@ def test_derivados_dry_run_nao_grava_e_nenhum_destino_nao_mexe(tmp_path):
 
 def test_inspect_existing_reconhece_ttml_e_campo(tmp_path):
     caminho = _flac_com_letra(tmp_path)
-    settings = QobuzDLSettings(lyrics_format="ambos", lyrics_location="ambos")
-    retro_tagger._aplicar_derivados_da_letra(caminho, settings)
+    settings = QobuzDLSettings(
+        lyrics_format="ambos",
+        lyrics_location="ambos",
+        lyrics_translation_layout="separadas",
+    )
+    retro_tagger._aplicar_derivados_da_letra(caminho, settings, forcar=True)
     estado = retro_tagger.inspect_existing_lyrics(caminho)
     assert estado["ttml_exists"] is True
     assert estado["ttml_embedded"] is True
@@ -349,8 +376,12 @@ def test_inspect_existing_reconhece_ttml_e_campo(tmp_path):
 
 def test_inspect_data_letras_ttml_campo_sidecar(tmp_path):
     caminho = _flac_com_letra(tmp_path)
-    settings = QobuzDLSettings(lyrics_format="ambos", lyrics_location="ambos")
-    retro_tagger._aplicar_derivados_da_letra(caminho, settings)
+    settings = QobuzDLSettings(
+        lyrics_format="ambos",
+        lyrics_location="ambos",
+        lyrics_translation_layout="separadas",
+    )
+    retro_tagger._aplicar_derivados_da_letra(caminho, settings, forcar=True)
     dados = inspect_data.ler_arquivo(caminho)
     letras = dados["letras"]
     assert letras["ttml_embutido"] is True
