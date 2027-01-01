@@ -933,3 +933,40 @@ async def test_ttml_automatica_no_alvo_busca_humana_sem_force(tmp_path, monkeypa
         str(tmp_path), None, settings=settings, force=False
     )
     assert FLAC(caminho)["LYRICS_LANG"][0] == "es+de"
+
+
+def test_ttml_multilingue_preserva_humana_extra(tmp_path):
+    # TTML embutido es + pt automática + de humana; candidata pt
+    # humana substitui, mas a de humana continua no documento.
+    from mutagen.flac import FLAC
+
+    caminho = _flac_com_letra(tmp_path, lang="es+pt", fonte="Qobuz", texto=_ES)
+    audio = FLAC(caminho)
+    audio["LYRICS_TTML"] = [
+        _ttml_multi([("pt-BR", "ola mundo", True), ("de", "hallo welt", False)])
+    ]
+    audio.save()
+    motor = _motor_real(
+        {"_provider_qobuz": _cand_real(_bil(_ES, _PT), "Qobuz", "es+pt", "humana")},
+        formato="ttml",
+        local="embutida",
+        auto=True,
+    )
+    motor._inject_metadata = le.LyricsEngine._inject_metadata.__get__(motor)
+    motor._save_lrc_file = le.LyricsEngine._save_lrc_file.__get__(motor)
+    resultado = motor.fetch_and_inject(
+        str(caminho),
+        "Artista",
+        "Faixa",
+        "Album",
+        lyrics_format="ttml",
+        lyrics_location="embutida",
+        better_than=4,
+        current_translation_kind="automatica",
+        current_language="es+pt",
+    )
+    assert resultado["success"] is True
+    ttml_final = FLAC(caminho)["LYRICS_TTML"][0]
+    assert "ola mundo" in ttml_final
+    assert "hallo welt" in ttml_final
+    assert 'xml:lang="de"' in ttml_final

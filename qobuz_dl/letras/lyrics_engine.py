@@ -416,6 +416,79 @@ def corrigir_idioma_candidata(candidate: Any) -> Any:
         return candidate
 
 
+def _mesclar_ttml_textos(antes: str, depois: str) -> str | None:
+    """Novo TTML + traduções humanas extras do anterior (ou None)."""
+    import copy
+    import xml.etree.ElementTree as ET
+
+    xml_lang = "{http://www.w3.org/XML/1998/namespace}lang"
+    itunes_ns = "http://music.apple.com/lyric-ttml-internal"
+    ET.register_namespace("", "http://www.w3.org/ns/ttml")
+    ET.register_namespace("itunes", itunes_ns)
+
+    def local(tag: str) -> str:
+        return tag.rsplit("}", 1)[-1]
+
+    try:
+        raiz_antes = ET.fromstring(antes)
+        raiz_depois = ET.fromstring(depois)
+    except ET.ParseError:
+        return None
+    chaves = {
+        valor
+        for elemento in raiz_depois.iter()
+        if local(elemento.tag) == "p"
+        for valor in (
+            elemento.get(f"{{{itunes_ns}}}key"),
+            elemento.get("id"),
+            elemento.get("{http://www.w3.org/XML/1998/namespace}id"),
+        )
+        if valor
+    }
+    presentes = {
+        str(elemento.get(xml_lang) or "").lower()
+        for elemento in raiz_depois.iter()
+        if local(elemento.tag) == "translation"
+    }
+    extras = []
+    for elemento in raiz_antes.iter():
+        if local(elemento.tag) != "translation":
+            continue
+        idioma = str(elemento.get(xml_lang) or "").lower()
+        if not idioma or idioma in presentes:
+            continue
+        if str(elemento.get("automaticallyCreated") or "").lower() == "true":
+            continue  # só humana extra é preservada
+        referencias = {
+            str(filho.get("for") or "")
+            for filho in elemento.iter()
+            if local(filho.tag) == "text" and filho.get("for")
+        }
+        if referencias and not referencias <= chaves:
+            continue  # sem alinhamento seguro das linhas
+        extras.append(copy.deepcopy(elemento))
+    if not extras:
+        return None
+    container = next(
+        (
+            elemento
+            for elemento in raiz_depois.iter()
+            if local(elemento.tag) == "translations"
+        ),
+        None,
+    )
+    if container is None:
+        head = next((e for e in raiz_depois.iter() if local(e.tag) == "head"), None)
+        if head is None:
+            return None
+        metadata = ET.SubElement(head, "{http://www.w3.org/ns/ttml}metadata")
+        itunes_meta = ET.SubElement(metadata, f"{{{itunes_ns}}}iTunesMetadata")
+        container = ET.SubElement(itunes_meta, f"{{{itunes_ns}}}translations")
+    for extra in extras:
+        container.append(extra)
+    return ET.tostring(raiz_depois, encoding="unicode")
+
+
 class LyricsEngine(_nucleo.LyricsEngine):
     """Motor de letras do núcleo com os padrões do qobuz-dl-ultra."""
 
@@ -1187,6 +1260,88 @@ class LyricsEngine(_nucleo.LyricsEngine):
                         break
         return protegidos
 
+    def _ttml_destinos_textos(self, file_path: Any, destino: Any) -> dict[str, str]:
+        """Texto TTML atual por destino (embutida/arquivo)."""
+        try:
+            _fp, _embed, _lrc, _dry, save_ttml, destinos = destino
+        except (TypeError, ValueError):
+            return {}
+        caminho = str(file_path or "")
+        textos: dict[str, str] = {}
+        if caminho and bool(getattr(destinos, "ttml_embutida", False)):
+            try:
+                if caminho.lower().endswith(".flac"):
+                    valores = FLAC(caminho).get("LYRICS_TTML") or []
+                    if valores:
+                        textos["embutida"] = str(valores[0] or "")
+                elif caminho.lower().endswith(".mp3"):
+                    for frame in ID3(caminho).getall("TXXX"):
+                        if frame.desc == "LYRICS_TTML" and frame.text:
+                            textos["embutida"] = str(frame.text[0])
+                            break
+            except Exception:
+                pass
+        if caminho and bool(getattr(destinos, "ttml_arquivo", save_ttml)):
+            try:
+                with open(
+                    caminho.rsplit(".", 1)[0] + ".ttml",
+                    encoding="utf-8",
+                    errors="ignore",
+                ) as arquivo:
+                    textos["arquivo"] = arquivo.read()
+            except OSError:
+                pass
+        return textos
+
+    def _mesclar_traducoes_ttml(
+        self, file_path: Any, destino: Any, antes: dict[str, str]
+    ) -> None:
+        """Preserva traduções humanas extras do TTML anterior.
+
+        TTML multilíngue (pt automática + de humana) substituído
+        pela versão pt humana não pode apagar a de humana: mescla
+        as traduções humanas ausentes no novo documento quando as
+        chaves de linha alinham.
+        """
+        if not antes:
+            return
+        depois = self._ttml_destinos_textos(file_path, destino)
+        caminho = str(file_path or "")
+        for nome, texto_antes in antes.items():
+            texto_depois = depois.get(nome, "")
+            if not texto_antes.strip() or not texto_depois.strip():
+                continue
+            mesclado = _mesclar_ttml_textos(texto_antes, texto_depois)
+            if mesclado is None or mesclado == texto_depois:
+                continue
+            try:
+                if nome == "arquivo":
+                    with open(
+                        caminho.rsplit(".", 1)[0] + ".ttml",
+                        "w",
+                        encoding="utf-8",
+                    ) as arquivo:
+                        arquivo.write(mesclado)
+                elif caminho.lower().endswith(".flac"):
+                    audio = FLAC(caminho)
+                    audio["LYRICS_TTML"] = [mesclado]
+                    audio.save()
+                elif caminho.lower().endswith(".mp3"):
+                    from mutagen.id3 import TXXX
+
+                    tags = ID3(caminho)
+                    tags.delall("TXXX:LYRICS_TTML")
+                    tags.add(
+                        TXXX(
+                            encoding=3,
+                            desc="LYRICS_TTML",
+                            text=[mesclado],
+                        )
+                    )
+                    tags.save()
+            except Exception:
+                continue
+
     def _entregar_letra(self, candidate: Any, result: Any, _tw: Any, _ident: Any, track: Any, limitadas: Any, destino: Any) -> Any:  # fmt: skip
         captura = getattr(self._captura_prefetch(), "atual", None)
         estado = _CASCATA.get() or {}
@@ -1202,12 +1357,14 @@ class LyricsEngine(_nucleo.LyricsEngine):
                 reserva_ttml=estado.get("reserva_ttml"),
             )
             return result
+        ttml_antes = self._ttml_destinos_textos(destino[0], destino)
         entregue = super()._entregar_letra(
             candidate, result, _tw, _ident, track, limitadas, destino
         )
         reserva_ttml = estado.pop("reserva_ttml", None)
         if reserva_ttml is not None:
             self._completar_ttml_reserva(destino[0], result, reserva_ttml, destino)
+        self._mesclar_traducoes_ttml(destino[0], destino, ttml_antes)
         return entregue
 
     def _avisar_sem_letra(self, result: Any, _tw: Any, _ident: Any, last_error: Any, limitadas: Any) -> Any:  # fmt: skip
@@ -1281,6 +1438,7 @@ class LyricsEngine(_nucleo.LyricsEngine):
             if captura.get("tipo") == "entrega":
                 _fp, embed, save_lrc, _dry, save_ttml, destinos = captura["destino"]
                 destino = (file_path, embed, save_lrc, False, save_ttml, destinos)
+                ttml_antes = self._ttml_destinos_textos(file_path, destino)
                 entregue = super()._entregar_letra(
                     captura["candidate"],
                     captura["result"],
@@ -1296,6 +1454,7 @@ class LyricsEngine(_nucleo.LyricsEngine):
                     captura.get("reserva_ttml"),
                     destino,
                 )
+                self._mesclar_traducoes_ttml(file_path, destino, ttml_antes)
                 return entregue
             result = captura["result"]
             super()._avisar_sem_letra(
