@@ -24,11 +24,25 @@ MARCADOR = "🅴"
 _MARCADOR_FINAL = re.compile(r"(?:\s*(?:🅴|\[E\]))+\s*$", re.IGNORECASE)
 
 # Marcador conhecido em qualquer posição do stem: no fim ou antes de um
-# sufixo de nome (``X 🅴 (Álbum)``, ``X 🅴 [ISRC]``, ``X 🅴 [123]``).
-# Só token solto (seguido de espaço/fim/fecho): símbolo colado numa
-# palavra (``X🅴Y``) é conteúdo do título, não marcador.
+# sufixo de nome (``X 🅴 (Álbum)``, ``X 🅴 [ISRC]``, ``X 🅴 [123]``) ou
+# de separador de template colado (``{track_title}-[{isrc}]`` renderiza
+# ``X 🅴-[ISRC]``: o marcador que o próprio título inseriu não pode
+# duplicar com o final). Só token solto: seguido de espaço/fim/fecho,
+# ou precedido de espaço e seguido de pontuação separadora. Símbolo
+# colado numa palavra (``X🅴Y``) é conteúdo do título, não marcador.
 _MARCADOR_TOKEN = re.compile(
-    r"(?:\s*(?:🅴|\[E\]))+(?=\s|$|[)\]]|[-_\u2013\u2014.](?=[\[\(]))", re.IGNORECASE
+    r"(?:\s*(?:🅴|\[E\]))+(?=\s|$|[)\]])"
+    r"|(?:\s+(?:🅴|\[E\]))+(?=[\-–—_.,;:!?~])",
+    re.IGNORECASE,
+)
+
+# Capas compartilhadas do álbum: nunca são sidecar de faixa, mesmo se
+# uma faixa se chamar ``Cover.flac`` (mesma lista do organize, que a
+# importa daqui -- fonte única).
+CAPAS_ALBUM_RESERVADAS = frozenset(
+    f"{nome}{ext}"
+    for nome in ("cover", "folder", "front", "back")
+    for ext in (".jpg", ".jpeg", ".png", ".webp")
 )
 
 # Relacionados da faixa que acompanham uma renomeação só de marcador
@@ -46,12 +60,6 @@ _SUFIXOS_RELACIONADOS = (
     ".png",
     ".webp",
 )
-
-_CAPAS_ALBUM_RESERVADAS = {
-    f"{nome}{ext}"
-    for nome in ("cover", "folder", "front", "back")
-    for ext in (".jpg", ".jpeg", ".png", ".webp")
-}
 
 _VALORES_EXPLICITOS = {"1", "true", "yes", "explicit", "🅴"}
 _VALORES_LIMPOS = {"0", "false", "no", "clean"}
@@ -196,26 +204,60 @@ def caminho_com_marcador(caminho: str, explicito: Optional[bool]) -> str:
     return os.path.join(pasta, novo_stem + extensao) if pasta else novo_stem + extensao
 
 
+_EXTENSOES_AUDIO = (".flac", ".mp3")
+
+
 def _relacionados(caminho: str, destino: str) -> list[tuple[str, str]]:
-    """Sidecars do mesmo stem que acompanhariam a renomeação."""
+    """Sidecars do mesmo stem que acompanhariam a renomeação.
+
+    Pareamento pela grafia exata quando a caixa distingue faixas:
+    com ``Faixa.flac`` e ``faixa.flac`` na mesma pasta (volume
+    sensível), cada letra (``Faixa.lrc``/``faixa.lrc``) é da sua
+    faixa -- agrupar os dois pela caixa dobrada movia os dois p/ o
+    mesmo destino e o segundo sobrescrevia o primeiro. Sem faixa
+    rival e sem duplicata do mesmo sufixo, sidecar único com caixa
+    diferente continua acompanhando (``faixa.lrc`` de ``Faixa.flac``).
+    """
     pasta = os.path.dirname(caminho)
     stem = os.path.splitext(os.path.basename(caminho))[0]
     destino_stem = os.path.splitext(destino)[0]
-    achados: list[tuple[str, str]] = []
     try:
         nomes = os.listdir(pasta or ".")
     except OSError:
-        return achados
+        return []
+    # Outra faixa cujo stem só difere na caixa: sidecar de grafia
+    # diferente é dela, não desta.
+    rival = any(
+        nome.casefold().endswith(_EXTENSOES_AUDIO)
+        and os.path.splitext(nome)[0] != stem
+        and os.path.splitext(nome)[0].casefold() == stem.casefold()
+        for nome in nomes
+    )
+    candidatos: list[tuple[str, str, str]] = []
     for nome in sorted(nomes):
         dobrado = nome.casefold()
-        if dobrado in _CAPAS_ALBUM_RESERVADAS:
-            continue  # capa compartilhada do álbum, nunca da faixa
+        if dobrado in CAPAS_ALBUM_RESERVADAS:
+            continue  # capa do álbum, não da faixa (ex.: ``Cover.flac``)
         for sufixo in _SUFIXOS_RELACIONADOS:
             if dobrado.endswith(sufixo) and len(nome) > len(sufixo):
                 resto = nome[len(nome) - len(sufixo) :]
-                if nome[: len(nome) - len(sufixo)].casefold() == stem.casefold():
-                    achados.append((os.path.join(pasta, nome), destino_stem + resto))
+                stem_sidecar = nome[: len(nome) - len(sufixo)]
+                if stem_sidecar.casefold() == stem.casefold():
+                    candidatos.append((nome, resto, stem_sidecar))
                 break
+    # Duplicata do mesmo sufixo com grafias distintas (``Faixa.lrc``
+    # e ``faixa.lrc``): só o de grafia exata acompanha, mesmo sem a
+    # faixa rival existir -- o outro fica onde está, sem sobrescrever.
+    grafias_por_sufixo: dict[str, set[str]] = {}
+    for _nome, resto, stem_sidecar in candidatos:
+        grafias_por_sufixo.setdefault(resto.casefold(), set()).add(stem_sidecar)
+    achados: list[tuple[str, str]] = []
+    for nome, resto, stem_sidecar in candidatos:
+        if stem_sidecar != stem and (
+            rival or len(grafias_por_sufixo[resto.casefold()]) > 1
+        ):
+            continue
+        achados.append((os.path.join(pasta, nome), destino_stem + resto))
     return achados
 
 
@@ -252,6 +294,17 @@ def renomear_para_destino(
     if len(os.path.basename(destino).encode("utf-8", "surrogateescape")) > 255:
         return None, [], "nome com o marcador passaria do limite do sistema"
     relacionados = _relacionados(caminho, destino)
+    # Plano com destinos equivalentes (caixa/NFC dobradas, como o
+    # volume Windows/APFS os enxerga) recusado inteiro: mover em
+    # sequência sobrescreveria o primeiro com o segundo.
+    destinos_vistos: set[str] = set()
+    for _origem, alvo in [(caminho, destino), *relacionados]:
+        chave = unicodedata.normalize(
+            "NFC", os.path.normcase(os.path.abspath(alvo))
+        ).casefold()
+        if chave in destinos_vistos:
+            return None, [], f"destino repetido no plano: {os.path.basename(alvo)}"
+        destinos_vistos.add(chave)
     for origem, alvo in [(caminho, destino), *relacionados]:
         if os.path.islink(origem):
             return None, [], f"relacionado é link simbólico: {os.path.basename(origem)}"
@@ -289,6 +342,7 @@ def normalizar_isrc(valor: Any) -> str:
 
 
 __all__ = [
+    "CAPAS_ALBUM_RESERVADAS",
     "MARCADOR",
     "caminho_com_marcador",
     "evidencia_explicita",

@@ -26,7 +26,7 @@ from qobuz_dl.auxiliares.marcador_explicito import (
     titulo_com_marcador,
     titulo_versao_canonico,
 )
-from qobuz_dl.auxiliares.plataforma import ajustar_nome_faixa
+from qobuz_dl.auxiliares.plataforma import ajustar_candidatos_faixa, ajustar_nome_faixa
 from qobuz_dl.biblioteca import identidade
 from qobuz_dl.biblioteca import library_organizer as organizer
 from qobuz_dl.configuracao.constants import DEFAULT_MULTIPLE_DISC_TRACK
@@ -923,29 +923,572 @@ class TestDedup:
 
 
 class TestDevin170:
-    def test_template_hifen_colchete_um_marcador(self):
-        from qobuz_dl.auxiliares.marcador_explicito import (
-            mesmo_stem_sem_marcador,
-            stem_com_marcador,
+    """Achados do Devin no PR #170 (integração sobre a master)."""
+
+    def test_organize_reaponta_playlist_e_undo_devolve(self, tmp_path):
+        root = tmp_path / "music"
+        album = root / "Artista" / "Meu álbum"
+        album.mkdir(parents=True)
+        origem = _flac_com_tags(
+            album / "08. Erro Favorito.flac",
+            {
+                "TITLE": "Erro Favorito",
+                "ALBUM": "Meu álbum",
+                "ARTIST": "Artista",
+                "ALBUMARTIST": "Artista",
+                "TRACKNUMBER": "8",
+                "RATING": "Explicit",
+                "QOBUZTRACKID": "555",
+            },
+        )
+        playlist = root / "Playlist" / "Mix"
+        playlist.mkdir(parents=True)
+        m3u = playlist / "Mix.m3u8"
+        m3u.write_text(
+            "#EXTM3U\n../../Artista/Meu álbum/08. Erro Favorito.flac\n",
+            encoding="utf-8",
+        )
+        links = playlist / ".playlist_links.json"
+        links.write_text(
+            json.dumps(
+                {"links": {"555": "../../Artista/Meu álbum/08. Erro Favorito.flac"}}
+            ),
+            encoding="utf-8",
+        )
+        config = tmp_path / "config"
+
+        resultado = organizer.organize_directory(
+            str(root),
+            folder_format="{album_artist}/{album_title}",
+            track_format="{track_number}. {track_title_base} {explicit}",
+            multiple_disc_track_format=DEFAULT_MULTIPLE_DISC_TRACK,
+            journal_base=str(config),
         )
 
-        assert stem_com_marcador("01. X 🅴-[US1234567890]", True) == (
-            "01. X-[US1234567890] 🅴"
-        )
-        assert stem_com_marcador("01. X [E]-[US1234567890]", False) == (
-            "01. X-[US1234567890]"
-        )
-        assert stem_com_marcador("X 🅴_[123]", None) == "X_[123] 🅴"
-        assert mesmo_stem_sem_marcador("X 🅴-[US]", "X-[US] 🅴")
+        assert not origem.exists()
+        assert (album / "08. Erro Favorito 🅴.flac").exists()
+        assert resultado["referencias_playlist"] == 2
+        assert "08. Erro Favorito 🅴.flac" in m3u.read_text(encoding="utf-8")
+        assert "08. Erro Favorito 🅴.flac" in links.read_text(encoding="utf-8")
 
-    def test_cover_flac_nao_move_capa_album(self, tmp_path):
-        from qobuz_dl.auxiliares.marcador_explicito import renomear_so_marcador
+        desfeito = organizer.undo_run(str(config))
 
-        faixa = tmp_path / "Cover.flac"
-        faixa.write_bytes(b"x")
-        capa = tmp_path / "cover.jpg"
-        capa.write_bytes(b"jpg")
-        destino, relacionados, motivo = renomear_so_marcador(str(faixa), True)
-        assert destino is not None and not motivo
-        assert relacionados == []
-        assert capa.exists()
+        assert desfeito["restored"] >= 1
+        assert origem.exists()
+        assert "08. Erro Favorito.flac" in m3u.read_text(encoding="utf-8")
+        assert "🅴" not in m3u.read_text(encoding="utf-8")
+        assert "🅴" not in links.read_text(encoding="utf-8")
+
+    def test_organize_referencia_nao_migravel_bloqueia_album(self, tmp_path):
+        root = tmp_path / "music"
+        album = root / "Artista" / "Meu álbum"
+        album.mkdir(parents=True)
+        origem = _flac_com_tags(
+            album / "08. Erro Favorito.flac",
+            {
+                "TITLE": "Erro Favorito",
+                "ALBUM": "Meu álbum",
+                "ARTIST": "Artista",
+                "ALBUMARTIST": "Artista",
+                "TRACKNUMBER": "8",
+                "RATING": "Explicit",
+            },
+        )
+        playlist = root / "Playlist" / "Mix"
+        playlist.mkdir(parents=True)
+        alvo = tmp_path / "fora.m3u8"
+        alvo.write_text(
+            "#EXTM3U\n../../Artista/Meu álbum/08. Erro Favorito.flac\n",
+            encoding="utf-8",
+        )
+        try:
+            os.symlink(alvo, playlist / "Mix.m3u8")
+        except OSError:
+            pytest.skip("symlink indisponível")
+
+        resultado = organizer.organize_directory(
+            str(root),
+            folder_format="{album_artist}/{album_title}",
+            track_format="{track_number}. {track_title_base} {explicit}",
+            multiple_disc_track_format=DEFAULT_MULTIPLE_DISC_TRACK,
+            journal_base=str(tmp_path / "config"),
+        )
+
+        assert origem.exists()
+        assert not (album / "08. Erro Favorito 🅴.flac").exists()
+        assert resultado["errors"] >= 1
+
+    def test_adocao_inferior_ao_stream_nao_pula_upgrade(self, tmp_path):
+        # Cópia antiga em CD (16/44,1) com prova forte: pedido 24-bit
+        # (tier 7) não adota; pedido CD (tier 6) adota e renomeia.
+        origem = _flac_com_tags(
+            tmp_path / "01. X.flac", {"TITLE": "X 🅴", "QOBUZTRACKID": "555"}
+        )
+        destino = str(tmp_path / "01. X 🅴.flac")
+
+        assert (
+            adotar_existente_variante_marcador([destino], "555", tier_minimo=7) is None
+        )
+        assert origem.exists()
+        assert not os.path.exists(destino)
+
+        assert (
+            adotar_existente_variante_marcador([destino], "555", tier_minimo=6)
+            == destino
+        )
+        assert os.path.isfile(destino)
+
+    def test_playlist_symlink_com_uri_codificada_preserva_audio(self, tmp_path):
+        arquivo = _flac_com_tags(
+            tmp_path / "Minha Faixa.flac",
+            {"TITLE": "Minha Faixa", "ARTIST": "Artista", "RATING": "Explicit"},
+        )
+        alvo = tmp_path / "fora.m3u8"
+        alvo.write_text("#EXTM3U\nfile:///music/Minha%20Faixa.flac\n", encoding="utf-8")
+        # URI aponta p/ a faixa pelo caminho absoluto codificado.
+        alvo.write_text(
+            "#EXTM3U\nfile://" + str(arquivo).replace(" ", "%20") + "\n",
+            encoding="utf-8",
+        )
+        try:
+            os.symlink(alvo, tmp_path / "Mix.m3u8")
+        except OSError:
+            pytest.skip("symlink indisponível")
+        settings = QobuzDLSettings(
+            default_folder=str(tmp_path), library_root=str(tmp_path)
+        )
+
+        stats = asyncio.run(
+            retro_tags.retag_directory(str(tmp_path), None, settings, offline=True)
+        )
+
+        assert stats["renamed"] == 0
+        assert arquivo.exists()
+        assert not (tmp_path / "Minha Faixa 🅴.flac").exists()
+
+    def test_cover_flac_nao_leva_capa_do_album(self, tmp_path):
+        origem = tmp_path / "Cover.flac"
+        origem.write_bytes(b"audio")
+        (tmp_path / "cover.jpg").write_bytes(b"capa do album")
+        (tmp_path / "Cover.lrc").write_text("[00:01.00]oi\n", encoding="utf-8")
+
+        destino, relacionados, motivo = renomear_so_marcador(str(origem), True)
+
+        assert motivo == ""
+        assert destino == str(tmp_path / "Cover 🅴.flac")
+        assert (tmp_path / "cover.jpg").exists()
+        assert not (tmp_path / "Cover 🅴.jpg").exists()
+        assert (tmp_path / "Cover 🅴.lrc").exists()
+        assert all("cover.jpg" not in origem_rel for origem_rel, _ in relacionados)
+
+    def test_m3u_inclui_faixa_reconhecida_pelo_titulo_sem_marcador(self, tmp_path):
+        from qobuz_dl.auxiliares.utils import make_m3u
+
+        pasta = tmp_path / "Mix"
+        pasta.mkdir()
+        _flac_com_tags(pasta / "X.flac", {"TITLE": "X", "ARTIST": "Artista"})
+        _flac_com_tags(
+            pasta / "Y.flac",
+            {"TITLE": "Y", "ARTIST": "Artista", "QOBUZTRACKID": "777"},
+        )
+        remotos = [
+            {
+                "id": 555,
+                "title": "X [E]",
+                "performer": {"name": "Artista"},
+                "album": {"artist": {"name": "Artista"}},
+            },
+            {
+                "id": 777,
+                "title": "Y",
+                "performer": {"name": "Artista"},
+                "album": {"artist": {"name": "Artista"}},
+            },
+        ]
+
+        make_m3u(str(pasta), remotos)
+
+        conteudo = (pasta / "Mix.m3u8").read_text(encoding="utf-8")
+        assert "X.flac" in conteudo
+        assert "Y.flac" in conteudo
+
+    def test_template_hifen_sem_espaco_nao_duplica_marcador(self):
+        assert stem_com_marcador("X 🅴-[US1234567890]", True) == ("X-[US1234567890] 🅴")
+        assert stem_com_marcador("X [E]-[US1234567890]", True) == ("X-[US1234567890] 🅴")
+        assert stem_com_marcador("X🅴Y", True) == "X🅴Y 🅴"
+
+    def test_offline_canoniza_todos_os_titulos(self):
+        resultado = retro_tags._dicionario_offline(
+            {
+                "TITLE": ["Original", "Tradução [E] [E]"],
+                "RATING": ["Explicit"],
+            },
+            QobuzDLSettings(),
+        )
+        titulos = resultado["TITLE"]
+        if isinstance(titulos, str):
+            titulos = [titulos]
+        assert list(titulos) == ["Original 🅴", "Tradução 🅴"]
+        assert resultado["TITLESORT"] == "Original 🅴"
+
+
+class TestDevin171:
+    """Achados do Devin no PR #171 (sobre a árvore do #170)."""
+
+    def test_caixa_duplicada_nao_perde_letra(self, tmp_path):
+        maiuscula = tmp_path / "Faixa.flac"
+        minuscula = tmp_path / "faixa.flac"
+        maiuscula.write_bytes(b"audio")
+        minuscula.write_bytes(b"audio")
+        if os.path.samefile(maiuscula, minuscula):
+            pytest.skip("sistema de arquivos insensível a maiúsculas")
+        (tmp_path / "Faixa.lrc").write_text("letra maiúscula", encoding="utf-8")
+        (tmp_path / "faixa.lrc").write_text("letra minúscula", encoding="utf-8")
+
+        destino, relacionados, motivo = renomear_so_marcador(str(maiuscula), True)
+
+        assert motivo == ""
+        assert destino == str(tmp_path / "Faixa 🅴.flac")
+        assert (tmp_path / "Faixa 🅴.lrc").read_text(encoding="utf-8") == (
+            "letra maiúscula"
+        )
+        # A letra da rival fica onde estava, sem sobrescrever.
+        assert (tmp_path / "faixa.lrc").read_text(encoding="utf-8") == (
+            "letra minúscula"
+        )
+        assert minuscula.exists()
+        assert len(relacionados) == 1
+
+    def test_destinos_equivalentes_recusam_plano_inteiro(self, tmp_path):
+        origem = tmp_path / "Faixa.flac"
+        origem.write_bytes(b"audio")
+        (tmp_path / "Faixa.lrc").write_text("um", encoding="utf-8")
+        (tmp_path / "Faixa.LRC").write_text("dois", encoding="utf-8")
+        if len([n for n in os.listdir(tmp_path) if n.lower().endswith(".lrc")]) < 2:
+            pytest.skip("sistema de arquivos insensível a maiúsculas")
+
+        destino, _rel, motivo = renomear_so_marcador(str(origem), True)
+
+        assert destino is None and "repetido" in motivo
+        assert origem.exists()
+        assert (tmp_path / "Faixa.lrc").read_text(encoding="utf-8") == "um"
+        assert (tmp_path / "Faixa.LRC").read_text(encoding="utf-8") == "dois"
+
+    def test_organize_caixa_duplicada_cada_letra_com_a_sua_faixa(self, tmp_path):
+        root = tmp_path / "music"
+        album = root / "Artista" / "Album"
+        album.mkdir(parents=True)
+        base = {
+            "ALBUM": "Album",
+            "ARTIST": "Artista",
+            "ALBUMARTIST": "Artista",
+            "TRACKNUMBER": "1",
+        }
+        _flac_com_tags(
+            album / "Faixa.flac",
+            {**base, "TITLE": "Faixa", "RATING": "Explicit"},
+        )
+        _flac_com_tags(
+            album / "faixa.flac", {**base, "TITLE": "faixa", "EXPLICIT": "0"}
+        )
+        if os.path.samefile(album / "Faixa.flac", album / "faixa.flac"):
+            pytest.skip("sistema de arquivos insensível a maiúsculas")
+        (album / "Faixa.lrc").write_text("letra maiúscula", encoding="utf-8")
+        (album / "faixa.lrc").write_text("letra minúscula", encoding="utf-8")
+
+        resultado = organizer.organize_directory(
+            str(root),
+            folder_format="{album_artist}/{album_title}",
+            track_format="{track_title_base} {explicit}",
+            multiple_disc_track_format=DEFAULT_MULTIPLE_DISC_TRACK,
+            journal_base=str(tmp_path / "config"),
+        )
+
+        assert resultado["errors"] == 0
+        assert (album / "Faixa 🅴.flac").exists()
+        assert (album / "faixa.flac").exists()
+        assert (album / "Faixa 🅴.lrc").read_text(encoding="utf-8") == (
+            "letra maiúscula"
+        )
+        assert (album / "faixa.lrc").read_text(encoding="utf-8") == ("letra minúscula")
+
+    def test_organize_troca_nomes_playlist_e_undo_idempotente(self, tmp_path):
+        root = tmp_path / "music"
+        album = root / "Artista" / "Album"
+        album.mkdir(parents=True)
+        base = {
+            "ALBUM": "Album",
+            "ARTIST": "Artista",
+            "ALBUMARTIST": "Artista",
+            "TRACKNUMBER": "1",
+            "TITLE": "X",
+        }
+        _flac_com_tags(
+            album / "X.flac",
+            {**base, "RATING": "Explicit", "QOBUZTRACKID": "111"},
+        )
+        _flac_com_tags(
+            album / "X 🅴.flac",
+            {**base, "EXPLICIT": "0", "QOBUZTRACKID": "222"},
+        )
+        playlist = root / "Playlist" / "Mix"
+        playlist.mkdir(parents=True)
+        m3u = playlist / "Mix.m3u8"
+        m3u.write_text(
+            "#EXTM3U\n../../Artista/Album/X.flac\n../../Artista/Album/X 🅴.flac\n",
+            encoding="utf-8",
+        )
+        config = tmp_path / "config"
+
+        resultado = organizer.organize_directory(
+            str(root),
+            folder_format="{album_artist}/{album_title}",
+            track_format="{track_title_base} {explicit}",
+            multiple_disc_track_format=DEFAULT_MULTIPLE_DISC_TRACK,
+            journal_base=str(config),
+        )
+
+        assert resultado["errors"] == 0
+        # Troca de nomes: cada entrada continua tocando a sua faixa.
+        assert FLAC(str(album / "X 🅴.flac"))["QOBUZTRACKID"] == ["111"]
+        assert FLAC(str(album / "X.flac"))["QOBUZTRACKID"] == ["222"]
+        assert m3u.read_text(encoding="utf-8") == (
+            "#EXTM3U\n../../Artista/Album/X 🅴.flac\n../../Artista/Album/X.flac\n"
+        )
+        # Edição posterior do usuário não é desfeita pelo undo.
+        with open(m3u, "a", encoding="utf-8") as handle:
+            handle.write("# nota do usuário\n")
+
+        desfeito = organizer.undo_run(str(config))
+
+        assert desfeito["restored"] == 2
+        assert FLAC(str(album / "X.flac"))["QOBUZTRACKID"] == ["111"]
+        assert FLAC(str(album / "X 🅴.flac"))["QOBUZTRACKID"] == ["222"]
+        esperado = (
+            "#EXTM3U\n"
+            "../../Artista/Album/X.flac\n"
+            "../../Artista/Album/X 🅴.flac\n"
+            "# nota do usuário\n"
+        )
+        assert m3u.read_text(encoding="utf-8") == esperado
+
+        # Undo de novo não troca as entradas outra vez.
+        organizer.undo_run(str(config))
+        assert m3u.read_text(encoding="utf-8") == esperado
+        assert FLAC(str(album / "X.flac"))["QOBUZTRACKID"] == ["111"]
+
+    def test_adocao_reaponta_playlist_antiga(self, tmp_path):
+        album = tmp_path / "Album"
+        playlist = tmp_path / "Playlist" / "Mix"
+        album.mkdir()
+        playlist.mkdir(parents=True)
+        origem = _flac_com_tags(
+            album / "01. X.flac", {"TITLE": "X 🅴", "QOBUZTRACKID": "555"}
+        )
+        m3u = playlist / "Mix.m3u8"
+        m3u.write_text("#EXTM3U\n../../Album/01. X.flac\n", encoding="utf-8")
+        links = playlist / ".playlist_links.json"
+        links.write_text(
+            json.dumps({"links": {"555": "../../Album/01. X.flac"}}),
+            encoding="utf-8",
+        )
+        destino = str(album / "01. X 🅴.flac")
+
+        adotado = adotar_existente_variante_marcador(
+            [destino], "555", raizes=(str(tmp_path),)
+        )
+
+        assert adotado == destino
+        assert not origem.exists()
+        assert m3u.read_text(encoding="utf-8") == (
+            "#EXTM3U\n../../Album/01. X 🅴.flac\n"
+        )
+        assert json.loads(links.read_text(encoding="utf-8"))["links"]["555"] == (
+            "../../Album/01. X 🅴.flac"
+        )
+
+    def test_adocao_playlist_nao_migravel_reaproveita_no_lugar(self, tmp_path):
+        album = tmp_path / "Album"
+        playlist = tmp_path / "Playlist" / "Mix"
+        album.mkdir()
+        playlist.mkdir(parents=True)
+        origem = _flac_com_tags(
+            album / "01. X.flac", {"TITLE": "X 🅴", "QOBUZTRACKID": "555"}
+        )
+        # Alvo fora das pastas conhecidas: só o link simbólico da
+        # playlist cita a faixa, e ele não é migrável.
+        (tmp_path / "fora").mkdir()
+        alvo = tmp_path / "fora" / "fora.m3u8"
+        alvo.write_text("#EXTM3U\n../../Album/01. X.flac\n", encoding="utf-8")
+        try:
+            os.symlink(alvo, playlist / "Mix.m3u8")
+        except OSError:
+            pytest.skip("symlink indisponível")
+        destino = str(album / "01. X 🅴.flac")
+
+        adotado = adotar_existente_variante_marcador(
+            [destino], "555", raizes=(str(tmp_path),)
+        )
+
+        # Sem migrar a referência, o áudio fica no caminho que a
+        # playlist antiga já toca -- reaproveita, não baixa de novo.
+        assert adotado == str(origem)
+        assert origem.exists()
+        assert not os.path.exists(destino)
+
+    def test_adocao_96k_nao_bloqueia_192k_nem_48_bloqueia_96(self, tmp_path):
+        from qobuz_dl.tags.qualidade_real import QualidadeReal
+
+        def copia(pasta, bits, taxa):
+            pasta.mkdir()
+            caminho = pasta / "01. X.flac"
+            _flac_minimo(caminho, bits=bits, rate=taxa)
+            audio = FLAC(str(caminho))
+            audio["TITLE"] = "X 🅴"
+            audio["QOBUZTRACKID"] = "555"
+            audio.save()
+            return caminho, str(pasta / "01. X 🅴.flac")
+
+        # 24/96 local x stream 24/192: upgrade baixa, não adota.
+        origem, destino = copia(tmp_path / "a", 24, 96000)
+        assert (
+            adotar_existente_variante_marcador(
+                [destino],
+                "555",
+                tier_minimo=27,
+                qualidade_minima=QualidadeReal(formato="FLAC", bits=24, taxa_hz=192000),
+            )
+            is None
+        )
+        assert origem.exists()
+        # Stream entrega só 96 (catálogo): adota, sem baixar outra.
+        assert (
+            adotar_existente_variante_marcador(
+                [destino],
+                "555",
+                tier_minimo=27,
+                qualidade_minima=QualidadeReal(formato="FLAC", bits=24, taxa_hz=96000),
+            )
+            == destino
+        )
+
+        # Mesmo tier (7): 24/48 local x stream 24/96 também não adota.
+        origem, destino = copia(tmp_path / "b", 24, 48000)
+        assert (
+            adotar_existente_variante_marcador(
+                [destino],
+                "555",
+                tier_minimo=7,
+                qualidade_minima=QualidadeReal(formato="FLAC", bits=24, taxa_hz=96000),
+            )
+            is None
+        )
+        assert origem.exists()
+
+        # Cópia superior ao stream (192 x 96): adota, sem rebaixar.
+        _origem, destino = copia(tmp_path / "c", 24, 192000)
+        assert (
+            adotar_existente_variante_marcador(
+                [destino],
+                "555",
+                tier_minimo=7,
+                qualidade_minima=QualidadeReal(formato="FLAC", bits=24, taxa_hz=96000),
+            )
+            == destino
+        )
+
+    def test_windows_candidatos_playlist_e_utf16(self):
+        def utf16(texto):
+            return len(texto.encode("utf-16-le")) // 2
+
+        pasta = "C:\\" + "p" * 180
+        candidatos = ajustar_candidatos_faixa(
+            pasta,
+            [
+                "Artista - " + "X" * 100 + " 🅴.flac",
+                "Artista - " + "X" * 100 + " (Álbum) 🅴.flac",
+                "Artista - " + "X" * 100 + " (Álbum) [123] 🅴.flac",
+            ],
+            track_id="123",
+            sistema="win32",
+        )
+        assert candidatos
+        assert all(utf16(candidato) <= 260 for candidato in candidatos)
+        assert all(candidato.endswith(" 🅴.flac") for candidato in candidatos)
+        assert all(candidato.count("🅴") == 1 for candidato in candidatos)
+        assert all(candidato.count("[123]") == 1 for candidato in candidatos)
+        # Sem duplicata produzida pelo corte.
+        assert len({c.casefold() for c in candidatos}) == len(candidatos)
+
+        # Fronteira: 260 pontos de código com 🅴 são 261 unidades
+        # UTF-16 -- o ajuste não pode devolver o caminho como veio.
+        fronteira = ajustar_nome_faixa(
+            "C:\\" + "p" * 247,
+            "X 🅴.flac",
+            track_id="123",
+            sistema="win32",
+        )
+        assert utf16(fronteira) <= 260
+        assert fronteira.endswith(" 🅴.flac")
+
+    def test_windows_alternativa_colisao_no_limite(self):
+        pasta = "C:\\" + "p" * 180
+        candidato = ajustar_candidatos_faixa(
+            pasta,
+            ["Artista - " + "X" * 100 + " (Álbum) [123] 🅴.flac"],
+            track_id="123",
+            sistema="win32",
+        )[0]
+        claimed_outra: list = []
+        claimed_esta: list = []
+        try:
+            reservado, _estado = resolve_output_path([candidato], "999", claimed_outra)
+            assert reservado == candidato
+            alternativa, estado = resolve_output_path(
+                [candidato], "123", claimed_esta, sistema="win32"
+            )
+            assert estado == "new"
+            assert len(alternativa.encode("utf-16-le")) // 2 <= 260
+            assert alternativa.endswith(" (2) 🅴.flac")
+            assert alternativa.count("🅴") == 1
+        finally:
+            release_claims(claimed_outra)
+            release_claims(claimed_esta)
+
+    def test_template_isrc_sublinhado_e_id_hifen(self, tmp_path):
+        assert stem_com_marcador("X 🅴_USABC1234567", True) == ("X_USABC1234567 🅴")
+        assert stem_com_marcador("X [E]_USABC1234567", True) == ("X_USABC1234567 🅴")
+        assert stem_com_marcador("X 🅴-123", True) == "X-123 🅴"
+        # Símbolo colado é conteúdo literal do título, preservado.
+        assert stem_com_marcador("X🅴Y", True) == "X🅴Y 🅴"
+
+        for formato, esperado in (
+            ("{track_title}_{isrc}", "X_USABC1234567 🅴.flac"),
+            ("{track_title}-{track_id}", "X-555 🅴.flac"),
+        ):
+            root = tmp_path / esperado.split(".")[0].replace(" ", "_")
+            album = root / "Artista" / "Album"
+            album.mkdir(parents=True)
+            _flac_com_tags(
+                album / "X.flac",
+                {
+                    "TITLE": "X",
+                    "ALBUM": "Album",
+                    "ARTIST": "Artista",
+                    "ALBUMARTIST": "Artista",
+                    "TRACKNUMBER": "1",
+                    "RATING": "Explicit",
+                    "ISRC": "USABC1234567",
+                    "QOBUZTRACKID": "555",
+                },
+            )
+            resultado = organizer.organize_directory(
+                str(root),
+                folder_format="{album_artist}/{album_title}",
+                track_format=formato,
+                multiple_disc_track_format=DEFAULT_MULTIPLE_DISC_TRACK,
+                journal_base=str(tmp_path / f"config-{esperado}"),
+            )
+            assert resultado["errors"] == 0
+            assert (album / esperado).exists()
+            assert esperado.count("🅴") == 1

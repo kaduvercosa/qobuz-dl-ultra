@@ -67,6 +67,7 @@ __all__ = [
     "TEM_PLATAFORMA_NUCLEO",
     "abrir_pasta",
     "ajustar_caminho_total",
+    "ajustar_candidatos_faixa",
     "ajustar_nome_faixa",
     "backup_config_sem_segredos",
     "chave_colisao",
@@ -166,6 +167,17 @@ def pasta_downloads_padrao(
 
 def _bytes(texto: str) -> int:
     return len(texto.encode("utf-8"))
+
+
+def _unidades_utf16(texto: str) -> int:
+    """Comprimento em unidades UTF-16, como o Windows mede caminhos.
+
+    ``len`` conta pontos de código: o marcador 🅴 (e qualquer
+    caractere astral) é 1 em Python e 2 no orçamento de 260 do
+    Windows -- medir com ``len`` deixava o caminho 1 unidade acima
+    do teto mesmo depois do corte.
+    """
+    return len(str(texto).encode("utf-16-le", "surrogatepass")) // 2
 
 
 def _cortar_bytes(texto: str, limite: int) -> str:
@@ -399,28 +411,33 @@ def ajustar_caminho_total(
 
     if teto is None:
         return montar()
-    if len(base_limpa) + 1 + len(partes) > teto:
+    # Windows mede o caminho em unidades UTF-16 (🅴 vale 2); limite
+    # explícito fora do Windows continua em caracteres.
+    medida = _unidades_utf16 if win else len
+    if medida(base_limpa) + 1 + len(partes) > teto:
         raise ValueError(
             f"pasta base longa demais para o limite de {teto} caracteres: "
             f"{base_limpa!r}; escolha uma pasta mais curta"
         )
-    while len(montar()) > teto:
-        indice = max(range(len(partes)), key=lambda i: len(partes[i]))
+    while medida(montar()) > teto:
+        indice = max(range(len(partes)), key=lambda i: medida(partes[i]))
         atual = partes[indice]
-        if len(atual) <= 8:
+        if medida(atual) <= 8:
             raise ValueError(f"caminho não cabe em {teto} caracteres: {montar()!r}")
-        excesso = len(montar()) - teto
+        excesso = medida(montar()) - teto
         novo = truncar_componente_bytes(atual, max(8, _bytes(atual) - excesso))
-        if len(novo) >= len(atual):
-            # Corte em bytes pode não encolher em caracteres (multibyte):
-            # força redução estrita em caracteres, sem tratar sufixo de
+        if medida(novo) >= medida(atual):
+            # Corte em bytes pode não encolher na medida (multibyte/
+            # astral): força redução estrita, sem tratar sufixo de
             # pasta como extensão. Sem progresso possível, erro claro --
             # nunca laço infinito recalculando o mesmo caminho.
             corte = max(1, len(atual) - excesso - 3)
             novo = f"{atual[:corte]}..."
-            if len(novo) >= len(atual):
+            if medida(novo) >= medida(atual):
                 novo = atual[: max(1, len(atual) - excesso)]
-        if len(novo) >= len(atual):
+            while novo and medida(novo) >= medida(atual):
+                novo = novo[:-1]
+        if not novo or medida(novo) >= medida(atual):
             raise ValueError(f"caminho não cabe em {teto} caracteres: {montar()!r}")
         partes[indice] = novo
     return montar()
@@ -444,7 +461,10 @@ def ajustar_nome_faixa(
     cortado nem deixado no meio do nome.
     """
     destino = os.path.join(pasta, relativo)
-    if not eh_windows(sistema) or len(destino) <= LIMITE_CAMINHO_WINDOWS:
+    # Orçamento em unidades UTF-16: 🅴 vale 2, não 1 (ver
+    # ``_unidades_utf16``) -- na fronteira, ``len`` aprovava caminho
+    # que o Windows recusa.
+    if not eh_windows(sistema) or _unidades_utf16(destino) <= LIMITE_CAMINHO_WINDOWS:
         return destino
     # Subpasta relativa (disco) fica intacta: só o nome do arquivo
     # encurta, com a subpasta contada no orçamento.
@@ -453,17 +473,20 @@ def ajustar_nome_faixa(
     explicita = tem_marcador_final(raiz)
     raiz_base = sem_marcadores(raiz) if explicita else raiz
     sufixo_marcador = f" {MARCADOR}" if explicita else ""
-    sufixo_id = f" [{track_id}]" if track_id else ""
+    # Candidato de playlist já traz o ``[id]`` no stem: não duplicar.
+    sufixo_id = (
+        f" [{track_id}]" if track_id and f"[{track_id}]" not in raiz_base else ""
+    )
     prefixo = os.path.join(pasta, subpasta) if subpasta else pasta
 
     def orcamento_para(sufixo: str) -> int:
         return (
             LIMITE_CAMINHO_WINDOWS
-            - len(prefixo)
+            - _unidades_utf16(prefixo)
             - 1
-            - len(ext)
-            - len(sufixo)
-            - len(sufixo_marcador)
+            - _unidades_utf16(ext)
+            - _unidades_utf16(sufixo)
+            - _unidades_utf16(sufixo_marcador)
         )
 
     orcamento = orcamento_para(sufixo_id)
@@ -481,23 +504,61 @@ def ajustar_nome_faixa(
             orcamento = orcamento_para(sufixo_id)
         if orcamento < 1:
             # Só a identidade cabe: nome é o hash curto + extensão.
-            # Se nem isso cabe, erro claro em vez de destino inválido.
             destino_curto = os.path.join(prefixo, f"{curto}{sufixo_marcador}{ext}")
-            if len(destino_curto) <= LIMITE_CAMINHO_WINDOWS:
+            if _unidades_utf16(destino_curto) <= LIMITE_CAMINHO_WINDOWS:
                 return destino_curto
-            raise ValueError(
-                f"pasta longa demais para o limite de {LIMITE_CAMINHO_WINDOWS} "
-                f"caracteres: {pasta!r}; escolha uma pasta mais curta"
-            )
+            if orcamento_para("") >= 1:
+                # Nem o hash cabe, mas um nome curto sem identidade
+                # cabe (colisão é resolvida pelo candidato (2)):
+                # melhor baixar encurtado que recusar na fronteira
+                # em que só o marcador estourava o teto.
+                sufixo_id = ""
+                orcamento = orcamento_para("")
+            else:
+                raise ValueError(
+                    f"pasta longa demais para o limite de {LIMITE_CAMINHO_WINDOWS} "
+                    f"caracteres: {pasta!r}; escolha uma pasta mais curta"
+                )
     if orcamento < 1:
         raise ValueError(
             f"pasta longa demais para o limite de {LIMITE_CAMINHO_WINDOWS} "
             f"caracteres: {pasta!r}; escolha uma pasta mais curta"
         )
     base = truncar_componente_bytes(raiz_base, orcamento)
-    while len(base) > orcamento:
-        base = base[:orcamento].rstrip(" .") or base[:orcamento]
+    while _unidades_utf16(base) > orcamento:
+        base = base[:-1].rstrip(" .") or base[:-1]
     return os.path.join(prefixo, f"{base}{sufixo_id}{sufixo_marcador}{ext}")
+
+
+def ajustar_candidatos_faixa(
+    pasta: str,
+    relativos: Iterable[str],
+    *,
+    track_id: str = "",
+    sistema: str | None = None,
+) -> list[str]:
+    """Todos os candidatos no orçamento Windows, sem duplicata.
+
+    Playlist em pasta única gera candidatos (simples, com álbum, com
+    álbum+ID): ajustar só o primeiro e usar os demais crus deixava o
+    marcador 🅴 empurrar o candidato escolhido p/ além dos 260.
+    Cada candidato passa pelo mesmo ajuste e duplicatas que o corte
+    produz (caixa/NFC dobradas) saem, preservando a ordem -- o
+    primeiro continua o mais simples que cabe.
+    """
+    ajustados: list[str] = []
+    vistos: set[str] = set()
+    for relativo in relativos:
+        caminho = ajustar_nome_faixa(
+            pasta, relativo, track_id=track_id, sistema=sistema
+        )
+        chave = unicodedata.normalize(
+            "NFC", os.path.normcase(os.path.abspath(caminho))
+        ).casefold()
+        if chave not in vistos:
+            vistos.add(chave)
+            ajustados.append(caminho)
+    return ajustados
 
 
 def _habilitar_vt_windows() -> bool:

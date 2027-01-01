@@ -4024,6 +4024,19 @@ class Download:
             else ""
         )
 
+        def _attr_sem_marcador(attr: dict) -> dict:
+            # Template renderiza sem o marcador que {track_title}/
+            # {explicit} inserem no meio (``{track_title}-[{isrc}]``
+            # viraria ``X 🅴-[ISRC]``): stem_com_marcador recoloca
+            # exatamente um 🅴 no fim, depois dos sufixos.
+            limpo = dict(attr)
+            for chave in ("track_title", "tracktitle"):
+                if limpo.get(chave):
+                    limpo[chave] = sem_marcador_final(limpo[chave])
+            limpo["explicit"] = ""
+            limpo["ExplicitFlag"] = ""
+            return limpo
+
         if getattr(self, "is_playlist", False) and not getattr(
             self, "playlist_as_albums", False
         ):
@@ -4040,7 +4053,7 @@ class Download:
             # (limpa: nenhum). Nos candidatos com álbum/ID o marcador
             # vai depois dos sufixos, nunca no meio do nome.
             playlist_base_name = stem_com_marcador(
-                clean_playlist_format.format(**filename_attr),
+                clean_playlist_format.format(**_attr_sem_marcador(filename_attr)),
                 bool(filename_attr.get("explicit")),
             )
             formatted_path = _safe_name(playlist_base_name)
@@ -4065,6 +4078,7 @@ class Download:
             dois.
             """
             _explicita = bool(attr.get("explicit"))
+            attr = _attr_sem_marcador(attr)
             if multiple and self.settings.multiple_disc_one_dir:
                 caminho = stem_com_marcador(
                     limpar_nome(
@@ -4121,9 +4135,16 @@ class Download:
             #  - reservado por outra tarefa p/ ESTA mesma faixa -> duplicada
             #    dentro da playlist, nada a baixar;
             #  - senão, primeiro nome livre, reservado até o fim da tarefa.
-            candidate_files = [
-                os.path.join(root_dir, stem) + extension for stem in candidate_stems
-            ]
+            # Todos os candidatos no orçamento Windows (UTF-16) e sem
+            # duplicata do corte: ajustar só o ``final_file`` e usar
+            # o candidato cru deixava o 🅴 passar dos 260 na playlist.
+            from qobuz_dl.auxiliares.plataforma import ajustar_candidatos_faixa
+
+            candidate_files = ajustar_candidatos_faixa(
+                root_dir,
+                [stem + extension for stem in candidate_stems],
+                track_id=track_id_str,
+            )
             final_file, name_state = await rodar(
                 "scan", resolve_output_path, candidate_files, track_id_str, _claimed
             )
@@ -4141,7 +4162,6 @@ class Download:
                     f"{os.path.basename(final_file)}"
                 )
 
-        _adotado_inferior = False
         if not await rodar("scan", os.path.exists, final_file):
             # Existente sem o marcador (ou com marcador a mais) na
             # mesma pasta não baixa duplicado: só adota com prova
@@ -4154,27 +4174,29 @@ class Download:
                     track_id_str,
                     str(track_metadata.get("isrc") or ""),
                     _claimed,
+                    # Cópia inferior ao stream entregue não é adotada:
+                    # o upgrade baixa em vez de pular com o CD antigo
+                    # (nem 24/96 no lugar do 24/192 entregue).
+                    tier_minimo=tier_da_qualidade(_qualidade_stream),
+                    qualidade_minima=_qualidade_stream,
+                    # Playlist antiga que cita a cópia reaponta junto
+                    # com a renomeação da adoção.
+                    raizes=(
+                        root_dir,
+                        getattr(self.settings, "default_folder", None),
+                        getattr(self.settings, "library_root", None),
+                    ),
                 ),
             )
             if _adotado:
                 final_file = _adotado
-                # Adotado inferior ao pedido não bloqueia upgrade:
-                # identidade provada não é qualidade suficiente.
-                _q_adotado = await rodar("scan", qualidade_do_arquivo, final_file)
-                _bits_pedidos = 24 if int(getattr(self, "quality", 6) or 6) >= 7 else 16
-                if (
-                    _q_adotado is not None
-                    and _q_adotado.bits is not None
-                    and _q_adotado.bits < _bits_pedidos
-                ):
-                    _adotado_inferior = True
 
         async def _existente_com_qualidade_real() -> QualidadeReal:
             """Probe do arquivo que já existe: rótulo é o gravado, sem teto."""
             sondada = await rodar("scan", qualidade_do_arquivo, final_file)
             return sondada if sondada is not None else QualidadeReal()
 
-        if await rodar("scan", os.path.exists, final_file) and not _adotado_inferior:
+        if await rodar("scan", os.path.exists, final_file):
             if getattr(self.settings, "verify_after_download", False):
                 ok, message = await loop.run_in_executor(
                     heavy_executor(getattr(self.settings, "max_workers", 1)),

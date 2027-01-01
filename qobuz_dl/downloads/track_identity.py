@@ -34,15 +34,17 @@ import logging
 import os
 import re
 import threading
-from typing import Callable, Iterable, Optional
+from typing import Any, Callable, Iterable, Optional
 
 from qobuz_dl.auxiliares.marcador_explicito import (
     MARCADOR,
     mesmo_stem_sem_marcador,
     normalizar_isrc,
     renomear_para_destino,
+    sem_marcador_final,
     sem_marcadores,
     stem_com_marcador,
+    tem_marcador_final,
 )
 
 logger = logging.getLogger(__name__)
@@ -123,6 +125,8 @@ def resolve_output_path(
     candidates: list[str],
     track_id: str,
     claimed: Optional[list[str]] = None,
+    *,
+    sistema: Optional[str] = None,
 ) -> tuple[str, str]:
     """Escolhe o caminho de saída de uma faixa entre os candidatos.
 
@@ -167,7 +171,31 @@ def resolve_output_path(
         base, extension = os.path.splitext(candidates[-1])
         suffix = 2
         while True:
-            alternative = f"{base} ({suffix}){extension}"
+            # `` (2)`` antes do marcador: 🅴 continua final, nunca
+            # ``X 🅴 (2)``.
+            if tem_marcador_final(base):
+                alternative = (
+                    f"{sem_marcador_final(base)} ({suffix}) {MARCADOR}{extension}"
+                )
+            else:
+                alternative = f"{base} ({suffix}){extension}"
+            # Nome alternativo de colisão também respeita o teto do
+            # Windows (em unidades UTF-16, marcador incluso): sem o
+            # ajuste, `` (2)`` empurrava o caminho p/ além dos 260.
+            from qobuz_dl.auxiliares.plataforma import ajustar_nome_faixa
+
+            try:
+                alternative = ajustar_nome_faixa(
+                    os.path.dirname(alternative),
+                    os.path.basename(alternative),
+                    track_id=track_id,
+                    sistema=sistema,
+                )
+            except ValueError:
+                suffix += 1
+                if suffix > 999:
+                    raise
+                continue
             key = _norm(alternative)
             if key not in _claims and not os.path.exists(alternative):
                 _claims[key] = track_id
@@ -210,11 +238,64 @@ def _prova_forte(path: str, track_id: str, isrc: str) -> bool:
     return len(isrc_norm) == 12 and read_isrc(path) == isrc_norm
 
 
+# Ordem dos tiers do Qobuz p/ comparar cópia x stream entregue.
+_RANK_TIER = {5: 0, 6: 1, 7: 2, 27: 3}
+
+
+def _qualidade_atende(
+    caminho: str,
+    tier_minimo: Optional[int],
+    qualidade_minima: object = None,
+) -> bool:
+    """Qualidade REAL da cópia atende ao stream que seria entregue?
+
+    Compara formato, bits, taxa e bitrate conhecidos do stream --
+    não só o tier: cópia 24/96 não bloqueia stream 24/192 (tiers 7
+    x 27), nem 24/48 bloqueia 24/96 dentro do mesmo tier, e stream
+    que não é superior (catálogo entrega 96 p/ pedido 27) não força
+    baixar outra cópia. Sem qualidade/tier conhecidos do stream,
+    adota como antes. Cópia inferior NÃO atende: adotá-la pularia
+    o upgrade (CD antigo no lugar do 24-bit pedido). Qualidade
+    ilegível também não prova atendimento -- o download segue e a
+    cópia fica onde está, sem renomear como se atendesse.
+    """
+    from qobuz_dl.tags.qualidade_real import qualidade_do_arquivo, tier_da_qualidade
+
+    minima = qualidade_minima
+    if minima is not None and not getattr(minima, "conhecida", False):
+        minima = None
+    if minima is None and (tier_minimo is None or _RANK_TIER.get(tier_minimo) is None):
+        return True
+    copia = qualidade_do_arquivo(caminho)
+    if copia is None or not copia.conhecida:
+        return False
+    if minima is not None:
+        formato_minimo = str(getattr(minima, "formato", "") or "").upper()
+        formato_copia = str(copia.formato or "").upper()
+        if formato_minimo == "FLAC" and formato_copia != "FLAC":
+            return False
+        for campo in ("bits", "taxa_hz", "bitrate_kbps"):
+            exigido = getattr(minima, campo, None)
+            if exigido is not None:
+                real = getattr(copia, campo, None)
+                if real is None or real < exigido:
+                    return False
+        return True
+    tier_copia = tier_da_qualidade(copia)
+    if tier_copia is None or tier_minimo is None:
+        return False
+    return _RANK_TIER.get(tier_copia, -1) >= _RANK_TIER[tier_minimo]
+
+
 def adotar_existente_variante_marcador(
     destinos: list[str],
     track_id: str,
     isrc: str = "",
     claimed: Optional[list[str]] = None,
+    *,
+    tier_minimo: Optional[int] = None,
+    qualidade_minima: object = None,
+    raizes: Iterable[Any] = (),
 ) -> Optional[str]:
     """Existente cujo nome difere só pelo marcador 🅴, sem duplicar.
 
@@ -231,7 +312,14 @@ def adotar_existente_variante_marcador(
     andamento nunca é ocupado nem transferido: a cópia antiga simples
     vai p/ o próximo candidato livre (ex.: o com álbum), na mesma
     operação protegida pelas reservas. Sem prova, devolve ``None`` e
-    o download segue normal.
+    o download segue normal. Com ``tier_minimo``/``qualidade_minima``
+    (stream que seria entregue), cópia de qualidade real inferior
+    não é adotada: identidade prova a faixa, não a qualidade -- o
+    upgrade baixa. A renomeação reaponta junto as referências
+    conhecidas de playlist (``.m3u``/``.m3u8``/índice de links, nas
+    ``raizes`` e ancestrais), como o ``tags``: referência não
+    migrável reaproveita o áudio no caminho atual, sem quebrar a
+    playlist antiga; falha ao aplicar desfaz a renomeação.
     """
     track_id = str(track_id or "").strip()
     if not destinos or (not track_id and len(normalizar_isrc(isrc)) != 12):
@@ -277,6 +365,8 @@ def adotar_existente_variante_marcador(
                     continue
                 if not _prova_forte(candidato, track_id, isrc):
                     continue
+                if not _qualidade_atende(candidato, tier_minimo, qualidade_minima):
+                    continue
                 # Prova forte: adota. Prefere o destino de mesmo stem;
                 # reservado por outra faixa, vai p/ o próximo elegível.
                 ordenados = [
@@ -286,10 +376,53 @@ def adotar_existente_variante_marcador(
                 for destino in ordenados:
                     if os.path.lexists(destino):
                         continue
-                    renomeado, _relacionados, _motivo = renomear_para_destino(
-                        candidato, destino
+                    # Plano completo antes de mover: proteções do
+                    # nome e referências conhecidas de playlist.
+                    conferido, _rel, _motivo = renomear_para_destino(
+                        candidato, destino, dry_run=True
                     )
-                    if renomeado:
+                    if not conferido:
+                        continue
+                    from qobuz_dl.playlists.playlist_links import (
+                        aplicar_plano_referencias,
+                        planejar_atualizacao_referencias,
+                        trava_referencias_playlist,
+                    )
+
+                    with trava_referencias_playlist():
+                        plano, motivo_refs = planejar_atualizacao_referencias(
+                            candidato, destino, raizes=tuple(raizes)
+                        )
+                        if motivo_refs:
+                            # Playlist antiga não migrável: reaproveita
+                            # no caminho atual, sem quebrá-la.
+                            logger.debug(
+                                "Adoção sem renomear %s: %s", candidato, motivo_refs
+                            )
+                            break
+                        renomeado, _relacionados, _motivo = renomear_para_destino(
+                            candidato, destino
+                        )
+                        if not renomeado:
+                            continue
+                        motivo_aplicar = aplicar_plano_referencias(plano)
+                        if motivo_aplicar:
+                            volta, _rel_volta, _motivo_volta = renomear_para_destino(
+                                renomeado, candidato
+                            )
+                            if volta:
+                                logger.debug(
+                                    "Adoção sem renomear %s: %s",
+                                    candidato,
+                                    motivo_aplicar,
+                                )
+                                break
+                            logger.warning(
+                                "Referência de playlist não reapontada na "
+                                "adoção de %s: %s",
+                                renomeado,
+                                motivo_aplicar,
+                            )
                         adotado = renomeado
                         break
                 if track_id:

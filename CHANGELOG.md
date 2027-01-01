@@ -60,7 +60,25 @@ publicar, renomeie a seção para a nova versão e a data.
   rebaixar; existente sem marcador com prova forte de ID/ISRC é
   adotado/renomeado em vez de baixar duplicado (sem ocupar destino
   reservado por outra faixa em andamento), e duplicatas/sync
-  tratam título com e sem marcador como o mesmo. Busca/tracklist
+  tratam título com e sem marcador como o mesmo. O `organize`
+  também reaponta as referências de playlist das faixas movidas
+  (plano, diário e `--undo` juntos, inclusive troca de nomes
+  `X`/`X 🅴` e `--undo` repetido sem trocar as entradas de novo;
+  referência não migrável bloqueia o álbum), a adoção de existente
+  reaponta a playlist antiga junto (não migrável reaproveita no
+  caminho atual) e cópia inferior à qualidade real do stream
+  entregue (formato/bits/taxa: 24/96 não bloqueia 24/192) não pula
+  o upgrade, template com separador colado
+  (`{track_title}-[{isrc}]`, `{track_title}_{isrc}`,
+  `{track_title}-{track_id}`) não duplica o marcador, sidecar de
+  faixas que só diferem na caixa (`Faixa`/`faixa`) pareia pela
+  grafia exata sem perder letra, candidatos de playlist e nome
+  alternativo de colisão respeitam o teto do Windows medido em
+  unidades UTF-16 (🅴 vale 2), capa do álbum
+  (`cover.jpg`) nunca vira sidecar de faixa chamada `Cover`, o
+  offline canonicaliza todos os valores do `TITLE` (original +
+  traduzido) e o M3U gerado inclui a faixa reconhecida pelo sync
+  por título+artista sem marcador. Busca/tracklist
   seguem com `[E]`; pasta e COMMENT não mudam.
 
 - **Linha viva única da demora/etapa (sem publicar):** o vigia do
