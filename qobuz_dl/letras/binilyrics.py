@@ -138,16 +138,63 @@ globals().update(
 )
 
 
-def select_candidate(results: Any, *args: Any, **kwargs: Any) -> Any:
-    """Como o núcleo, mas duração divergente nunca vence.
+def _identidade_forte_resultado(resultado: Any, kwargs: dict[str, Any]) -> bool:
+    """ISRC exato (ou UPC exato) + título/versão + artista em comum.
 
-    O núcleo publicado devolve ISRC/UPC exato sem conferir a
-    duração: gravação de outra duração (live/remix com o mesmo
-    código) vencia como certa. Aqui, candidata com duração fora
-    da tolerância do núcleo sai antes da escolha; sem duração no
-    resultado ou na faixa, vale a escolha do núcleo (a validação
-    de tempos da candidata cobre o estouro). Quando o núcleo
-    corrigir na origem, o filtro vira no-op.
+    Identidade forte composta vence duração divergente (ex.:
+    PRISCILLA -- HIGH, 2:12 na faixa e 2:28 no catálogo da letra,
+    mesmo ISRC/título/artista). Código exato sozinho, com título
+    ou artista divergente/ausente na consulta, não é forte: a
+    tolerância de duração continua recusando.
+    """
+    if not isinstance(resultado, dict):
+        return False
+    import re as _re
+
+    def _isrc(valor: Any) -> str:
+        codigo = _re.sub(r"[\s-]", "", str(valor or "")).upper()
+        return codigo if _re.fullmatch(r"[A-Z]{2}[A-Z0-9]{3}\d{7}", codigo) else ""
+
+    def _upc(valor: Any) -> str:
+        return _re.sub(r"\D", "", str(valor or "")).lstrip("0")
+
+    isrc_exato = bool(
+        _isrc(kwargs.get("isrc"))
+        and _isrc(kwargs.get("isrc")) == _isrc(resultado.get("isrc"))
+    )
+    upc_exato = bool(
+        _upc(kwargs.get("upc"))
+        and _upc(kwargs.get("upc"))
+        == _upc(resultado.get("upc") or resultado.get("barcode"))
+    )
+    if not (isrc_exato or upc_exato):
+        return False
+    titulo = kwargs.get("title") or ""
+    titulo_cand = resultado.get("track_name") or resultado.get("title") or ""
+    if not titulo or not titulo_cand:
+        return False
+    try:
+        if _title_parts(titulo_cand) != _title_parts(titulo):
+            return False
+        artistas = _artist_set(kwargs.get("artist") or "")
+        artistas_cand = _artist_set(
+            resultado.get("artist_name") or resultado.get("artist") or ""
+        )
+    except Exception:
+        return False
+    return bool(artistas and artistas_cand and artistas & artistas_cand)
+
+
+def select_candidate(results: Any, *args: Any, **kwargs: Any) -> Any:
+    """Como o núcleo, com duração divergente só p/ identidade forte.
+
+    Sem identidade forte composta (ISRC/UPC exato + título/versão
+    + artista), candidata com duração fora da tolerância do
+    núcleo sai antes da escolha -- gravação de outra duração
+    (live/remix) não vence como certa. Com identidade forte, a
+    duração divergente do catálogo não barra a gravação exata.
+    Sem duração no resultado ou na faixa, vale a escolha do
+    núcleo (a validação de tempos cobre o estouro fraco).
     """
     duracao = kwargs.get("duration")
     if duracao and results:
@@ -160,6 +207,7 @@ def select_candidate(results: Any, *args: Any, **kwargs: Any) -> Any:
             if (
                 isinstance(cand_dur, (int, float))
                 and abs(cand_dur - duracao) > tolerancia
+                and not _identidade_forte_resultado(resultado, kwargs)
             ):
                 continue
             filtrados.append(resultado)

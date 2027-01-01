@@ -4870,6 +4870,10 @@ class Download:
                         "translation_field": None,
                         "error": None,
                     }
+                try:
+                    self.settings.only_synced_lyrics = True
+                except Exception:
+                    pass
                 if captura_prefetch is not None:
                     # Entrega da pré-busca: grava e imprime as linhas de
                     # sempre, sem repetir a rede da cascata.
@@ -4924,16 +4928,19 @@ class Download:
                             getattr(self.settings, "lyrics_location", "embutida")
                             or "embutida"
                         ),
-                        word_sync=bool(
-                            getattr(self.settings, "lyrics_word_sync", False)
-                        ),
+                        word_sync=str(getattr(self.settings, "lyrics_word_sync", False))
+                        .strip()
+                        .lower()
+                        in ("true", "1", "yes", "on", "sim")
+                        if isinstance(
+                            getattr(self.settings, "lyrics_word_sync", False), str
+                        )
+                        else bool(getattr(self.settings, "lyrics_word_sync", False)),
                         idioma_alvo=str(
                             getattr(self.settings, "lyrics_translation_lang", "pt-BR")
                             or ""
                         ),
-                        only_synced=bool(
-                            getattr(self.settings, "only_synced_lyrics", True)
-                        ),
+                        only_synced=True,  # regra absoluta: plain nunca entra
                     )
                 if translation_note and not _barra_desligada(True):
                     # Dentro do print_lock (não reentrante): formata com o

@@ -1,0 +1,367 @@
+"""Regra absoluta: só sincronizada, nunca plain; LrcRed forte x fraco."""
+
+from types import SimpleNamespace
+from unittest.mock import MagicMock
+
+import pytest
+from mutagen.flac import FLAC
+
+from qobuz_dl import retro_tagger
+from qobuz_dl.letras import conversao_lrc
+from qobuz_dl.lyrics_engine import (
+    LyricsCandidate,
+    LyricsEngine,
+    LyricsQuery,
+    _identidade_forte,
+    _normalizar_candidata,
+    _validar_candidata,
+)
+from qobuz_dl.settings import QobuzDLSettings
+
+from .test_metadata_tagging import _flac_minimo
+
+pytestmark = pytest.mark.unit
+
+SYNC = "[00:01.00]Hello world\n[00:05.00]Second line"
+PLAIN = "Hello world\nSecond line"
+TTML_SYNC = """<tt xmlns="http://www.w3.org/ns/ttml"
+ xmlns:itunes="http://music.apple.com/lyric-ttml-internal"
+ xmlns:ttm="http://www.w3.org/ns/ttml#metadata" xml:lang="en">
+ <head><metadata><iTunesMetadata xmlns="http://music.apple.com/lyric-ttml-internal">
+ <translations><translation type="subtitle" xml:lang="pt-BR">
+ <text for="L1">Olá mundo</text><text for="L2">Segunda linha</text>
+ </translation></translations>
+ </iTunesMetadata></metadata></head>
+ <body><div>
+ <p begin="1.000" end="4.000" itunes:key="L1"><span begin="1.000" end="2.000">Hello</span> <span begin="2.000" end="3.000">world</span></p>
+ <p begin="5.000" end="8.000" itunes:key="L2">Second line</p>
+ </div></body></tt>"""
+TTML_PLAIN = (
+    '<tt xmlns="http://www.w3.org/ns/ttml"><body><div>'
+    "<p>Hello world</p><p>Second line</p></div></body></tt>"
+)
+
+
+def _flac(tmp_path, tags=None, nome="faixa.flac"):
+    caminho = _flac_minimo(tmp_path / nome)
+    audio = FLAC(caminho)
+    for chave, valor in (tags or {}).items():
+        audio[chave] = [valor]
+    audio.save()
+    return caminho
+
+
+def _query(**kwargs):
+    dados = {
+        "artist": "PRISCILLA",
+        "track": "HIGH",
+        "album": "Álbum",
+        "duration": 132,
+        "isrc": "BRXXX2600001",
+        "upc": None,
+        "video_id": None,
+    }
+    dados.update(kwargs)
+    return LyricsQuery(**dados)
+
+
+def test_candidata_plain_e_misturada_nunca_passa():
+    query = _query()
+    assert _validar_candidata(LyricsCandidate(PLAIN, "Qobuz", False), query) is None
+    assert _validar_candidata(LyricsCandidate(PLAIN, "Qobuz", True), query) is None
+    misturada = _validar_candidata(
+        LyricsCandidate(f"plain solta\n{SYNC}\noutra plain", "Qobuz", True),
+        query,
+    )
+    assert misturada is not None
+    assert "plain solta" not in misturada.text
+    assert "outra plain" not in misturada.text
+    assert misturada.synchronized is True
+
+
+def test_traducao_plain_separada_nao_entra_e_mesmo_timestamp():
+    from ultra_core.letras.ttml import letra_de_ttml
+
+    estruturada = letra_de_ttml(TTML_SYNC, idioma_traducao="pt-BR")
+    candidata = LyricsCandidate(
+        "[00:01.00]Hello world\n[00:09.00]Olá mundo\n"
+        "[00:05.00]Second line\n[00:12.00]Segunda linha",
+        "LrcRed",
+        True,
+        language="en+pt",
+        bilingual=True,
+        translation_kind="humana",
+        estruturada=estruturada,
+    )
+    validada = _normalizar_candidata(candidata, _query(), word_sync=False)
+    assert validada is not None
+    assert "[00:01.00]Hello world\n[00:01.00]Olá mundo" in validada.text
+    assert "[00:05.00]Second line\n[00:05.00]Segunda linha" in validada.text
+    assert "<00:" not in validada.text
+
+    palavra = _normalizar_candidata(candidata, _query(), word_sync=True)
+    assert palavra is not None
+    assert "<00:01.00>Hello" in palavra.text
+    assert "[00:01.00]Olá mundo" in palavra.text
+
+
+def test_identidade_forte_vence_duracao_e_fraca_recusa():
+    forte = LyricsCandidate(
+        "[00:01.00]verso\n[02:28.00]último",
+        "LrcRed",
+        True,
+        isrc="BRXXX2600001",
+        duration=148,
+        track="HIGH",
+        artist="PRISCILLA",
+    )
+    assert _identidade_forte(forte, _query()) is True
+    assert _validar_candidata(forte, _query()) is not None
+
+    fraca = LyricsCandidate(
+        forte.text,
+        "LrcRed",
+        True,
+        isrc="",
+        duration=148,
+        track="HIGH",
+        artist="PRISCILLA",
+    )
+    assert _identidade_forte(fraca, _query()) is False
+    assert _validar_candidata(fraca, _query()) is None
+
+    isrc_diferente = LyricsCandidate(
+        forte.text,
+        "LrcRed",
+        True,
+        isrc="BRXXX2600002",
+        duration=148,
+        track="HIGH",
+        artist="PRISCILLA",
+    )
+    assert _validar_candidata(isrc_diferente, _query()) is None
+
+    versao_divergente = LyricsCandidate(
+        forte.text,
+        "LrcRed",
+        True,
+        isrc="BRXXX2600001",
+        duration=148,
+        track="HIGH (Live)",
+        artist="PRISCILLA",
+    )
+    assert _identidade_forte(versao_divergente, _query()) is False
+    assert _validar_candidata(versao_divergente, _query()) is None
+
+
+def _engine_lrcred(respostas, *, word_sync=False):
+    eng = LyricsEngine(
+        session=MagicMock(),
+        settings=SimpleNamespace(
+            only_synced_lyrics=False,
+            lyrics_translation_lang="pt-BR",
+            lyrics_word_sync=word_sync,
+        ),
+    )
+    assert eng.settings.only_synced_lyrics is True
+
+    def get(url, **kwargs):
+        resposta = MagicMock()
+        payload = respostas.get(url)
+        if payload is None:
+            resposta.status_code = 404
+            resposta.text = ""
+            resposta.json.return_value = {}
+        elif isinstance(payload, dict):
+            resposta.status_code = 200
+            resposta.text = ""
+            resposta.json.return_value = payload
+        else:
+            resposta.status_code = 200
+            resposta.text = payload
+            resposta.json.return_value = {}
+        return resposta
+
+    eng._extra_providers._get = get
+    return eng
+
+
+TTML_PRISCILLA = """<tt xmlns="http://www.w3.org/ns/ttml" xml:lang="en">
+<body><div><p begin="1.000" end="3.000">verso um</p>
+<p begin="148.000" end="150.000">último verso</p></div></body></tt>"""
+
+
+def test_lrcred_direto_isrc_forte_aceita_212_contra_228():
+    eng = _engine_lrcred({"https://lrc.red/s/BRXXX2600001.ttml": TTML_PRISCILLA})
+    candidata = eng._consultar_fonte("_provider_lrcred", _query(), None)
+    assert candidata is not None
+    assert candidata.source == "LrcRed"
+    assert "último verso" in candidata.text
+
+
+def test_lrcred_busca_forte_aceita_e_fraca_recusa():
+    busca_forte = {
+        "hits": [
+            {
+                "isrc": "BRXXX2600001",
+                "title": "HIGH",
+                "artist": "PRISCILLA",
+                "album": "Álbum",
+                "duration": 148,
+            }
+        ]
+    }
+    eng = _engine_lrcred(
+        {
+            "https://lrc.red/search.json": busca_forte,
+            "https://lrc.red/s/BRXXX2600001.ttml": TTML_PRISCILLA,
+        }
+    )
+    # Direto falharia sem a URL; aqui o direto existe e também é forte.
+    assert eng._provider_lrcred(_query()) is not None
+
+    busca_fraca = {
+        "hits": [
+            {
+                "isrc": "BRXXX2600009",
+                "title": "HIGH",
+                "artist": "PRISCILLA",
+                "album": "Álbum",
+                "duration": 148,
+            }
+        ]
+    }
+    eng = _engine_lrcred(
+        {
+            "https://lrc.red/search.json": busca_fraca,
+            "https://lrc.red/s/BRXXX2600009.ttml": TTML_PRISCILLA,
+        }
+    )
+    assert eng._provider_lrcred(_query(isrc=None)) is None
+
+
+def test_lrcred_ttml_plain_forte_recusa():
+    eng = _engine_lrcred({"https://lrc.red/s/BRXXX2600001.ttml": TTML_PLAIN})
+    assert eng._provider_lrcred(_query()) is None
+
+
+def test_existente_plain_sobe_com_sidecar_sincronizado_e_unsynced_sai(tmp_path):
+    caminho = _flac(
+        tmp_path,
+        {"LYRICS": PLAIN, "UNSYNCEDLYRICS": PLAIN, "LYRICS-PT": "Olá mundo"},
+    )
+    (tmp_path / "faixa.lrc").write_text(SYNC + "\n", encoding="utf-8")
+    estado = retro_tagger.inspect_existing_lyrics(str(caminho))
+    assert estado["is_synced"] is True
+    assert estado["has_plain"] is True
+    assert "UNSYNCEDLYRICS" in estado["plain_sources"]
+
+    alterou, _texto = conversao_lrc.converter_letra_existente(
+        str(caminho),
+        formato="lrc",
+        local="embutida",
+        word_sync=False,
+        only_synced=False,
+    )
+    assert alterou is True
+    audio = FLAC(str(caminho))
+    assert audio["LYRICS"][0] == SYNC
+    assert "UNSYNCEDLYRICS" not in audio
+    # Campo plain sem substituta sincronizada fica intocado.
+    assert audio["LYRICS-PT"][0] == "Olá mundo"
+    # Idempotente.
+    alterou2, _ = conversao_lrc.converter_letra_existente(
+        str(caminho), formato="lrc", local="embutida", only_synced=False
+    )
+    assert alterou2 is False
+
+
+def test_sem_sincronizada_nada_grava_nem_apaga(tmp_path):
+    caminho = _flac(tmp_path, {"LYRICS": PLAIN, "UNSYNCEDLYRICS": PLAIN})
+    (tmp_path / "faixa.lrc").write_text(PLAIN + "\n", encoding="utf-8")
+    (tmp_path / "faixa.ttml").write_text(TTML_PLAIN, encoding="utf-8")
+    alterou, texto = conversao_lrc.converter_letra_existente(
+        str(caminho), formato="ambos", local="ambos", only_synced=False
+    )
+    assert (alterou, texto) == (False, "")
+    audio = FLAC(str(caminho))
+    assert audio["LYRICS"][0] == PLAIN
+    assert audio["UNSYNCEDLYRICS"][0] == PLAIN
+    assert (tmp_path / "faixa.lrc").read_text(encoding="utf-8") == PLAIN + "\n"
+    assert (tmp_path / "faixa.ttml").read_text(encoding="utf-8") == TTML_PLAIN
+
+
+def test_ttml_plain_sobe_para_sincronizado_e_word_sync(tmp_path):
+    caminho = _flac(
+        tmp_path,
+        {"LYRICS": PLAIN, "LYRICS_TTML": TTML_PLAIN},
+    )
+    (tmp_path / "faixa.ttml").write_text(TTML_SYNC, encoding="utf-8")
+    alterou, _texto = conversao_lrc.converter_letra_existente(
+        str(caminho),
+        formato="ambos",
+        local="ambos",
+        word_sync=True,
+        idioma_alvo="pt",
+        only_synced=False,
+    )
+    assert alterou is True
+    audio = FLAC(str(caminho))
+    assert "<00:01.00>Hello" in audio["LYRICS"][0]
+    assert "[00:01.00]Olá mundo" in audio["LYRICS"][0]
+    assert "begin=" in audio["LYRICS_TTML"][0]
+    assert "<00:01.00>Hello" in (tmp_path / "faixa.lrc").read_text(encoding="utf-8")
+
+
+def test_word_sync_false_tira_palavra_e_true_sobe_do_ttml(tmp_path):
+    caminho = _flac(tmp_path, {"LYRICS": SYNC, "LYRICS_TTML": TTML_SYNC})
+    alterou, _ = conversao_lrc.converter_letra_existente(
+        str(caminho), formato="lrc", local="embutida", word_sync=True
+    )
+    assert alterou is True
+    assert "<00:01.00>Hello" in FLAC(str(caminho))["LYRICS"][0]
+
+    alterou, _ = conversao_lrc.converter_letra_existente(
+        str(caminho), formato="lrc", local="embutida", word_sync=False
+    )
+    assert alterou is True
+    assert "<00:" not in FLAC(str(caminho))["LYRICS"][0]
+
+
+def test_deliver_plain_nao_grava_e_settings_false_forcado(tmp_path):
+    caminho = _flac(tmp_path, {"LYRICS": PLAIN})
+    settings = QobuzDLSettings(only_synced_lyrics=False)
+    assert settings.only_synced_lyrics is True
+    eng = LyricsEngine(session=MagicMock(), settings=settings)
+    resultado = {"success": True, "synchronized": True}
+    assert (
+        eng._deliver(
+            str(caminho),
+            LyricsCandidate(PLAIN, "Qobuz", False),
+            resultado,
+        )
+        is False
+    )
+    assert resultado["success"] is False
+    assert FLAC(str(caminho))["LYRICS"][0] == PLAIN
+
+
+def test_extract_qobuz_remove_plain_original_e_traducao():
+    eng = LyricsEngine(session=MagicMock(), settings=QobuzDLSettings())
+    extraido = eng.extract_qobuz_lyrics(
+        {
+            "original": {
+                "lang": "en",
+                "lines": [{"start": 1000, "line": "Hello world"}],
+            }
+        },
+        {
+            "translation": {
+                "lang": "pt",
+                "lines": [{"line": "Olá mundo sem tempo"}],
+            }
+        },
+    )
+    assert extraido["plain"] == ""
+    assert "Hello world" in extraido["synced"]
+    assert extraido["translations"] == []

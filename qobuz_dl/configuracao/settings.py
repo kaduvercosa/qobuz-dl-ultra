@@ -250,21 +250,52 @@ def _merge_bool_opt_in(arguments, dest, config_value):
 
 
 def resolver_only_synced_lyrics(arguments, config, section) -> bool:
-    """``only_synced_lyrics`` efetivo: padrão ``true`` (2026-12-26).
+    """``only_synced_lyrics`` efetivo: sempre ``true`` (regra absoluta).
 
-    Precedência: ``--no-only-synced-lyrics`` desliga na sessão,
-    ``--only-synced-lyrics`` liga na sessão, senão vale o
-    ``config.ini`` -- e, sem a chave no arquivo, o padrão é ligado.
-    ``false`` explícito no config é respeitado na configuração
-    (completar/assistente nunca sobrescrevem); mesmo desligado, a
-    cascata atual do núcleo continua gravando só letra
-    sincronizada, sem prometer letra plana.
+    Só letra sincronizada entra, em qualquer modo/flag: um
+    ``only_synced_lyrics = false`` antigo no ``config.ini`` e a flag
+    legada ``--no-only-synced-lyrics`` são aceitos por
+    compatibilidade, mas NÃO reabrem letra plana/TTML sem tempos.
+    Sem sincronizada, nada de letra é gravado e a existente não é
+    apagada/rebaixada; plain existente só sai por upgrade seguro
+    para sincronizada no mesmo destino.
     """
-    return _merge_bool_opt_in(
-        arguments,
-        "only_synced_lyrics",
-        config.getboolean(section, "only_synced_lyrics", fallback=True),
-    )
+    return True
+
+
+def _bool_config(valor: Any, padrao: bool = False) -> bool:
+    """Bool de kwarg/config sem ``"false"`` virar True por ser texto."""
+    if isinstance(valor, bool):
+        return valor
+    if valor is None:
+        return padrao
+    if isinstance(valor, (int, float)):
+        return bool(valor)
+    texto = str(valor).strip().lower()
+    if texto in {"true", "1", "yes", "on", "sim"}:
+        return True
+    if texto in {"false", "0", "no", "off", "nao", "não", ""}:
+        return False
+    return padrao
+
+
+def resolver_lyrics_word_sync(arguments, config, section) -> bool:
+    """``lyrics_word_sync`` efetivo: flag da sessão > config > ``false``.
+
+    ``false`` (padrão) entrega LRC linha por linha (Neutron);
+    ``true`` preserva a sincronização palavra por palavra quando a
+    fonte oferece, com a tradução no mesmo timestamp da linha.
+    Vale igual no download, no ``lyrics`` retroativo e no ``watch``
+    (que montam settings à mão e antes perdiam a chave do config).
+    """
+    if getattr(arguments, "no_lyrics_word_sync", False):
+        return False
+    if getattr(arguments, "lyrics_word_sync", False):
+        return True
+    try:
+        return bool(config.getboolean(section, "lyrics_word_sync", fallback=False))
+    except Exception:
+        return _bool_config(config.get(section, "lyrics_word_sync", fallback="false"))
 
 
 # # Estado imutável por convenção durante uma operação; downloader e tagging leem estes atributos.
@@ -563,11 +594,11 @@ class QobuzDLSettings:
         # adaptativo de downloads simultâneos (opcional).
         self.pipeline = bool(kwargs.get("pipeline", True))
         self.adaptive_workers = bool(kwargs.get("adaptive_workers", False))
-        # Padrão ligado: só letra sincronizada (plana/TTML sem
-        # tempos descartada; existente preservada). False só por
-        # escolha explícita (config/flag/kwarg).
-        self.only_synced_lyrics = bool(kwargs.get("only_synced_lyrics", True))
-        self.lyrics_word_sync = kwargs.get("lyrics_word_sync", False)
+        # Regra absoluta: só letra sincronizada (plana/TTML sem
+        # tempos descartada; existente preservada sem sincronizada).
+        # Kwarg/config/flag ``false`` antigo não reabre plain.
+        self.only_synced_lyrics = True
+        self.lyrics_word_sync = _bool_config(kwargs.get("lyrics_word_sync", False))
         # Opt-in: só traduz automaticamente (Google web não oficial)
         # quando ligado explicitamente; padrão desligado.
         self.lyrics_auto_translation = bool(
@@ -895,20 +926,16 @@ class QobuzDLSettings:
             "fetch_translation": config.getboolean(
                 section, "fetch_translation", fallback=True
             ),
-            # only_synced_lyrics: padrão true (só sincronizada;
+            # only_synced_lyrics: regra absoluta (só sincronizada;
             # plana/TTML sem tempos descartada, existente
-            # preservada). False explícito no config/flag é
-            # respeitado na configuração, mas a cascata atual do
-            # núcleo continua só sincronizada mesmo desligado.
+            # preservada sem sincronizada). False antigo no
+            # config/flag legada não reabre plain.
             "only_synced_lyrics": resolver_only_synced_lyrics(
                 arguments, config, section
             ),
-            # # --lyrics-word-sync liga o LRC por palavra (fonte BiniLyrics).
-            "lyrics_word_sync": _merge_bool_opt_in(
-                arguments,
-                "lyrics_word_sync",
-                config.getboolean(section, "lyrics_word_sync", fallback=False),
-            ),
+            # lyrics_word_sync: false = linha por linha (padrão);
+            # true = palavra por palavra, tradução no mesmo timestamp.
+            "lyrics_word_sync": resolver_lyrics_word_sync(arguments, config, section),
             # --lyrics-auto-translation liga só nesta sessão; senão vale
             # lyrics_auto_translation do config.ini (padrão false).
             "lyrics_auto_translation": _merge_bool_opt_in(

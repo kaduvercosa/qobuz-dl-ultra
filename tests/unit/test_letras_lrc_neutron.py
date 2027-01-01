@@ -670,11 +670,12 @@ def test_hooks_aceitam_assinaturas_antigas_do_ultra_core(monkeypatch):
     monkeypatch.setattr(CoreLyricsEngine, "_candidata_melhor", candidata_antiga)
     monkeypatch.setattr(CoreLyricsEngine, "_candidata_final_melhor", final_antiga)
     engine = _engine()
-    candidata = SimpleNamespace(synchronized=False, bilingual=False)
+    candidata = SimpleNamespace(synchronized=True, bilingual=False, text=MONO)
 
     assert engine._provedor_pode_melhorar("_provider_test", 2, "nenhuma", True)
-    assert engine._candidata_melhor(candidata, "_provider_test", 2, "nenhuma", True)
-    assert engine._candidata_final_melhor(candidata, 2, "nenhuma", True)
+    # Tipo atual desconhecido: decisão delegada ao hook do núcleo.
+    assert engine._candidata_melhor(candidata, "_provider_test", 2, "", True)
+    assert engine._candidata_final_melhor(candidata, 2, "", True)
     assert [chamada[0] for chamada in chamadas] == ["provedor", "candidata", "final"]
 
 
@@ -699,12 +700,16 @@ def test_hooks_preservam_forcar_quando_o_ultra_core_suporta(monkeypatch):
     monkeypatch.setattr(CoreLyricsEngine, "_candidata_melhor", candidata_nova)
     monkeypatch.setattr(CoreLyricsEngine, "_candidata_final_melhor", final_nova)
     engine = _engine()
-    candidata = SimpleNamespace(synchronized=False, bilingual=False)
+    candidata = SimpleNamespace(synchronized=True, bilingual=False, text=MONO)
 
     assert engine._provedor_pode_melhorar("_provider_test", 2, "nenhuma", True)
     assert engine._candidata_melhor(candidata, "_provider_test", None, "nenhuma", True)
     assert engine._candidata_final_melhor(candidata, None, "nenhuma", True)
     assert chamadas == [("provedor", True), ("candidata", True), ("final", True)]
+    # Plain nunca vence, mesmo com hook do núcleo dizendo sim.
+    plain = SimpleNamespace(synchronized=False, bilingual=False, text="plain")
+    assert not engine._candidata_melhor(plain, "_provider_test", None, "nenhuma", True)
+    assert not engine._candidata_final_melhor(plain, None, "nenhuma", True)
 
 
 # ------------------------------------------------------------------ retroativo

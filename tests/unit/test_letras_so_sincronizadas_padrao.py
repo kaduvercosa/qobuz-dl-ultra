@@ -1,12 +1,11 @@
-"""``only_synced_lyrics = true`` como padrão (decisão de 2026-12-26).
+"""Regra absoluta: só letra sincronizada, nunca plain.
 
-Só letra sincronizada entra: plana/TTML sem tempos é descartada e
-letra existente não é apagada/rebaixada. ``false`` explícito no
-config.ini (ou ``--no-only-synced-lyrics`` na sessão) é respeitado
-na configuração e nunca sobrescrito pelo completar/assistente;
-mesmo desligado, a cascata atual do núcleo continua gravando só
-sincronizada (desligar não promete letra plana). Tradução
-automática/formato/local/word-sync não mudam nesta fatia.
+``only_synced_lyrics=false`` antigo no config.ini, kwarg ou
+``--no-only-synced-lyrics`` legado não reabre plain em nenhum
+modo/flag/existente/sidecar/UNSYNCED; sem sincronizada nada de
+letra é gravado e a existente não é apagada/rebaixada. Plain
+existente só sai por upgrade seguro, quando a sincronizada entra
+no mesmo destino escolhido.
 """
 
 import argparse
@@ -49,17 +48,17 @@ def test_padrao_ligado_settings_e_sem_chave_no_config():
 
 
 @pytest.mark.unit
-def test_false_explicito_respeitado_e_flags_da_sessao():
-    assert QobuzDLSettings(only_synced_lyrics=False).only_synced_lyrics is False
-    assert _settings(only_synced_lyrics="false").only_synced_lyrics is False
+def test_false_antigo_e_flag_legada_nao_reabrem_plain():
+    assert QobuzDLSettings(only_synced_lyrics=False).only_synced_lyrics is True
+    assert _settings(only_synced_lyrics="false").only_synced_lyrics is True
     assert _settings(only_synced_lyrics="true").only_synced_lyrics is True
-    # --only-synced-lyrics liga na sessão mesmo com false no config.
     args = argparse.Namespace(only_synced_lyrics=True)
     assert _settings(args, only_synced_lyrics="false").only_synced_lyrics is True
-    # --no-only-synced-lyrics desliga na sessão (padrão e true explícito).
+    # --no-only-synced-lyrics é legado aceito, sem efeito.
     args = argparse.Namespace(no_only_synced_lyrics=True)
-    assert _settings(args).only_synced_lyrics is False
-    assert _settings(args, only_synced_lyrics="true").only_synced_lyrics is False
+    assert _settings(args).only_synced_lyrics is True
+    assert _settings(args, only_synced_lyrics="true").only_synced_lyrics is True
+    assert _settings(args, only_synced_lyrics="false").only_synced_lyrics is True
 
 
 @pytest.mark.unit
@@ -86,7 +85,7 @@ def test_parser_e_completion_expoem_as_flags():
 
 
 @pytest.mark.unit
-def test_tabela_completar_acrescenta_true_e_preserva_false():
+def test_tabela_completar_acrescenta_true_e_false_antigo_ignorado_na_leitura():
     assert config_padroes.CONFIG_PADROES["only_synced_lyrics"] == "true"
     chave = config_padroes.TABELA["only_synced_lyrics"]
     assert chave.padrao == "true"
@@ -108,17 +107,19 @@ def test_tabela_completar_acrescenta_true_e_preserva_false():
 
 
 @pytest.mark.unit
-def test_preferencia_mostra_true_sem_chave_e_false_explicito():
+def test_preferencia_so_true_regra_absoluta():
     itens = [i for i in config_cmd._PREFERENCIAS if i["chave"] == "only_synced_lyrics"]
     assert len(itens) == 1
-    assert itens[0]["opcoes"][0] == ("true", "Sim")
+    assert itens[0]["opcoes"] == (("true", "Sim (sempre)"),)
+    assert "regra absoluta" in itens[0]["rotulo"]
     assert config_cmd._valor_atual(_config(), "qobuz", "only_synced_lyrics") == "true"
     cfg = _config(only_synced_lyrics="false")
-    assert config_cmd._valor_atual(cfg, "qobuz", "only_synced_lyrics") == "false"
+    assert config_cmd._valor_atual(cfg, "qobuz", "only_synced_lyrics") == "true"
+    assert config_cmd.OPCOES_COM_LISTA["only_synced_lyrics"] == ("true",)
 
 
 @pytest.mark.unit
-def test_assistente_padrao_true_e_false_explicito_preservado(tmp_path):
+def test_assistente_normaliza_false_antigo_para_true(tmp_path):
     caminho = tmp_path / "config.ini"
     caminho.write_text("[qobuz]\n", encoding="utf-8")
     estado = assistente._carregar_estado(str(caminho))
@@ -128,9 +129,9 @@ def test_assistente_padrao_true_e_false_explicito_preservado(tmp_path):
 
     caminho.write_text("[qobuz]\nonly_synced_lyrics = false\n", encoding="utf-8")
     estado = assistente._carregar_estado(str(caminho))
-    assert estado.so_sincronizadas is False
+    assert estado.so_sincronizadas is True
     assistente._aplicar_respostas(estado)
-    assert estado.get("only_synced_lyrics") == "false"
+    assert estado.get("only_synced_lyrics") == "true"
 
 
 @pytest.mark.unit
@@ -142,7 +143,9 @@ def test_doctor_mostra_o_efetivo(tmp_path):
 
     caminho.write_text("[qobuz]\nonly_synced_lyrics = false\n", encoding="utf-8")
     detalhes = [c.detail for c in doctor.check_config(str(caminho))]
-    assert any("only_synced_lyrics=false" in d for d in detalhes)
+    assert any("only_synced_lyrics=true" in d for d in detalhes)
+    assert any("false antigo ignorado" in d for d in detalhes)
+    assert not any("only_synced_lyrics=false" in d for d in detalhes)
 
 
 @pytest.mark.unit

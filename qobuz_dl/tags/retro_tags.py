@@ -1212,6 +1212,43 @@ def changed_tag_keys(before_text, after_text) -> list:
     ]
 
 
+def _sinal_letra_plain(tags: Any) -> Any:
+    """``Par`` quando há letra plain gravada (tags só sinaliza).
+
+    Regra absoluta: plain nunca é gravada de novo pelo ``tags`` nem
+    apagada sem substituta sincronizada; quem faz o upgrade seguro
+    é o ``lyrics``. Sinaliza principal/UNSYNCED/campo plain.
+    """
+    if not isinstance(tags, dict):
+        return None
+    from qobuz_dl.letras.conversao_lrc import linhas_lrc
+
+    def _valor(chave: str) -> str:
+        bruto = tags.get(chave)
+        if isinstance(bruto, (list, tuple)):
+            bruto = bruto[0] if bruto else ""
+        return str(bruto or "").strip()
+
+    fontes = []
+    if _valor("LYRICS") and not linhas_lrc(_valor("LYRICS")):
+        fontes.append("principal")
+    if _valor("UNSYNCEDLYRICS") and not linhas_lrc(_valor("UNSYNCEDLYRICS")):
+        fontes.append("UNSYNCEDLYRICS")
+    for chave in tags:
+        nome = str(chave).upper()
+        if nome.startswith("LYRICS-") and _valor(nome) and not linhas_lrc(_valor(nome)):
+            fontes.append(f"campo {nome}")
+    if not fontes:
+        return None
+    return ui.Par(
+        "Letra",
+        "plain gravada ("
+        + ", ".join(fontes)
+        + "): rode `lyrics` p/ upgrade seguro p/ sincronizada; "
+        "o `tags` não apaga sem substituta",
+    )
+
+
 def _sinal_letra_fora_do_alvo(tags: Any, settings: Any) -> Any:
     """``Par`` de aviso quando a letra gravada está fora do alvo.
 
@@ -1542,6 +1579,8 @@ def _dicionario_offline(antes, settings, caminho=None):
     # (remover_chaves em `_normalizar_offline`), como no download/retag.
     removidas = set(metadata._chaves_removidas_por_toggle(settings))
     bruto: dict[str, Any] = {}
+    from qobuz_dl.letras.conversao_lrc import linhas_lrc as _linhas_lrc
+
     for chave, valores in antes.items():
         if (
             chave not in _CAMPOS_NORMALIZADOS_OFFLINE
@@ -1549,6 +1588,13 @@ def _dicionario_offline(antes, settings, caminho=None):
             or chave in removidas
         ):
             continue
+        if chave in ("LYRICS", "UNSYNCEDLYRICS"):
+            texto_letra = str(valores[0] or "") if valores else ""
+            if texto_letra.strip() and not _linhas_lrc(texto_letra):
+                # Plain existente: preservada intacta (não mencionada
+                # = núcleo não toca), nunca regravada como letra
+                # válida nem apagada sem substituta sincronizada.
+                continue
         if chave == "COMMENT":
             bruto[chave] = _comentario.forcar_ordem_canonica_comentario(
                 "\n".join(str(valor) for valor in valores)
@@ -2446,8 +2492,11 @@ async def _retag_directory_impl(
                         *(
                             [sinal]
                             if (
-                                sinal := _sinal_letra_fora_do_alvo(
-                                    resultado["after_text"], settings
+                                sinal := (
+                                    _sinal_letra_plain(resultado["after_text"])
+                                    or _sinal_letra_fora_do_alvo(
+                                        resultado["after_text"], settings
+                                    )
                                 )
                             )
                             is not None
@@ -2955,7 +3004,9 @@ async def _retag_directory_impl(
             detalhes += _cover_detail_lines(
                 cover_outcome, cover_source, cover_status, ap.largura
             )
-            sinal_letra = _sinal_letra_fora_do_alvo(after_text, settings)
+            sinal_letra = _sinal_letra_plain(after_text) or _sinal_letra_fora_do_alvo(
+                after_text, settings
+            )
             if sinal_letra is not None:
                 detalhes.append(sinal_letra)
             # Progresso antes do bloco: o arquivo já foi gravado; se o

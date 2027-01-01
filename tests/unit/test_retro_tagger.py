@@ -209,6 +209,15 @@ class TestInspectExistingLyricsFlac:
             "ttml_only": False,
             "campo_traducao": "",
             "language": None,
+            "has_synced": False,
+            "synced_content": "",
+            "has_plain": False,
+            "plain_sources": [],
+            "plain_content": "",
+            "unsynced_plain": False,
+            "campo_plain": False,
+            "sidecar_plain": False,
+            "ttml_plain": False,
         }
 
 
@@ -234,9 +243,11 @@ class TestInspectExistingLyricsIsSynced:
         resultado = inspect_existing_lyrics(str(tmp_path / "faixa.flac"))
         assert resultado["is_synced"] is False
 
-    def test_lrc_ao_lado_nao_torna_sincronizada_uma_letra_embutida_simples(
+    def test_lrc_sincronizado_vence_embutida_plain_p_upgrade(
         self, monkeypatch, tmp_path
     ):
+        # Regra absoluta: sincronizada local vence plain embutida;
+        # plain fica exposta separadamente p/ upgrade seguro.
         monkeypatch.setattr(
             retro_tagger, "FLAC", lambda path: _FakeFLAC(LYRICS=[_PLACEHOLDER])
         )
@@ -245,7 +256,9 @@ class TestInspectExistingLyricsIsSynced:
         (tmp_path / "faixa.lrc").write_text(self._SYNC, encoding="utf-8")
         resultado = inspect_existing_lyrics(str(caminho))
         assert resultado["lrc_exists"] is True
-        assert resultado["is_synced"] is False
+        assert resultado["is_synced"] is True
+        assert resultado["has_plain"] is True
+        assert resultado["content"] == self._SYNC
 
     def test_so_arquivo_lrc_com_marcas_de_tempo(self, monkeypatch, tmp_path):
         monkeypatch.setattr(retro_tagger, "FLAC", lambda path: _FakeFLAC())
