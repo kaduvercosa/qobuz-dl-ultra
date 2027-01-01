@@ -35,6 +35,7 @@ from __future__ import annotations
 import logging
 import os
 import re
+import unicodedata
 import xml.etree.ElementTree as ET
 from collections import Counter
 from dataclasses import replace
@@ -873,7 +874,10 @@ def _mesclar_traducao_ttml(
             # Pontuação/caixa divergentes não descartam a mesclagem
             # (perderia os tempos por palavra dos versos certos).
             normalizar = lambda texto: re.sub(
-                r"[^\w]+", " ", texto.lower(), flags=re.UNICODE
+                r"[^\w\u0300-\u036f\u3099\u309a]+",
+                " ",
+                unicodedata.normalize("NFC", texto).lower(),
+                flags=re.UNICODE,
             ).strip()
             if not normalizar(original) or normalizar(texto_verso) != normalizar(
                 original

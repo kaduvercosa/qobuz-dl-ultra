@@ -674,3 +674,18 @@ def test_mesclar_ttml_japones_relogios_diferentes():
     )
     assert 'for="L1">assim' in gravado
     assert 'for="L2">vamos' in gravado
+
+
+def test_mesclar_ttml_unicode_nfc():
+    from qobuz_dl.letras.conversao_lrc import _mesclar_traducao_ttml
+
+    base = (
+        '<tt xmlns="http://www.w3.org/ns/ttml" xml:lang="ja"><body><div>'
+        '<p begin="1.000" end="3.000" xml:id="L1">'
+        '<span begin="1.000" end="2.000">ありがとうね</span></p>'
+        "<p>sem tempo</p></div></body></tt>"
+    )
+    decomposto = "ありか\u3099とうね"
+    gravado = _mesclar_traducao_ttml(base, [(1000, decomposto, "obrigado")], "pt")
+    assert 'for="L1">obrigado' in gravado
+    assert '<span begin="1.000"' in gravado
