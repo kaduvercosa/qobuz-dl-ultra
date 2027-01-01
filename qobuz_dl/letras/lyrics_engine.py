@@ -1147,18 +1147,31 @@ class LyricsEngine(_nucleo.LyricsEngine):
                     for idioma, valores in (documento.translations or {}).items()
                     if valores
                 ]
-                tipo = (
-                    "automatica"
-                    if traducoes and translation_is_automatic(documento, traducoes[0])
-                    else "humana"
-                    if traducoes
-                    else "nenhuma"
-                )
-                classe = self._penalidade(
-                    traducoes[0] if traducoes else "",
-                    tipo,
-                    original=str(documento.language or ""),
-                )
+                # Documento multilíngue: vale a melhor tradução
+                # (PT humana pode ser a segunda, após alemão).
+                opcoes = [
+                    (
+                        self._penalidade(
+                            idioma,
+                            "automatica"
+                            if translation_is_automatic(documento, idioma)
+                            else "humana",
+                            original=str(documento.language or ""),
+                        ),
+                        "automatica"
+                        if translation_is_automatic(documento, idioma)
+                        else "humana",
+                    )
+                    for idioma in traducoes
+                ] or [
+                    (
+                        self._penalidade(
+                            "", "nenhuma", original=str(documento.language or "")
+                        ),
+                        "nenhuma",
+                    )
+                ]
+                classe, tipo = min(opcoes)
                 if classe < classe_reserva:
                     protegidos.add(destino_ttml)
                     break
@@ -1167,7 +1180,7 @@ class LyricsEngine(_nucleo.LyricsEngine):
                     rank = lyrics_source_rank(
                         marca.group(1).strip() if marca else "",
                         bilingual=bool(traducoes),
-                        translation_kind=tipo if traducoes else "",
+                        translation_kind=tipo,
                     )
                     if rank is None or rank_reserva is None or rank <= rank_reserva:
                         protegidos.add(destino_ttml)

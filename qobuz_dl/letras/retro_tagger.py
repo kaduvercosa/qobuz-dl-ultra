@@ -259,6 +259,33 @@ def _idioma_alvo_presente(alvo: str, existentes: set[str]) -> bool:
     return False
 
 
+def _melhor_traducao_ttml(documento: Any) -> tuple[str, str] | None:
+    """Melhor tradução de um TTML multilíngue (idioma, tipo).
+
+    PT humana pode ser a segunda tradução (após alemão): ler só a
+    primeira rebaixava o documento e autorizava sobrescrita.
+    """
+    from qobuz_dl.letras.binilyrics import translation_is_automatic
+
+    original = str(documento.language or "").strip().lower()
+    opcoes = []
+    for idioma, textos in (documento.translations or {}).items():
+        if not textos:
+            continue
+        tipo = "automatica" if translation_is_automatic(documento, idioma) else "humana"
+        opcoes.append(
+            (
+                _penalidade_hierarquia(f"{original}+{idioma}", tipo, True, "pt", True),
+                str(idioma),
+                tipo,
+            )
+        )
+    if not opcoes:
+        return None
+    _classe, idioma, tipo = min(opcoes)
+    return idioma, tipo
+
+
 def inspect_existing_lyrics(file_path: str) -> dict:
     """
     Inspeciona letras embutidas e sidecars .lrc/.ttml/.txt, sem modificar.
@@ -418,15 +445,11 @@ def inspect_existing_lyrics(file_path: str) -> dict:
                 lyrics_content = to_line_lrc(documento).strip()
                 if not embedded_lang and documento.language:
                     embedded_lang = str(documento.language).strip().lower() or None
-                traducoes = [
-                    idioma
-                    for idioma, textos in (documento.translations or {}).items()
-                    if textos
-                ]
-                if traducoes:
+                melhor = _melhor_traducao_ttml(documento)
+                if melhor:
                     ttml_bilingue = True
                     if embedded_lang and "+" not in embedded_lang:
-                        embedded_lang = f"{embedded_lang}+{traducoes[0].lower()}"
+                        embedded_lang = f"{embedded_lang}+{melhor[0].lower()}"
         except Exception as e:
             logger.debug(f"Falha ao ler TTML existente de {file_path}: {e}")
     has_lyrics = bool(lyrics_content)
@@ -552,18 +575,13 @@ def inspect_existing_lyrics(file_path: str) -> dict:
                 texto_ttml_sidecar = f.read()
             from qobuz_dl.letras.binilyrics import (
                 parse_ttml,
-                translation_is_automatic,
             )
 
             documento_sidecar = parse_ttml(texto_ttml_sidecar)
-            traducoes_sidecar = [
-                idioma
-                for idioma, textos in (documento_sidecar.translations or {}).items()
-                if textos
-            ]
+            melhor_sidecar = _melhor_traducao_ttml(documento_sidecar)
             idioma_ttml = str(documento_sidecar.language or "").strip().lower()
-            if traducoes_sidecar and "+" not in idioma_ttml:
-                idioma_ttml = f"{idioma_ttml}+{traducoes_sidecar[0].lower()}"
+            if melhor_sidecar and "+" not in idioma_ttml:
+                idioma_ttml = f"{idioma_ttml}+{melhor_sidecar[0].lower()}"
             marca_fonte = re.search(
                 r"<!--\s*ultra-core:fonte=(.*?)\s*-->", texto_ttml_sidecar
             )
@@ -571,13 +589,8 @@ def inspect_existing_lyrics(file_path: str) -> dict:
                 texto_ttml_sidecar,
                 idioma_ttml or None,
                 marca_fonte.group(1).strip() if marca_fonte else None,
-                bool(traducoes_sidecar),
-                "automatica"
-                if traducoes_sidecar
-                and translation_is_automatic(documento_sidecar, traducoes_sidecar[0])
-                else "humana"
-                if traducoes_sidecar
-                else "",
+                bool(melhor_sidecar),
+                melhor_sidecar[1] if melhor_sidecar else "",
                 detectar=False,
             )
             if destinos_letra["ttml"] is not None:

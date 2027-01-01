@@ -758,3 +758,64 @@ def test_ambos_embutido_protegido_arquivo_melhora(tmp_path):
     ttml_embutido = FLAC(caminho)["LYRICS_TTML"][0]
     assert "ola mundo" in ttml_embutido and "hello" not in ttml_embutido
     assert "hello world" in (tmp_path / "faixa.ttml").read_text(encoding="utf-8")
+
+
+def test_ambos_ttml_multilingue_pt_segunda_preservado(tmp_path):
+    # .ttml com alemão primeiro e PT humana depois: a reserva EN
+    # não substitui o arquivo (vale a melhor tradução).
+    from mutagen.flac import FLAC
+
+    caminho, motor = _motor_ambos(tmp_path, "ambos")
+    ttml_pt = (
+        '<tt xmlns="http://www.w3.org/ns/ttml" '
+        'xmlns:itunes="http://music.apple.com/lyric-ttml-internal" '
+        'xml:lang="es"><head><metadata>'
+        '<iTunesMetadata xmlns="http://music.apple.com/lyric-ttml-internal">'
+        "<translations>"
+        '<translation type="subtitle" xml:lang="pt-BR">'
+        '<text for="L1">ola mundo</text></translation>'
+        "</translations></iTunesMetadata></metadata></head>"
+        '<body><div><p begin="00:01.000" end="00:04.000" '
+        'itunes:key="L1">hola mundo</p></div></body></tt>'
+    )
+    audio = FLAC(caminho)
+    audio["LYRICS"] = [_bil(_ES, _EN)]
+    audio["LYRICS_LANG"] = ["es+en"]
+    audio["LYRICS_BILINGUAL"] = ["1"]
+    audio["LYRICS_SOURCE"] = ["BiniLyrics"]
+    audio["LYRICS_TTML"] = [ttml_pt]
+    audio.save()
+    ttml_arquivo = (
+        '<tt xmlns="http://www.w3.org/ns/ttml" '
+        'xmlns:itunes="http://music.apple.com/lyric-ttml-internal" '
+        'xml:lang="es"><head><metadata>'
+        '<iTunesMetadata xmlns="http://music.apple.com/lyric-ttml-internal">'
+        "<translations>"
+        '<translation type="subtitle" xml:lang="de">'
+        '<text for="L1">hallo welt</text></translation>'
+        '<translation type="subtitle" xml:lang="pt-BR">'
+        '<text for="L1">ola mundo</text></translation>'
+        "</translations></iTunesMetadata></metadata></head>"
+        '<body><div><p begin="00:01.000" end="00:04.000" '
+        'itunes:key="L1">hola mundo</p></div></body></tt>'
+    )
+    (tmp_path / "faixa.ttml").write_text(ttml_arquivo, encoding="utf-8")
+    from qobuz_dl.letras import retro_tagger
+
+    estado = retro_tagger.inspect_existing_lyrics(str(caminho))
+    assert estado["destinos_letra"]["ttml"]["language"] == "es+pt-br"
+    resultado = motor.fetch_and_inject(
+        str(caminho),
+        "Artista",
+        "Faixa",
+        "Album",
+        lyrics_format="ambos",
+        lyrics_location="ambos",
+        better_than=4,
+        current_translation_kind="humana",
+        current_language="es+en",
+        forcar=True,
+    )
+    assert resultado["success"] is True
+    arquivo_final = (tmp_path / "faixa.ttml").read_text(encoding="utf-8")
+    assert "ola mundo" in arquivo_final and "hello" not in arquivo_final
