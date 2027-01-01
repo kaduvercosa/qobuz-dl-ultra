@@ -724,3 +724,51 @@ def test_mp3_juntas_force_uslt_duplicata_com_alternativa_txxx(tmp_path):
     assert uslt == [JUNTAS]
     campo = audio.getall("TXXX:LYRICS-PT")
     assert campo and campo[0].text == [ALTERNATIVA]
+
+
+def test_mp3_campo_word_para_linha_preserva_alternativa_uslt(tmp_path):
+    caminho = str(tmp_path / "faixa.mp3")
+    with open(caminho, "wb") as arquivo:
+        arquivo.write(b"\xff\xfb\x90\x00" + b"\x00" * 417)
+    word = "[00:01.00]<00:01.00>Olá <00:01.50>mundo\n[00:05.00]Segunda linha\n"
+    audio = ID3()
+    audio.add(USLT(encoding=3, lang="eng", desc="", text=ORIGINAL))
+    audio.add(USLT(encoding=3, lang="por", desc="automatica", text=word))
+    manual_word = (
+        "[00:01.00]<00:01.00>Olá, <00:01.50>mundo!\n[00:05.00]Outra segunda linha\n"
+    )
+    audio.add(USLT(encoding=3, lang="por", desc="manual", text=manual_word))
+    audio.add(TXXX(encoding=3, desc="LYRICS_LANG", text=["en+pt"]))
+    audio.save(caminho)
+    _converter(caminho, layout="separadas")
+    textos = [str(frame.text) for frame in ID3(caminho).getall("USLT")]
+    assert manual_word in textos
+    assert any("Olá mundo" in texto and "<" not in texto for texto in textos)
+
+
+def test_separadas_sem_idioma_conflito_ttml_nao_migra(tmp_path):
+    juntas_es = (
+        "[00:01.00]Hello world\n[00:01.00]Hola mundo\n"
+        "[00:05.00]Second line\n[00:05.00]Segunda línea\n"
+    )
+    ttml = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<tt xmlns="http://www.w3.org/ns/ttml" '
+        'xmlns:itunes="http://music.apple.com/lyric-ttml-internal" '
+        'xml:lang="en"><head><metadata>'
+        '<iTunesMetadata xmlns="http://music.apple.com/lyric-ttml-internal">'
+        '<translations><translation xml:lang="pt-BR" type="subtitle">'
+        '<text for="L1">Olá mundo</text><text for="L2">Segunda linha</text>'
+        "</translation></translations></iTunesMetadata></metadata></head>"
+        '<body><div><p begin="00:01.000" end="00:04.000" itunes:key="L1">'
+        'Hello world</p><p begin="00:05.000" end="00:08.000" itunes:key="L2">'
+        "Second line</p></div></body></tt>"
+    )
+    caminho = _flac(
+        tmp_path,
+        {"LYRICS": juntas_es, "LYRICS_BILINGUAL": "1", "LYRICS_TTML": ttml},
+    )
+    _converter(caminho, layout="separadas", forcar=True)
+    tags = _tags(caminho)
+    assert tags["LYRICS"] == [juntas_es]
+    assert "LYRICS-PT" not in tags

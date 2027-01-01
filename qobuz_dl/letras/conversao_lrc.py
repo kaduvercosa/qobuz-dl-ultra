@@ -775,6 +775,59 @@ def _gravar_tags_letra(
                                 text=valor[0] if isinstance(valor, list) else valor,
                             )
                         )
+                elif _CAMPO_RE.fullmatch(chave) and not isinstance(valor, list):
+                    # Texto único = substituição de um valor (ex.:
+                    # word-sync -> linha), não lista completa:
+                    # atualiza só o quadro/TXXX equivalente e
+                    # preserva traduções alternativas do mesmo campo.
+                    idioma_campo = chave.removeprefix("LYRICS-").lower()
+                    linhas_novo = linhas_lrc(valor)
+                    atualizado = False
+                    principais = 0
+                    for frame in _uslt_principal_primeiro(
+                        list(audio_id3.getall("USLT"))
+                    ):
+                        desc = str(getattr(frame, "desc", "") or "").strip()
+                        if desc.upper() == "UNSYNCEDLYRICS":
+                            continue
+                        if principais == 0:
+                            principais += 1
+                            continue
+                        lang = base_do_uslt(
+                            str(getattr(frame, "lang", "") or "").strip().lower()
+                        )
+                        if lang != idioma_campo.split("-")[0]:
+                            continue
+                        if str(frame.text or "") == valor:
+                            atualizado = True
+                            break
+                        if linhas_lrc(str(frame.text or "")) == (linhas_novo):
+                            frame.text = valor
+                            atualizado = True
+                            break
+                    if not atualizado:
+                        for frame in audio_id3.getall(f"TXXX:{chave}"):
+                            textos = [str(v) for v in frame.text or []]
+                            for indice, texto in enumerate(textos):
+                                if texto == valor or linhas_lrc(texto) == linhas_novo:
+                                    textos[indice] = valor
+                                    frame.text = textos
+                                    atualizado = True
+                                    break
+                            if atualizado:
+                                break
+                    if not atualizado:
+                        existentes_txxx = audio_id3.getall(f"TXXX:{chave}")
+                        if existentes_txxx:
+                            frame = existentes_txxx[0]
+                            frame.text = [
+                                *[str(v) for v in frame.text or []],
+                                valor,
+                            ]
+                        else:
+                            audio_id3.add(
+                                id3.TXXX(encoding=3, desc=chave, text=[valor])
+                            )
                 else:
                     valores_campo = list(valor) if isinstance(valor, list) else [valor]
                     if _CAMPO_RE.fullmatch(chave):
@@ -1888,15 +1941,26 @@ def converter_letra_existente(
                 if len(partes_principal) > 1 and partes_principal[1]
                 else ""
             )
-            if pares_principal is not None and (
-                not idioma_principal or _idioma_compativel(alvo, idioma_principal)
+            if (
+                pares_principal is not None
+                and idioma_principal
+                and (_idioma_compativel(alvo, idioma_principal))
             ):
                 # A tradução já intercalada na LRC é a que sai da
                 # principal: TTML de mesmo idioma/quantidade não a
                 # substitui (o TTML fica gravado, sem perda).
                 pares = pares_principal
-                if idioma_principal:
-                    idioma_trad = idioma_principal
+                idioma_trad = idioma_principal
+            elif pares_principal is not None and not idioma_principal:
+                # Sem idioma gravado, só troca se os textos provam
+                # ser a mesma tradução; conflito (LRC espanhola x
+                # TTML português) não rotula nem perde: não migra.
+                versos_pares = [texto for _ms, texto in pares[1]]
+                versos_principal = [texto for _ms, texto in pares_principal[1]]
+                if versos_pares == versos_principal:
+                    pares = pares_principal
+                elif pares[1] and versos_principal:
+                    pode_migrar = False
         if pares is not None and idioma_trad and pode_migrar:
             linhas_original_sep, linhas_traducao_sep = pares
             partes_trad = idioma_trad.split("-")
