@@ -512,16 +512,36 @@ class _TerminalQobuz(TerminalUI):
 
     # -- saída: monkeypatch de emit/emit_always/_write_locked --------------
     def emit(self, texto: Any = "", end: str = "\n") -> None:
+        if (
+            str(texto) == ""
+            and end == "\n"
+            and self._teve_saida
+            and self._ultima_linha_vazia
+            and not self._em_bloco_aberto_local()
+        ):
+            return  # branco seguinte não soma o segundo branco
         funcao = globals().get("emit")
         if funcao is not None and funcao is not _emit_original:
             _chamar_emit(funcao, texto, end)
+            # Saída capturada também é saída: o respiro do painel
+            # (um branco antes/depois, sem duplicar) lê este estado.
+            self._registrar(texto, end)
             return
         super().emit(texto, end=end)
 
     def emit_always(self, texto: Any = "", end: str = "\n") -> None:
+        if (
+            str(texto) == ""
+            and end == "\n"
+            and self._teve_saida
+            and self._ultima_linha_vazia
+            and not self._em_bloco_aberto_local()
+        ):
+            return
         funcao = globals().get("emit_always")
         if funcao is not None and funcao is not _emit_always_original:
             _chamar_emit(funcao, texto, end)
+            self._registrar(texto, end)
             return
         if estado.atalho:
             # Atalho: só o resumo total é resultado. Aviso/erro/menu
@@ -539,6 +559,75 @@ class _TerminalQobuz(TerminalUI):
             str(texto) == "" or str(texto).endswith("\n")
         )
         self._teve_saida = self._teve_saida or bool(str(texto)) or bool(fim)
+
+    def _em_bloco_aberto_local(self) -> bool:
+        metodo = getattr(super(), "_em_bloco_aberto", None)
+        return bool(callable(metodo) and metodo())
+
+    def emit_box(
+        self,
+        title: Any,
+        lines: Iterable[Any],
+        cols: int | None = None,
+        color: str | None = None,
+        always: bool = False,
+        lead: bool = True,
+    ) -> None:
+        """Painel com respiro exato: um branco antes, um depois.
+
+        Vale nas duas versões do núcleo: o novo já emite assim (a
+        conferência aqui vira no-op) e o publicado antigo, que
+        deixava a linha seguinte (``Capa salva`` logo após o painel
+        do álbum) agarrada na borda ou somava o segundo branco com
+        o ``separator``/``blank`` do chamador, ganha o respiro
+        único nesta ponte. Dentro do bloco aberto da faixa não
+        entra branco interno.
+        """
+        if lead and self._ultima_linha_vazia:
+            lead = False
+        # Captura a escrita única da caixa p/ fundir o branco de
+        # depois nela (núcleo antigo não o põe): uma escrita só,
+        # como sempre foi, sem branco solto capturado à parte.
+        coletadas: list[tuple[Any, str, bool]] = []
+        emit_original = self.emit
+        emit_always_original = self.emit_always
+
+        def _coletar(texto: Any = "", end: str = "\n") -> None:
+            coletadas.append((texto, end, False))
+
+        def _coletar_always(texto: Any = "", end: str = "\n") -> None:
+            coletadas.append((texto, end, True))
+
+        self.emit = _coletar  # type: ignore[method-assign]
+        self.emit_always = _coletar_always  # type: ignore[method-assign]
+        try:
+            super().emit_box(
+                title, lines, cols=cols, color=color, always=always, lead=lead
+            )
+        finally:
+            self.emit = emit_original  # type: ignore[method-assign]
+            self.emit_always = emit_always_original  # type: ignore[method-assign]
+        if coletadas and not self._em_bloco_aberto_local():
+            texto, end, sempre = coletadas[-1]
+            if not str(texto).endswith("\n"):
+                coletadas[-1] = (str(texto) + "\n", end, sempre)
+        for texto, end, sempre in coletadas:
+            if sempre:
+                emit_always_original(texto, end=end)
+            else:
+                emit_original(texto, end=end)
+
+    def separator(self) -> None:
+        # Branco já impresso (ex.: o de depois do painel) não ganha
+        # segundo branco, em nenhuma versão do núcleo.
+        if self._ultima_linha_vazia or self._em_bloco_aberto_local():
+            return
+        super().separator()
+
+    def blank(self) -> None:
+        if self._ultima_linha_vazia or self._em_bloco_aberto_local():
+            return
+        super().blank()
 
     # Núcleo novo já chama com ``avancar``; o publicado, sem. O
     # parâmetro com padrão aceita os dois (mypy vê só o publicado).
@@ -796,7 +885,7 @@ class _TerminalQobuz(TerminalUI):
             cols=cols,
             subtitle=subtitle,
             elapsed=elapsed,
-            lead=lead,
+            lead=lead and not self._ultima_linha_vazia,
             itens=itens,
             rotulo_itens=rotulo_itens,
             unidade_itens=unidade_itens,
@@ -806,6 +895,10 @@ class _TerminalQobuz(TerminalUI):
             diagnostico=diagnostico,
             rotulo_diagnostico=rotulo_diagnostico,
         )
+        # Mesmo respiro do painel: um branco depois do resumo, sem
+        # duplicar o que o núcleo novo já pôs nem branco interno.
+        if not self._ultima_linha_vazia and not self._em_bloco_aberto_local():
+            self.emit("")
 
     def rule(
         self, char: str | None = None, cols: int | None = None, color: str | None = None
@@ -951,8 +1044,12 @@ class Painel(_PainelNucleo):
     def emit(self, lead: bool = True) -> None:
         if not self._items:
             return
-        inicio = "\n" if lead else ""
-        _terminal.emit(inicio + "\n".join(self.render()) + "\n")
+        # Mesmo caminho do header/emit_box: respiro exato de um
+        # branco antes e um depois (a linha seguinte, ex. capa,
+        # nunca agarrada na borda nem com branco dobrado), na
+        # largura do desenho único.
+        ap = apresentacao(largura=_terminal.largura_caixa(self.cols))
+        _terminal.emit_box(self.titulo, self._internas(), cols=ap.largura, lead=lead)
 
 
 class TqdmLoggingHandler(_terminal_nucleo._HandlerTerminal):

@@ -631,13 +631,35 @@ def agregado_catalogo_album(album_meta: Any, tier: Any) -> Any:
     return agregar_qualidades(qualidades)
 
 
+_MARCADOR_ESTADO_RE = re.compile(r"^\s*\[(IN PROGRESS|INCOMPLETE)\]\s*", re.IGNORECASE)
+
+
+def _estado_marcador_pasta(nome: Any) -> str:
+    """``incomplete``/``in_progress``/``ok`` do marcador da pasta.
+
+    Mesma regra do núcleo (ultra-core #131: variantes de caixa e
+    sem espaço após o marcador valem, marcador no fim do título
+    não é estado), replicada aqui p/ núcleo publicado antigo sem
+    ``estado_marcador_pasta`` não quebrar a retomada.
+    """
+    achado = _MARCADOR_ESTADO_RE.match(str(nome or ""))
+    if not achado:
+        return "ok"
+    return "in_progress" if achado.group(1).upper() == "IN PROGRESS" else "incomplete"
+
+
+def _nome_sem_marcador_estado(nome: Any) -> str:
+    """Nome final da pasta, sem ``[INCOMPLETE]``/``[IN PROGRESS]``."""
+    return _MARCADOR_ESTADO_RE.sub("", str(nome or ""), count=1)
+
+
 def _sem_tag_qualidade(nome: str) -> str:
     """Nome da pasta sem marcador de estado nem ``[tag de qualidade]`` final.
 
     Para reconhecer a pasta que já existe com a tag antiga (``[FLAC
     24]``), a provisória ou a corrigida como a MESMA pasta do álbum.
     """
-    limpo = re.sub(r"^\[(?:IN PROGRESS|INCOMPLETE)\]\s*", "", str(nome or ""))
+    limpo = _nome_sem_marcador_estado(nome)
     limpo = re.sub(
         r"\s*\[(?:FLAC|MP3|AAC|ALAC|ATMOS|misto)[^\]]*\]\s*$",
         "",
@@ -647,13 +669,18 @@ def _sem_tag_qualidade(nome: str) -> str:
     return limpo.strip().casefold()
 
 
-def _pasta_existente_do_album(base_path: str, folder_name: str) -> Optional[str]:
+def _pasta_existente_do_album(
+    base_path: str, folder_name: str, album_id: Any = None
+) -> Optional[str]:
     """Pasta irmã que já é este álbum com outra tag de qualidade, ou None.
 
     Migração ``[FLAC 24]`` -> ``[FLAC 24/96]`` (e misto): sem isto, o
     download criaria pasta nova e baixaria tudo de novo. Só adota
-    quando há UM candidato inequívoco (mesmo nome sem a tag); com
-    vários, não adivinha -- devolve None e o fluxo normal segue.
+    quando há UM candidato inequívoco (mesmo nome sem a tag/marcador
+    de estado); com vários, a identidade confirmada (sentinela/tag
+    ``QOBUZALBUMID`` igual a ``album_id``) desempata -- sem ela, não
+    adivinha e devolve None. Candidato de OUTRO álbum nunca é
+    adotado quando o ID é conhecido.
     """
     alvo = _sem_tag_qualidade(folder_name)
     if not alvo:
@@ -670,6 +697,31 @@ def _pasta_existente_do_album(base_path: str, folder_name: str) -> Optional[str]
     for nome, eh_pasta in entradas:
         if eh_pasta and _sem_tag_qualidade(nome) == alvo:
             candidatos.append(os.path.join(base_path, nome))
+    album_id = str(album_id or "").strip()
+    if album_id and candidatos:
+        confirmados = [
+            pasta
+            for pasta in candidatos
+            if _identidade_album_da_pasta(pasta) == album_id
+        ]
+        if len(confirmados) == 1:
+            return confirmados[0]
+        if confirmados:
+            # Mesmo álbum em mais de uma pasta (limpa + incompleta):
+            # a incompleta é a retomada; a limpa não é mesclada nem
+            # apagada aqui.
+            incompletas = [
+                pasta
+                for pasta in confirmados
+                if _estado_marcador_pasta(os.path.basename(pasta)) != "ok"
+            ]
+            if len(incompletas) == 1:
+                return incompletas[0]
+            return None
+        if len(candidatos) == 1:
+            identidade = _identidade_album_da_pasta(candidatos[0])
+            if identidade is not None:
+                return None  # pasta de outro álbum: nunca adotar
     if len(candidatos) != 1:
         return None
     return candidatos[0]
@@ -904,7 +956,7 @@ def _resolver_destino_album_com_trava(
             os.path.join(base_path, f"[INCOMPLETE] {nome}"),
             os.path.join(base_path, f"[IN PROGRESS] {nome}"),
         ]
-        legada = _pasta_existente_do_album(base_path, nome)
+        legada = _pasta_existente_do_album(base_path, nome, album_id)
         if legada and legada not in candidatas:
             candidatas.append(legada)
         reservado_outro = any(
@@ -1376,6 +1428,13 @@ class Download:
     force_album_dir: Optional[str] = None
     only_track_ids: Optional[set[str]] = None
     suppress_album_summary: bool = False
+    # Retomada do mesmo álbum: a pasta de origem tinha marcador
+    # [INCOMPLETE]/[IN PROGRESS]. Faixa já entregue não baixa de
+    # novo nem rebaixa: completa tags/capa/letra no mesmo arquivo.
+    retomada_incompleta: bool = False
+    # Force interno (sem flag nova de download): sobrescreve a
+    # faixa existente no mesmo lugar, sem cópia ao lado.
+    force_download: bool = False
 
     def __init__(
         self,
@@ -1954,29 +2013,59 @@ class Download:
                     f"este vai para '{folder_name}' para não misturar."
                 )
 
+        # Retomada do mesmo álbum: pasta [INCOMPLETE]/[IN PROGRESS]
+        # (variantes de caixa/espaço e tag de qualidade antiga
+        # incluídas) é ESTE álbum incompleto, nunca uma pasta nova.
+        # Faixa já entregue completa tags/capa/letra sem baixar o
+        # áudio de novo; o marcador só sai na finalização completa.
+        self.retomada_incompleta = False
+        _album_id_retomada = album_meta.get("id") or self.item_id
         if is_standard_album and not _eh_raiz:
             working_dirn = inprogress_dirn
+            _origem_retomada: Optional[str] = None
             try:
-                if await rodar("scan", os.path.exists, incomplete_dirn):
+                if await rodar("scan", os.path.isdir, inprogress_dirn):
+                    # Interrupção anterior já deixou a pasta de
+                    # trabalho: continua nela, sem renomear a
+                    # incompleta por cima nem criar outra.
+                    _origem_retomada = inprogress_dirn
+                elif await rodar("scan", os.path.isdir, incomplete_dirn):
+                    _origem_retomada = incomplete_dirn
                     await rodar("escrita", os.rename, incomplete_dirn, working_dirn)
-                elif await rodar("scan", os.path.exists, target_dirn):
-                    await rodar("escrita", os.rename, target_dirn, working_dirn)
-                elif not _pasta_forcada:
-                    # Pasta de versão anterior com outra tag
-                    # ([FLAC 24] -> [FLAC 24/96], misto etc.): é a
-                    # mesma pasta do álbum; adotar evita baixar tudo
-                    # de novo numa pasta nova.
+                else:
+                    # Variante do marcador/tag antiga ou pasta limpa
+                    # já existente: mesma pasta do álbum (identidade
+                    # confirmada desempata homônimos/qualidades).
                     _existente = await rodar(
-                        "scan", _pasta_existente_do_album, base_path, folder_name
+                        "scan",
+                        _pasta_existente_do_album,
+                        base_path,
+                        folder_name,
+                        _album_id_retomada,
                     )
                     if _existente:
+                        _origem_retomada = _existente
                         await rodar("escrita", os.rename, _existente, working_dirn)
+                    elif await rodar("scan", os.path.isdir, target_dirn):
+                        _origem_retomada = target_dirn
+                        await rodar("escrita", os.rename, target_dirn, working_dirn)
             except OSError as e:
                 ui.warn(
                     "Não foi possível renomear a pasta existente para [IN PROGRESS]. "
-                    f"Operando em modo padrão. ({e})"
+                    f"Operando na pasta existente, sem duplicar. ({e})"
                 )
-                working_dirn = target_dirn
+                # Renomear falhou: trabalha onde o álbum já está,
+                # nunca numa pasta limpa nova ao lado da incompleta.
+                working_dirn = (
+                    _origem_retomada
+                    if _origem_retomada and os.path.isdir(_origem_retomada)
+                    else target_dirn
+                )
+            if (
+                _origem_retomada
+                and _estado_marcador_pasta(os.path.basename(_origem_retomada)) != "ok"
+            ):
+                self.retomada_incompleta = True
         else:
             working_dirn = target_dirn
             if (
@@ -1984,9 +2073,15 @@ class Download:
                 and not _pasta_forcada
             ):
                 _existente = await rodar(
-                    "scan", _pasta_existente_do_album, base_path, folder_name
+                    "scan",
+                    _pasta_existente_do_album,
+                    base_path,
+                    folder_name,
+                    _album_id_retomada,
                 )
                 if _existente:
+                    if _estado_marcador_pasta(os.path.basename(_existente)) != "ok":
+                        self.retomada_incompleta = True
                     working_dirn = await rodar(
                         "escrita", _renomear_pasta_seguro, _existente, target_dirn
                     )
@@ -2308,16 +2403,27 @@ class Download:
             album_tracks = album_meta["tracks"]["items"]
             _bytes_antes = await rodar("scan", audio_bytes, dirn)
             completed_ids = set()
-            if not getattr(self.settings, "verify_after_download", False):
+            if not getattr(self.settings, "verify_after_download", False) and not (
+                self.retomada_incompleta
+            ):
+                # Na retomada, "concluída" no relatório não prova
+                # tags/capa/letra: a faixa existente passa pelo
+                # completar (sem baixar o áudio), não pelo atalho.
                 completed_ids = await postprocess.resumable_track_ids(dirn)
             results = [None] * len(album_tracks)
             album_track_items = list(enumerate(album_tracks))
 
             async def _bounded_process_track(_worker_index: Any, entry: Any) -> Any:
                 idx, track = entry
-                # `retry`: só as faixas pedidas; as demais passam em silêncio.
+                # `retry`: só as faixas pedidas baixam; na retomada
+                # incompleta as demais também passam pelo completar
+                # (tags/capa/letra, sem áudio novo), nunca duplicam.
                 _so_estas = getattr(self, "only_track_ids", None)
-                if _so_estas is not None and str(track.get("id", "")) not in _so_estas:
+                if (
+                    _so_estas is not None
+                    and str(track.get("id", "")) not in _so_estas
+                    and not self.retomada_incompleta
+                ):
                     return "existing"
                 if str(track.get("id", "")) in completed_ids:
                     index_token = ui.set_track_index(
@@ -3196,9 +3302,17 @@ class Download:
                     # em vez de criar [FLAC 24/96] e baixar de novo.
                     _base_pasta, _nome_pasta = os.path.split(dirn)
                     _existente = await rodar(
-                        "scan", _pasta_existente_do_album, _base_pasta, _nome_pasta
+                        "scan",
+                        _pasta_existente_do_album,
+                        _base_pasta,
+                        _nome_pasta,
+                        (track_meta.get("album") or {}).get("id"),
                     )
                     if _existente:
+                        if _estado_marcador_pasta(os.path.basename(_existente)) != "ok":
+                            # Faixa avulsa no álbum incompleto:
+                            # existente completa, não baixa de novo.
+                            self.retomada_incompleta = True
                         dirn = await rodar(
                             "escrita", _renomear_pasta_seguro, _existente, dirn
                         )
@@ -3924,6 +4038,192 @@ class Download:
                 ui.end_track_view(view_token)
                 ui.reset_track_index(token)
 
+    async def _completar_faixa_existente(
+        self,
+        final_file: str,
+        root_dir: str,
+        track_metadata: dict,
+        album_or_track_metadata: dict,
+        *,
+        is_track: bool,
+        embed_cover_path: Any = None,
+        cover_source: Any = None,
+        cover_task: Any = None,
+        letras_out: Optional[dict] = None,
+        is_parallel: bool = False,
+    ) -> bool:
+        """Completa tags/capa/letra da faixa já entregue, sem baixar áudio.
+
+        Retomada do álbum ``[INCOMPLETE]``: o arquivo existente é o
+        áudio final (qualidade real dele manda, nunca rebaixa p/ o
+        tier/stream de agora nem cria cópia ao lado). Tags reaplicam
+        do catálogo no mesmo arquivo (capa embutida entra da capa do
+        álbum já resolvida uma vez), e a letra passa pelo motor com
+        os limites da gravada -- sobe de classe/rank, nunca rebaixa.
+        Falha de tags devolve ``False`` (álbum segue incompleto);
+        capa/letra ausente não derruba a faixa, como no download.
+        """
+        loop = asyncio.get_running_loop()
+        if cover_task is not None:
+            try:
+                cover_source = await cover_task
+            except Exception as _erro_capa:
+                logger.debug("Busca de capa na retomada falhou", exc_info=True)
+                ui.warn(
+                    f"Capa não obtida ({_motivo_curto_da_falha(_erro_capa)}); "
+                    "seguindo sem capa nova"
+                )
+                cover_source = None
+        tag_function = (
+            metadata.tag_mp3
+            if final_file.lower().endswith(".mp3")
+            else metadata.tag_flac
+        )
+        events.fase(
+            root_dir,
+            "",
+            track_metadata.get("id") or "",
+            _get_title(track_metadata),
+            fase="tags",
+        )
+        try:
+            await loop.run_in_executor(
+                heavy_executor(getattr(self.settings, "max_workers", 1)),
+                lambda: tag_function(
+                    final_file,
+                    root_dir,
+                    final_file,
+                    track_metadata,
+                    album_or_track_metadata,
+                    is_track,
+                    self.embed_art,
+                    settings=self.settings,
+                    embed_cover_path=embed_cover_path,
+                    cover_source=cover_source,
+                ),
+            )
+        except Exception as e:
+            ui.error(f"Erro ao aplicar tags: {e}")
+            logger.debug("Falha ao completar tags da existente", exc_info=True)
+            return False
+        if not (
+            getattr(self, "fetch_lyrics", False)
+            and hasattr(self, "lyrics_engine")
+            and not abort_event.is_set()
+            and not getattr(self.settings, "lyrics_destino_nenhum", False)
+        ):
+            return True
+        idioma = getattr(self.settings, "lyrics_translation_lang", "pt-BR")
+        try:
+            qobuz_lyrics_response = await self._fetch_qobuz_lyrics_json(
+                track_metadata["id"]
+            )
+            qobuz_translation_response = (
+                await self._fetch_qobuz_lyrics_json(
+                    track_metadata["id"], language=idioma
+                )
+                if idioma
+                else None
+            )
+        except Exception:
+            logger.debug("Letra do Qobuz na retomada falhou", exc_info=True)
+            qobuz_lyrics_response = None
+            qobuz_translation_response = None
+        album_artist = _safe_get(track_metadata, "album", "artist", "name")
+        performer_name = _safe_get(track_metadata, "performer", "name") or _safe_get(
+            track_metadata, "artist", "name", default="Unknown"
+        )
+        search_artist = (
+            performer_name
+            if album_artist in [None, "Various Artists"]
+            else album_artist
+        )
+        search_album = _safe_get(
+            track_metadata, "album", "title", default=""
+        ) or album_or_track_metadata.get("title", "")
+        track_title = _get_title(track_metadata)
+
+        def _inject() -> Any:
+            try:
+                self.settings.only_synced_lyrics = True
+            except Exception:
+                pass
+            with vigiar("buscando letra", item=track_title, motivo="aguardando"):
+                resultado = self.lyrics_engine.fetch_and_inject(
+                    file_path=final_file,
+                    artist=search_artist,
+                    track=track_title,
+                    album=search_album,
+                    lyrics_format=getattr(self.settings, "lyrics_format", "lrc"),
+                    lyrics_location=getattr(
+                        self.settings, "lyrics_location", "embutida"
+                    ),
+                    qobuz_lyrics_response=qobuz_lyrics_response,
+                    qobuz_translation_response=qobuz_translation_response,
+                    isrc=track_metadata.get("isrc"),
+                    upc=_safe_get(track_metadata, "album", "upc")
+                    or album_or_track_metadata.get("upc"),
+                    duration=track_metadata.get("duration"),
+                    video_id=(
+                        track_metadata.get("youtube_video_id")
+                        or track_metadata.get("video_id")
+                    ),
+                    buffer_output=bool(is_parallel),
+                    network_budget=LYRICS_NETWORK_BUDGET,
+                )
+            if isinstance(resultado, dict) and resultado.get("success"):
+                from qobuz_dl.letras.conversao_lrc import (
+                    converter_letra_existente,
+                )
+
+                converter_letra_existente(
+                    final_file,
+                    formato=str(
+                        getattr(self.settings, "lyrics_format", "lrc") or "lrc"
+                    ),
+                    local=str(
+                        getattr(self.settings, "lyrics_location", "embutida")
+                        or "embutida"
+                    ),
+                    word_sync=bool(getattr(self.settings, "lyrics_word_sync", False)),
+                    idioma_alvo=str(idioma or ""),
+                    only_synced=True,
+                    layout=str(
+                        getattr(self.settings, "lyrics_translation_layout", "juntas")
+                        or "juntas"
+                    ),
+                    migrar_layout=True,
+                )
+            return resultado
+
+        events.fase(
+            root_dir,
+            "",
+            track_metadata.get("id") or "",
+            track_title,
+            fase="letra",
+        )
+        resultado_letras = await ui.run_in_executor(
+            loop,
+            lyrics_executor(getattr(self.settings, "max_workers", 1)),
+            _inject,
+        )
+        events.fase(
+            root_dir,
+            "",
+            track_metadata.get("id") or "",
+            track_title,
+            fase="letra",
+            **_resultado_letra_evento(resultado_letras),
+        )
+        if letras_out is not None and isinstance(resultado_letras, dict):
+            letras_out.update(
+                _build_letras_report(
+                    resultado_letras, idioma, qobuz_translation_response
+                )
+            )
+        return True
+
     async def _download_and_tag_impl(
         self,
         root_dir: Any,
@@ -4208,12 +4508,48 @@ class Download:
             if _adotado:
                 final_file = _adotado
 
+        _forcar_download = bool(
+            getattr(self, "force_download", False)
+            or getattr(self.settings, "force_download", False)
+            or getattr(self.settings, "overwrite", False)
+        )
+        _existente_outro_formato: Optional[str] = None
+        if (
+            not candidate_stems
+            and track_id_str
+            and (self.retomada_incompleta or _forcar_download)
+            and not await rodar("scan", os.path.exists, final_file)
+        ):
+            # Mesma faixa já entregue com outro nome/extensão (ex.:
+            # FLAC gravado e config agora em MP3): identidade por
+            # QOBUZTRACKID manda. Retomada adota e completa sem
+            # baixar/rebaixar/duplicar; force baixa por cima e só
+            # remove a cópia antiga depois do sucesso.
+            try:
+                _no_disco = await rodar("scan", scan_dest_folder, root_dir)
+            except Exception:
+                logger.debug("Scan da retomada falhou", exc_info=True)
+                _no_disco = {}
+            _caminho_existente = _no_disco.get(track_id_str) or _no_disco.get(
+                int(track_id_str) if track_id_str.isdigit() else track_id_str
+            )
+            if (
+                _caminho_existente
+                and os.path.isfile(_caminho_existente)
+                and os.path.splitext(_caminho_existente)[1].lower() in (".flac", ".mp3")
+            ):
+                if _forcar_download:
+                    _existente_outro_formato = _caminho_existente
+                else:
+                    final_file = _caminho_existente
+
         async def _existente_com_qualidade_real() -> QualidadeReal:
             """Probe do arquivo que já existe: rótulo é o gravado, sem teto."""
             sondada = await rodar("scan", qualidade_do_arquivo, final_file)
             return sondada if sondada is not None else QualidadeReal()
 
-        if await rodar("scan", os.path.exists, final_file):
+        if await rodar("scan", os.path.exists, final_file) and not _forcar_download:
+            _integridade_ok: Any = True
             if getattr(self.settings, "verify_after_download", False):
                 ok, message = await loop.run_in_executor(
                     heavy_executor(getattr(self.settings, "max_workers", 1)),
@@ -4239,27 +4575,34 @@ class Download:
                         f"Arquivo existente inválido isolado ({message}); "
                         "baixando novamente."
                     )
-                else:
-                    if ok is None:
-                        ui.warn(
-                            "Integridade não verificada (ffmpeg indisponível); "
-                            "mantendo o arquivo existente."
-                        )
-                    _q_existente = await _existente_com_qualidade_real()
-                    ui.skip(
-                        f"{_skip_pfx}Pulando: {os.path.basename(final_file)} "
-                        f"(Ja existe · {rotulo_resumo(_q_existente)})"
+                    _integridade_ok = False
+                elif ok is None:
+                    ui.warn(
+                        "Integridade não verificada (ffmpeg indisponível); "
+                        "mantendo o arquivo existente."
                     )
-                    self.last_downloaded_file = final_file
-                    _registrar_resultado(
-                        "existing",
-                        final_file,
-                        qualidade_real=_q_existente,
-                        tier_entregue=tier_da_qualidade(_q_existente),
-                    )
-                    return True
-            else:
+            if _integridade_ok:
                 _q_existente = await _existente_com_qualidade_real()
+                if self.retomada_incompleta:
+                    # Existente não prova completude: completa
+                    # tags/capa embutida/letra no mesmo arquivo,
+                    # sem baixar o áudio de novo nem rebaixar.
+                    _completou = await self._completar_faixa_existente(
+                        final_file,
+                        root_dir,
+                        track_metadata,
+                        album_or_track_metadata,
+                        is_track=is_track,
+                        embed_cover_path=embed_cover_path,
+                        cover_source=cover_source,
+                        cover_task=cover_task,
+                        letras_out=letras_out,
+                        is_parallel=is_parallel,
+                    )
+                    if not _completou:
+                        _anotar_motivo("falha ao completar tags da faixa existente")
+                        return False
+                    _q_existente = await _existente_com_qualidade_real()
                 ui.skip(
                     f"{_skip_pfx}Pulando: {os.path.basename(final_file)} "
                     f"(Ja existe · {rotulo_resumo(_q_existente)})"
@@ -5258,6 +5601,21 @@ class Download:
             ) as espera_demora:
                 await vigia_padrao().dormir_async(float(delay_time), espera_demora)
 
+        if (
+            _existente_outro_formato
+            and os.path.abspath(_existente_outro_formato) != os.path.abspath(final_file)
+            and os.path.isfile(_existente_outro_formato)
+        ):
+            # Force sobrescreve sem duplicar: a cópia antiga (outro
+            # formato/nome, mesma faixa) só sai após o sucesso.
+            try:
+                await rodar("escrita", remove_com_retry, _existente_outro_formato)
+            except OSError as e:
+                logger.debug("Remover cópia antiga no force falhou: %s", e)
+                ui.warn(
+                    "Cópia antiga da faixa não pôde ser removida: "
+                    f"{os.path.basename(_existente_outro_formato)}"
+                )
         self.last_downloaded_file = final_file
         _registrar_resultado(
             "downloaded",

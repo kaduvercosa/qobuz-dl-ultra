@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import re
 import time
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
@@ -28,9 +29,16 @@ from qobuz_dl.download_utils import remove_missing_placeholder
 if TYPE_CHECKING:
     from qobuz_dl.core import QobuzDL
 
-# Pastas que estão sendo baixadas agora: não mexer.
-_IN_PROGRESS_PREFIX = "[IN PROGRESS]"
-_INCOMPLETE_PREFIX = "[INCOMPLETE] "
+# Marcador de estado da pasta (mesma regra do núcleo/downloader:
+# variantes de caixa e sem espaço após o marcador valem).
+_MARCADOR_ESTADO_RE = re.compile(r"^\s*\[(IN PROGRESS|INCOMPLETE)\]\s*", re.IGNORECASE)
+
+
+def _estado_pasta(nome: str) -> str:
+    achado = _MARCADOR_ESTADO_RE.match(str(nome or ""))
+    if not achado:
+        return "ok"
+    return "in_progress" if achado.group(1).upper() == "IN PROGRESS" else "incomplete"
 
 
 @dataclass
@@ -105,7 +113,7 @@ def find_pending(root: str) -> list[PendingAlbum]:
     """Todos os álbuns com faixas pendentes dentro de `root` (recursivo)."""
     found: list[PendingAlbum] = []
     for current, dirs, files in os.walk(root):
-        dirs[:] = sorted(d for d in dirs if not d.startswith(_IN_PROGRESS_PREFIX))
+        dirs[:] = sorted(d for d in dirs if _estado_pasta(d) != "in_progress")
         if postprocess.REPORT_FILENAME not in files:
             continue
         pending = read_pending(current)
@@ -121,8 +129,7 @@ def album_folder_for_retry(folder: str) -> str:
     devolve ao nome normal no fim; ele parte do nome sem prefixo.
     """
     base_path, name = os.path.split(folder.rstrip("/\\"))
-    if name.startswith(_INCOMPLETE_PREFIX):
-        name = name[len(_INCOMPLETE_PREFIX) :]
+    name = _MARCADOR_ESTADO_RE.sub("", name, count=1)
     return os.path.join(base_path, name)
 
 

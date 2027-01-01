@@ -186,7 +186,7 @@ Diga adeus a bibliotecas desorganizadas e downloads corrompidos. O baixador agor
 * **`[INCOMPLETE]`**: Se você abortar o processo (tratamento suave de `CTRL+C`) ou se algumas faixas forem puladas (ex.: bloqueio regional ou indisponibilidade), a pasta é marcada com segurança como incompleta. 
 * **Estado Limpo (Clean State)**: Somente quando um álbum for baixado com **100% de sucesso** a pasta será renomeada para seu estado final limpo (ex.: `Artista - Álbum`).
 
-*Nota: O mecanismo é inteligente o suficiente para retomar downloads diretamente em pastas `[INCOMPLETE]` ou `[IN PROGRESS]` na sua próxima execução!*
+*Nota: baixar de novo o mesmo álbum retoma na mesma pasta `[INCOMPLETE]`/`[IN PROGRESS]` (variantes de caixa/espaço e tag de qualidade antiga incluídas), sem duplicar nem rebaixar o áudio já entregue: faixa existente completa tags, capa embutida e letra no mesmo arquivo, a faltante baixa, e o marcador só sai quando tudo completa -- falha mantém `[INCOMPLETE]`. O `retry` refaz só o pendente/parcial e completa as existentes da pasta incompleta.*
 
 ## 🖥️ Cross-platform (a partir da 2.7.12)
 

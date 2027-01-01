@@ -1,0 +1,474 @@
+"""Retomada [INCOMPLETE], respiro capa/painel e hooks de letras/classe.
+
+Regras: mesmo álbum incompleto não duplica nem rebaixa áudio;
+existente completa tags/capa/letra; marcador só sai completo;
+painel deixa exatamente um branco antes/depois; override de
+letras declara a assinatura nova com classe.
+"""
+
+import inspect
+import os
+from types import SimpleNamespace
+
+import pytest
+
+from qobuz_dl import downloader, retry_missing, ui
+from qobuz_dl import sentinel as sn
+from qobuz_dl.letras import lyrics_engine as le
+from qobuz_dl.qualidade_real import QualidadeReal
+
+pytestmark = pytest.mark.unit
+
+Q96 = QualidadeReal(formato="FLAC", bits=24, taxa_hz=96000)
+
+
+# ------------------------------------------------------------------ marcador
+@pytest.mark.parametrize(
+    "nome,estado,limpo",
+    [
+        ("[INCOMPLETE] Album [FLAC 24]", "incomplete", "Album [FLAC 24]"),
+        ("[incomplete]Album", "incomplete", "Album"),
+        ("[INCOMPLETE]Album", "incomplete", "Album"),
+        ("[in progress] Album", "in_progress", "Album"),
+        ("Album [INCOMPLETE]", "ok", "Album [INCOMPLETE]"),
+        ("Album", "ok", "Album"),
+    ],
+)
+def test_marcador_variantes(nome, estado, limpo):
+    assert downloader._estado_marcador_pasta(nome) == estado
+    assert downloader._nome_sem_marcador_estado(nome) == limpo
+    assert retry_missing._estado_pasta(nome) == estado
+
+
+def test_retry_folder_variantes():
+    for nome in ("[INCOMPLETE] Album", "[incomplete]Album", "[IN PROGRESS] Album"):
+        assert retry_missing.album_folder_for_retry(
+            os.path.join("musica", nome)
+        ) == os.path.join("musica", "Album")
+
+
+def _sentinela(pasta, album_id):
+    pasta.mkdir(parents=True, exist_ok=True)
+    (pasta / "01. Faixa 1.flac").write_bytes(b"x")
+    sn.write_sentinel(
+        pasta,
+        sn.build_payload(
+            "qobuz", album_id, "Album", "Artist", 1, [{"id": "1", "success": True}]
+        ),
+    )
+
+
+def test_pasta_ambigua_identidade_desempata(tmp_path):
+    outra = tmp_path / "Album [FLAC 16]"
+    certa = tmp_path / "[incomplete]Album [FLAC 24]"
+    _sentinela(outra, "outro")
+    _sentinela(certa, "album-1")
+    encontrada = downloader._pasta_existente_do_album(
+        str(tmp_path), "Album [FLAC 24／96]", "album-1"
+    )
+    assert encontrada == str(certa)
+
+
+def test_pasta_unica_de_outro_album_nao_e_adotada(tmp_path):
+    outra = tmp_path / "[INCOMPLETE] Album [FLAC 24]"
+    _sentinela(outra, "outro")
+    assert (
+        downloader._pasta_existente_do_album(
+            str(tmp_path), "Album [FLAC 24／96]", "album-1"
+        )
+        is None
+    )
+
+
+# ------------------------------------------------------------------ letras
+def _motor(auto=False):
+    motor = object.__new__(le.LyricsEngine)
+    motor.settings = SimpleNamespace(
+        lyrics_translation_lang="pt-BR", lyrics_auto_translation=auto
+    )
+    return motor
+
+
+def _candidata(language, kind="", bilingual=True, source="Musixmatch", sync=True):
+    return SimpleNamespace(
+        text="[00:01.00] verso" if sync else "verso sem tempo",
+        language=language,
+        translation_kind=kind,
+        bilingual=bilingual,
+        synchronized=sync,
+        source=source,
+        estruturada=None,
+    )
+
+
+def _com_atual(idioma, fn):
+    token = le._CASCATA.set({"idioma_atual": idioma, "reserva": None})
+    try:
+        return fn()
+    finally:
+        le._CASCATA.reset(token)
+
+
+def test_hooks_declaram_classe():
+    for nome in (
+        "_provedor_pode_melhorar",
+        "_candidata_melhor",
+        "_candidata_final_melhor",
+    ):
+        params = inspect.signature(getattr(le.LyricsEngine, nome)).parameters
+        assert "classe_atual" in params, nome
+    params = inspect.signature(le.LyricsEngine._deliver).parameters
+    for nome in ("destinos", "lyrics_separate_translation", "forcar"):
+        assert nome in params
+
+
+def test_provedor_qualquer_vale_com_classe_fora_do_alvo():
+    motor = _motor()
+    for classe in (2, 3):
+        assert motor._provedor_pode_melhorar(
+            "_provider_lrclib", 1, "humana", classe_atual=classe
+        )
+
+
+def test_classe_decide_antes_do_rank_sem_rebaixar():
+    motor = _motor(auto=True)
+    # PT humana (classe 0) vence es+en (classe 2) em rank pior.
+    assert _com_atual(
+        "es+en",
+        lambda: motor._candidata_melhor(
+            _candidata("es+pt", "humana", source="LRCLIB"),
+            "_provider_lrclib",
+            1,
+            "humana",
+            classe_atual=2,
+        ),
+    )
+    # es+en nunca rebaixa PT gravada, nem com force.
+    assert not _com_atual(
+        "es+pt",
+        lambda: motor._candidata_melhor(
+            _candidata("es+en", "humana"),
+            "_provider_musixmatch",
+            9,
+            "humana",
+            forcar=True,
+            classe_atual=0,
+        ),
+    )
+    # Plain nunca vence, mesmo com classe melhor.
+    assert not _com_atual(
+        "es+en",
+        lambda: motor._candidata_melhor(
+            _candidata("es+pt", "humana", sync=False),
+            "_provider_musixmatch",
+            9,
+            "humana",
+            classe_atual=2,
+        ),
+    )
+
+
+def test_mesma_classe_en_reserva_vence_outra():
+    # Sem opt-in de automática: es+en e es+fr são a mesma classe
+    # (bilíngue fora do alvo) e a reserva EN decide no desempate.
+    motor = _motor(auto=False)
+    assert _com_atual(
+        "es+fr",
+        lambda: motor._candidata_melhor(
+            _candidata("es+en", "humana"),
+            "_provider_musixmatch",
+            3,
+            "humana",
+            classe_atual=2,
+        ),
+    )
+    assert not _com_atual(
+        "es+en",
+        lambda: motor._candidata_melhor(
+            _candidata("es+fr", "humana"),
+            "_provider_musixmatch",
+            3,
+            "humana",
+            classe_atual=2,
+        ),
+    )
+
+
+# ------------------------------------------------------------------ respiro
+@pytest.fixture
+def terminal_capturado(monkeypatch):
+    escritos = []
+    monkeypatch.setattr(ui, "raw_width", lambda *a, **k: 80)
+    monkeypatch.setattr(ui._terminal, "quiet", False)
+    monkeypatch.setattr(ui._terminal, "_ultima_linha_vazia", True)
+    monkeypatch.setattr(ui._terminal, "_teve_saida", False)
+    # Captura na escrita final do terminal: ui.emit/blank/separator
+    # passam pelo estado real de respiro (monkeypatch de ui.emit
+    # bypassaria o registro da última linha).
+    monkeypatch.setattr(
+        ui._terminal,
+        "_saida",
+        lambda texto, end="\n": escritos.append(str(texto) + end),
+    )
+    return escritos
+
+
+def test_painel_capa_um_branco_so(terminal_capturado):
+    ui.emit("antes")
+    ui.Painel("ÁLBUM").kv("Título", "X").emit()
+    ui.ok("Capa salva: cover.jpg")
+    texto = "".join(terminal_capturado)
+    assert "antes\n\n╭" in texto
+    assert "╯\n\n[+] Capa salva" in texto
+    assert "\n\n\n" not in texto
+
+
+def test_separator_apos_painel_nao_dobra_branco(terminal_capturado):
+    ui.Painel("ÁLBUM").kv("Título", "X").emit()
+    ui.separator()
+    ui.blank()
+    ui.emit("")
+    ui.emit("seguinte")
+    texto = "".join(terminal_capturado)
+    assert "╯\n\nseguinte\n" in texto
+    assert "\n\n\n" not in texto
+
+
+def test_branco_antes_nao_dobra_lead(terminal_capturado):
+    ui.emit("antes")
+    ui.blank()
+    ui.Painel("ÁLBUM").kv("Título", "X").emit()
+    texto = "".join(terminal_capturado)
+    assert "antes\n\n╭" in texto
+    assert "\n\n\n" not in texto
+
+
+# ------------------------------------------------------------------ álbum
+@pytest.fixture
+def no_http_session(monkeypatch):
+    class FakeSession:
+        async def aclose(self):
+            return None
+
+    monkeypatch.setattr(downloader.httpx, "AsyncClient", lambda *a, **k: FakeSession())
+
+
+def _album_meta():
+    tracks = [
+        {
+            "id": f"track-{i}",
+            "title": f"Faixa {i}",
+            "track_number": i,
+            "media_number": 1,
+            "streamable": True,
+            "maximum_bit_depth": 24,
+            "maximum_sampling_rate": 96,
+            "performer": {"name": "Artist"},
+        }
+        for i in (1, 2)
+    ]
+    return {
+        "id": "album-1",
+        "streamable": True,
+        "title": "Album",
+        "url": "album-url",
+        "release_date_original": "2024-01-01",
+        "artist": {"name": "Artist"},
+        "image": {"large": "https://example.test/cover.jpg"},
+        "tracks": {"items": tracks},
+        "tracks_count": 2,
+        "media_count": 1,
+    }
+
+
+async def _rodar_retomada(monkeypatch, tmp_path, pasta_inicial, falhas=()):
+    meta = _album_meta()
+
+    async def get_album_meta(item_id):
+        return meta
+
+    obj = downloader.Download(
+        SimpleNamespace(get_album_meta=get_album_meta),
+        "album-1",
+        str(tmp_path),
+        27,
+        fetch_lyrics=False,
+    )
+
+    async def get_format(*args, **kwargs):
+        return ("flac", True, 24, 96000)
+
+    monkeypatch.setattr(obj, "_get_format", get_format)
+    monkeypatch.setattr(downloader, "print_download_header", lambda *a, **k: None)
+    monkeypatch.setattr(downloader.ui, "summary_downloads", lambda *a, **k: None)
+
+    vistos = []
+
+    async def fake_process_track(idx, track, *, dirn, sentinel_tracks=None, **kwargs):
+        vistos.append((str(track["id"]), dirn, obj.retomada_incompleta))
+        if str(track["id"]) in falhas:
+            if sentinel_tracks is not None:
+                sentinel_tracks[str(track["id"])] = {"success": False}
+            return False
+        caminho = os.path.join(
+            dirn, f"{track['track_number']:02d}. {track['title']}.flac"
+        )
+        if not os.path.exists(caminho):
+            with open(caminho, "wb") as arquivo:
+                arquivo.write(b"fake")
+        if sentinel_tracks is not None:
+            sentinel_tracks[str(track["id"])] = {
+                "success": True,
+                "path": os.path.relpath(caminho, dirn),
+                "qualidade_real": Q96,
+                "tier_entregue": 7,
+                "fallback": False,
+            }
+        return True
+
+    monkeypatch.setattr(obj, "_process_track", fake_process_track)
+    resultado = await obj.download_release()
+    pastas = sorted(
+        p for p in tmp_path.rglob("*") if p.is_dir() and p.parent != tmp_path
+    )
+    return resultado, vistos, pastas
+
+
+async def test_retomada_variante_completa_sem_duplicar(
+    monkeypatch, tmp_path, no_http_session
+):
+    # Descobre a pasta-base pelo formato padrão rodando uma vez seria
+    # circular; a pasta incompleta fica onde o álbum limpo ficaria.
+    base = tmp_path / "Desconhecido"
+    incompleta = base / "[incomplete]Artist - Album (2024) [FLAC 24]"
+    incompleta.mkdir(parents=True)
+    (incompleta / "01. Faixa 1.flac").write_bytes(b"existente")
+    resultado, vistos, pastas = await _rodar_retomada(monkeypatch, tmp_path, incompleta)
+    assert resultado is True
+    assert vistos and all(retomada for _tid, _dirn, retomada in vistos)
+    nomes = [p.name for p in pastas]
+    assert not any(
+        "INCOMPLETE" in n.upper() or "IN PROGRESS" in n.upper() for n in nomes
+    ), nomes
+    albuns = [p for p in pastas if "Album" in p.name]
+    assert len(albuns) == 1, nomes
+    assert (albuns[0] / "01. Faixa 1.flac").read_bytes() == b"existente"
+    assert (albuns[0] / "02. Faixa 2.flac").exists()
+
+
+async def test_retomada_falha_mantem_incomplete(monkeypatch, tmp_path, no_http_session):
+    base = tmp_path / "Desconhecido"
+    incompleta = base / "[INCOMPLETE] Artist - Album (2024) [FLAC 24／96]"
+    incompleta.mkdir(parents=True)
+    (incompleta / "01. Faixa 1.flac").write_bytes(b"existente")
+    resultado, _vistos, pastas = await _rodar_retomada(
+        monkeypatch, tmp_path, incompleta, falhas={"track-2"}
+    )
+    assert resultado is False
+    nomes = [p.name for p in pastas]
+    assert any(n.startswith("[INCOMPLETE]") for n in nomes), nomes
+    assert not any(n.startswith("[IN PROGRESS]") for n in nomes), nomes
+
+
+# ------------------------------------------------------- faixa existente
+def _download_fake(tmp_path, monkeypatch, *, retomada=True, force=False):
+    obj = object.__new__(downloader.Download)
+    obj.settings = SimpleNamespace(
+        legacy_charmap=False,
+        multiple_disc_one_dir=False,
+        multiple_disc_prefix="CD",
+        verify_after_download=False,
+        max_workers=1,
+        lyrics_destino_nenhum=False,
+    )
+    obj.quality = 5  # config em MP3
+    obj.embed_art = True
+    obj.fetch_lyrics = False
+    obj.is_playlist = False
+    obj.playlist_as_albums = False
+    obj.track_format = "{track_number}. {track_title}"
+    obj.retomada_incompleta = retomada
+    obj.force_download = force
+    obj.last_downloaded_file = None
+    monkeypatch.setattr(
+        obj,
+        "_get_filename_attr",
+        lambda *a, **k: {
+            "track_number": "01",
+            "track_title": "Faixa 1",
+            "track_title_base": "Faixa 1",
+            "album_title": "Album",
+            "album_title_base": "Album",
+            "version": "",
+            "explicit": "",
+            "ExplicitFlag": "",
+        },
+    )
+    monkeypatch.setattr(downloader, "qualidade_do_arquivo", lambda caminho: Q96)
+    return obj
+
+
+async def test_existente_flac_com_config_mp3_completa_sem_duplicar(
+    monkeypatch, tmp_path
+):
+    existente = tmp_path / "01. Faixa 1.flac"
+    existente.write_bytes(b"audio-existente")
+    obj = _download_fake(tmp_path, monkeypatch)
+    monkeypatch.setattr(
+        downloader, "scan_dest_folder", lambda root: {"track-1": str(existente)}
+    )
+    completadas = []
+
+    async def completar(final_file, root_dir, *args, **kwargs):
+        completadas.append(final_file)
+        return True
+
+    monkeypatch.setattr(obj, "_completar_faixa_existente", completar)
+    outcome = {}
+    ok = await obj._download_and_tag_impl(
+        str(tmp_path),
+        1,
+        {
+            "url": "https://example.test/faixa.mp3",
+            "bit_depth": 16,
+            "sampling_rate": 44.1,
+        },
+        {"id": "track-1", "title": "Faixa 1", "track_number": 1, "media_number": 1},
+        {"title": "Album", "media_count": 1},
+        False,
+        True,  # is_mp3 pela config atual
+        outcome_out=outcome,
+    )
+    assert ok is True
+    assert completadas == [str(existente)]
+    assert outcome["outcome"] == "existing"
+    assert outcome["qualidade_real"] == Q96  # real do arquivo, sem rebaixar
+    assert not (tmp_path / "01. Faixa 1.mp3").exists()
+    assert existente.read_bytes() == b"audio-existente"
+
+
+async def test_force_nao_pula_existente(monkeypatch, tmp_path):
+    existente = tmp_path / "01. Faixa 1.mp3"
+    existente.write_bytes(b"audio-existente")
+    obj = _download_fake(tmp_path, monkeypatch, force=True)
+    completadas = []
+
+    async def completar(*args, **kwargs):
+        completadas.append(args)
+        return True
+
+    monkeypatch.setattr(obj, "_completar_faixa_existente", completar)
+    # Sem URL no stream, o force cai no download (e falha aqui) em
+    # vez de pular/completar o existente; o arquivo fica intacto.
+    ok = await obj._download_and_tag_impl(
+        str(tmp_path),
+        1,
+        {},
+        {"id": "track-1", "title": "Faixa 1", "track_number": 1, "media_number": 1},
+        {"title": "Album", "media_count": 1},
+        False,
+        True,
+    )
+    assert ok is False
+    assert completadas == []
+    assert existente.read_bytes() == b"audio-existente"
