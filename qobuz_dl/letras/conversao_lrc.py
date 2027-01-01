@@ -503,6 +503,19 @@ def _tem_sincronia(texto: str) -> bool:
     return bool(linhas_lrc(str(texto or "")))
 
 
+def _uslt_principal_primeiro(frames: list[Any]) -> list[Any]:
+    """USLT principal (desc vazia) antes dos de tradução.
+
+    A ordem dos quadros no arquivo não é a de gravação (o mutagen
+    reordena): principal é o de descrição vazia, tradução em campo
+    separado carrega descrição/idioma próprios.
+    """
+    return sorted(
+        frames,
+        key=lambda frame: bool(str(getattr(frame, "desc", "") or "").strip()),
+    )
+
+
 def ler_letra_gravada(file_path: str) -> dict[str, str]:
     """Principal/campo/TTML/idioma/fonte já gravados (FLAC/MP3).
 
@@ -589,7 +602,7 @@ def ler_letra_gravada(file_path: str) -> dict[str, str]:
         elif ext == ".mp3":
             audio_id3 = id3.ID3(file_path)
             principais_uslt = 0
-            for uslt in audio_id3.getall("USLT"):
+            for uslt in _uslt_principal_primeiro(audio_id3.getall("USLT")):
                 if not (uslt.text and str(uslt.text).strip()):
                     continue
                 desc = str(getattr(uslt, "desc", "") or "").strip()
@@ -661,10 +674,20 @@ def _gravar_tags_letra(
                 if valor is None:
                     if chave in audio:
                         del audio[chave]
-                else:
+                elif isinstance(valor, list):
                     # Multivalor (restantes da remoção exata) grava
                     # todos os valores, não uma lista dentro da lista.
-                    audio[chave] = list(valor) if isinstance(valor, list) else [valor]
+                    audio[chave] = list(valor)
+                else:
+                    # Valor único convertido não apaga os outros
+                    # valores sincronizados da mesma tag (alternativa
+                    # manual em LYRICS/campo fica, sem duplicar).
+                    existentes = [str(v) for v in (audio.get(chave) or [])]
+                    audio[chave] = (
+                        [valor] + [v for v in existentes if v != valor and v.strip()]
+                        if len(existentes) > 1
+                        else [valor]
+                    )
             audio.save()
             return True
         if ext == ".mp3":
@@ -672,7 +695,9 @@ def _gravar_tags_letra(
             for chave, valor in novas.items():
                 if valor is None:
                     if chave == "UNSYNCEDLYRICS":
-                        for frame in list(audio_id3.getall("USLT")):
+                        for frame in _uslt_principal_primeiro(
+                            list(audio_id3.getall("USLT"))
+                        ):
                             if str(
                                 getattr(frame, "desc", "") or ""
                             ).upper() == "UNSYNCEDLYRICS" and not _tem_sincronia(
@@ -688,7 +713,9 @@ def _gravar_tags_letra(
                             # local) -- principal nunca sai.
                             idioma_campo = chave.removeprefix("LYRICS-").lower()
                             principais = 0
-                            for frame in list(audio_id3.getall("USLT")):
+                            for frame in _uslt_principal_primeiro(
+                                list(audio_id3.getall("USLT"))
+                            ):
                                 desc = str(getattr(frame, "desc", "") or "").strip()
                                 if desc.upper() == "UNSYNCEDLYRICS":
                                     continue
@@ -703,29 +730,40 @@ def _gravar_tags_letra(
                                 if lang == idioma_campo:
                                     audio_id3.delall(f"USLT:{frame.desc}:{frame.lang}")
                 elif chave == "COMMENT":
-                    texto_comentario = valor[0] if isinstance(valor, list) else valor
+                    # Um texto por quadro, na ordem coletada: quadro
+                    # sem menção ao campo (nota do ouvinte) não é
+                    # sobrescrito pelo texto do primeiro.
+                    textos_comentario = (
+                        list(valor) if isinstance(valor, list) else [valor]
+                    )
                     comentarios = audio_id3.getall("COMM")
                     if comentarios:
-                        for frame in comentarios:
+                        for frame, texto_comentario in zip(
+                            comentarios, textos_comentario, strict=False
+                        ):
                             frame.text = [texto_comentario]
                     else:
                         audio_id3.delall("TXXX:COMMENT")
                         audio_id3.add(
                             id3.TXXX(
-                                encoding=3, desc="COMMENT", text=[texto_comentario]
+                                encoding=3,
+                                desc="COMMENT",
+                                text=textos_comentario,
                             )
                         )
                 elif chave == "LYRICS":
-                    existentes = [
-                        frame
-                        for frame in audio_id3.getall("USLT")
-                        if str(getattr(frame, "desc", "") or "").upper()
-                        != "UNSYNCEDLYRICS"
-                    ]
-                    if existentes:
+                    existentes_uslt = _uslt_principal_primeiro(
+                        [
+                            frame
+                            for frame in audio_id3.getall("USLT")
+                            if str(getattr(frame, "desc", "") or "").upper()
+                            != "UNSYNCEDLYRICS"
+                        ]
+                    )
+                    if existentes_uslt:
                         # Só o principal muda; USLT de tradução (campo
                         # separado) fica como está, nunca apagado.
-                        existentes[0].text = (
+                        existentes_uslt[0].text = (
                             valor[0] if isinstance(valor, list) else valor
                         )
                     else:
@@ -738,14 +776,44 @@ def _gravar_tags_letra(
                             )
                         )
                 else:
+                    valores_campo = list(valor) if isinstance(valor, list) else [valor]
+                    if _CAMPO_RE.fullmatch(chave):
+                        # Duplicata exata pode morar em USLT seguinte
+                        # ao principal e a alternativa em TXXX: remove
+                        # só o USLT fora dos restantes, preserva o
+                        # principal e a representação da alternativa.
+                        idioma_campo = chave.removeprefix("LYRICS-").lower()
+                        principais = 0
+                        mantidos_uslt: list[str] = []
+                        for frame in _uslt_principal_primeiro(
+                            list(audio_id3.getall("USLT"))
+                        ):
+                            desc = str(getattr(frame, "desc", "") or "").strip()
+                            if desc.upper() == "UNSYNCEDLYRICS":
+                                continue
+                            if principais == 0:
+                                principais += 1
+                                continue
+                            lang = base_do_uslt(
+                                str(getattr(frame, "lang", "") or "").strip().lower()
+                            )
+                            if lang == idioma_campo.split("-")[0]:
+                                if str(frame.text or "") in valores_campo:
+                                    mantidos_uslt.append(str(frame.text or ""))
+                                else:
+                                    audio_id3.delall(f"USLT:{frame.desc}:{frame.lang}")
+                        valores_campo = [
+                            v for v in valores_campo if v not in mantidos_uslt
+                        ]
                     audio_id3.delall(f"TXXX:{chave}")
-                    audio_id3.add(
-                        id3.TXXX(
-                            encoding=3,
-                            desc=chave,
-                            text=list(valor) if isinstance(valor, list) else [valor],
+                    if valores_campo:
+                        audio_id3.add(
+                            id3.TXXX(
+                                encoding=3,
+                                desc=chave,
+                                text=valores_campo,
+                            )
                         )
-                    )
             audio_id3.save()
             return True
     except Exception as exc:
@@ -1097,7 +1165,7 @@ def _valores_campo(file_path: str) -> dict[str, list[str]]:
         elif ext == ".mp3":
             audio_id3 = id3.ID3(file_path)
             principais = 0
-            for uslt in audio_id3.getall("USLT"):
+            for uslt in _uslt_principal_primeiro(audio_id3.getall("USLT")):
                 desc = str(getattr(uslt, "desc", "") or "").strip()
                 if desc.upper() == "UNSYNCEDLYRICS":
                     continue
@@ -1820,14 +1888,15 @@ def converter_letra_existente(
                 if len(partes_principal) > 1 and partes_principal[1]
                 else ""
             )
-            if (
-                pares_principal is not None
-                and len(pares_principal[1]) > len(pares[1])
-                and idioma_principal
-                and _idioma_compativel(alvo, idioma_principal)
+            if pares_principal is not None and (
+                not idioma_principal or _idioma_compativel(alvo, idioma_principal)
             ):
+                # A tradução já intercalada na LRC é a que sai da
+                # principal: TTML de mesmo idioma/quantidade não a
+                # substitui (o TTML fica gravado, sem perda).
                 pares = pares_principal
-                idioma_trad = idioma_principal
+                if idioma_principal:
+                    idioma_trad = idioma_principal
         if pares is not None and idioma_trad and pode_migrar:
             linhas_original_sep, linhas_traducao_sep = pares
             partes_trad = idioma_trad.split("-")
@@ -1891,6 +1960,14 @@ def converter_letra_existente(
     elif (
         quer_lrc_emb
         and plain_coberta
+        and not (
+            bilingue_de_campo
+            and not forcar
+            and not migrar_layout
+            and gravada["bilingue"] == "1"
+            and "+" in gravada["idioma"]
+            and _tem_sincronia(gravada["principal"])
+        )
         and _precisa_subir(principal, marcado_bilingue=bilingue_marcado_principal)
     ):
         novas_tags["LYRICS"] = melhor_lrc
