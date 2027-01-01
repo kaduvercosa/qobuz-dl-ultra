@@ -166,15 +166,15 @@ def test_bloco_sai_antes_do_lento_fechar_com_flush_em_pipe(amb, monkeypatch):
     amb.arquivo("a.flac", 1)
     amb.arquivo("b.flac", 2)
     liberar = asyncio.Event()
-    amb.eventos["1"] = liberar
+    amb.eventos["2"] = liberar
     saida = Coletor()  # pipe: sem TTY
     monkeypatch.setattr(sys, "stdout", saida)
 
     async def rodar():
         tarefa = asyncio.ensure_future(amb.rodar())
-        # O bloco do arquivo concluído sai já, sem esperar o lento.
-        await _esperar(lambda: "[02/02]" in saida.texto)
-        assert "[01/02]" not in saida.texto
+        # O bloco na vez sai já, sem esperar o lento seguinte.
+        await _esperar(lambda: "[01/02]" in saida.texto)
+        assert "[02/02]" not in saida.texto
         assert "Resumo" not in saida.texto
         assert saida.flushes > 0  # flush explícito mesmo em pipe
         liberar.set()
@@ -182,10 +182,10 @@ def test_bloco_sai_antes_do_lento_fechar_com_flush_em_pipe(amb, monkeypatch):
 
     stats = asyncio.run(rodar())
     assert stats["updated"] + stats["unchanged"] == 2
-    assert "[01/02]" in saida.texto and "Resumo" in saida.texto
+    assert "[02/02]" in saida.texto and "Resumo" in saida.texto
 
 
-def test_ordem_de_conclusao_serializada_indice_zero_e_painel_uma_vez(amb, capsys):
+def test_ordem_certa_serializada_indice_zero_e_painel_uma_vez(amb, capsys):
     album_a = {"id": "A1", "title": "Primeiro", "artist": {"name": "Banda"}}
     album_b = {"id": "A2", "title": "Segundo", "artist": {"name": "Banda"}}
     amb.arquivo("a.flac", 1, album_a)
@@ -196,7 +196,9 @@ def test_ordem_de_conclusao_serializada_indice_zero_e_painel_uma_vez(amb, capsys
     asyncio.run(amb.rodar())
     out = ANSI.sub("", capsys.readouterr().out)
     indices = re.findall(r"\[(\d\d/\d\d)\] Banda - Faixa", out)
-    assert indices == ["02/03", "03/03", "01/03"]  # ordem de conclusão, com zero
+    # Ordem certa por álbum (A: 01,03; depois B: 02), com zero --
+    # faixa sem ID local entra no grupo do álbum resolvido.
+    assert indices == ["01/03", "03/03", "02/03"]
     # Painel uma vez por álbum, mesmo com o A voltando intercalado.
     assert out.count("Primeiro") == 1
     assert out.count("Segundo") == 1
@@ -342,7 +344,7 @@ def test_progress_json_do_perfil_e_env_demora_nao_calam_tags(amb, monkeypatch):
     amb.arquivo("a.flac", 1)
     monkeypatch.setenv("QOBUZ_DL_DEMORA", "json")
     liberar = asyncio.Event()
-    amb.eventos["1"] = liberar
+    amb.eventos["2"] = liberar
     saida, erros = Coletor(), Coletor(tty=True)
     monkeypatch.setattr(sys, "stdout", saida)
     monkeypatch.setattr(sys, "stderr", erros)

@@ -310,6 +310,22 @@ def test_dormir_sync_em_fatias_tickando(monkeypatch):
     espera.concluir()
 
 
+def test_pausar_nao_avisa_antes_da_resposta_nem_conta_o_pensar():
+    relogio, saida = Relogio(), []
+    vigia = _vigia(relogio, saida)
+    espera = vigia.iniciar("atualizando tags", motivo="processando")
+    with vigia.pausar():
+        relogio.avancar(27)
+        vigia.tick()
+        assert saida == []  # nada de Aguardando durante a pergunta
+        assert vigia.config.ativo is False
+    assert vigia.config.ativo is True
+    vigia.tick()
+    assert saida == []  # o tempo pensando não vira demora ao responder
+    espera.concluir()
+    assert saida == []
+
+
 def test_vigiar_async_sem_thread_nova():
     relogio, saida = Relogio(), []
     vigia = _vigia(relogio, saida)

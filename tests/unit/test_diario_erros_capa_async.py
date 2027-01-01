@@ -193,6 +193,56 @@ async def test_perguntar_async_roda_em_thread_com_o_mesmo_prompt(monkeypatch):
     assert vistos["thread"] != threading.get_ident()
 
 
+async def test_perguntar_async_no_ios_le_na_thread_principal(monkeypatch):
+    # a-Shell: ios_system só registra a thread principal; prompt em
+    # thread nova sumia e o stdin voltava EOF (pergunta do tags
+    # seguia sozinha pelo padrão).
+    from qobuz_dl.auxiliares import executores
+
+    vistos = {}
+
+    def entrada(prompt=""):
+        vistos["prompt"] = prompt
+        vistos["thread"] = threading.get_ident()
+        return "3"
+
+    monkeypatch.setattr(executores, "_eh_ios", lambda: True)
+    monkeypatch.setattr(builtins, "input", entrada)
+    assert await perguntar_async("Escolha [1-3, Enter = 1]: ") == "3"
+    assert vistos["prompt"] == "Escolha [1-3, Enter = 1]: "
+    assert vistos["thread"] == threading.get_ident()
+
+
+async def test_perguntar_async_ios_ctrl_c_interrompe_e_restaura_handler(monkeypatch):
+    # asyncio.run (3.11+) só pede cancelamento no 1º Ctrl+C; na
+    # leitura bloqueante da thread principal isso não encerra a
+    # pergunta. Durante a leitura vale default_int_handler
+    # (KeyboardInterrupt) e o handler anterior volta no fim.
+    import signal
+
+    from qobuz_dl.auxiliares import executores
+
+    def handler_anterior(*_args):
+        pass
+
+    anterior = signal.signal(signal.SIGINT, handler_anterior)
+    vistos = {}
+
+    def entrada(prompt=""):
+        vistos["handler"] = signal.getsignal(signal.SIGINT)
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(executores, "_eh_ios", lambda: True)
+    monkeypatch.setattr(builtins, "input", entrada)
+    try:
+        with pytest.raises(KeyboardInterrupt):
+            await perguntar_async("Escolha: ")
+        assert vistos["handler"] is signal.default_int_handler
+        assert signal.getsignal(signal.SIGINT) is handler_anterior
+    finally:
+        signal.signal(signal.SIGINT, anterior)
+
+
 async def test_perguntar_async_eof_propaga(monkeypatch):
     def entrada(prompt=""):
         raise EOFError

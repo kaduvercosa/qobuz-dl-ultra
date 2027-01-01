@@ -1653,13 +1653,27 @@ class TestCabecalhoDeAlbum:
         }
         for nome, tid in (("a.flac", "1"), ("b.flac", "2"), ("c.flac", "3")):
             amb.arquivo(nome, track_id=tid)
+        amb.album_ids = {"a.flac": "A1", "b.flac": "A2", "c.flac": "A1"}
         _rodar(amb)
         titulos = [
             re.search(r"Título\s*:\s*(\w+)", c).group(1) for c in self._cabecalhos(amb)
         ]
-        # Streaming: painel uma vez por álbum, mesmo voltando a ele
-        # intercalado com outro (antes repetia ao voltar).
+        # Streaming na ordem certa por álbum: painel uma vez por álbum
+        # e faixas agrupadas (01 e 03 do Primeiro juntas, depois o
+        # Segundo), mesmo com o lote intercalando os álbuns.
         assert titulos == ["Primeiro", "Segundo"]
+        indices = [
+            m.group(1)
+            for t in amb.de("emit")
+            for m in [re.search(r"\[(\d+/03)\]", t)]
+            if m
+        ]
+        assert indices == ["01/03", "03/03", "02/03"]
+
+    def test_ordem_exibicao_agrupa_por_album_e_pasta(self):
+        arquivos = ["/p/a.flac", "/p/b.flac", "/q/c.flac", "/p/d.flac"]
+        ordem = retro_tags._ordem_exibicao(arquivos, ["A1", "A2", None, "A1"])
+        assert ordem == {1: 1, 4: 2, 2: 3, 3: 4}
 
     def test_faixas_do_mesmo_album_nao_repetem_o_cabecalho(self, amb):
         amb.album = _album_com_titulo("ALB", "Disco")

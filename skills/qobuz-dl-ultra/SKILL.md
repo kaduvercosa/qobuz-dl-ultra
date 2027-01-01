@@ -61,14 +61,20 @@ no PyPI e o que a `master` tem além da tag (na última sincronização,
   letras e downloads, sem rebaixar nada e sem pular `--force`; com
   núcleo antigo o teto é imposto localmente e o diário é no-op.
 - **`tags` em streaming** (master não lançada; PyPI 2.8.3): bloco com
-  flush ao concluir cada arquivo, também com API e em pipe, na ordem
-  de conclusão do `max_workers` (emissão serializada, índice
-  `[03/16]`), painel ÁLBUM uma vez por álbum no primeiro item
-  concluído dele mesmo intercalado, cabeçalho com respiro 1/1, linha
-  viva só após 5 s sem bloco (etapa/provedor/tempo/teto, some no
-  bloco; vigia geral desligado no comando, sem permanente de 30 s
-  nem resumo de esperas), quiet/Atalho/JSON limpos e ponte
-  `limpar_linha_viva` da demora local antes de linha permanente.
+  flush quando a vez chega, também com API e em pipe, na ordem certa
+  por álbum (painel ÁLBUM uma vez, faixas na ordem dentro dele, quem
+  conclui antes espera sem segurar worker; emissão serializada,
+  índice `[03/16]`), cabeçalho com respiro 1/1, linha viva só após
+  5 s sem bloco (etapa/provedor/tempo/teto, some no bloco; vigia
+  geral desligado no comando, sem permanente de 30 s nem resumo de
+  esperas), quiet/Atalho/JSON limpos e ponte `limpar_linha_viva` da
+  demora local antes de linha permanente. Pergunta tags/capas só em
+  TTY sem flag, depois de pasta/login, nunca em
+  quiet/dry-run/offline/report/JSON/Atalho; Ctrl+C/EOF cancela sem
+  gravar (padrão só com Enter; prompt no iOS lê na thread principal,
+  senão some/EOF no a-Shell), inválida repergunta e o vigia pausa
+  durante a pergunta. Só capas não regrava tag nenhuma (nem links,
+  nem `COVER_SOURCE`): só imagem + trecho dela no COMMENT.
 - **Ordenação exata**: `TITLESORT`/`ALBUMSORT` são cópia exata do
   `TITLE`/`ALBUM` final (sem código próprio; "Die ..." ordena na
   letra real), no download, `--tag-only` e `tags` catálogo/offline,

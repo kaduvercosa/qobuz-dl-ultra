@@ -226,7 +226,7 @@ def test_tag_flac_um_save_com_vendor_e_resultado(tmp_path, monkeypatch):
     assert FLAC(caminho).tags.vendor == ""
 
 
-def test_covers_only_com_links_um_save_e_sem_capa_so_links(tmp_path, monkeypatch):
+def test_covers_only_um_save_sem_links_e_sem_capa_nada(tmp_path, monkeypatch):
     caminho = _flac_minimo(tmp_path / "a.flac")
     capa = tmp_path / "capa.jpg"
     capa.write_bytes(b"\xff\xd8\xff\xe0" + b"capa" * 32)
@@ -250,10 +250,10 @@ def test_covers_only_com_links_um_save_e_sem_capa_so_links(tmp_path, monkeypatch
     assert len(saves) == 1
     comentario = FLAC(caminho)["COMMENT"][0]
     assert "Capa: Apple/iTunes" in comentario
-    assert "Faixa Qobuz: https://open.qobuz.com/track/555" in comentario
-    assert "Álbum Qobuz: https://open.qobuz.com/album/999" in comentario
+    # Só capas não regrava tags nem links: só o slot da capa muda.
+    assert "open.qobuz.com" not in comentario
 
-    # Sem capa nova, só links: já em dia, nenhum save a mais.
+    # Sem capa nova: nada a fazer, nenhum save a mais.
     assert not metadata.replace_cover_only(
         caminho,
         None,

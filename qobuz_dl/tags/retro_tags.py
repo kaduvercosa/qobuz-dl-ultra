@@ -22,11 +22,11 @@
 #
 # Exibição em streaming (desenho aprovado em vídeo, igual nos três
 # programas): cabeçalho no início com um respiro antes e um depois,
-# bloco de cada arquivo com flush assim que ele conclui -- também com
-# API, sem esperar o álbum fechar -- na ordem de conclusão do pool
-# (`max_workers`), com a emissão serializada e o índice `[03/16]` da
-# posição no lote. O painel ÁLBUM sai uma vez por álbum, junto do
-# primeiro item concluído dele, mesmo intercalado com outros álbuns.
+# bloco de cada arquivo com flush assim que a vez dele chega --
+# também com API, sem esperar o lote fechar -- na ordem certa por
+# álbum (painel ÁLBUM uma vez, faixas na ordem dentro dele; quem
+# conclui antes no pool espera a vez sem segurar o worker), com a
+# emissão serializada e o índice `[03/16]` da posição no lote.
 # Sem bloco há 5 s, uma linha viva transitória no stderr mostra
 # etapa/provedor/tempo (e o teto, quando há -- capa Apple, 30 s) e
 # some no bloco seguinte, sem linha permanente de demora nem resumo
@@ -1387,6 +1387,38 @@ def _summary_detail_lines(
     return texto.split("\n") if texto else []
 
 
+def _ordem_exibicao(files: list, album_ids: list) -> dict:
+    """Posição de exibição (1..N) de cada índice do lote, por álbum.
+
+    Agrupa pelo ID do álbum (sem ID, pela pasta), na ordem da
+    primeira aparição do álbum e, dentro dele, na ordem do lote:
+    painel uma vez e faixas juntas mesmo quando o lote intercala
+    álbuns (playlist) e o pool conclui fora de ordem. O índice
+    ``[03/16]`` continua sendo a posição no lote.
+    """
+    grupos: dict[str, list[int]] = {}
+    for posicao, (caminho, album_id) in enumerate(
+        zip(files, album_ids, strict=False), 1
+    ):
+        chave = (
+            f"album:{album_id}"
+            if album_id
+            else f"pasta:{os.path.dirname(str(caminho))}"
+        )
+        grupos.setdefault(chave, []).append(posicao)
+    ordem: dict[int, int] = {}
+    exibicao = 1
+    for indices in grupos.values():
+        for indice in indices:
+            ordem[indice] = exibicao
+            exibicao += 1
+    # Arquivo sem ID lido (lista curta) mantém a posição do lote.
+    for indice in range(1, len(files) + 1):
+        ordem.setdefault(indice, exibicao)
+        exibicao = max(exibicao, ordem[indice] + 1)
+    return ordem
+
+
 def resolve_mode(covers_only: bool = False, tags_only: bool = False) -> str:
     """'both' (padrão), 'tags' (só tags) ou 'covers' (só capas)."""
     if covers_only and tags_only:
@@ -2024,8 +2056,8 @@ async def _retag_directory_impl(
         pares.append(
             ui.Par(
                 "Modo",
-                "somente capas (metadados preservados; links Apple no "
-                "COMMENT podem ser atualizados)",
+                "somente capas (nenhuma tag regravada; só a capa e o "
+                "trecho dela no COMMENT)",
             )
         )
     else:
@@ -2096,11 +2128,47 @@ async def _retag_directory_impl(
     ] = {}  # faixa -> (url, fonte, motivo), da votação
     track_cover_locks: dict[str, asyncio.Lock] = {}
     shared_holder: dict[str, Optional[CoverDecision]] = {"decision": None}
-    # Painel ÁLBUM uma vez por álbum, junto do primeiro item concluído
-    # dele -- mesmo intercalado com outros álbuns no paralelo (a trava
-    # de emissão serializa a decisão e os blocos nunca se misturam).
+    # Streaming na ordem certa por álbum: o pool processa em paralelo
+    # e conclui fora de ordem, mas os blocos saem agrupados por álbum
+    # (painel ÁLBUM uma vez, antes das faixas dele, faixas na ordem do
+    # lote dentro do álbum), com flush assim que a vez chega. Quem
+    # conclui antes espera a vez SEM segurar o worker (o bloco fica
+    # guardado e sai quando o anterior sai -- segurar o worker
+    # travaria o pool esperando item ainda na fila). A ordem é
+    # decidida pelo ID do álbum nas tags (sem ID, pela pasta) e
+    # corrigida na chegada do bloco: faixa só com ID de faixa entra
+    # no grupo do álbum resolvido pelo Qobuz (a mesma identidade do
+    # painel), sem pré-resolver o lote inteiro antes do streaming.
+    # Bloco de grupo posterior espera item ainda não recebido que
+    # pode entrar em grupo anterior (sem ID local); quem conclui
+    # antes espera a vez SEM segurar o worker.
+    if offline:
+        album_ids_lote: list = [None] * len(files)
+    else:
+        album_ids_lote = await rodar(
+            "scan", lambda: [extract_album_id(caminho) for caminho in files]
+        )
+    grupo_inicial: dict[int, str] = {}
+    ordem_grupo: dict[str, int] = {}
+    sem_id_local: set[int] = set()
+    for posicao, caminho in enumerate(files, 1):
+        album_id = (
+            album_ids_lote[posicao - 1] if posicao <= len(album_ids_lote) else None
+        )
+        if album_id:
+            grupo = f"album:{album_id}"
+        else:
+            grupo = f"pasta:{os.path.dirname(str(caminho))}"
+            if not offline:
+                sem_id_local.add(posicao)
+        grupo_inicial[posicao] = grupo
+        ordem_grupo.setdefault(grupo, posicao)
+    grupo_atual = dict(grupo_inicial)
     paineis_emitidos: set[str] = set()
     trava_emissao = asyncio.Lock()
+    blocos_prontos: dict[int, tuple] = {}
+    blocos_recebidos: set[int] = set()
+    blocos_emitidos: set[int] = set()
 
     def _lock_for(locks: dict[str, asyncio.Lock], key: Any) -> asyncio.Lock:
         return locks.setdefault(str(key), asyncio.Lock())
@@ -2116,13 +2184,93 @@ async def _retag_directory_impl(
         )
         return [primeira, *linhas[1:]]
 
-    async def _bloco(index, name, status, detalhes=(), diffs=(), painel=None):
-        """Bloco por faixa concluída, emitido agora e serializado.
+    def _drenar_blocos() -> None:
+        """Emite os blocos prontos na ordem, sem custo cúbico.
 
-        ``painel=(chave_do_álbum, linhas)`` sai junto, uma vez só por
-        álbum: quem conclui primeiro leva o painel, os demais do mesmo
-        álbum (mesmo intercalados) não repetem. Índice ``[03/16]`` da
-        posição no lote, com zero.
+        Só o menor bloco pronto pode sair (se ele está bloqueado por
+        item não recebido, os seguintes também estão); os agregados
+        dos não recebidos são calculados uma vez por drenagem.
+        """
+        if not blocos_prontos:
+            return
+        primeira_ordem = min(ordem_grupo.values(), default=1)
+        menor_ordem_nao_recebido = None
+        menor_indice_por_ordem: dict[int, int] = {}
+        sem_id_restantes = 0
+        menor_sem_id = None
+        for outro in range(1, len(files) + 1):
+            if outro in blocos_recebidos or outro in blocos_emitidos:
+                continue
+            ordem_outro = ordem_grupo[grupo_inicial[outro]]
+            if (
+                menor_ordem_nao_recebido is None
+                or ordem_outro < menor_ordem_nao_recebido
+            ):
+                menor_ordem_nao_recebido = ordem_outro
+            atual = menor_indice_por_ordem.get(ordem_outro)
+            if atual is None or outro < atual:
+                menor_indice_por_ordem[ordem_outro] = outro
+            if outro in sem_id_local:
+                sem_id_restantes += 1
+                if menor_sem_id is None or outro < menor_sem_id:
+                    menor_sem_id = outro
+        while blocos_prontos:
+            indice = min(
+                blocos_prontos,
+                key=lambda i: (ordem_grupo[grupo_atual[i]], i),
+            )
+            ordem_i = ordem_grupo[grupo_atual[indice]]
+            bloqueado = (
+                menor_ordem_nao_recebido is not None
+                and (
+                    menor_ordem_nao_recebido < ordem_i
+                    or (
+                        menor_ordem_nao_recebido == ordem_i
+                        and menor_indice_por_ordem[ordem_i] < indice
+                    )
+                )
+            ) or (
+                sem_id_restantes > 0
+                and menor_sem_id is not None
+                and (ordem_i > primeira_ordem or menor_sem_id < indice)
+            )
+            if bloqueado:
+                return
+            painel_item, linhas_item = blocos_prontos.pop(indice)
+            blocos_emitidos.add(indice)
+            if painel_item is not None and painel_item[0] not in paineis_emitidos:
+                paineis_emitidos.add(painel_item[0])
+                if painel_item[1]:
+                    emitir(painel_item[1], linhas_item)
+                    continue
+            emitir(linhas_item)
+
+    async def _registrar_grupo(index, album_key) -> None:
+        """Identidade do álbum assim que resolvida, antes da capa.
+
+        Faixa sem ID local deixa de bloquear grupos aos quais não
+        pertence enquanto tags/capa ainda processam; a fila é
+        reavaliada na hora.
+        """
+        if not album_key:
+            return
+        async with trava_emissao:
+            grupo = f"album:{album_key}"
+            grupo_atual[index] = grupo
+            ordem_grupo[grupo] = min(ordem_grupo.get(grupo, index), index)
+            sem_id_local.discard(index)
+            _drenar_blocos()
+
+    async def _bloco(index, name, status, detalhes=(), diffs=(), painel=None):
+        """Bloco por faixa concluída, na ordem certa por álbum.
+
+        ``painel=(chave_do_álbum, linhas)`` sai junto do primeiro
+        bloco exibido do álbum, uma vez só, e a chave também fixa o
+        grupo da faixa (álbum resolvido, não a pasta). Índice
+        ``[03/16]`` da posição no lote, com zero. Bloco fora da vez
+        fica guardado (worker livre p/ o próximo item) e sai com
+        flush quando os anteriores saem -- streaming, sem esperar o
+        lote fechar.
         """
         linhas = _sem_marcador_no_indice(
             ap.bloco_item(
@@ -2136,12 +2284,16 @@ async def _retag_directory_impl(
             )
         )
         async with trava_emissao:
-            if painel is not None and painel[0] not in paineis_emitidos:
-                paineis_emitidos.add(painel[0])
-                if painel[1]:
-                    emitir(painel[1], linhas)
-                    return
-            emitir(linhas)
+            if index in blocos_recebidos:
+                return  # erro ao emitir não duplica o bloco do item
+            blocos_recebidos.add(index)
+            sem_id_local.discard(index)
+            if painel is not None and painel[0]:
+                grupo = f"album:{painel[0]}"
+                grupo_atual[index] = grupo
+                ordem_grupo[grupo] = min(ordem_grupo.get(grupo, index), index)
+            blocos_prontos[index] = (painel, linhas)
+            _drenar_blocos()
 
     http_session = make_client(
         follow_redirects=True,
@@ -2343,6 +2495,9 @@ async def _retag_directory_impl(
             apple_diagnostic = None
             shared_cover = False  # True: o arquivo pertence ao álbum, não a esta faixa
             album_key = str(album.get("id") or "")
+            # Streaming: identidade conhecida já libera a fila de
+            # exibição, sem esperar tags/capa desta faixa.
+            await _registrar_grupo(index, album_key)
 
             apple_cover_url = apple_cover_source = apple_diagnostic = None
             album_cover_reused = False
