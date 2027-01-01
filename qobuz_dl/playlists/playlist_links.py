@@ -548,6 +548,7 @@ def planejar_atualizacao_referencias_multiplas(
     arquivos: Any = None,
     destinos_arquivos: Any = None,
     pastas_atuais: Any = None,
+    sem_recalculo_fora_do_mapa: Any = None,
 ) -> tuple[list[dict[str, Any]], str, str]:
     """Plano p/ trocar referências de vários movimentos de uma vez.
 
@@ -628,6 +629,12 @@ def planejar_atualizacao_referencias_multiplas(
         _chave_caminho(origem): os.path.abspath(str(pasta))
         for origem, pasta in (pastas_atuais or {}).items()
     }
+    # Arquivos já parcialmente corrigidos (undo repetido): entrada
+    # fora do mapa já está relativa à pasta final e não recalcula
+    # de novo a partir da pasta antiga.
+    sem_recalculo = {
+        _chave_caminho(str(arquivo)) for arquivo in (sem_recalculo_fora_do_mapa or ())
+    }
     plano: list[dict[str, Any]] = []
     for arquivo in referencia_arquivos:
         tipo = "links" if os.path.basename(arquivo) == LINKS_FILENAME else "m3u"
@@ -687,7 +694,11 @@ def planejar_atualizacao_referencias_multiplas(
                     )
                 ):
                     continue
-                if destino_ref is None and pasta_nova != pasta:
+                if (
+                    destino_ref is None
+                    and pasta_nova != pasta
+                    and _chave_caminho(arquivo) not in sem_recalculo
+                ):
                     destino_ref = resolvido  # só a pasta do índice muda
                 if destino_ref is not None:
                     nova = _nova_referencia(valor, pasta_nova, destino_ref)
@@ -739,6 +750,7 @@ def planejar_atualizacao_referencias_multiplas(
                     destino_linha is None
                     and resolvido_linha is not None
                     and pasta_nova != pasta
+                    and _chave_caminho(arquivo) not in sem_recalculo
                 ):
                     destino_linha = resolvido_linha  # só a pasta da playlist muda
                 if destino_linha is not None:

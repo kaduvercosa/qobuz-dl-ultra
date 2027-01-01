@@ -2079,6 +2079,7 @@ class _JournalAppendOnly:
             "referencias_aplicadas_arquivos",
             "referencias_desfeitas_para",
             "referencias_revertidas_arquivos",
+            "referencias_revertidas_pares",
             "referencias_erro",
         ):
             if campo in journal:
@@ -2153,6 +2154,7 @@ def _ler_journal(run_dir: str) -> dict[str, Any]:
                 "referencias_aplicadas_arquivos",
                 "referencias_desfeitas_para",
                 "referencias_revertidas_arquivos",
+                "referencias_revertidas_pares",
                 "referencias_erro",
             ):
                 if campo in registro:
@@ -2515,6 +2517,18 @@ def _rollback_moves_inner(
     ja_revertidas = {
         str(item) for item in (journal.get("referencias_revertidas_arquivos") or [])
     }
+    # Progresso por par playlist x faixa: undo parcial (faixa
+    # bloqueada por conflito) corrige as restauradas sem marcar a
+    # playlist inteira; a repetição reaponta só as que voltarem.
+    pares_revertidos = {
+        (str(par[0]), str(par[1]))
+        for par in (journal.get("referencias_revertidas_pares") or [])
+        if isinstance(par, (list, tuple)) and len(par) == 2
+    }
+    faixas_pendentes = any(
+        entry.get("tipo") == "faixa" and entry.get("undo_state") != "undone"
+        for entry in moves
+    )
     referencias_aplicadas_journal = [
         item
         for item in referencias_journal
@@ -2536,6 +2550,14 @@ def _rollback_moves_inner(
                         )
                         for item in referencias_aplicadas_journal
                     },
+                    sem_recalculo_fora_do_mapa=[
+                        str(item["arquivo"])
+                        for item in referencias_aplicadas_journal
+                        if any(
+                            arquivo_par == str(item["arquivo"])
+                            for arquivo_par, _destino_par in pares_revertidos
+                        )
+                    ],
                 )
             )
             if not motivo_refs:
@@ -2552,14 +2574,32 @@ def _rollback_moves_inner(
                 )
             else:
                 counts["referencias_playlist"] = len(plano_refs)
-                journal["referencias_revertidas_arquivos"] = sorted(
-                    ja_revertidas
-                    | {str(item["arquivo"]) for item in referencias_aplicadas_journal}
+                journal["referencias_revertidas_pares"] = sorted(
+                    pares_revertidos
+                    | {
+                        (str(item["arquivo"]), destino)
+                        for item in referencias_aplicadas_journal
+                        for destino, _origem in restauradas
+                    }
                 )
+                if not faixas_pendentes:
+                    journal["referencias_revertidas_arquivos"] = sorted(
+                        ja_revertidas
+                        | {
+                            str(item["arquivo"])
+                            for item in referencias_aplicadas_journal
+                        }
+                    )
                 if escritor is not None:
                     escritor.cabecalho(journal)
+                if faixas_pendentes:
+                    counts["referencias_erro"] = 1
+                    journal["referencias_erro"] = (
+                        "referências aguardando faixa bloqueada no undo"
+                    )
                 if not referencias_pendentes:
-                    journal["referencias_erro"] = ""
+                    if not faixas_pendentes:
+                        journal["referencias_erro"] = ""
                     journal["referencias_desfeitas_para"] = sorted(
                         ja_desfeitas | {destino for destino, _origem in restauradas}
                     )
@@ -2733,6 +2773,7 @@ def organize_directory(
         "referencias_aplicadas_arquivos": [],
         "referencias_desfeitas_para": [],
         "referencias_revertidas_arquivos": [],
+        "referencias_revertidas_pares": [],
         "referencias_erro": "",
     }
     moved = 0

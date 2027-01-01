@@ -2231,3 +2231,41 @@ class TestDevin171Novos:
         assert favoritas.read_text(encoding="utf-8") == "#EXTM3U\n01. X.flac\n"
         assert mix.read_text(encoding="utf-8") == "#EXTM3U\n01. X.flac\n"
         assert organizer.list_runs(str(config))[0]["status"] == "desfeita"
+
+    def test_undo_parcial_faixa_bloqueada_repete_referencia(self, tmp_path):
+        root = tmp_path / "music"
+        album = root / "Artista" / "Album"
+        album.mkdir(parents=True)
+        base = {
+            "ALBUM": "Album",
+            "ARTIST": "Artista",
+            "ALBUMARTIST": "Artista",
+            "RATING": "Explicit",
+        }
+        _flac_com_tags(album / "01. X.flac", {**base, "TITLE": "X", "TRACKNUMBER": "1"})
+        _flac_com_tags(album / "02. Y.flac", {**base, "TITLE": "Y", "TRACKNUMBER": "2"})
+        m3u = album / "Mix.m3u8"
+        original = "#EXTM3U\n01. X.flac\n02. Y.flac\n"
+        m3u.write_text(original, encoding="utf-8")
+        config = tmp_path / "config"
+        self._organizar_explicita(root, config)
+        assert (album / "01. X 🅴.flac").exists()
+        assert (album / "02. Y 🅴.flac").exists()
+
+        # Cópia ocupa a origem de Y: primeiro undo restaura X e
+        # corrige só a referência dela; Y fica pendente.
+        (album / "02. Y.flac").write_bytes(b"copia")
+        primeiro = organizer.undo_run(str(config))
+        assert primeiro["restored"] >= 1
+        assert (album / "01. X.flac").exists()
+        assert (album / "02. Y 🅴.flac").exists()
+        conteudo = m3u.read_text(encoding="utf-8")
+        assert "01. X.flac" in conteudo
+        assert "02. Y 🅴.flac" in conteudo
+
+        (album / "02. Y.flac").unlink()
+        organizer.undo_run(str(config))
+
+        assert (album / "02. Y.flac").exists()
+        assert not (album / "02. Y 🅴.flac").exists()
+        assert m3u.read_text(encoding="utf-8") == original
