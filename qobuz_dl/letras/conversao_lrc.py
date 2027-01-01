@@ -537,6 +537,7 @@ def ler_letra_gravada(file_path: str) -> dict[str, str]:
         "fonte": "",
         "tipo_traducao": "",
         "unsynced_preservar": "",
+        "principal_valores": "",
     }
     candidatas_principal: list[tuple[int, str, str]] = []
     candidatas_campo: list[tuple[int, str, str]] = []
@@ -581,6 +582,10 @@ def ler_letra_gravada(file_path: str) -> dict[str, str]:
                 if nome in ("LYRICS", "UNSYNCEDLYRICS") and texto.strip():
                     # FLAC multivalor: todos os valores contam p/
                     # cobertura/preservação, não só o primeiro.
+                    if nome == "LYRICS":
+                        dados["principal_valores"] = "\x00".join(
+                            str(valor) for valor in valores or []
+                        )
                     for valor in valores or []:
                         _registrar_principal(nome, str(valor))
                 elif nome == "LYRICS_TTML" and texto.strip():
@@ -797,6 +802,22 @@ def _gravar_tags_letra(
                         ]
 
                     versos_novo = _versos(valor)
+
+                    def _com_creditos(antigo: str, valor: str = valor) -> str:
+                        # Cabeçalho informativo ([by:] etc.) do
+                        # valor substituído fica; offset/length não
+                        # (timestamps novos vêm de outra fonte).
+                        creditos = [
+                            linha.strip()
+                            for linha in str(antigo or "").splitlines()
+                            if _META_RE.match(linha.strip())
+                            and not re.match(
+                                r"^\[(offset|length):", linha.strip(), re.IGNORECASE
+                            )
+                            and linha.strip() not in valor
+                        ]
+                        return "\n".join([*creditos, valor]) if creditos else valor
+
                     atualizado = False
                     principais = 0
                     for frame in _uslt_principal_primeiro(
@@ -823,7 +844,7 @@ def _gravar_tags_letra(
                             not _tem_sincronia(str(frame.text or ""))
                             and _versos(str(frame.text or "")) == versos_novo
                         ):
-                            frame.text = valor
+                            frame.text = _com_creditos(str(frame.text or ""))
                             atualizado = True
                             break
                     if not atualizado:
@@ -838,7 +859,7 @@ def _gravar_tags_letra(
                                         and _versos(texto) == versos_novo
                                     )
                                 ):
-                                    textos[indice] = valor
+                                    textos[indice] = _com_creditos(texto)
                                     frame.text = textos
                                     atualizado = True
                                     break
@@ -1986,20 +2007,38 @@ def converter_letra_existente(
                 def _sem_marcas(texto: str) -> str:
                     return _PALAVRA_RE.sub("", texto).strip()
 
-                versos_pares = [_sem_marcas(texto) for _ms, texto in pares[1]]
-                versos_principal = [
-                    _sem_marcas(texto) for _ms, texto in pares_principal[1]
-                ]
-                # TTML parcial que confirma os versos presentes, na
-                # ordem e sem contradição, não bloqueia a completa.
-                restante = iter(versos_principal)
-                confirma = bool(versos_pares) and all(
-                    verso in restante for verso in versos_pares
-                )
-                if confirma or versos_pares == versos_principal:
-                    pares = pares_principal
-                elif pares[1] and versos_principal:
-                    pode_migrar = False
+                if pares[1] and pares_principal[1]:
+                    # TTML parcial: confirma se cada par presente
+                    # casa original+tradução do LRC (ocorrência a
+                    # ocorrência, sem marcas de palavra); ausente
+                    # não é contradição, divergente bloqueia.
+                    def _limpo(texto: str) -> str:
+                        return _PALAVRA_RE.sub("", texto).strip()
+
+                    restantes = list(
+                        zip(pares_principal[0], pares_principal[1], strict=False)
+                    )
+                    confirma = bool(pares[1])
+                    for (_ms_o, orig), (_ms_t, trad) in zip(
+                        pares[0], pares[1], strict=False
+                    ):
+                        achou = None
+                        for indice, ((_ms_po, orig_p), (_ms_pt, trad_p)) in enumerate(
+                            restantes
+                        ):
+                            if _limpo(orig_p) == _limpo(orig):
+                                achou = indice
+                                if _limpo(trad_p) != _limpo(trad):
+                                    confirma = False
+                                break
+                        if achou is None:
+                            confirma = False
+                            break
+                        restantes.pop(achou)
+                    if confirma:
+                        pares = pares_principal
+                    else:
+                        pode_migrar = False
         if pares is not None and idioma_trad and pode_migrar:
             linhas_original_sep, linhas_traducao_sep = pares
             partes_trad = idioma_trad.split("-")
@@ -2051,7 +2090,28 @@ def converter_letra_existente(
             if not alternativa and cobre:
                 texto_original = _texto_linhas(linhas_original_sep)
                 if linhas_lrc(texto_original, word_sync=word_sync) != principal:
-                    novas_tags["LYRICS"] = texto_original
+                    valores_principal = [
+                        valor
+                        for valor in str(gravada.get("principal_valores") or "").split(
+                            "\x00"
+                        )
+                        if valor.strip()
+                    ]
+                    if len(valores_principal) > 1:
+                        # Substitui só o valor-fonte convertido;
+                        # alternativa sincronizada fica, fonte
+                        # bilíngue não sobra como segundo valor.
+                        novas_tags["LYRICS"] = [  # type: ignore[assignment]
+                            texto_original,
+                            *[
+                                valor
+                                for valor in valores_principal
+                                if valor != gravada["principal"]
+                                and valor != texto_original
+                            ],
+                        ]
+                    else:
+                        novas_tags["LYRICS"] = texto_original
                     alteracoes.append("principal LRC só original (tradução separada)")
                 if not sincronizados:
                     novas_tags[nome_campo] = _texto_linhas(linhas_traducao_sep)
