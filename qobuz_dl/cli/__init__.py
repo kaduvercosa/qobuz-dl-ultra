@@ -65,6 +65,7 @@ from qobuz_dl.configuracao.settings import (
     _provedores_de_letra_da_config,
     resolver_formato_local_letra,
     resolver_idioma_traducao,
+    resolver_lyrics_translation_layout,
     resolver_lyrics_word_sync,
     resolver_only_synced_lyrics,
 )
@@ -4347,6 +4348,12 @@ async def _async_main_sem_vigia() -> None:
         watch_settings.lyrics_word_sync = resolver_lyrics_word_sync(
             arguments, config, section
         )
+        watch_settings.lyrics_translation_layout = resolver_lyrics_translation_layout(
+            arguments, config, section
+        )
+        watch_settings.lyrics_separate_translation = (
+            watch_settings.lyrics_translation_layout == "separadas"
+        )
         watch_settings.default_folder = watch_dir
         watch_settings.lyrics_providers = _provedores_de_letra_da_config(
             arguments, config, section
@@ -4429,6 +4436,12 @@ async def _async_main_sem_vigia() -> None:
         )
         local_settings.lyrics_word_sync = resolver_lyrics_word_sync(
             arguments, config, section
+        )
+        local_settings.lyrics_translation_layout = resolver_lyrics_translation_layout(
+            arguments, config, section
+        )
+        local_settings.lyrics_separate_translation = (
+            local_settings.lyrics_translation_layout == "separadas"
         )
         local_settings.default_folder = target_dir
         local_settings.lyrics_providers = _provedores_de_letra_da_config(

@@ -956,6 +956,20 @@ class LyricsEngine(_nucleo.LyricsEngine):
                 setattr(self.settings, "only_synced_lyrics", True)  # noqa: B010  # OpcoesLetra read-only no mypy, duck-typed em runtime
             except Exception:
                 pass
+            # Layout da tradução sincronizado nos dois nomes: o
+            # núcleo novo lê lyrics_separate_translation; settings
+            # duck-typed só com o layout (ou só com a compat) vale
+            # nos dois, layout explícito vencendo.
+            try:
+                layout = self._layout_traducao()
+                setattr(self.settings, "lyrics_translation_layout", layout)  # noqa: B010
+                setattr(  # noqa: B010
+                    self.settings,
+                    "lyrics_separate_translation",
+                    layout == "separadas",
+                )
+            except Exception:
+                pass
         # Acessível p/ testes/diagnóstico nas duas versões do núcleo.
         self.diario_erros = diario
         # A sessão foi criada aqui (não veio de fora): `close()` deve
@@ -976,6 +990,28 @@ class LyricsEngine(_nucleo.LyricsEngine):
     def _word_sync(self) -> bool:
         return _bool_local(
             getattr(getattr(self, "settings", None), "lyrics_word_sync", False)
+        )
+
+    def _layout_traducao(self) -> str:
+        """Layout efetivo: juntas (padrão) ou separadas (opt-in).
+
+        Juntas é o padrão de fato dos players (principal
+        intercalada mesmo timestamp, campo canônico); separadas
+        (``LYRICS`` original + ``LYRICS-<LANG>`` tradução) nenhum
+        player comum lê -- tradução invisível na maioria.
+        """
+        settings = getattr(self, "settings", None)
+        layout = (
+            str(getattr(settings, "lyrics_translation_layout", "") or "")
+            .strip()
+            .lower()
+        )
+        if layout in ("juntas", "separadas"):
+            return layout
+        return (
+            "separadas"
+            if _bool_local(getattr(settings, "lyrics_separate_translation", False))
+            else "juntas"
         )
 
     def _validar_local(self, candidate: Any, query: Any) -> Any:
@@ -1381,7 +1417,10 @@ class LyricsEngine(_nucleo.LyricsEngine):
         if getattr(self, "settings", None) is None:
             shim = object.__new__(LyricsEngine)
             shim.settings = _types.SimpleNamespace(
-                lyrics_word_sync=False, only_synced_lyrics=True
+                lyrics_word_sync=False,
+                only_synced_lyrics=True,
+                lyrics_translation_layout="juntas",
+                lyrics_separate_translation=False,
             )
             shim.terminal = _ui_padrao
             resultado = _nucleo.LyricsEngine._inject_metadata(
@@ -1397,12 +1436,7 @@ class LyricsEngine(_nucleo.LyricsEngine):
             # Sincronizada entrou no embutido: duplicado plain
             # UNSYNCEDLYRICS sai (upgrade seguro).
             try:
-                _remover_unsynced_plain_local(
-                    str(args_lista[0]),
-                    substituta_gravada=bool(
-                        len(args_lista) >= 2 and str(args_lista[1] or "").strip()
-                    ),
-                )
+                _remover_unsynced_plain_local(str(args_lista[0]))
             except Exception:
                 pass
         return resultado
@@ -1802,6 +1836,16 @@ class LyricsEngine(_nucleo.LyricsEngine):
                     result["success"] = False
                     result["synchronized"] = False
                 return False
+        # Campo pré-existente fica sem --force; campo que a entrega
+        # criar em juntas (núcleo antigo) é duplicata gerenciada e
+        # sai na conversão abaixo. Snapshot antes de gravar.
+        campo_antes = False
+        try:
+            from qobuz_dl.letras.conversao_lrc import _valores_campo
+
+            campo_antes = bool(_valores_campo(str(file_path)))
+        except Exception:
+            campo_antes = False
         resultado = super()._deliver(file_path, candidate, result, *args, **kwargs)
         dry_run = bool(kwargs.get("dry_run", args[2] if len(args) > 2 else False))
         if resultado and not dry_run:
@@ -1835,6 +1879,7 @@ class LyricsEngine(_nucleo.LyricsEngine):
                     and (_CASCATA.get() or {}).get("reserva_ttml") is not None
                 ):
                     formato = "lrc"
+                forcar_entrega = bool(kwargs.get("forcar", False))
                 converter_letra_existente(
                     str(file_path),
                     formato=formato,
@@ -1844,6 +1889,10 @@ class LyricsEngine(_nucleo.LyricsEngine):
                         getattr(self.settings, "lyrics_translation_lang", "pt") or ""
                     ).split("-")[0],
                     only_synced=True,
+                    layout=self._layout_traducao(),
+                    forcar=forcar_entrega,
+                    migrar_layout=True,
+                    remover_campo_exato=bool(forcar_entrega or not campo_antes),
                 )
             except Exception:
                 pass
@@ -1886,9 +1935,20 @@ class LyricsEngine(_nucleo.LyricsEngine):
         # instalada aceita; com o núcleo antigo (0.10.6) os argumentos
         # novos são descartados e vale o `network_budget` por fonte
         # de sempre, sem erro.
+        # Layout da tradução p/ o núcleo novo; núcleo antigo ignora
+        # (a ponte local na entrega aplica juntas/separadas).
+        if "lyrics_separate_translation" not in kwargs:
+            kwargs["lyrics_separate_translation"] = (
+                self._layout_traducao() == "separadas"
+            )
         _novos = {
             nome: kwargs.pop(nome)
-            for nome in ("total_budget", "on_provider", "forcar")
+            for nome in (
+                "total_budget",
+                "on_provider",
+                "forcar",
+                "lyrics_separate_translation",
+            )
             if nome in kwargs
         }
         if _novos:
@@ -1945,7 +2005,7 @@ class LyricsEngine(_nucleo.LyricsEngine):
         # candidata PT com offset gerou TTML só do original): a
         # proteção por destino abaixo decide, não o indicador.
         try:
-            _fp, _embed, _lrc, dry, save_ttml, destinos = destino
+            _fp, _embed, _lrc, dry, save_ttml, destinos, *_extras = destino
         except (TypeError, ValueError):
             return
         ttml_embutida = bool(getattr(destinos, "ttml_embutida", False))
@@ -2100,7 +2160,7 @@ class LyricsEngine(_nucleo.LyricsEngine):
     def _ttml_destinos_textos(self, file_path: Any, destino: Any) -> dict[str, str]:
         """Texto TTML atual por destino (embutida/arquivo)."""
         try:
-            _fp, _embed, _lrc, _dry, save_ttml, destinos = destino
+            _fp, _embed, _lrc, _dry, save_ttml, destinos, *_extras = destino
         except (TypeError, ValueError):
             return {}
         caminho = str(file_path or "")
@@ -2292,8 +2352,15 @@ class LyricsEngine(_nucleo.LyricsEngine):
                         captura.get("limitadas", []),
                     )
                     return resultado_sem
-                _fp, embed, save_lrc, _dry, save_ttml, destinos = captura["destino"]
-                destino = (file_path, embed, save_lrc, False, save_ttml, destinos)
+                # Destino do núcleo: (arquivo, embed, save_lrc, dry,
+                # save_ttml, destinos[, separate, forcar]) -- só o
+                # arquivo final e o dry mudam; layout/forçar da
+                # captura seguem p/ a entrega.
+                destino_lista = list(captura["destino"])
+                destino_lista[0] = file_path
+                if len(destino_lista) > 3:
+                    destino_lista[3] = False
+                destino = tuple(destino_lista)
                 ttml_antes = self._ttml_destinos_textos(file_path, destino)
                 # A reserva TTML da pré-busca precisa estar no
                 # contexto durante a entrega, p/ a conversão

@@ -79,6 +79,7 @@ OPCOES_COM_LISTA: dict[str, tuple[str, ...]] = {
     "interactive_layout": ui.LAYOUTS_INTERATIVOS,
     "lyrics_format": ("lrc", "ttml", "ambos"),
     "lyrics_location": ("embutida", "arquivo", "ambos"),
+    "lyrics_translation_layout": ("juntas", "separadas"),
 }
 
 # Preferências comuns, agrupadas por tarefa e com opções legíveis. O menu
@@ -201,6 +202,23 @@ _PREFERENCIAS: tuple[dict[str, Any], ...] = (
             ("embutida", "Embutida no arquivo de áudio"),
             ("arquivo", "Arquivo separado (.lrc/.ttml ao lado)"),
             ("ambos", "Embutida e arquivo separado"),
+        ),
+    },
+    {
+        "grupo": "Tags, letras e capas",
+        "rotulo": "Layout da tradução da letra",
+        "chave": "lyrics_translation_layout",
+        "opcoes": (
+            (
+                "juntas",
+                "Juntas: original + tradução intercalados em LYRICS, "
+                "mesmo timestamp (Neutron), sem campo duplicado",
+            ),
+            (
+                "separadas",
+                "Separadas: LYRICS só original e LYRICS-<LANG> só "
+                "tradução (Neutron mostra só o original)",
+            ),
         ),
     },
     {

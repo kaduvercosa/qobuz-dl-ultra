@@ -319,6 +319,7 @@ class _Estado:
     salvar_lrc: bool = False
     formato_letra: str = "lrc"
     local_letra: str = "embutida"
+    layout_traducao: str = "juntas"
     traducao: bool = True
     traducao_automatica: bool = False
     # Só sincronizadas: padrão ligado; false explícito é preservado.
@@ -387,10 +388,14 @@ def _carregar_estado(config_file: str) -> _Estado:
         )
         estado.formato_letra = formato
         estado.local_letra = local
+        from qobuz_dl.settings import resolver_lyrics_translation_layout
+
+        estado.layout_traducao = resolver_lyrics_translation_layout({}, config, SECAO)
         if nenhum:
             estado.letras = False
     except Exception:  # ErroConfig: erro claro fica p/ comandos/doctor
         estado.formato_letra, estado.local_letra = "lrc", "embutida"
+        estado.layout_traducao = "juntas"
     estado.traducao = estado.get_bool("fetch_translation", True)
     estado.traducao_automatica = estado.get_bool("lyrics_auto_translation", False)
     # Regra absoluta: false antigo não reabre plain; o assistente
@@ -1021,6 +1026,27 @@ def _etapa_preferencias(estado: _Estado) -> None:
             ui.emit_always("")
         else:
             estado.traducao_automatica = False
+        if estado.traducao:
+            layouts = {"1": "juntas", "2": "separadas"}
+            padrao_layout = next(
+                (n for n, v in layouts.items() if v == estado.layout_traducao),
+                "1",
+            )
+            escolha = _escolha(
+                [
+                    "Layout da tradução:",
+                    "  1. Juntas: original + tradução intercalados em "
+                    "LYRICS, mesmo timestamp (Neutron; padrão)",
+                    "  2. Separadas: LYRICS só original e LYRICS-<LANG> "
+                    "só tradução (aviso: nenhum player comum lê o "
+                    "campo; tradução invisível na maioria)",
+                    f"  [Enter = {padrao_layout}]",
+                ],
+                layouts,
+                padrao_layout,
+            )
+            estado.layout_traducao = layouts[escolha]
+            ui.emit_always("")
         linhas = ["Token do Genius (opcional)"]
         if estado.genius_existente:
             linhas.append("  Já há um token salvo; Enter mantém.")
@@ -1116,6 +1142,8 @@ def _resumo(estado: _Estado) -> bool:
             letras_txt += ", com tradução"
         if estado.traducao and estado.traducao_automatica:
             letras_txt += " (automática opt-in)"
+        if estado.traducao:
+            letras_txt += f", tradução {estado.layout_traducao}"
         if estado.so_sincronizadas:
             letras_txt += ", só sincronizadas"
     else:
@@ -1156,6 +1184,7 @@ def _aplicar_respostas(estado: _Estado) -> None:
     estado.set("only_synced_lyrics", "true")
     estado.set("lyrics_format", estado.formato_letra)
     estado.set("lyrics_location", estado.local_letra)
+    estado.set("lyrics_translation_layout", estado.layout_traducao)
     embutir = estado.letras and estado.local_letra in ("embutida", "ambos")
     arquivo = estado.letras and estado.local_letra in ("arquivo", "ambos")
     estado.set("embed_lyrics", "true" if embutir else "false")

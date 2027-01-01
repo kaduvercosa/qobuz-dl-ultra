@@ -4941,6 +4941,15 @@ class Download:
                             or ""
                         ),
                         only_synced=True,  # regra absoluta: plain nunca entra
+                        layout=str(
+                            getattr(
+                                self.settings,
+                                "lyrics_translation_layout",
+                                "juntas",
+                            )
+                            or "juntas"
+                        ),
+                        migrar_layout=True,
                     )
                 if translation_note and not _barra_desligada(True):
                     # Dentro do print_lock (não reentrante): formata com o

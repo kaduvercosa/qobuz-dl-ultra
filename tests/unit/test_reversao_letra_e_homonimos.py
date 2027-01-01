@@ -601,7 +601,12 @@ def test_derivados_com_snapshots_roda_sob_a_trava_do_lrc(tmp_path, monkeypatch):
     trava_livre_durante = []
 
     def derivados_falsos(
-        file_path, settings, journal=None, snapshot_intermediario=None, receipt_out=None
+        file_path,
+        settings,
+        journal=None,
+        snapshot_intermediario=None,
+        receipt_out=None,
+        forcar=False,
     ):
         trava = rt._trava_do_lrc(file_path)
         livre = trava.acquire(blocking=False)
