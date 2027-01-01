@@ -51,6 +51,7 @@ import re
 import unicodedata
 import xml.etree.ElementTree as ET
 from collections import Counter
+from collections.abc import Mapping
 from dataclasses import replace
 from typing import Any
 
@@ -522,6 +523,7 @@ def ler_letra_gravada(file_path: str) -> dict[str, str]:
         "bilingue": "",
         "fonte": "",
         "tipo_traducao": "",
+        "unsynced_preservar": "",
     }
     candidatas_principal: list[tuple[int, str, str]] = []
     candidatas_campo: list[tuple[int, str, str]] = []
@@ -530,10 +532,24 @@ def ler_letra_gravada(file_path: str) -> dict[str, str]:
         if not texto.strip():
             return
         sincronizada = _tem_sincronia(texto)
-        if nome == "UNSYNCEDLYRICS" and not sincronizada:
-            dados["unsynced"] = dados["unsynced"] or texto
+        if nome == "UNSYNCEDLYRICS":
+            if sincronizada:
+                # FLAC: apagar a chave inteira perderia o valor
+                # sincronizado. MP3 apaga por quadro, sem trava.
+                if ext == ".flac":
+                    dados["unsynced_preservar"] = "1"
+            else:
+                dados["unsynced"] = (
+                    f"{dados['unsynced']}\n{texto}" if dados["unsynced"] else texto
+                )
         # 0 sincronizada LYRICS, 1 sincronizada UNSYNCED,
         # 2 plain LYRICS, 3 plain UNSYNCED.
+        if nome == "LYRICS" and not sincronizada:
+            dados["principal_plain"] = (
+                f"{dados['principal_plain']}\n{texto}"
+                if dados["principal_plain"]
+                else texto
+            )
         prioridade = (0 if sincronizada else 2) + (1 if nome == "UNSYNCEDLYRICS" else 0)
         candidatas_principal.append((prioridade, texto, fonte))
 
@@ -550,7 +566,10 @@ def ler_letra_gravada(file_path: str) -> dict[str, str]:
                 nome = str(chave).upper()
                 texto = str(valores[0]) if valores else ""
                 if nome in ("LYRICS", "UNSYNCEDLYRICS") and texto.strip():
-                    _registrar_principal(nome, texto)
+                    # FLAC multivalor: todos os valores contam p/
+                    # cobertura/preservação, não só o primeiro.
+                    for valor in valores or []:
+                        _registrar_principal(nome, str(valor))
                 elif nome == "LYRICS_TTML" and texto.strip():
                     dados["ttml_embutido"] = texto
                 elif _CAMPO_RE.fullmatch(nome) and texto.strip():
@@ -614,7 +633,7 @@ def ler_letra_gravada(file_path: str) -> dict[str, str]:
         dados["principal"] = texto
         if fonte:
             dados["fonte"] = fonte
-        if not _tem_sincronia(texto):
+        if not _tem_sincronia(texto) and not dados["principal_plain"]:
             dados["principal_plain"] = texto
     if candidatas_campo:
         _prioridade, nome, texto = min(candidatas_campo, key=lambda item: item[0])
@@ -622,7 +641,9 @@ def ler_letra_gravada(file_path: str) -> dict[str, str]:
     return dados
 
 
-def _gravar_tags_letra(file_path: str, novas: dict[str, str | None]) -> bool:
+def _gravar_tags_letra(
+    file_path: str, novas: Mapping[str, str | list[str] | None]
+) -> bool:
     """Grava só as tags de letra pedidas, preservando todo o resto.
 
     Valor ``None`` remove a chave pedida -- usado só p/ tirar
@@ -641,7 +662,9 @@ def _gravar_tags_letra(file_path: str, novas: dict[str, str | None]) -> bool:
                     if chave in audio:
                         del audio[chave]
                 else:
-                    audio[chave] = [valor]
+                    # Multivalor (restantes da remoção exata) grava
+                    # todos os valores, não uma lista dentro da lista.
+                    audio[chave] = list(valor) if isinstance(valor, list) else [valor]
             audio.save()
             return True
         if ext == ".mp3":
@@ -679,6 +702,19 @@ def _gravar_tags_letra(file_path: str, novas: dict[str, str | None]) -> bool:
                                 )
                                 if lang == idioma_campo:
                                     audio_id3.delall(f"USLT:{frame.desc}:{frame.lang}")
+                elif chave == "COMMENT":
+                    texto_comentario = valor[0] if isinstance(valor, list) else valor
+                    comentarios = audio_id3.getall("COMM")
+                    if comentarios:
+                        for frame in comentarios:
+                            frame.text = [texto_comentario]
+                    else:
+                        audio_id3.delall("TXXX:COMMENT")
+                        audio_id3.add(
+                            id3.TXXX(
+                                encoding=3, desc="COMMENT", text=[texto_comentario]
+                            )
+                        )
                 elif chave == "LYRICS":
                     existentes = [
                         frame
@@ -689,14 +725,27 @@ def _gravar_tags_letra(file_path: str, novas: dict[str, str | None]) -> bool:
                     if existentes:
                         # Só o principal muda; USLT de tradução (campo
                         # separado) fica como está, nunca apagado.
-                        existentes[0].text = valor
+                        existentes[0].text = (
+                            valor[0] if isinstance(valor, list) else valor
+                        )
                     else:
                         audio_id3.add(
-                            id3.USLT(encoding=3, lang="eng", desc="", text=valor)
+                            id3.USLT(
+                                encoding=3,
+                                lang="eng",
+                                desc="",
+                                text=valor[0] if isinstance(valor, list) else valor,
+                            )
                         )
                 else:
                     audio_id3.delall(f"TXXX:{chave}")
-                    audio_id3.add(id3.TXXX(encoding=3, desc=chave, text=[valor]))
+                    audio_id3.add(
+                        id3.TXXX(
+                            encoding=3,
+                            desc=chave,
+                            text=list(valor) if isinstance(valor, list) else [valor],
+                        )
+                    )
             audio_id3.save()
             return True
     except Exception as exc:
@@ -712,7 +761,11 @@ def remover_unsynced_plain(file_path: str) -> bool:
     é plain e fica.
     """
     gravada = ler_letra_gravada(file_path)
-    if not gravada.get("unsynced") or not _tem_sincronia(gravada.get("principal", "")):
+    if (
+        not gravada.get("unsynced")
+        or gravada.get("unsynced_preservar")
+        or not _tem_sincronia(gravada.get("principal", ""))
+    ):
         return False
     # Só sai se a principal sincronizada cobre todos os versos do
     # plain, incluindo repetições: tradução exclusiva guardada em
@@ -1108,6 +1161,44 @@ def _campos_do_idioma(
     )
 
 
+def _comentario_sem_campo(file_path: str, nomes: list[str]) -> list[str] | None:
+    """COMMENT sem a menção ``campo LYRICS-<LANG>`` removido.
+
+    Ponte local (núcleo antigo sem ``remover_campo_da_linha``): campo
+    que saiu não pode continuar nomeado no slot da letra.
+    """
+    valores: list[str] = []
+    ext = os.path.splitext(file_path)[1].lower()
+    try:
+        if ext == ".flac":
+            valores = [str(v) for v in (FLAC(file_path).get("COMMENT") or [])]
+        elif ext == ".mp3":
+            audio_id3 = id3.ID3(file_path)
+            valores = [
+                str(texto)
+                for frame in audio_id3.getall("COMM")
+                for texto in (frame.text or [])
+            ] or [
+                str(texto)
+                for frame in audio_id3.getall("TXXX")
+                if str(getattr(frame, "desc", "") or "").upper() == "COMMENT"
+                for texto in (frame.text or [])
+            ]
+    except Exception:
+        return None
+    if not valores:
+        return None
+    novos = []
+    for texto in valores:
+        novo = texto
+        for nome in nomes:
+            novo = re.sub(rf",\s*campo\s+{re.escape(nome)}\b", "", novo)
+            novo = re.sub(rf"campo\s+{re.escape(nome)}\s*,\s*", "", novo)
+            novo = re.sub(rf"\(\s*campo\s+{re.escape(nome)}\s*\)", "", novo)
+        novos.append(re.sub(r"\s+\)", ")", novo).strip())
+    return novos if novos != valores else None
+
+
 def _remover_campo_exato(file_path: str, *, word_sync: bool) -> bool:
     """Remove só a duplicata exata do campo (juntas + ``--force``).
 
@@ -1131,12 +1222,15 @@ def _remover_campo_exato(file_path: str, *, word_sync: bool) -> bool:
     gravar_tags: Any = None
     ler_tags: Any = None
     try:
-        from ultra_core.letras.comentario import (
-            remover_campo_da_linha as _remover_campo_da_linha,
+        from ultra_core.letras import comentario as _comentario_mod
+        from ultra_core.letras import ttml as _ttml_mod
+
+        _remover_campo_da_linha = getattr(
+            _comentario_mod, "remover_campo_da_linha", None
         )
-        from ultra_core.letras.ttml import (
-            plano_remocao_campo_exato as _plano_remocao,
-        )
+        _plano_remocao = getattr(_ttml_mod, "plano_remocao_campo_exato", None)
+        if _remover_campo_da_linha is None or _plano_remocao is None:
+            raise ImportError("núcleo sem plano de remoção de campo")
         from ultra_core.tags.escrita import OpcoesTags as _OpcoesTags
         from ultra_core.tags.escrita import gravar_tags as _gravar_tags
         from ultra_core.tags.escrita import ler_tags as _ler_tags
@@ -1174,15 +1268,20 @@ def _remover_campo_exato(file_path: str, *, word_sync: bool) -> bool:
                         novas_locais[nome] = restantes or None
                 if not novas_locais:
                     return False
+                removidos = [n for n, v in novas_locais.items() if v is None]
+                if removidos:
+                    comentario = _comentario_sem_campo(file_path, removidos)
+                    if comentario is not None:
+                        novas_locais["COMMENT"] = comentario
                 return _gravar_tags_letra(file_path, novas_locais)
-            restantes = {
+            restantes_plano = {
                 chave: plano.get(chave, lista) for chave, lista in campos.items()
             }
             novas: dict[str, Any] = {
                 chave: lista for chave, lista in plano.items() if lista
             }
             remover = {chave for chave, lista in plano.items() if not lista}
-            if not any(restantes.values()):
+            if not any(restantes_plano.values()):
                 comentario = tags.get("COMMENT", [])
                 if comentario:
                     texto = "\n".join(comentario)
@@ -1214,6 +1313,11 @@ def _remover_campo_exato(file_path: str, *, word_sync: bool) -> bool:
             novas_locais[nome] = restantes or None
     if not novas_locais:
         return False
+    removidos = [nome for nome, valor in novas_locais.items() if valor is None]
+    if removidos:
+        comentario = _comentario_sem_campo(file_path, removidos)
+        if comentario is not None:
+            novas_locais["COMMENT"] = comentario
     return _gravar_tags_letra(file_path, novas_locais)
 
 
@@ -1663,7 +1767,13 @@ def converter_letra_existente(
     # da tradução não apaga o original plain embutido.
     plain_principal = [
         (0, linha.strip())
-        for linha in str(gravada["principal"] or "").splitlines()
+        for fonte_plain in (
+            gravada["principal"],
+            gravada.get("principal_plain", "")
+            if _tem_sincronia(gravada["principal"])
+            else "",
+        )
+        for linha in str(fonte_plain or "").splitlines()
         if linha.strip() and not linhas_lrc(linha) and not _META_RE.match(linha.strip())
     ]
     cobertura_melhor = _cobertura_textos(linhas_lrc(melhor_lrc, word_sync=word_sync))
@@ -1800,6 +1910,10 @@ def converter_letra_existente(
         and principal
         and not word_sync
         and _PALAVRA_RE.search(gravada["principal"])
+        and all(
+            _cobertura_textos(principal)[texto] >= quantidade
+            for texto, quantidade in _cobertura_textos(plain_principal).items()
+        )
     ):
         # Word-sync desligado: principal por linha, sem marcas de palavra.
         novas_tags["LYRICS"] = _texto_linhas(principal)
@@ -1911,14 +2025,14 @@ def converter_letra_existente(
                 if len(partes_principal) > 1 and partes_principal[1]
                 else ""
             )
-            pares_principal = _pares(principal)
+            traducao_principal_linhas = _pares(principal)
             if (
                 idioma_principal
                 and _idioma_compativel(alvo, idioma_principal)
-                and len(pares_principal) > len(linhas_traducao)
+                and len(traducao_principal_linhas) > len(linhas_traducao)
             ):
                 linhas_finais = principal
-                linhas_traducao = pares_principal
+                linhas_traducao = traducao_principal_linhas
                 idioma_trad = idioma_principal
         # Pares inequívocos: cada timestamp repetido uma vez.
         tempos = [ms for ms, _texto in linhas_finais]
@@ -2195,6 +2309,7 @@ def converter_letra_existente(
     if (
         quer_lrc_emb
         and gravada.get("unsynced")
+        and not gravada.get("unsynced_preservar")
         and "LYRICS" in novas_tags
         and all(
             _cobertura_textos(linhas_lrc(str(novas_tags["LYRICS"])))[texto]

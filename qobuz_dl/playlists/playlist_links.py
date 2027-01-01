@@ -30,8 +30,13 @@ import contextlib
 import json
 import logging
 import os
+import re
 import sqlite3
+import tempfile
 import threading
+import unicodedata
+import urllib.parse
+import urllib.request
 from typing import Any, Callable, TypedDict
 
 from qobuz_dl.constants import PLAYLIST_FOLDER
@@ -206,6 +211,696 @@ def link_existing_tracks(pl_dir: Any, pares: Any) -> int:
     except OSError as e:
         logger.debug("Falha ao gravar links de playlist: %s", e)
         return 0
+
+
+# --------------------------------------------------------------------------
+# Referências conhecidas (.m3u/.m3u8 + .playlist_links.json)
+#
+# Renomear uma faixa (ex.: só o marcador 🅴 no `tags`) não pode deixar
+# playlist apontando p/ o nome antigo. O plano é montado ANTES de mover
+# o áudio: referência conhecida que não dá p/ migrar (symlink, arquivo
+# ilegível/inválido citando a faixa) recusa a renomeação e o áudio fica
+# onde está. Aplicar é atômico por arquivo, com rollback dos já
+# aplicados se algum falhar no meio.
+# --------------------------------------------------------------------------
+_trava_referencias = threading.RLock()
+
+
+@contextlib.contextmanager
+def trava_referencias_playlist() -> Any:
+    """Serializa plano+movimento+aplicação das referências de playlist.
+
+    Duas faixas da mesma playlist renomeadas em paralelo não podem
+    planejar sobre o mesmo .m3u e uma sobrescrever a outra.
+    """
+    with _trava_referencias:
+        yield
+
+
+def _chave_caminho(path: Any) -> str:
+    # normcase dobra a caixa só onde o sistema a ignora (Windows);
+    # em volume sensível a maiúsculas (Linux), ``Faixa.flac`` e
+    # ``faixa.flac`` são faixas distintas e nunca se confundem.
+    return os.path.normcase(os.path.abspath(str(path)))
+
+
+def _mesmo_caminho(a: Any, b: Any) -> bool:
+    """Mesma entrada de diretório conforme a resolução do sistema.
+
+    Grafia exata (``normcase``), grafia alternativa da mesma entrada
+    em volume que ignora maiúsculas/normalização Unicode (APFS
+    padrão: ``faixa.flac`` resolve p/ ``Faixa.flac`` e acento
+    decomposto p/ o composto) e symlink cujo alvo é a entrada
+    movida contam como o mesmo caminho. Hardlink é entrada
+    independente: ``Faixa.flac``/``Arquivo.flac`` (ou ``Mix.m3u8``/
+    ``mix.m3u8`` em hardlink) compartilham inode, mas renomear um
+    não invalida o outro -- nem a playlist que o cita, nem a outra
+    playlist. Sem dobrar a caixa globalmente.
+    """
+    if _chave_caminho(a) == _chave_caminho(b):
+        return True
+    caminho_a, caminho_b = str(a), str(b)
+    try:
+        if not os.path.samefile(caminho_a, caminho_b):
+            return False
+        if os.path.islink(caminho_a) or os.path.islink(caminho_b):
+            # Symlink depende da entrada do alvo: só é o mesmo
+            # caminho se o alvo for a entrada comparada.
+            return _mesmo_caminho(
+                os.path.realpath(caminho_a), os.path.realpath(caminho_b)
+            )
+        pasta_a, nome_a = os.path.split(os.path.abspath(caminho_a))
+        pasta_b, nome_b = os.path.split(os.path.abspath(caminho_b))
+
+        def chave_nome(nome: str) -> str:
+            # NFC + casefold: acento composto/decomposto e caixa são
+            # a mesma grafia p/ comparar; quem prova ser a mesma
+            # entrada é o samefile + a listagem da pasta abaixo.
+            return unicodedata.normalize("NFC", nome).casefold()
+
+        if chave_nome(nome_a) != chave_nome(nome_b):
+            return False  # hardlink com outro nome: entrada distinta
+        if not os.path.samefile(pasta_a, pasta_b):
+            return False  # mesmo nome em pastas distintas: hardlink
+        grafias = [
+            nome
+            for nome in os.listdir(pasta_a)
+            if chave_nome(nome) == chave_nome(nome_a)
+        ]
+        # Uma grafia só na pasta = mesma entrada com caixa/acento em
+        # outra forma; duas grafias listadas = entradas distintas
+        # (hardlinks) no mesmo volume sensível.
+        return len(grafias) <= 1
+    except (OSError, ValueError):
+        # Byte nulo de URI ``file:`` inválida e afins: sem
+        # correspondência, sem bloquear a renomeação das demais.
+        return False
+
+
+def _subpastas(pasta: str) -> list[str]:
+    try:
+        nomes = sorted(os.listdir(pasta))
+    except OSError:
+        return []
+    return [
+        os.path.join(pasta, nome)
+        for nome in nomes
+        if os.path.isdir(os.path.join(pasta, nome))
+    ]
+
+
+def _pastas_playlist_conhecidas(audio: str, raizes: Any) -> list[str]:
+    """Pastas onde uma referência conhecida à faixa pode morar.
+
+    A própria pasta da faixa, as raízes informadas (pasta do comando,
+    pasta padrão, raiz da biblioteca) e as playlists
+    (``<raiz>/Playlist/<nome>``) de cada raiz e de cada ancestral da
+    faixa -- assim faixa de álbum referenciada por playlist é achada
+    mesmo com o `tags` rodando só na pasta do álbum.
+    """
+    pastas: list[str] = []
+
+    def adicionar(pasta: Any) -> None:
+        if not pasta:
+            return
+        absoluta = os.path.abspath(os.path.expanduser(str(pasta)))
+        if os.path.isdir(absoluta) and not any(
+            _mesmo_caminho(absoluta, vista) for vista in pastas
+        ):
+            pastas.append(absoluta)
+
+    def adicionar_raiz(raiz: Any) -> None:
+        if not raiz:
+            return
+        absoluta = os.path.abspath(os.path.expanduser(str(raiz)))
+        adicionar(absoluta)
+        for sub in _subpastas(os.path.join(absoluta, PLAYLIST_FOLDER)):
+            adicionar(sub)
+        if os.path.basename(absoluta) == PLAYLIST_FOLDER:
+            for sub in _subpastas(absoluta):
+                adicionar(sub)
+
+    adicionar(os.path.dirname(os.path.abspath(audio)))
+    for raiz in raizes or ():
+        adicionar_raiz(raiz)
+    ancestral = os.path.dirname(os.path.abspath(audio))
+    while True:
+        for sub in _subpastas(os.path.join(ancestral, PLAYLIST_FOLDER)):
+            adicionar(sub)
+        if os.path.basename(ancestral) == PLAYLIST_FOLDER:
+            for sub in _subpastas(ancestral):
+                adicionar(sub)
+        pai = os.path.dirname(ancestral)
+        if pai == ancestral:
+            break
+        ancestral = pai
+    return pastas
+
+
+def _arquivos_referencia(audio: str, raizes: Any, arquivos: Any) -> list[str]:
+    achados: list[str] = []
+
+    def adicionar(caminho: str) -> None:
+        if os.path.lexists(caminho) and not any(
+            _mesmo_caminho(caminho, visto) for visto in achados
+        ):
+            achados.append(caminho)
+
+    if arquivos is not None:
+        for item in arquivos or ():
+            caminho = item.get("arquivo") if isinstance(item, dict) else item
+            if caminho:
+                adicionar(os.path.abspath(str(caminho)))
+        return achados
+    for pasta in _pastas_playlist_conhecidas(audio, raizes):
+        try:
+            nomes = sorted(os.listdir(pasta))
+        except OSError:
+            continue
+        for nome in nomes:
+            if nome != LINKS_FILENAME and not nome.lower().endswith((".m3u", ".m3u8")):
+                continue
+            adicionar(os.path.join(pasta, nome))
+    return achados
+
+
+def _resolver_referencia(valor: str, pasta: str) -> str:
+    if os.path.isabs(valor):
+        return os.path.abspath(valor)
+    return os.path.abspath(os.path.join(pasta, valor))
+
+
+def _nova_referencia(valor: str, pasta: str, novo: str) -> str:
+    if os.path.isabs(valor):
+        return os.path.abspath(novo)
+    relativo = os.path.relpath(os.path.abspath(novo), pasta)
+    if "/" in valor and "\\" not in valor:
+        relativo = relativo.replace(os.sep, "/")
+    return relativo
+
+
+_URI_RE = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:")
+_UNIDADE_WINDOWS_RE = re.compile(r"^[A-Za-z]:[\\/]")
+
+
+def _eh_uri_nao_local(valor: str) -> bool:
+    """URI de streaming/outro esquema (https:, rtsp:, spotify:...).
+
+    Não é caminho local: reapontar/recaucular p/ a pasta nova
+    quebrava a entrada (``https://`` virava ``https:/`` relativo).
+    ``file:`` é local e letra de unidade do Windows (``C:\\``)
+    não é esquema.
+    """
+    texto = str(valor or "").strip()
+    if texto.lower().startswith("file:") or _UNIDADE_WINDOWS_RE.match(texto):
+        return False
+    # Esquema reconhecível é streaming mesmo com espaço literal
+    # (``https://radio.example/Live Show.mp3``): preservar, nunca
+    # recaucular p/ a pasta nova.
+    if re.match(r"^[A-Za-z][A-Za-z0-9+.-]*://", texto):
+        return True
+    esquema = re.match(r"^([A-Za-z][A-Za-z0-9+.-]*):", texto)
+    if esquema and esquema.group(1).lower() in {
+        "http",
+        "https",
+        "ftp",
+        "ftps",
+        "rtsp",
+        "rtmp",
+        "rtmps",
+        "mms",
+        "mmsh",
+        "udp",
+        "tcp",
+        "srt",
+        "spotify",
+        "magnet",
+        "data",
+        "blob",
+        "qobuz",
+        "tidal",
+        "deezer",
+    }:
+        return True
+    # ``C:Faixa.flac`` é caminho relativo à unidade (Windows) e nome
+    # local ambíguo com dois-pontos+espaço (``Intro: Live.flac``,
+    # POSIX) só é local pela correspondência com o mapa de faixas.
+    if re.match(r"^[A-Za-z]:", texto) or " " in texto:
+        return False
+    return bool(_URI_RE.match(texto))
+
+
+def _caminho_da_linha_m3u(linha: str, pasta: str) -> str | None:
+    texto = linha.strip()
+    if not texto or texto.startswith("#"):
+        return None
+    if _eh_uri_nao_local(texto):
+        # Ambíguo com dois-pontos+espaço (``Data: Live.wav``) que
+        # existe como arquivo local na pasta antiga é caminho, não
+        # streaming -- mesmo fora do mapa de movimentos, a entrada
+        # recalcula p/ a pasta nova. ``://`` nunca é local.
+        if "://" not in texto and os.path.lexists(os.path.join(pasta, texto)):
+            return _resolver_referencia(texto, pasta)
+        return None
+    if texto.lower().startswith("file:"):
+        # URI gravada no Windows pode vir com barras invertidas
+        # (``file://D:\\Musicas\\Minha%20Faixa.flac``): sem
+        # normalizar, o caminho resolvido não casa com a faixa e a
+        # playlist simbólica não bloqueia a renomeação.
+        partes = urllib.parse.urlsplit(texto.replace("\\", "/"))
+        caminho = urllib.request.url2pathname(partes.path)
+        if partes.netloc and partes.netloc not in ("", "localhost"):
+            # ``file://D:/...``: a "rede" é a letra da unidade.
+            if re.fullmatch(r"[A-Za-z]:", partes.netloc):
+                caminho = f"{partes.netloc}{caminho}"
+            else:
+                caminho = f"//{partes.netloc}{caminho}"
+        if re.match(r"^/[A-Za-z]:/", caminho):
+            caminho = caminho[1:]
+        return os.path.abspath(caminho)
+    return _resolver_referencia(texto, pasta)
+
+
+def _linha_m3u_nova(linha: str, pasta: str, novo: str) -> str:
+    texto = linha.strip()
+    if texto.lower().startswith("file:"):
+        return "file:" + urllib.request.pathname2url(os.path.abspath(novo))
+    referencia = _nova_referencia(texto, pasta, novo)
+    # Nome iniciado por ``#`` sem o ``./`` viraria comentário no M3U
+    # e o player pularia a faixa reapontada.
+    return f"./{referencia}" if referencia.startswith("#") else referencia
+
+
+def _cita_movimento(
+    tipo: str, antes: bytes, pasta: str, antigos: list[str]
+) -> bool | None:
+    """A referência cita alguma faixa movida? ``None`` = não deu p/ ler.
+
+    Mesmo parser/comparação da atualização (URI ``file:`` codificada,
+    grafia da mesma entrada): decidir por bytes literais deixava
+    playlist simbólica com ``file:///music/Minha%20Faixa.flac`` passar
+    e a faixa renomeava sem preservar a referência. Conteúdo inválido
+    devolve ``None`` e quem chama cai na busca textual.
+    """
+    if tipo == "links":
+        try:
+            dados = json.loads(antes.decode("utf-8-sig"))
+        except (UnicodeDecodeError, ValueError):
+            return None
+        links = dados.get("links") if isinstance(dados, dict) else None
+        if not isinstance(links, dict):
+            return None
+        # Casa pelo caminho resolvido mesmo com dois-pontos no nome
+        # local; URI de streaming não resolve p/ faixa conhecida.
+        return any(
+            isinstance(valor, str)
+            and any(
+                _mesmo_caminho(_resolver_referencia(valor, pasta), antigo)
+                for antigo in antigos
+            )
+            for valor in links.values()
+        )
+    corpo = antes[3:] if antes.startswith(b"\xef\xbb\xbf") else antes
+    try:
+        texto = corpo.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+    for linha in texto.splitlines():
+        resolvido = _caminho_da_linha_m3u(linha, pasta)
+        if resolvido is None and linha.strip() and not linha.strip().startswith("#"):
+            # Nome local ambíguo com dois-pontos (``Intro:Live.flac``)
+            # só é local se resolver p/ uma faixa conhecida do mapa;
+            # streaming (https:/spotify:) não casa e segue ignorado.
+            candidato = _resolver_referencia(linha.strip(), pasta)
+            if any(_mesmo_caminho(candidato, antigo) for antigo in antigos):
+                resolvido = candidato
+        if resolvido is not None and any(
+            _mesmo_caminho(resolvido, antigo) for antigo in antigos
+        ):
+            return True
+    return False
+
+
+def planejar_atualizacao_referencias_multiplas(
+    movimentos: Any,
+    *,
+    raizes: Any = (),
+    arquivos: Any = None,
+    destinos_arquivos: Any = None,
+    pastas_atuais: Any = None,
+    sem_recalculo_fora_do_mapa: Any = None,
+) -> tuple[list[dict[str, Any]], str, str]:
+    """Plano p/ trocar referências de vários movimentos de uma vez.
+
+    ``movimentos``: pares ``(antigo, novo)``. Cada arquivo de
+    referência é lido/reescrito uma vez só, com todos os reapontamentos
+    juntos (organize move o álbum inteiro; planos um a um conflitariam
+    no mesmo ``.m3u``). Devolve ``(plano, motivo, antigo)``: motivo não
+    vazio = referência conhecida não migrável e ``antigo`` é a faixa
+    afetada -- quem chama preserva o caminho dela (no organize, bloqueia
+    o álbum dela). O plano guarda bytes de antes/depois por arquivo p/
+    aplicar atomicamente e desfazer no meio se falhar.
+    """
+    pares: list[tuple[str, str]] = []
+    for antigo, novo in movimentos or ():
+        antigo_abs = os.path.abspath(str(antigo))
+        novo_abs = os.path.abspath(str(novo))
+        if not _mesmo_caminho(antigo_abs, novo_abs):
+            pares.append((antigo_abs, novo_abs))
+    if not pares:
+        return [], "", ""
+    antigos = [antigo for antigo, _novo in pares]
+    # Destino por grafia exata primeiro; grafia alternativa da mesma
+    # entrada (APFS) só entre candidatos de mesmo nome dobrado.
+    por_chave = {_chave_caminho(antigo): novo for antigo, novo in pares}
+    por_nome: dict[str, list[tuple[str, str]]] = {}
+    for antigo, novo in pares:
+        chave_nome = unicodedata.normalize("NFC", os.path.basename(antigo)).casefold()
+        por_nome.setdefault(chave_nome, []).append((antigo, novo))
+
+    def destino_de(resolvido: str) -> str | None:
+        direto = por_chave.get(_chave_caminho(resolvido))
+        if direto is not None:
+            return direto
+        chave_nome = unicodedata.normalize(
+            "NFC", os.path.basename(resolvido)
+        ).casefold()
+        for antigo, novo in por_nome.get(chave_nome, ()):
+            if _mesmo_caminho(resolvido, antigo):
+                return novo
+        return None
+
+    def afetado(antes: bytes) -> str:
+        """Antigo citado textualmente (fallback p/ conteúdo inválido)."""
+        for antigo in antigos:
+            if (
+                os.path.basename(antigo).encode("utf-8", "surrogateescape") in antes
+                or antigo.encode("utf-8", "surrogateescape") in antes
+            ):
+                return antigo
+        return ""
+
+    referencia_arquivos: list[str] = []
+    donos: dict[str, list[str]] = {}
+    for antigo in antigos:
+        for arquivo in _arquivos_referencia(antigo, raizes, arquivos):
+            donos.setdefault(_chave_caminho(arquivo), [])
+            if antigo not in donos[_chave_caminho(arquivo)]:
+                donos[_chave_caminho(arquivo)].append(antigo)
+            if not any(_mesmo_caminho(arquivo, visto) for visto in referencia_arquivos):
+                referencia_arquivos.append(arquivo)
+
+    def antigo_afetado(arquivo: str, antes: bytes, tipo: str) -> str:
+        pasta = os.path.dirname(arquivo)
+        for antigo in antigos:
+            if _cita_movimento(tipo, antes, pasta, [antigo]):
+                return antigo
+        textual = afetado(antes)
+        if textual:
+            return textual
+        candidatos = donos.get(_chave_caminho(arquivo)) or antigos
+        return candidatos[0] if candidatos else ""
+
+    destinos_mapa = {
+        _chave_caminho(origem): os.path.abspath(str(destino))
+        for origem, destino in (destinos_arquivos or {}).items()
+    }
+    pastas_mapa = {
+        _chave_caminho(origem): os.path.abspath(str(pasta))
+        for origem, pasta in (pastas_atuais or {}).items()
+    }
+    # Arquivos já parcialmente corrigidos (undo repetido): entrada
+    # fora do mapa já está relativa à pasta final e não recalcula
+    # de novo a partir da pasta antiga.
+    sem_recalculo = {
+        _chave_caminho(str(arquivo)) for arquivo in (sem_recalculo_fora_do_mapa or ())
+    }
+    plano: list[dict[str, Any]] = []
+    for arquivo in referencia_arquivos:
+        tipo = "links" if os.path.basename(arquivo) == LINKS_FILENAME else "m3u"
+        pasta = pastas_mapa.get(_chave_caminho(arquivo), os.path.dirname(arquivo))
+        try:
+            with open(arquivo, "rb") as handle:
+                antes = handle.read()
+        except OSError as exc:
+            candidatos = donos.get(_chave_caminho(arquivo)) or antigos
+            return (
+                [],
+                f"referência de playlist ilegível: {os.path.basename(arquivo)} ({exc})",
+                candidatos[0] if candidatos else "",
+            )
+        cita = _cita_movimento(tipo, antes, pasta, antigos)
+        if cita is None:
+            cita = bool(afetado(antes))
+        if os.path.islink(arquivo):
+            if cita:
+                return (
+                    [],
+                    "referência de playlist é link simbólico: "
+                    f"{os.path.basename(arquivo)}",
+                    antigo_afetado(arquivo, antes, tipo),
+                )
+            continue
+        arquivo_destino = destinos_mapa.get(_chave_caminho(arquivo), arquivo)
+        pasta_nova = os.path.dirname(arquivo_destino)
+        depois: bytes | None = None
+        if tipo == "links":
+            try:
+                dados = json.loads(antes.decode("utf-8-sig"))
+            except (UnicodeDecodeError, ValueError):
+                dados = None
+            links = dados.get("links") if isinstance(dados, dict) else None
+            if not isinstance(links, dict):
+                if cita:
+                    return (
+                        [],
+                        "índice de playlist inválido citando a faixa: "
+                        f"{os.path.basename(arquivo)}",
+                        antigo_afetado(arquivo, antes, tipo),
+                    )
+                continue
+            mudou = False
+            for chave, valor in list(links.items()):
+                if not isinstance(valor, str):
+                    continue
+                resolvido = _resolver_referencia(valor, pasta)
+                destino_ref: str | None = destino_de(resolvido)
+                if (
+                    destino_ref is None
+                    and _eh_uri_nao_local(valor)
+                    and not (
+                        "://" not in valor
+                        and os.path.lexists(os.path.join(pasta, valor.strip()))
+                    )
+                ):
+                    continue
+                if (
+                    destino_ref is None
+                    and pasta_nova != pasta
+                    and _chave_caminho(arquivo) not in sem_recalculo
+                ):
+                    destino_ref = resolvido  # só a pasta do índice muda
+                if destino_ref is not None:
+                    nova = _nova_referencia(valor, pasta_nova, destino_ref)
+                    if nova != valor:
+                        links[chave] = nova
+                        mudou = True
+            if mudou:
+                depois = (
+                    json.dumps(dados, ensure_ascii=False, indent=2) + "\n"
+                ).encode("utf-8")
+        else:
+            bom = antes.startswith(b"\xef\xbb\xbf")
+            corpo = antes[3:] if bom else antes
+            try:
+                texto = corpo.decode("utf-8")
+            except UnicodeDecodeError:
+                if cita:
+                    return (
+                        [],
+                        "playlist ilegível citando a faixa: "
+                        f"{os.path.basename(arquivo)}",
+                        antigo_afetado(arquivo, antes, tipo),
+                    )
+                continue
+            linhas = texto.splitlines(keepends=True)
+            mudou = False
+            for indice, linha in enumerate(linhas):
+                if linha.endswith("\r\n"):
+                    conteudo, fim = linha[:-2], "\r\n"
+                elif linha.endswith(("\n", "\r")):
+                    conteudo, fim = linha[:-1], linha[-1]
+                else:
+                    conteudo, fim = linha, ""
+                resolvido_linha = _caminho_da_linha_m3u(conteudo, pasta)
+                destino_linha: str | None = (
+                    destino_de(resolvido_linha) if resolvido_linha is not None else None
+                )
+                if destino_linha is None and resolvido_linha is None:
+                    # Ambíguo com dois-pontos: só reaponta se resolver
+                    # p/ faixa conhecida; streaming fica intacto e
+                    # não é recalculado p/ a pasta nova.
+                    texto_linha = conteudo.strip()
+                    if texto_linha and not texto_linha.startswith("#"):
+                        candidato = _resolver_referencia(texto_linha, pasta)
+                        destino_linha = destino_de(candidato)
+                        if destino_linha is not None:
+                            resolvido_linha = candidato
+                if (
+                    destino_linha is None
+                    and resolvido_linha is not None
+                    and pasta_nova != pasta
+                    and _chave_caminho(arquivo) not in sem_recalculo
+                ):
+                    destino_linha = resolvido_linha  # só a pasta da playlist muda
+                if destino_linha is not None:
+                    nova_linha = _linha_m3u_nova(conteudo, pasta_nova, destino_linha)
+                    if nova_linha != conteudo.strip():
+                        linhas[indice] = nova_linha + fim
+                        mudou = True
+            if mudou:
+                depois = (b"\xef\xbb\xbf" if bom else b"") + "".join(linhas).encode(
+                    "utf-8"
+                )
+        if depois is not None and depois != antes:
+            plano.append(
+                {
+                    "tipo": tipo,
+                    "arquivo": arquivo,
+                    "arquivo_destino": arquivo_destino,
+                    "antes": antes,
+                    "depois": depois,
+                }
+            )
+    return plano, "", ""
+
+
+def planejar_atualizacao_referencias(
+    antigo: str,
+    novo: str,
+    *,
+    raizes: Any = (),
+    arquivos: Any = None,
+) -> tuple[list[dict[str, Any]], str]:
+    """Plano p/ trocar referências conhecidas de ``antigo`` p/ ``novo``.
+
+    Devolve ``(plano, motivo)``: motivo não vazio = referência
+    conhecida não migrável (o chamador preserva o caminho do áudio e
+    informa o motivo). O plano guarda bytes de antes/depois por
+    arquivo p/ aplicar atomicamente e desfazer no meio se falhar.
+    ``destinos_arquivos`` mapeia arquivo de referência que também se
+    move (organize): a referência nova sai relativa à pasta de destino
+    dele, e referência a faixa não movida é recalculada p/ a pasta nova.
+    ``pastas_atuais`` diz de qual pasta o conteúdo atual foi calculado
+    quando ela difere da pasta onde o arquivo está agora (undo do
+    organize: arquivo já voltou, conteúdo ainda relativo ao destino).
+    """
+    plano, motivo, _afetado = planejar_atualizacao_referencias_multiplas(
+        [(antigo, novo)], raizes=raizes, arquivos=arquivos
+    )
+    return plano, motivo
+
+
+def referencias_do_plano(plano: Any) -> list[dict[str, str]]:
+    """Parte serializável do plano (p/ o diário do `tags --undo`)."""
+    return [
+        {"tipo": str(item.get("tipo") or ""), "arquivo": str(item["arquivo"])}
+        for item in plano or ()
+    ]
+
+
+def _gravar_bytes_atomico(arquivo: str, dados: bytes) -> None:
+    pasta = os.path.dirname(arquivo) or "."
+    fd, temporario = tempfile.mkstemp(dir=pasta, prefix=".~playlist_")
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(dados)
+            handle.flush()
+            with contextlib.suppress(OSError):
+                os.fsync(handle.fileno())
+        with contextlib.suppress(OSError):
+            os.chmod(temporario, os.stat(arquivo).st_mode)
+        replace_atomic(temporario, arquivo)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.remove(temporario)
+        raise
+
+
+def aplicar_plano_referencias(plano: Any, *, ao_mudar: Any = None) -> str:
+    """Aplica o plano; falha no meio desfaz os já aplicados.
+
+    Devolve motivo vazio no sucesso. Arquivo que mudou desde o plano
+    (outra escrita) não é sobrescrito: o plano inteiro é recusado.
+    ``ao_mudar(arquivo, aplicado)`` é chamado (e quem chama persiste)
+    logo após cada substituição e após cada desfazer: interrupção
+    (Ctrl+C/kill) no meio do lote deixa registro de quais playlists
+    já foram gravadas p/ a recuperação reconciliar, em vez de só o
+    lote inteiro marcado no fim. Interrupção também tenta desfazer
+    os já aplicados antes de propagar.
+    """
+    aplicados: list[dict[str, Any]] = []
+
+    def _desfazer_aplicados() -> str:
+        motivo = ""
+        for feito in reversed(aplicados):
+            try:
+                _gravar_bytes_atomico(str(feito["arquivo"]), feito["antes"])
+            except OSError as erro_rollback:
+                motivo += (
+                    "; desfazer "
+                    f"{os.path.basename(str(feito['arquivo']))} também "
+                    f"falhou: {erro_rollback}"
+                )
+            else:
+                if ao_mudar is not None:
+                    ao_mudar(str(feito["arquivo"]), False)
+        return motivo
+
+    for item in plano or ():
+        arquivo = str(item["arquivo"])
+        try:
+            if os.path.islink(arquivo):
+                raise OSError("referência virou link simbólico")
+            with open(arquivo, "rb") as handle:
+                atual = handle.read()
+            if atual != item["antes"]:
+                raise OSError("referência mudou durante a renomeação")
+            _gravar_bytes_atomico(arquivo, item["depois"])
+            aplicados.append(item)
+            if ao_mudar is not None:
+                ao_mudar(arquivo, True)
+        except OSError as exc:
+            motivo = (
+                "não foi possível atualizar a referência de playlist "
+                f"{os.path.basename(arquivo)}: {exc}"
+            )
+            motivo += _desfazer_aplicados()
+            return motivo
+        except BaseException:
+            _desfazer_aplicados()
+            raise
+    return ""
+
+
+def atualizar_referencias_conhecidas(
+    antigo: str,
+    novo: str,
+    *,
+    raizes: Any = (),
+    arquivos: Any = None,
+) -> tuple[list[dict[str, str]], str]:
+    """Planeja e aplica a troca de referências; devolve ``(refs, motivo)``."""
+    with trava_referencias_playlist():
+        plano, motivo = planejar_atualizacao_referencias(
+            antigo, novo, raizes=raizes, arquivos=arquivos
+        )
+        if motivo:
+            return [], motivo
+        motivo = aplicar_plano_referencias(plano)
+        if motivo:
+            return [], motivo
+        return referencias_do_plano(plano), ""
 
 
 # --------------------------------------------------------------------------

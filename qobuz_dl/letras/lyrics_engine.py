@@ -1894,6 +1894,17 @@ class LyricsEngine(_nucleo.LyricsEngine):
                     migrar_layout=True,
                     remover_campo_exato=bool(forcar_entrega or not campo_antes),
                 )
+                # Resultado reflete o arquivo final: em juntas o
+                # campo que a entrega criou (núcleo antigo) saiu na
+                # conversão -- translation_field não pode apontar
+                # p/ campo que não existe mais.
+                if isinstance(result, dict) and result.get("translation_field"):
+                    from qobuz_dl.letras.conversao_lrc import _valores_campo
+
+                    if str(result["translation_field"]).upper() not in _valores_campo(
+                        str(file_path)
+                    ):
+                        result["translation_field"] = None
             except Exception:
                 pass
         return resultado
