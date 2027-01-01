@@ -878,3 +878,58 @@ def test_inspecao_so_ttml_embutido_automatico_tipo(tmp_path):
     assert estado["language"] == "es+pt-br"
     assert estado["translation_kind"] == "automatica"
     assert estado["destinos_letra"]["head"]["translation_kind"] == ("automatica")
+
+
+async def test_ttml_automatica_no_alvo_busca_humana_sem_force(tmp_path, monkeypatch):
+    # Só .ttml es + pt humana + de automática, alvo de com opt-in:
+    # sem --force não encerra como completa; busca a de humana.
+    from mutagen.flac import FLAC
+
+    caminho = _flac_com_letra(tmp_path, lang="es", fonte="Qobuz", texto=_ES)
+    audio = FLAC(caminho)
+    for chave in ("LYRICS", "LYRICS_LANG", "LYRICS_BILINGUAL", "LYRICS_SOURCE"):
+        if chave in audio:
+            del audio[chave]
+    audio.save()
+    (tmp_path / "faixa.ttml").write_text(
+        _ttml_multi([("pt-BR", "ola mundo", False), ("de", "hallo welt", True)]),
+        encoding="utf-8",
+    )
+
+    async def buscar_letra(cli, tid, language=None):
+        return {
+            "original": {
+                "lang": "es",
+                "lines": [{"start": 1.0, "text": "hola mundo"}],
+            }
+        }
+
+    monkeypatch.setattr(rt, "fetch_qobuz_lyrics_raw", buscar_letra)
+    monkeypatch.setattr(
+        rt,
+        "LyricsEngine",
+        _engine_falsa(
+            {
+                "texto": _bil(_ES, "[00:01.00]hallo welt"),
+                "source": "Qobuz",
+                "language": "es+de",
+                "translation_kind": "humana",
+            }
+        ),
+    )
+    monkeypatch.setattr(rt.ui, "emit", lambda texto="", end="\n": None)
+    settings = SimpleNamespace(
+        lyrics_translation_lang="de",
+        lyrics_format="ttml",
+        lyrics_location="arquivo",
+        embed_lyrics=False,
+        lrc_files=False,
+        lyrics_auto_translation=True,
+        lyrics_word_sync=False,
+        only_synced_lyrics=True,
+        lyrics_providers=(),
+    )
+    await rt.process_retroactive_lyrics_async(
+        str(tmp_path), None, settings=settings, force=False
+    )
+    assert FLAC(caminho)["LYRICS_LANG"][0] == "es+de"

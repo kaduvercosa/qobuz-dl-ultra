@@ -2194,7 +2194,31 @@ async def process_retroactive_lyrics_async(
 
             # Só TTML, sincronizado e com os destinos TTML pedidos já
             # presentes: é a letra existente (inclusive ajustada à mão);
-            # sem --force, não busca nem grava por cima.
+            # sem --force, não busca nem grava por cima. Exceção:
+            # tradução automática no alvo num destino pedido ainda
+            # busca a humana (não encerra como completa).
+            _destinos_estado = lyrics_state.get("destinos_letra") or {}
+            _pedidos = []
+            if lyrics_location in ("ambos", "embutida"):
+                _pedidos.append(_destinos_estado.get("head"))
+            if lyrics_location in ("ambos", "arquivo"):
+                _pedidos.append(_destinos_estado.get("ttml"))
+            _automatica_no_alvo = bool(
+                target_lang
+                and any(
+                    isinstance(destino, dict)
+                    and destino.get("translation_kind") == "automatica"
+                    and _idioma_alvo_presente(
+                        target_lang,
+                        {
+                            parte.strip()
+                            for parte in str(destino.get("language") or "").split("+")
+                            if parte.strip()
+                        },
+                    )
+                    for destino in _pedidos
+                )
+            )
             if (
                 not refazer_pausas
                 and not force
@@ -2207,6 +2231,7 @@ async def process_retroactive_lyrics_async(
                     and target_lang
                     and not idioma_alvo_presente
                 )
+                and not _automatica_no_alvo
                 and (
                     lyrics_location == "ambos"
                     and lyrics_state.get("ttml_embedded")

@@ -109,7 +109,7 @@ def ambiente(tmp_path, monkeypatch):
         caminho.write_bytes(b"x")
         fila = list(estados or [_estado()])
 
-        def inspecionar(_):
+        def inspecionar(_, *_a):
             return fila.pop(0) if len(fila) > 1 else fila[0]
 
         async def buscar_letra(cli, tid, language=None):
@@ -466,7 +466,7 @@ async def test_engine_e_fechada_mesmo_quando_ocorre_erro(tmp_path, monkeypatch, 
     (tmp_path / "a.flac").write_bytes(b"x")
     saida = []
 
-    def explode(_):
+    def explode(_, *_a):
         raise RuntimeError("falha inesperada")
 
     monkeypatch.setattr(rt.ui, "emit", lambda t="", end="\n": saida.append(t))

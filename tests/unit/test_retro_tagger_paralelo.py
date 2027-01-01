@@ -61,7 +61,7 @@ def rodar(tmp_path, monkeypatch):
     monkeypatch.setattr(
         rt,
         "inspect_existing_lyrics",
-        lambda p: {
+        lambda p, *_a: {
             "has_lyrics": False,
             "is_bilingual": False,
             "is_synced": False,

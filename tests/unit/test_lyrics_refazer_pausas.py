@@ -90,7 +90,7 @@ def rodar(tmp_path, monkeypatch):
             return trad if language else resposta
 
         monkeypatch.setattr(rt, "extract_track_id", lambda p: track_id)
-        monkeypatch.setattr(rt, "inspect_existing_lyrics", lambda p: estado)
+        monkeypatch.setattr(rt, "inspect_existing_lyrics", lambda p, *_a: estado)
         monkeypatch.setattr(rt, "fetch_qobuz_lyrics_raw", buscar)
         monkeypatch.setattr(
             rt, "FLAC", lambda p: {"TITLE": ["Faixa"], "ARTIST": ["Artista"]}
