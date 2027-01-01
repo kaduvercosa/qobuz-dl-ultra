@@ -2231,3 +2231,231 @@ class TestDevin171Novos:
         assert favoritas.read_text(encoding="utf-8") == "#EXTM3U\n01. X.flac\n"
         assert mix.read_text(encoding="utf-8") == "#EXTM3U\n01. X.flac\n"
         assert organizer.list_runs(str(config))[0]["status"] == "desfeita"
+
+    def test_undo_parcial_faixa_bloqueada_repete_referencia(self, tmp_path):
+        root = tmp_path / "music"
+        album = root / "Artista" / "Album"
+        album.mkdir(parents=True)
+        base = {
+            "ALBUM": "Album",
+            "ARTIST": "Artista",
+            "ALBUMARTIST": "Artista",
+            "RATING": "Explicit",
+        }
+        _flac_com_tags(album / "01. X.flac", {**base, "TITLE": "X", "TRACKNUMBER": "1"})
+        _flac_com_tags(album / "02. Y.flac", {**base, "TITLE": "Y", "TRACKNUMBER": "2"})
+        m3u = album / "Mix.m3u8"
+        original = "#EXTM3U\n01. X.flac\n02. Y.flac\n"
+        m3u.write_text(original, encoding="utf-8")
+        config = tmp_path / "config"
+        self._organizar_explicita(root, config)
+        assert (album / "01. X 🅴.flac").exists()
+        assert (album / "02. Y 🅴.flac").exists()
+
+        # Cópia ocupa a origem de Y: primeiro undo restaura X e
+        # corrige só a referência dela; Y fica pendente.
+        (album / "02. Y.flac").write_bytes(b"copia")
+        primeiro = organizer.undo_run(str(config))
+        assert primeiro["restored"] >= 1
+        assert (album / "01. X.flac").exists()
+        assert (album / "02. Y 🅴.flac").exists()
+        conteudo = m3u.read_text(encoding="utf-8")
+        assert "01. X.flac" in conteudo
+        assert "02. Y 🅴.flac" in conteudo
+
+        (album / "02. Y.flac").unlink()
+        organizer.undo_run(str(config))
+
+        assert (album / "02. Y.flac").exists()
+        assert not (album / "02. Y 🅴.flac").exists()
+        assert m3u.read_text(encoding="utf-8") == original
+
+    def test_undo_parcial_playlist_movida_nomes_coincidentes(self, tmp_path):
+        root = tmp_path / "music"
+        album = root / "Album"
+        album.mkdir(parents=True)
+        base = {
+            "ALBUM": "Album",
+            "ARTIST": "Artista",
+            "ALBUMARTIST": "Artista",
+            "TITLE": "X",
+            "TRACKNUMBER": "1",
+        }
+        _flac_com_tags(album / "01. X.flac", {**base, "RATING": "Explicit"})
+        _flac_com_tags(album / "02. Y.flac", {**base, "EXPLICIT": "0"})
+        m3u = album / "Mix.m3u8"
+        original = "#EXTM3U\n01. X.flac\n02. Y.flac\n"
+        m3u.write_text(original, encoding="utf-8")
+        config = tmp_path / "config"
+        self._organizar_explicita(root, config)
+        destino = root / "Artista" / "Album"
+        assert (destino / "01. X 🅴.flac").exists()
+        assert (destino / "01. X.flac").exists()
+
+        album.mkdir(parents=True, exist_ok=True)
+        (album / "02. Y.flac").write_bytes(b"copia")
+        organizer.undo_run(str(config))
+        assert (album / "01. X.flac").exists()
+        assert m3u.exists()
+
+        (album / "02. Y.flac").unlink()
+        organizer.undo_run(str(config))
+
+        assert (album / "02. Y.flac").exists()
+        assert m3u.read_text(encoding="utf-8") == original
+
+    def test_undo_parcial_troca_com_faixa_e_playlist_bloqueadas(self, tmp_path):
+        root = tmp_path / "music"
+        album = root / "Artista" / "Album"
+        album.mkdir(parents=True)
+        base = {"ALBUM": "Album", "ARTIST": "Artista", "ALBUMARTIST": "Artista"}
+        _flac_com_tags(
+            album / "X.flac",
+            {**base, "TITLE": "X", "TRACKNUMBER": "1", "RATING": "Explicit"},
+        )
+        _flac_com_tags(
+            album / "X 🅴.flac",
+            {**base, "TITLE": "X", "TRACKNUMBER": "1", "EXPLICIT": "0"},
+        )
+        _flac_com_tags(
+            album / "02. Y.flac",
+            {**base, "TITLE": "Y", "TRACKNUMBER": "2", "RATING": "Explicit"},
+        )
+        favoritas = album / "Favoritas.m3u8"
+        original_fav = "#EXTM3U\nX.flac\nX 🅴.flac\n"
+        favoritas.write_text(original_fav, encoding="utf-8")
+        outro = root / "Old" / "Outro"
+        outro.mkdir(parents=True)
+        _flac_com_tags(
+            outro / "01. Z.flac",
+            {
+                "ALBUM": "Outro",
+                "ARTIST": "Artista",
+                "ALBUMARTIST": "Artista",
+                "TITLE": "Z",
+                "TRACKNUMBER": "1",
+                "RATING": "Explicit",
+            },
+        )
+        mix = outro / "Mix.m3u8"
+        mix.write_text("#EXTM3U\n01. Z.flac\n", encoding="utf-8")
+        config = tmp_path / "config"
+        self._organizar_explicita(root, config)
+
+        (album / "02. Y.flac").write_bytes(b"copia")
+        outro.mkdir(parents=True, exist_ok=True)
+        mix.write_text("#EXTM3U\n01. Z.flac\n", encoding="utf-8")
+        organizer.undo_run(str(config))
+        assert favoritas.read_text(encoding="utf-8") == original_fav
+
+        (album / "02. Y.flac").unlink()
+        mix.unlink()
+        organizer.undo_run(str(config))
+
+        assert (album / "02. Y.flac").exists()
+        assert favoritas.read_text(encoding="utf-8") == original_fav
+        assert mix.read_text(encoding="utf-8") == "#EXTM3U\n01. Z.flac\n"
+
+    def test_undo_sem_conflito_nao_materializa_pares(self, tmp_path):
+        root = tmp_path / "music"
+        _origem, _album, _m3u = self._album_com_playlist(root)
+        config = tmp_path / "config"
+        self._organizar_explicita(root, config)
+        organizer.undo_run(str(config))
+
+        runs = config / organizer.JOURNAL_DIRNAME
+        run_dir = next(runs.iterdir())
+        estado = (run_dir / "state.jsonl").read_text(encoding="utf-8")
+        assert '"referencias_revertidas_pares": [[' not in estado
+
+    def test_undo_parcial_troca_uri_file_codificada_outra_bloqueada(self, tmp_path):
+        import urllib.parse
+
+        root = tmp_path / "music"
+        album = root / "Artista" / "Album"
+        album.mkdir(parents=True)
+        base = {"ALBUM": "Album", "ARTIST": "Artista", "ALBUMARTIST": "Artista"}
+        _flac_com_tags(
+            album / "X.flac",
+            {**base, "TITLE": "X", "TRACKNUMBER": "1", "RATING": "Explicit"},
+        )
+        _flac_com_tags(
+            album / "X 🅴.flac",
+            {**base, "TITLE": "X", "TRACKNUMBER": "1", "EXPLICIT": "0"},
+        )
+        favoritas = album / "Favoritas.m3u8"
+        uri = lambda nome: "file://" + urllib.parse.quote(str(album / nome))
+        favoritas.write_text(
+            f"#EXTM3U\n{uri('X.flac')}\n{uri('X 🅴.flac')}\n", encoding="utf-8"
+        )
+        outro = root / "Old" / "Outro"
+        outro.mkdir(parents=True)
+        _flac_com_tags(
+            outro / "01. Z.flac",
+            {
+                "ALBUM": "Outro",
+                "ARTIST": "Artista",
+                "ALBUMARTIST": "Artista",
+                "TITLE": "Z",
+                "TRACKNUMBER": "1",
+                "RATING": "Explicit",
+            },
+        )
+        mix = outro / "Mix.m3u8"
+        mix.write_text("#EXTM3U\n01. Z.flac\n", encoding="utf-8")
+        config = tmp_path / "config"
+        self._organizar_explicita(root, config)
+
+        outro.mkdir(parents=True, exist_ok=True)
+        mix.write_text("#EXTM3U\n01. Z.flac\n", encoding="utf-8")
+        organizer.undo_run(str(config))
+        primeira = favoritas.read_text(encoding="utf-8")
+        assert "X.flac" in primeira
+        assert "%F0%9F%85%B4" in primeira or "🅴" in primeira
+
+        mix.unlink()
+        organizer.undo_run(str(config))
+
+        conteudo = favoritas.read_text(encoding="utf-8")
+        linhas = [linha for linha in conteudo.splitlines() if linha.strip("#EXTM3U")]
+        assert len(linhas) == 2
+        assert linhas[0] != linhas[1]
+        assert mix.read_text(encoding="utf-8") == "#EXTM3U\n01. Z.flac\n"
+
+    def test_undo_parcial_playlist_base_origem_homonima(self, tmp_path):
+        root = tmp_path / "music"
+        for album_nome in ("A", "B"):
+            pasta = root / album_nome
+            pasta.mkdir(parents=True)
+            _flac_com_tags(
+                pasta / "01. Intro.flac",
+                {
+                    "ALBUM": album_nome,
+                    "ARTIST": "Artista",
+                    "ALBUMARTIST": "Artista",
+                    "TITLE": "Intro",
+                    "TRACKNUMBER": "1",
+                    "RATING": "Explicit",
+                },
+            )
+            (pasta / "Mix.m3u8").write_text(
+                "#EXTM3U\n01. Intro.flac\n", encoding="utf-8"
+            )
+        config = tmp_path / "config"
+        self._organizar_explicita(root, config)
+        assert (root / "Artista" / "A" / "01. Intro 🅴.flac").exists()
+
+        (root / "A").mkdir(parents=True, exist_ok=True)
+        (root / "A" / "01. Intro.flac").write_bytes(b"copia")
+        organizer.undo_run(str(config))
+        mix_a = root / "A" / "Mix.m3u8"
+        assert mix_a.exists()
+        assert "../Artista/A/01. Intro 🅴.flac" in mix_a.read_text(
+            encoding="utf-8"
+        ).replace("\\", "/")
+
+        (root / "A" / "01. Intro.flac").unlink()
+        organizer.undo_run(str(config))
+
+        assert (root / "A" / "01. Intro.flac").exists()
+        assert mix_a.read_text(encoding="utf-8") == "#EXTM3U\n01. Intro.flac\n"

@@ -548,6 +548,7 @@ def planejar_atualizacao_referencias_multiplas(
     arquivos: Any = None,
     destinos_arquivos: Any = None,
     pastas_atuais: Any = None,
+    sem_recalculo_fora_do_mapa: Any = None,
 ) -> tuple[list[dict[str, Any]], str, str]:
     """Plano p/ trocar referências de vários movimentos de uma vez.
 
@@ -571,13 +572,13 @@ def planejar_atualizacao_referencias_multiplas(
     antigos = [antigo for antigo, _novo in pares]
     # Destino por grafia exata primeiro; grafia alternativa da mesma
     # entrada (APFS) só entre candidatos de mesmo nome dobrado.
-    por_chave = {_chave_caminho(antigo): novo for antigo, novo in pares}
+    por_chave = {_chave_caminho(antigo): (antigo, novo) for antigo, novo in pares}
     por_nome: dict[str, list[tuple[str, str]]] = {}
     for antigo, novo in pares:
         chave_nome = unicodedata.normalize("NFC", os.path.basename(antigo)).casefold()
         por_nome.setdefault(chave_nome, []).append((antigo, novo))
 
-    def destino_de(resolvido: str) -> str | None:
+    def par_de(resolvido: str) -> tuple[str, str] | None:
         direto = por_chave.get(_chave_caminho(resolvido))
         if direto is not None:
             return direto
@@ -586,8 +587,12 @@ def planejar_atualizacao_referencias_multiplas(
         ).casefold()
         for antigo, novo in por_nome.get(chave_nome, ()):
             if _mesmo_caminho(resolvido, antigo):
-                return novo
+                return antigo, novo
         return None
+
+    def destino_de(resolvido: str) -> str | None:
+        par = par_de(resolvido)
+        return par[1] if par is not None else None
 
     def afetado(antes: bytes) -> str:
         """Antigo citado textualmente (fallback p/ conteúdo inválido)."""
@@ -628,6 +633,12 @@ def planejar_atualizacao_referencias_multiplas(
         _chave_caminho(origem): os.path.abspath(str(pasta))
         for origem, pasta in (pastas_atuais or {}).items()
     }
+    # Arquivos já parcialmente corrigidos (undo repetido): entrada
+    # fora do mapa já está relativa à pasta final e não recalcula
+    # de novo a partir da pasta antiga.
+    sem_recalculo = {
+        _chave_caminho(str(arquivo)) for arquivo in (sem_recalculo_fora_do_mapa or ())
+    }
     plano: list[dict[str, Any]] = []
     for arquivo in referencia_arquivos:
         tipo = "links" if os.path.basename(arquivo) == LINKS_FILENAME else "m3u"
@@ -657,6 +668,10 @@ def planejar_atualizacao_referencias_multiplas(
         arquivo_destino = destinos_mapa.get(_chave_caminho(arquivo), arquivo)
         pasta_nova = os.path.dirname(arquivo_destino)
         depois: bytes | None = None
+        # Movimentos efetivamente reconhecidos neste arquivo (mesma
+        # resolução que reaponta, URI file: codificada inclusa):
+        # progresso do undo parcial grava só esses pares.
+        movimentos_reconhecidos: set[str] = set()
         if tipo == "links":
             try:
                 dados = json.loads(antes.decode("utf-8-sig"))
@@ -677,7 +692,10 @@ def planejar_atualizacao_referencias_multiplas(
                 if not isinstance(valor, str):
                     continue
                 resolvido = _resolver_referencia(valor, pasta)
-                destino_ref: str | None = destino_de(resolvido)
+                par_ref = par_de(resolvido)
+                if par_ref is not None:
+                    movimentos_reconhecidos.add(par_ref[0])
+                destino_ref: str | None = par_ref[1] if par_ref else None
                 if (
                     destino_ref is None
                     and _eh_uri_nao_local(valor)
@@ -687,7 +705,11 @@ def planejar_atualizacao_referencias_multiplas(
                     )
                 ):
                     continue
-                if destino_ref is None and pasta_nova != pasta:
+                if (
+                    destino_ref is None
+                    and pasta_nova != pasta
+                    and _chave_caminho(arquivo) not in sem_recalculo
+                ):
                     destino_ref = resolvido  # só a pasta do índice muda
                 if destino_ref is not None:
                     nova = _nova_referencia(valor, pasta_nova, destino_ref)
@@ -722,9 +744,12 @@ def planejar_atualizacao_referencias_multiplas(
                 else:
                     conteudo, fim = linha, ""
                 resolvido_linha = _caminho_da_linha_m3u(conteudo, pasta)
-                destino_linha: str | None = (
-                    destino_de(resolvido_linha) if resolvido_linha is not None else None
+                par_linha = (
+                    par_de(resolvido_linha) if resolvido_linha is not None else None
                 )
+                if par_linha is not None:
+                    movimentos_reconhecidos.add(par_linha[0])
+                destino_linha: str | None = par_linha[1] if par_linha else None
                 if destino_linha is None and resolvido_linha is None:
                     # Ambíguo com dois-pontos: só reaponta se resolver
                     # p/ faixa conhecida; streaming fica intacto e
@@ -732,13 +757,16 @@ def planejar_atualizacao_referencias_multiplas(
                     texto_linha = conteudo.strip()
                     if texto_linha and not texto_linha.startswith("#"):
                         candidato = _resolver_referencia(texto_linha, pasta)
-                        destino_linha = destino_de(candidato)
-                        if destino_linha is not None:
+                        par_candidato = par_de(candidato)
+                        destino_linha = par_candidato[1] if par_candidato else None
+                        if destino_linha is not None and par_candidato is not None:
+                            movimentos_reconhecidos.add(par_candidato[0])
                             resolvido_linha = candidato
                 if (
                     destino_linha is None
                     and resolvido_linha is not None
                     and pasta_nova != pasta
+                    and _chave_caminho(arquivo) not in sem_recalculo
                 ):
                     destino_linha = resolvido_linha  # só a pasta da playlist muda
                 if destino_linha is not None:
@@ -758,6 +786,7 @@ def planejar_atualizacao_referencias_multiplas(
                     "arquivo_destino": arquivo_destino,
                     "antes": antes,
                     "depois": depois,
+                    "movimentos": sorted(movimentos_reconhecidos),
                 }
             )
     return plano, "", ""
