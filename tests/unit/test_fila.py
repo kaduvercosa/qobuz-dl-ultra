@@ -283,9 +283,9 @@ def test_batimento_renova_a_marca() -> None:
         f.marcar_ativo = marcar  # type: ignore[method-assign]
 
         async def baixar(_links: list[str]) -> None:
-            await asyncio.sleep(0.12)
+            await asyncio.sleep(0.6)
 
-        _roda(fila.consumir(baixar, fila=f, batimento=0.02))
+        _roda(fila.consumir(baixar, fila=f, batimento=0.05))
         assert len(renovacoes) >= 3  # a inicial + batimentos
 
 

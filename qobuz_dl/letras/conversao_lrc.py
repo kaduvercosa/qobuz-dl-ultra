@@ -676,6 +676,19 @@ def remover_unsynced_plain(file_path: str) -> bool:
     gravada = ler_letra_gravada(file_path)
     if not gravada.get("unsynced") or not _tem_sincronia(gravada.get("principal", "")):
         return False
+    # Só sai se a principal sincronizada cobre todos os versos do
+    # plain (tradução exclusiva em UNSYNCEDLYRICS fica).
+    cobertura = _cobertura_textos(linhas_lrc(gravada["principal"]))
+    plain = [
+        (0, linha.strip())
+        for linha in gravada["unsynced"].splitlines()
+        if linha.strip() and not linhas_lrc(linha) and not _META_RE.match(linha.strip())
+    ]
+    if not all(
+        cobertura[texto] >= quantidade
+        for texto, quantidade in _cobertura_textos(plain).items()
+    ):
+        return False
     return _gravar_tags_letra(file_path, {"UNSYNCEDLYRICS": None})
 
 
@@ -1257,6 +1270,15 @@ def converter_letra_existente(
         for candidata_word in candidatas_word:
             if not candidata_word or not _PALAVRA_RE.search(candidata_word):
                 continue
+            # Relógio do destino manda: TTML/sidecar com outro
+            # relógio é alinhado verso a verso (palavras deslocam
+            # junto), nunca substitui os tempos ajustados do LRC.
+            candidata_word = _alinhar_bilingue_a_original(
+                candidata_word,
+                linhas_lrc(melhor_lrc, word_sync=True),
+                word_sync=True,
+                original_bilingue=bool(bilingue),
+            )
             cobertura_word = _cobertura_textos(
                 linhas_lrc(candidata_word, word_sync=True)
             )
@@ -1326,7 +1348,7 @@ def converter_letra_existente(
     plain_principal = [
         (0, linha.strip())
         for linha in str(gravada["principal"] or "").splitlines()
-        if linha.strip() and not linhas_lrc(linha)
+        if linha.strip() and not linhas_lrc(linha) and not _META_RE.match(linha.strip())
     ]
     cobertura_melhor = _cobertura_textos(linhas_lrc(melhor_lrc, word_sync=word_sync))
     plain_coberta = all(
@@ -1504,12 +1526,36 @@ def converter_letra_existente(
                 and _idioma_compativel(idioma_campo, idioma_substituta)
             )
             if estruturada is not None and estruturada.tem_traducao and mesmo_idioma:
-                linhas_traducao = [
-                    f"{_marca(max(0, int(linha.inicio_ms)))}"
-                    f"{_PALAVRA_RE.sub('', str(linha.traducao)).strip()}"
-                    for linha in estruturada.linhas
-                    if linha.inicio_ms is not None and linha.traducao
-                ]
+                # Tempos da principal (relógio do destino), não os
+                # do TTML: pares finais alinhados vencem; sem par
+                # inequívoco p/ cada verso, o campo plain fica.
+                linhas_traducao = []
+                if bilingue:
+                    finais = linhas_lrc(melhor_lrc, word_sync=word_sync)
+                    linhas_traducao = [
+                        f"{_marca(ms)}{_PALAVRA_RE.sub('', texto).strip()}"
+                        for (ms_ant, _orig), (ms, texto) in zip(
+                            finais, finais[1:], strict=False
+                        )
+                        if ms == ms_ant and texto.strip()
+                    ]
+                if not linhas_traducao and principal:
+                    tempos_principal: dict[str, list[int]] = {}
+                    for ms, texto in principal:
+                        tempos_principal.setdefault(_chave_texto_lrc(texto), []).append(
+                            ms
+                        )
+                    for linha in estruturada.linhas:
+                        if linha.inicio_ms is None or not linha.traducao:
+                            continue
+                        fila = tempos_principal.get(_chave_texto_lrc(linha.texto))
+                        if not fila:
+                            linhas_traducao = []
+                            break
+                        linhas_traducao.append(
+                            f"{_marca(fila.pop(0))}"
+                            f"{_PALAVRA_RE.sub('', str(linha.traducao)).strip()}"
+                        )
                 substituta = "\n".join(linhas_traducao)
             if substituta and _tem_sincronia(substituta):
                 novas_tags[gravada["campo_nome"]] = substituta
@@ -1638,19 +1684,23 @@ def converter_letra_existente(
                         else "arquivo .ttml"
                     )
 
+    unsynced_plain = [
+        (0, linha.strip())
+        for linha in str(gravada.get("unsynced") or "").splitlines()
+        if linha.strip() and not linhas_lrc(linha) and not _META_RE.match(linha.strip())
+    ]
     if (
-        (quer_lrc_emb or quer_ttml_emb)
+        quer_lrc_emb
         and gravada.get("unsynced")
-        and melhor_lrc
-        and (
-            "LYRICS" in novas_tags
-            or "LYRICS_TTML" in novas_tags
-            or _tem_sincronia(gravada["principal"])
-            or ttml_emb_sincronizado
+        and "LYRICS" in novas_tags
+        and all(
+            cobertura_melhor[texto] >= quantidade
+            for texto, quantidade in _cobertura_textos(unsynced_plain).items()
         )
     ):
-        # Upgrade seguro: sincronizada já está/entra no destino
-        # embutido escolhido; o duplicado plain UNSYNCED sai.
+        # Upgrade seguro: a sincronizada entrou NESTA operação no
+        # destino embutido escolhido e cobre o plain; só então o
+        # duplicado UNSYNCED sai (formato TTML não apaga LRC).
         novas_tags["UNSYNCEDLYRICS"] = None
         alteracoes.append("UNSYNCEDLYRICS plain removido")
 

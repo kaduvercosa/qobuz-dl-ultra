@@ -708,7 +708,7 @@ def corrigir_idioma_candidata(candidate: Any) -> Any:
     ):
         return candidate
     try:
-        return replace(
+        corrigida = replace(
             candidate,
             text=novo_texto,
             language=novo_idioma,
@@ -718,6 +718,23 @@ def corrigir_idioma_candidata(candidate: Any) -> Any:
         )
     except Exception:  # candidata falsa/duck-typed de teste: não quebra
         return candidate
+    # Identidade anexada (núcleo antigo sem campos declarados)
+    # sobrevive à cópia, senão a 2ª validação perde a prova forte.
+    for chave in (
+        "isrc",
+        "upc",
+        "duration",
+        "track",
+        "artist",
+        "album",
+        "_identidade_forte",
+    ):
+        if hasattr(candidate, chave):
+            try:
+                setattr(corrigida, chave, getattr(candidate, chave))
+            except Exception:
+                pass
+    return corrigida
 
 
 def _mesclar_ttml_textos(antes: str, depois: str) -> str | None:

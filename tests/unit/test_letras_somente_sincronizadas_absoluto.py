@@ -717,3 +717,89 @@ def test_mesclar_ttml_verso_ingles_em_raiz_turca():
     gravado = _mesclar_traducao_ttml(base, [(1000, "I miss you", "Saudade")], "pt")
     assert 'for="L1">Saudade' in gravado
     assert '<span begin="1.000"' in gravado
+
+
+def test_devin167_ttml_nao_apaga_unsynced_exclusivo(tmp_path):
+    caminho = _flac(
+        tmp_path,
+        {"LYRICS_TTML": TTML_SYNC, "UNSYNCEDLYRICS": "tradução exclusiva"},
+    )
+    conversao_lrc.converter_letra_existente(
+        str(caminho), formato="ttml", local="embutida", idioma_alvo="pt"
+    )
+    assert FLAC(str(caminho))["UNSYNCEDLYRICS"][0] == "tradução exclusiva"
+    assert conversao_lrc.remover_unsynced_plain(str(caminho)) is False
+
+
+def test_devin167_offset_nao_bloqueia_bilingue(tmp_path):
+    caminho = _flac(
+        tmp_path,
+        {
+            "LYRICS": "[offset:+500]\n[00:01.00]Hello world\n[00:05.00]Second line",
+            "LYRICS_LANG": "en",
+            "LYRICS-PT": "[00:01.00]Olá mundo\n[00:05.00]Segunda linha",
+        },
+    )
+    alterou, _ = conversao_lrc.converter_letra_existente(
+        str(caminho), formato="lrc", local="embutida", idioma_alvo="pt"
+    )
+    assert alterou is True
+    letra = FLAC(str(caminho))["LYRICS"][0]
+    assert "Olá mundo" in letra and "[offset:" not in letra
+
+
+def test_devin167_word_e_campo_mantem_relogio_do_lrc(tmp_path):
+    ttml_deslocado = (
+        TTML_SYNC.replace('begin="1.000"', 'begin="7.000"')
+        .replace('begin="2.000"', 'begin="8.000"')
+        .replace('end="4.000"', 'end="10.000"')
+        .replace('begin="5.000"', 'begin="11.000"')
+        .replace('end="8.000"', 'end="14.000"')
+    )
+    caminho = _flac(
+        tmp_path,
+        {"LYRICS": SYNC, "LYRICS_TTML": ttml_deslocado, "LYRICS-PT": "Olá mundo"},
+    )
+    conversao_lrc.converter_letra_existente(
+        str(caminho),
+        formato="lrc",
+        local="embutida",
+        word_sync=True,
+        idioma_alvo="pt",
+    )
+    audio = FLAC(str(caminho))
+    assert "[00:01.00]" in audio["LYRICS"][0]
+    assert "[00:07.00]" not in audio["LYRICS"][0]
+    assert audio["LYRICS-PT"][0].startswith("[00:01.00]Olá mundo")
+
+
+def test_devin167_identidade_sobrevive_correcao_idioma():
+    from dataclasses import dataclass
+    from typing import Any
+
+    from ultra_core.letras.ttml import letra_de_ttml
+
+    @dataclass
+    class CandidataAntiga:
+        text: str
+        source: str
+        synchronized: bool
+        language: str = "en+pt"
+        bilingual: bool = True
+        translation_kind: str = "humana"
+        estruturada: Any = None
+
+    estruturada = letra_de_ttml(TTML_SYNC, idioma_traducao="pt-BR")
+    candidata = CandidataAntiga(
+        "[00:01.00]Hello world\n[00:01.00]Olá mundo\n"
+        "[00:05.00]Second line\n[02:28.00]último",
+        "LrcRed",
+        True,
+        language="xx+pt",
+        estruturada=estruturada,
+    )
+    candidata.isrc = "BRXXX2600001"  # type: ignore[attr-defined]
+    candidata.track = "HIGH"  # type: ignore[attr-defined]
+    candidata.artist = "PRISCILLA"  # type: ignore[attr-defined]
+    candidata.duration = 148  # type: ignore[attr-defined]
+    assert _validar_candidata(candidata, _query()) is not None

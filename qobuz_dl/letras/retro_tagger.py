@@ -1430,7 +1430,24 @@ def _aplicar_derivados_sem_trava(
             plain_linhas = [
                 (0, linha.strip())
                 for linha in plain_antes.splitlines()
-                if linha.strip() and not linhas_lrc(linha)
+                if linha.strip()
+                and not linhas_lrc(linha)
+                and not linha.strip()
+                .lower()
+                .startswith(
+                    (
+                        "[ti:",
+                        "[ar:",
+                        "[al:",
+                        "[by:",
+                        "[la:",
+                        "[offset:",
+                        "[length:",
+                        "[re:",
+                        "[ve:",
+                        "[lyrics_bilingual:",
+                    )
+                )
             ]
             if final["principal"] != plain_antes and not all(
                 cobertura_final[texto] >= quantidade
