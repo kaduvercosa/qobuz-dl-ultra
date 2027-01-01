@@ -967,22 +967,7 @@ def test_separadas_flac_alternativa_preserva_unsynced_nao_coberto(tmp_path):
     assert "UNSYNCEDLYRICS" in _tags(caminho)
 
 
-def test_separadas_flac_unsynced_com_credito_exclusivo_fica(tmp_path):
-    alternativa = "[00:01.00]Hello, world!\n[00:05.00]Second line corrected\n"
-    caminho = _flac(
-        tmp_path,
-        {
-            "LYRICS": [JUNTAS, alternativa],
-            "UNSYNCEDLYRICS": "[by:Ana]\nHello world\nSecond line\n",
-            "LYRICS_LANG": "en+pt",
-            "LYRICS_BILINGUAL": "1",
-        },
-    )
-    _converter(caminho, layout="separadas", forcar=True)
-    assert "UNSYNCEDLYRICS" in _tags(caminho)
-
-
-def test_separadas_sem_idioma_refrao_final_divergente_nao_confirma(tmp_path):
+def test_separadas_sem_idioma_refrao_final_divergente_nao_migra(tmp_path):
     juntas = (
         "[00:01.00]Start\n[00:01.00]Inicio\n"
         "[00:05.00]The End\n[00:05.00]Final\n"
@@ -995,17 +980,33 @@ def test_separadas_sem_idioma_refrao_final_divergente_nao_confirma(tmp_path):
         '<iTunesMetadata xmlns="http://music.apple.com/lyric-ttml-internal">'
         '<translations><translation xml:lang="pt-BR" type="subtitle">'
         '<text for="L3">Final</text>'
-        "</translation></translations></iTunesMetadata></metadata></head>"
+        "</translation></translations>"
+        "</iTunesMetadata></metadata></head>"
         '<body><div><p begin="00:01.000" end="00:04.000" itunes:key="L1">'
         'Start</p><p begin="00:05.000" end="00:08.000" itunes:key="L2">'
         'The End</p><p begin="00:09.000" end="00:12.000" itunes:key="L3">'
         "The End</p></div></body></tt>"
     )
-    caminho = _flac(
-        tmp_path,
-        {"LYRICS": juntas, "LYRICS_BILINGUAL": "1", "LYRICS_TTML": ttml},
-    )
+    caminho = _flac(tmp_path, {"LYRICS": juntas, "LYRICS_TTML": ttml})
     _converter(caminho, layout="separadas", forcar=True)
     tags = _tags(caminho)
     assert tags["LYRICS"] == [juntas]
     assert "LYRICS-PT" not in tags
+
+
+def test_separadas_flac_multivalor_credito_unsynced_preservado(tmp_path):
+    alternativa = "[00:01.00]Hello, world!\n[00:05.00]Second line corrected\n"
+    caminho = _flac(
+        tmp_path,
+        {
+            "LYRICS": [JUNTAS, alternativa],
+            "LYRICS_LANG": "en+pt",
+            "LYRICS_BILINGUAL": "1",
+            "UNSYNCEDLYRICS": "[by:Ana]\nHello world\nSecond line",
+        },
+    )
+    _converter(caminho, layout="separadas", forcar=True)
+    tags = _tags(caminho)
+    assert alternativa in tags["LYRICS"]
+    assert "[by:Ana]" in tags["LYRICS"][0]
+    assert "UNSYNCEDLYRICS" not in tags
