@@ -127,6 +127,7 @@ from qobuz_dl.letras.lyrics_engine import LYRICS_NETWORK_BUDGET, LyricsEngine
 from qobuz_dl.nucleo.exceptions import NonStreamable
 from qobuz_dl.playlists.playlist_links import (
     absorb_playlist_copies,
+    read_track_id,
     scan_dest_folder,
 )
 from qobuz_dl.rede.concurrency import falha_de_item_nao_eh_fatal, run_bounded
@@ -629,6 +630,10 @@ def agregado_catalogo_album(album_meta: Any, tier: Any) -> Any:
     if not qualidades:
         qualidades = [qualidade_limitada_ao_tier(qualidade_do_catalogo(meta), tier)]
     return agregar_qualidades(qualidades)
+
+
+class _FaixaLocalRetomada(Exception):
+    """Controle interno: faixa da retomada já está no disco."""
 
 
 _MARCADOR_ESTADO_RE = re.compile(r"^\s*\[(IN PROGRESS|INCOMPLETE)\]\s*", re.IGNORECASE)
@@ -1673,15 +1678,35 @@ class Download:
             t_label = _indice or format_track_label(i, _media_count, default=idx + 1)
             t_title = i.get("title", "Faixa Desconhecida")
 
+            # Retomada: faixa já no disco (identidade por ID) completa
+            # sem pedir stream -- catálogo pode ter virado amostra/
+            # indisponível na região e o áudio local continua válido.
+            _local_retomada = False
+            if self.retomada_incompleta and not getattr(self, "force_download", False):
+                try:
+                    _no_disco = await rodar("scan", scan_dest_folder, dirn)
+                except Exception:
+                    logger.debug("Scan local da retomada falhou", exc_info=True)
+                    _no_disco = {}
+                _tid = str(i.get("id") or "")
+                _caminho_local = _no_disco.get(_tid) or _no_disco.get(
+                    int(_tid) if _tid.isdigit() else _tid
+                )
+                _local_retomada = bool(
+                    _caminho_local and os.path.isfile(_caminho_local)
+                )
             streamable, reason = is_track_streamable(i)
-            if not streamable:
+            if not streamable and not _local_retomada:
                 ui.skip(f"Indisponível: {t_title} ({reason})")
                 create_missing_placeholder(i, dirn, reason, _media_count)
                 await report_track(i, t_num, "pulada", reason)
                 _registrar_sentinela(False)
                 return "skipped"
 
+            parse: Any = {}
             try:
+                if _local_retomada:
+                    raise _FaixaLocalRetomada
                 _sondado = getattr(self, "_stream_sondado", None)
                 if _sondado and _sondado[0] == str(i.get("id")):
                     self._stream_sondado = None
@@ -1690,6 +1715,8 @@ class Download:
                     parse = await self.client.get_track_url(
                         i["id"], fmt_id=self.quality
                     )
+            except _FaixaLocalRetomada:
+                parse = {}
             except Exception as e:
                 ui.error(f"Erro de API na faixa [{t_label}] (ID: {i['id']}): {e}")
                 create_missing_placeholder(i, dirn, f"Erro de API: {e}", _media_count)
@@ -1697,7 +1724,7 @@ class Download:
                 _registrar_sentinela(False)
                 return False
 
-            if not resposta_e_amostra(parse):
+            if _local_retomada or not resposta_e_amostra(parse):
                 is_mp3 = True if int(self.quality) == 5 else False
                 letras_info: dict[str, object] = {}
 
@@ -3312,10 +3339,16 @@ class Download:
                         if _estado_marcador_pasta(os.path.basename(_existente)) != "ok":
                             # Faixa avulsa no álbum incompleto:
                             # existente completa, não baixa de novo.
+                            # A pasta fica como está, com o marcador:
+                            # uma faixa só não promove o álbum inteiro
+                            # a limpo -- quem remove é a finalização
+                            # do álbum completo.
                             self.retomada_incompleta = True
-                        dirn = await rodar(
-                            "escrita", _renomear_pasta_seguro, _existente, dirn
-                        )
+                            dirn = _existente
+                        else:
+                            dirn = await rodar(
+                                "escrita", _renomear_pasta_seguro, _existente, dirn
+                            )
                 try:
                     await rodar("escrita", os.makedirs, dirn, exist_ok=True)
                 except OSError as e:
@@ -4129,6 +4162,24 @@ class Download:
             logger.debug("Letra do Qobuz na retomada falhou", exc_info=True)
             qobuz_lyrics_response = None
             qobuz_translation_response = None
+        # Idioma da letra gravada p/ hierarquia no núcleo sem
+        # classes: sem ele, es+en humana conta como do alvo e
+        # bloqueia a PT de fonte menos prioritária.
+        _idioma_gravada = ""
+        try:
+            from qobuz_dl.letras.retro_tagger import inspect_existing_lyrics
+
+            _estado_letra = await rodar(
+                "scan",
+                inspect_existing_lyrics,
+                final_file,
+                idioma,
+                bool(getattr(self.settings, "lyrics_auto_translation", False)),
+            )
+            if _estado_letra.get("has_lyrics"):
+                _idioma_gravada = str(_estado_letra.get("language") or "")
+        except Exception:
+            logger.debug("Inspecionar letra gravada falhou", exc_info=True)
         album_artist = _safe_get(track_metadata, "album", "artist", "name")
         performer_name = _safe_get(track_metadata, "performer", "name") or _safe_get(
             track_metadata, "artist", "name", default="Unknown"
@@ -4170,6 +4221,7 @@ class Download:
                     ),
                     buffer_output=bool(is_parallel),
                     network_budget=LYRICS_NETWORK_BUDGET,
+                    current_language=_idioma_gravada,
                 )
             if isinstance(resultado, dict) and resultado.get("success"):
                 from qobuz_dl.letras.conversao_lrc import (
@@ -4542,6 +4594,50 @@ class Download:
                     _existente_outro_formato = _caminho_existente
                 else:
                     final_file = _caminho_existente
+
+        if (
+            not candidate_stems
+            and track_id_str
+            and (self.retomada_incompleta or _forcar_download)
+            and await rodar("scan", os.path.exists, final_file)
+        ):
+            # Mesmo nome de outra faixa (ex.: dois "Intro" com
+            # track_format={track_title}): o ocupante não recebe as
+            # tags desta faixa nem conta como ela. Procura esta por
+            # ID; faltando, nome distinto sem sobrescrever o ocupante.
+            try:
+                _ocupante_id = await rodar("scan", read_track_id, final_file)
+            except Exception:
+                _ocupante_id = None
+            if _ocupante_id and str(_ocupante_id) != track_id_str:
+                try:
+                    _no_disco = await rodar("scan", scan_dest_folder, root_dir)
+                except Exception:
+                    _no_disco = {}
+                _caminho_existente = _no_disco.get(track_id_str) or _no_disco.get(
+                    int(track_id_str) if track_id_str.isdigit() else track_id_str
+                )
+                if _caminho_existente and os.path.isfile(_caminho_existente):
+                    if _forcar_download:
+                        _existente_outro_formato = _caminho_existente
+                        _base, _ext = os.path.splitext(final_file)
+                        final_file = f"{_base} [{track_id_str}]{_ext}"
+                    else:
+                        final_file = _caminho_existente
+                else:
+                    _base, _ext = os.path.splitext(final_file)
+                    _distinto = f"{_base} [{track_id_str}]{_ext}"
+                    _n = 2
+                    while os.path.exists(_distinto):
+                        try:
+                            _id_distinto = await rodar("scan", read_track_id, _distinto)
+                        except Exception:
+                            _id_distinto = None
+                        if not _id_distinto or str(_id_distinto) == track_id_str:
+                            break
+                        _distinto = f"{_base} [{track_id_str}] ({_n}){_ext}"
+                        _n += 1
+                    final_file = _distinto
 
         async def _existente_com_qualidade_real() -> QualidadeReal:
             """Probe do arquivo que já existe: rótulo é o gravado, sem teto."""

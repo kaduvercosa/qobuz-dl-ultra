@@ -472,3 +472,123 @@ async def test_force_nao_pula_existente(monkeypatch, tmp_path):
     assert ok is False
     assert completadas == []
     assert existente.read_bytes() == b"audio-existente"
+
+
+async def test_mesmo_nome_outra_faixa_nao_recebe_tags(monkeypatch, tmp_path):
+    # Dois "Intro": o ocupante é a faixa 1; a 2 não completa nele
+    # nem conta como existente -- baixa em nome distinto.
+    ocupante = tmp_path / "01. Faixa 1.mp3"
+    ocupante.write_bytes(b"audio-da-outra")
+    obj = _download_fake(tmp_path, monkeypatch)
+    obj.quality = 5
+    monkeypatch.setattr(
+        downloader,
+        "read_track_id",
+        lambda caminho: "track-1" if str(caminho) == str(ocupante) else None,
+    )
+    monkeypatch.setattr(downloader, "scan_dest_folder", lambda root: {})
+    completadas = []
+
+    async def completar(*args, **kwargs):
+        completadas.append(args)
+        return True
+
+    monkeypatch.setattr(obj, "_completar_faixa_existente", completar)
+    # Sem URL, o download da faltante falha aqui -- mas não toca o
+    # ocupante nem o dá como concluído.
+    ok = await obj._download_and_tag_impl(
+        str(tmp_path),
+        1,
+        {},
+        {"id": "track-2", "title": "Faixa 1", "track_number": 1, "media_number": 1},
+        {"title": "Album", "media_count": 1},
+        False,
+        True,
+    )
+    assert ok is False
+    assert completadas == []
+    assert ocupante.read_bytes() == b"audio-da-outra"
+
+
+async def test_retry_variante_canonica_nao_vira_sucesso(tmp_path):
+    from qobuz_dl import postprocess
+
+    variante = tmp_path / "[incomplete]Album"
+    variante.mkdir()
+    report = {
+        "tipo": "album",
+        "identificacao": {"id": "A1", "titulo": "Album"},
+        "faixas": [
+            {
+                "numero": "01",
+                "id": "1",
+                "identificacao": {"titulo": "Faixa"},
+                "download": {"situacao": "falha", "motivo": "erro"},
+            }
+        ],
+    }
+    (variante / postprocess.REPORT_FILENAME).write_text(
+        __import__("json").dumps(report), encoding="utf-8"
+    )
+    pendente = retry_missing.read_pending(str(variante))
+    assert pendente is not None
+
+    class App:
+        async def retry_album(self, album_id, album_dir, track_ids):
+            # Downloader normaliza a variante p/ o marcador canônico
+            # e a faixa falha de novo: relatório fica no novo nome.
+            canonica = tmp_path / "[INCOMPLETE] Album"
+            variante.rename(canonica)
+            return False
+
+    counts = await retry_missing.retry_album_folder(App(), pendente)
+    assert counts["baixadas"] == 0
+    assert counts["falhas"] == 1
+
+
+async def test_completar_passa_idioma_gravada(monkeypatch, tmp_path):
+    arquivo = tmp_path / "01. Faixa 1.flac"
+    arquivo.write_bytes(b"audio")
+    obj = object.__new__(downloader.Download)
+    obj.settings = SimpleNamespace(
+        max_workers=1,
+        lyrics_translation_lang="pt-BR",
+        lyrics_auto_translation=False,
+        lyrics_format="lrc",
+        lyrics_location="embutida",
+        lyrics_word_sync=False,
+        lyrics_translation_layout="juntas",
+        lyrics_destino_nenhum=False,
+    )
+    obj.embed_art = False
+    obj.fetch_lyrics = True
+    chamadas = {}
+
+    class Motor:
+        def fetch_and_inject(self, **kwargs):
+            chamadas.update(kwargs)
+            return {"success": False}
+
+    obj.lyrics_engine = Motor()
+
+    async def sem_letra_qobuz(track_id, language=None):
+        return None
+
+    obj._fetch_qobuz_lyrics_json = sem_letra_qobuz
+    monkeypatch.setattr(downloader.metadata, "tag_flac", lambda *a, **k: None)
+    import qobuz_dl.letras.retro_tagger as rt
+
+    monkeypatch.setattr(
+        rt,
+        "inspect_existing_lyrics",
+        lambda *a, **k: {"has_lyrics": True, "language": "es+en"},
+    )
+    ok = await obj._completar_faixa_existente(
+        str(arquivo),
+        str(tmp_path),
+        {"id": "track-1", "title": "Faixa 1", "album": {"title": "Album"}},
+        {"title": "Album"},
+        is_track=False,
+    )
+    assert ok is True
+    assert chamadas["current_language"] == "es+en"

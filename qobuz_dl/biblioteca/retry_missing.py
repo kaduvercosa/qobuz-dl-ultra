@@ -160,12 +160,37 @@ async def retry_album_folder(app: QobuzDL, pending: PendingAlbum) -> dict[str, i
     ids = [t.id for t in pending.tracks]
     await app.retry_album(pending.album_id, album_folder_for_retry(pending.folder), ids)
 
-    # A pasta pode ter mudado de nome ([INCOMPLETE] -> nome final): relê pelo
-    # caminho limpo e, se não achar, pelo original.
+    # A pasta pode ter mudado de nome (variante -> marcador canônico
+    # ou nome final): relê em todos os nomes possíveis. Relatório
+    # ilegível/ausente NÃO é sucesso: sem prova, a faixa segue
+    # pendente (falha), nunca "baixada".
     clean = album_folder_for_retry(pending.folder)
-    folder_now = clean if os.path.isdir(clean) else pending.folder
-    after = await asyncio.to_thread(read_pending, folder_now)
-    still = {t.id: t for t in (after.tracks if after else [])}
+    base_path, clean_name = os.path.split(clean)
+    candidatos = [
+        clean,
+        os.path.join(base_path, f"[INCOMPLETE] {clean_name}"),
+        os.path.join(base_path, f"[IN PROGRESS] {clean_name}"),
+        pending.folder,
+    ]
+    folder_now = next((c for c in candidatos if os.path.isdir(c)), pending.folder)
+    after = None
+    for candidato in candidatos:
+        if os.path.isdir(candidato):
+            after = await asyncio.to_thread(read_pending, candidato)
+            if after is not None:
+                folder_now = candidato
+                break
+    relatorio_legivel = any(
+        os.path.isfile(os.path.join(c, postprocess.REPORT_FILENAME))
+        for c in candidatos
+        if os.path.isdir(c)
+    )
+    if after is not None:
+        still = {t.id: t for t in after.tracks}
+    elif relatorio_legivel:
+        still = {}  # relatório sem pendências: completou
+    else:
+        still = {t.id: t for t in pending.tracks}
 
     counts = {"baixadas": 0, "indisponiveis": 0, "falhas": 0}
     blocos = []
