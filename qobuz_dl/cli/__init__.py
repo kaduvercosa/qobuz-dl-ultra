@@ -64,6 +64,7 @@ from qobuz_dl.configuracao.settings import (
     QobuzDLSettings,
     _provedores_de_letra_da_config,
     resolver_formato_local_letra,
+    resolver_idioma_traducao,
     resolver_only_synced_lyrics,
 )
 from qobuz_dl.downloads.downloader import DEFAULT_FOLDER, DEFAULT_TRACK
@@ -4322,7 +4323,7 @@ async def _async_main_sem_vigia() -> None:
         _fmt, _loc, _ttml, _nenhum = resolver_formato_local_letra(
             arguments, config, section
         )
-        trans_lang = config.get(section, "lyrics_translation_lang", fallback="pt")
+        trans_lang = resolver_idioma_traducao(config, section)
         watch_settings = QobuzDLSettings(
             lyrics_format=_fmt,
             lyrics_location=_loc,
@@ -4395,7 +4396,7 @@ async def _async_main_sem_vigia() -> None:
         _fmt, _loc, _ttml, _nenhum = resolver_formato_local_letra(
             arguments, config, section
         )
-        trans_lang = config.get(section, "lyrics_translation_lang", fallback="pt")
+        trans_lang = resolver_idioma_traducao(config, section)
         lyrics_workers = getattr(arguments, "max_workers", None) or config.get(
             section, "max_workers", fallback="3"
         )

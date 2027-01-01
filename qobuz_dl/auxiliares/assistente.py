@@ -1171,7 +1171,16 @@ def _aplicar_respostas(estado: _Estado) -> None:
     )
     if estado.idioma_conta:
         estado.set("account_language", estado.idioma_conta)
-        estado.set("lyrics_translation_lang", estado.idioma_conta)
+        # Preferência de tradução explícita nunca é sobrescrita pelo
+        # idioma da conta; sem ela, nasce do idioma da conta (pt vira
+        # pt-BR, o padrão do programa).
+        if not estado.get("lyrics_translation_lang").strip():
+            estado.set(
+                "lyrics_translation_lang",
+                "pt-BR"
+                if estado.idioma_conta in ("pt", "pt-br")
+                else estado.idioma_conta,
+            )
     estado.set("max_workers", str(estado.paralelos))
     estado.set("interactive_layout", estado.layout)
     estado.set("email", estado.email)

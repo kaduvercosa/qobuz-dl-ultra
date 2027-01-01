@@ -204,6 +204,30 @@ def _has_repeated_timestamp(lrc_text: Any) -> bool:
     return False
 
 
+def _penalidade_hierarquia(
+    idioma: Any, tipo: Any, bilingue: bool, alvo: Any, auto_opt_in: bool
+) -> int:
+    """Hierarquia da tradução: alvo humana 0 > alvo automática
+    opt-in 1 > EN humana (reserva) 2 > outra tradução 3 >
+    monolíngue 4. Original já no alvo vale 0."""
+    alvo_base = _base_idioma(alvo)
+    partes = [parte.strip() for parte in str(idioma or "").lower().split("+")]
+    original = partes[0] if partes else ""
+    traducao = partes[1] if len(partes) > 1 else ""
+    tipo = str(tipo or "").strip().lower()
+    if not bilingue or tipo in {"", "nenhuma"} and not traducao:
+        if not bilingue:
+            return 0 if alvo_base and _base_idioma(original) == alvo_base else 4
+    base = _base_idioma(traducao)
+    if not alvo_base or not base or base == alvo_base:
+        if tipo == "automatica":
+            return 1 if auto_opt_in else 3
+        return 0
+    if base == "en" and tipo != "automatica":
+        return 2
+    return 3
+
+
 def _idioma_alvo_presente(alvo: str, existentes: set[str]) -> bool:
     """Alvo presente nos idiomas da letra, com equivalência regional.
 
@@ -1005,7 +1029,9 @@ def _aplicar_derivados_sem_trava(
             formato=str(formato or "lrc"),
             local=str(local or "embutida"),
             word_sync=bool(getattr(settings, "lyrics_word_sync", False)),
-            idioma_alvo=str(getattr(settings, "lyrics_translation_lang", "pt") or ""),
+            idioma_alvo=str(
+                getattr(settings, "lyrics_translation_lang", "pt-BR") or ""
+            ),
             only_synced=bool(getattr(settings, "only_synced_lyrics", True)),
             metadados=metadados,
         )
@@ -1554,7 +1580,7 @@ async def process_retroactive_lyrics_async(
         settings = QobuzDLSettings()
     progress = _progresso_do_modo(progress, refazer_pausas)
 
-    target_lang = getattr(settings, "lyrics_translation_lang", "pt")
+    target_lang = getattr(settings, "lyrics_translation_lang", "pt-BR")
     lyrics_format = getattr(settings, "lyrics_format", "lrc")
     lyrics_location = getattr(settings, "lyrics_location", "embutida")
     if (
@@ -2262,6 +2288,30 @@ async def process_retroactive_lyrics_async(
                         return False
                     if lyrics_state.get("is_synced") and not res.get("synchronized"):
                         return False
+                    # Hierarquia de idioma: candidata de penalidade
+                    # maior que a gravada nunca entra, nem com
+                    # --force (PT humana não sai por EN/monolíngue;
+                    # PT automática opt-in não sai por EN humana).
+                    if lyrics_state.get("has_lyrics") and lyrics_state.get("is_synced"):
+                        auto_opt_in = bool(
+                            getattr(settings, "lyrics_auto_translation", False)
+                        )
+                        atual = _penalidade_hierarquia(
+                            existing_lang,
+                            lyrics_state.get("translation_kind"),
+                            bool(lyrics_state.get("is_bilingual")),
+                            target_lang,
+                            auto_opt_in,
+                        )
+                        nova = _penalidade_hierarquia(
+                            res.get("language"),
+                            tipo,
+                            bool(res.get("bilingual")),
+                            target_lang,
+                            auto_opt_in,
+                        )
+                        if nova > atual:
+                            return False
                     if exigir_humana and not (
                         tipo == "humana"
                         or (not suporta_tipo and bool(res.get("bilingual")))
@@ -2348,6 +2398,17 @@ async def process_retroactive_lyrics_async(
                         # As travas de prioridade/não-rebaixar do
                         # retroativo (better_than/_aceita) continuam.
                         extra["forcar"] = True
+                    if any(
+                        "current_language"
+                        in _inspect.signature(
+                            classe.__dict__["fetch_and_inject"]
+                        ).parameters
+                        for classe in type(engine).__mro__
+                        if "fetch_and_inject" in classe.__dict__
+                    ):
+                        # Idioma da gravada (ex.: es+en) p/ a
+                        # hierarquia da ponte local do motor.
+                        extra["current_language"] = existing_lang
                     if suporta_tipo:
                         extra["current_translation_kind"] = lyrics_state.get(
                             "translation_kind"
@@ -2425,7 +2486,8 @@ async def process_retroactive_lyrics_async(
                                 getattr(settings, "lyrics_word_sync", False)
                             ),
                             idioma_alvo=str(
-                                getattr(settings, "lyrics_translation_lang", "pt") or ""
+                                getattr(settings, "lyrics_translation_lang", "pt-BR")
+                                or ""
                             ),
                             only_synced=bool(
                                 getattr(settings, "only_synced_lyrics", True)
@@ -2613,9 +2675,11 @@ async def process_retroactive_lyrics_async(
                     and track_id_is_trusted
                     and target_lang
                     and lyrics_state.get("is_synced")
-                    and (force or (not is_bilingual and not idioma_alvo_presente))
+                    and (force or not idioma_alvo_presente)
                 ):
-                    # Existente monolíngue sobe p/ bilíngue: sem tradução
+                    # Existente monolíngue -- ou bilíngue fora do
+                    # alvo (ex.: es+en) -- sobe p/ o alvo sem
+                    # --force: sem tradução
                     # no Qobuz, a cascata procura tradução sincronizada
                     # nas outras fontes (traduzida vence monolíngue,
                     # mesmo de rank pior; automática só com opt-in).
@@ -2680,8 +2744,7 @@ async def process_retroactive_lyrics_async(
                     or (rank_atual is not None and rank_atual > RANK_BINILYRICS)
                     or lyrics_state.get("translation_kind") == "automatica"
                     or (
-                        not is_bilingual
-                        and target_lang
+                        target_lang
                         and not idioma_alvo_presente
                         and lyrics_state.get("is_synced")
                     )
@@ -2693,7 +2756,17 @@ async def process_retroactive_lyrics_async(
                     # fonte boa só sai por candidata bilíngue traduzida
                     # (humana, ou automática com opt-in) -- nunca por
                     # outra monolíngue de rank pior.
-                    so_traducao = not (
+                    # Bilíngue fora do alvo (ex.: es+en) só sai por
+                    # tradução do alvo, mesmo de fonte de rank pior.
+                    upgrade_idioma = bool(
+                        is_bilingual
+                        and target_lang
+                        and not idioma_alvo_presente
+                        and lyrics_state.get("is_synced")
+                        and not force
+                        and not plano
+                    )
+                    so_traducao = upgrade_idioma or not (
                         force
                         or plano
                         or (rank_atual is not None and rank_atual > RANK_BINILYRICS)

@@ -250,7 +250,7 @@ _EXTRAS_QOBUZ: tuple[ChaveConfig, ...] = tuple(
     ),
     replace(_COMUNS["lyrics"], completavel=False),
     replace(_COMUNS["save_lrc"], completavel=False),
-    replace(_COMUNS["lyrics_translation_lang"], completavel=False),
+    replace(_COMUNS["lyrics_translation_lang"], padrao="pt-BR", completavel=False),
     replace(_COMUNS["disable_keyring"], completavel=False),
     # Ligadas no lote 2: completáveis, com o padrão histórico daqui
     # (requests_per_minute 480 = os 8/s de sempre, não os 240 do núcleo).
@@ -261,7 +261,7 @@ _EXTRAS_QOBUZ: tuple[ChaveConfig, ...] = tuple(
     ChaveConfig("embed_lyrics", "bool", "true", completavel=False),
     ChaveConfig("no_lrc_files", "bool", "false", completavel=False),
     # fetch_translation/account_language não têm equivalente no núcleo:
-    # tradução continua decisão deste programa (idioma da conta manda).
+    # tradução continua decisão deste programa (explícito > conta > pt-BR).
     ChaveConfig("fetch_translation", "bool", "true", completavel=False),
     ChaveConfig("account_language", "texto", "", completavel=False),
     ChaveConfig("default_quality", "int", None, minimo=0, completavel=False),

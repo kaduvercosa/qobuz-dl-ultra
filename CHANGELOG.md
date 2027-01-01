@@ -32,6 +32,17 @@ publicar, renomeie a seção para a nova versão e a data.
   nem `COVER_SOURCE`: só a imagem e o trecho dela no `COMMENT`,
   com o resto do comentário intacto.
 
+- **Prioridade PT das letras (sem publicar):** sem
+  `lyrics_translation_lang` explícito, o padrão é `pt-BR` (explícito
+  preservado como está; `account_language` só vale p/ config antigo
+  sem a chave e o assistente nunca sobrescreve a preferência).
+  Hierarquia da tradução antes do rank da fonte: PT humana > PT
+  automática opt-in > EN humana (reserva da cascata) > outra
+  tradução > monolíngue. Letra existente `es+en` sobe p/ PT no
+  `lyrics` sem `--force`; `--force` renova sem rebaixar (PT humana
+  não sai por EN/automática/monolíngue). O `tags` sinaliza letra
+  fora do alvo e aponta o `lyrics`, sem tocar na letra.
+
 - **Dependências com limites seguros (sem publicar):** `httpx[http2,socks]>=0.29,<1`
   no núcleo (constraint do a-Shell em `httpx==0.29.0`, Python puro),
   `pytest>=9,<10` no extra `dev`, `setuptools>=77,<85` no build e

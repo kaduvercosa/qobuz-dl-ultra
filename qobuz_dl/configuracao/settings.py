@@ -105,6 +105,27 @@ def _parse_various_artists_aliases(value) -> frozenset:
     )
 
 
+IDIOMA_TRADUCAO_PADRAO = "pt-BR"
+
+
+def resolver_idioma_traducao(config, section) -> str:
+    """Idioma da tradução: explícito > conta > ``pt-BR``.
+
+    ``lyrics_translation_lang`` explícito no config.ini é preservado
+    como está (só espaços/caixa normalizados) e NUNCA é vencido pelo
+    ``account_language``: o idioma da conta só entra quando a
+    preferência de tradução falta (config antigo), com ``pt``
+    virando ``pt-BR``. Sem nenhum dos dois, o padrão é ``pt-BR``.
+    """
+    explicito = config.get(section, "lyrics_translation_lang", fallback="").strip()
+    if explicito:
+        return explicito.lower() if explicito.lower() != "pt-br" else "pt-BR"
+    conta = config.get(section, "account_language", fallback="").strip().lower()
+    if conta:
+        return IDIOMA_TRADUCAO_PADRAO if conta in ("pt", "pt-br") else conta
+    return IDIOMA_TRADUCAO_PADRAO
+
+
 def resolver_formato_local_letra(arguments, config, section):
     """Formato/local da letra: CLI > config.ini > padrão ``lrc``+``embutida``.
 
@@ -534,7 +555,9 @@ class QobuzDLSettings:
         self.embed_lyrics = bool(
             (_destinos.lrc_embutida or _destinos.ttml_embutida) and not _nenhum
         )
-        self.lyrics_translation_lang = kwargs.get("lyrics_translation_lang", "pt")
+        self.lyrics_translation_lang = kwargs.get(
+            "lyrics_translation_lang", IDIOMA_TRADUCAO_PADRAO
+        )
         self.fetch_translation = kwargs.get("fetch_translation", True)
         # Pipeline de download (rede e pós-processamento se sobrepõem) e teto
         # adaptativo de downloads simultâneos (opcional).
@@ -866,13 +889,9 @@ class QobuzDLSettings:
             "lyrics_location": _lyrics_location,
             "lyrics_ttml": _lyrics_ttml,
             "lyrics_destino_nenhum": _lyrics_nenhum,
-            # Prioridade: idioma da conta > preferência antiga > pt
-            "lyrics_translation_lang": (
-                config.get(section, "account_language", fallback="").strip().lower()
-                or config.get(section, "lyrics_translation_lang", fallback="pt")
-                .strip()
-                .lower()
-            ),
+            # Prioridade: lyrics_translation_lang explícito >
+            # account_language (config antigo) > pt-BR padrão.
+            "lyrics_translation_lang": resolver_idioma_traducao(config, section),
             "fetch_translation": config.getboolean(
                 section, "fetch_translation", fallback=True
             ),

@@ -22,6 +22,7 @@ numa versão futura, quando os imports apontarem direto para
 
 from __future__ import annotations
 
+import contextvars as _contextvars
 import inspect as _inspect
 import re as _re
 import sys as _sys
@@ -172,6 +173,12 @@ ENV_MXM_ISRC = "QOBUZ_DL_MXM_ISRC"
 # bilíngue (sem campo LYRICS-<LANG> duplicado). Quando o núcleo novo
 # corrigir na origem, esta correção vira no-op (detectado == metadado).
 _IDIOMAS_INDEFINIDOS = {"", "unknown", "translated", "und", "unk", "zxx"}
+# Estado da cascata em curso (idioma da letra gravada e candidata de
+# reserva), por chamada: o motor é compartilhado entre faixas em
+# paralelo, então nada disso pode morar na instância.
+_CASCATA: _contextvars.ContextVar = _contextvars.ContextVar(
+    "qobuz_cascata_letra", default=None
+)
 _TAG_TEMPO_RE = _re.compile(r"\[[^\]]*\]|<\d{1,3}:\d{2}(?:[.:]\d{1,3})?>")
 
 
@@ -467,15 +474,14 @@ class LyricsEngine(_nucleo.LyricsEngine):
 
         self._prefetch_local = _threading.local()
 
-    # Prioridade da tradução sobre o rank da fonte (ponte local até o
-    # núcleo igualar): letra sincronizada COM tradução (humana, depois
-    # automática) vence a monolíngue já gravada mesmo vindo de fonte de
-    # rank pior -- ex.: existente monolíngue do Qobuz (rank 2) sobe p/
-    # Musixmatch bilíngue (rank 3), e automática gravada só sai por
-    # humana. O núcleo publicado compara (rank, tipo) e o rank
-    # bloqueava essa subida no retroativo. Monolíngue continua só por
-    # rank, humana gravada nunca sai por não-humana e candidata sem
-    # sincronia nunca entra por aqui.
+    # Hierarquia de idioma da tradução (ponte local até o núcleo
+    # igualar), antes do rank da fonte: alvo humana (0) > alvo
+    # automática opt-in (1) > EN humana, a reserva (2) > outra
+    # humana/automática fora do alvo (3) > monolíngue (4). Original
+    # já no idioma alvo vale 0 (não precisa de tradução). Assim a
+    # existente ``es+en`` sobe p/ PT humana/automática opt-in sem
+    # --force, EN humana nunca vence PT automática opt-in e
+    # --force renova sem rebaixar (penalidade maior nunca entra).
     def _tipo_candidata(self, candidate: Any, *, assumido: bool = True) -> str:
         # Tipo com que seria entregue (automática opt-in entra na
         # entrega), pelo critério do próprio núcleo quando ele existe.
@@ -494,16 +500,111 @@ class LyricsEngine(_nucleo.LyricsEngine):
             else "humana"
         )
 
+    def _idioma_alvo(self) -> str:
+        return _base_idioma(
+            getattr(getattr(self, "settings", None), "lyrics_translation_lang", "")
+        )
+
+    def _penalidade(self, idioma: Any, tipo: str, *, original: Any = "") -> int:
+        """Penalidade da hierarquia p/ (idioma da tradução, tipo)."""
+        alvo = self._idioma_alvo()
+        base = _base_idioma(idioma)
+        tipo = str(tipo or "").strip().lower()
+        if tipo in {"", "nenhuma"}:
+            # Monolíngue já no alvo não precisa de tradução.
+            return 0 if alvo and _base_idioma(original or idioma) == alvo else 4
+        if not alvo or not base or base == alvo:
+            # Sem alvo, ou tradução de idioma desconhecido vinda de
+            # fonte consultada p/ o alvo: conta como do alvo.
+            if tipo == "humana":
+                return 0
+            opt_in = bool(
+                getattr(
+                    getattr(self, "settings", None),
+                    "lyrics_auto_translation",
+                    False,
+                )
+            )
+            return 1 if opt_in else 3
+        if base == "en" and tipo == "humana":
+            return 2  # reserva nomeada
+        return 3
+
+    def _penalidade_candidata(self, candidate: Any, *, assumido: bool = True) -> int:
+        idioma = str(getattr(candidate, "language", "") or "").strip().lower()
+        original, _, traducao = idioma.partition("+")
+        tipo = self._tipo_candidata(candidate, assumido=assumido)
+        if tipo != "nenhuma" and not traducao:
+            # Bilíngue sem idioma da tradução no campo, ou automática
+            # assumida do Google (nasce no alvo): estruturada manda
+            # quando existe; sem ela, conta como do alvo.
+            estruturada = getattr(candidate, "estruturada", None)
+            traducao = (
+                str(getattr(estruturada, "idioma_traducao", "") or "").strip().lower()
+            )
+        return self._penalidade(traducao, tipo, original=original)
+
+    def _penalidade_atual(self, tipo_atual: str) -> int | None:
+        tipo = str(tipo_atual or "").strip().lower()
+        if tipo not in {"humana", "automatica", "nenhuma"}:
+            return None  # desconhecido: comparação histórica por rank
+        estado = _CASCATA.get() or {}
+        idioma = str(estado.get("idioma_atual") or "").strip().lower()
+        original, _, traducao = idioma.partition("+")
+        if tipo == "nenhuma":
+            return self._penalidade("", tipo, original=original)
+        return self._penalidade(traducao, tipo, original=original)
+
     def _traducao_vence(
         self, candidate: Any, tipo_atual: str, *, assumido: bool = True
     ) -> bool:
         if not getattr(candidate, "synchronized", True):
             return False
-        penalidade = {"humana": 0, "automatica": 1, "nenhuma": 2}
-        atual = penalidade.get(str(tipo_atual or "").strip().lower())
+        atual = self._penalidade_atual(tipo_atual)
         if atual is None:
             return False
-        return penalidade[self._tipo_candidata(candidate, assumido=assumido)] < atual
+        return self._penalidade_candidata(candidate, assumido=assumido) < atual
+
+    def _acao_da_candidata(
+        self, candidate: Any, provider_name: str, quer_traducao: bool, tem_reserva: bool
+    ) -> str:
+        """Cascata/reserva pela hierarquia: só o topo entrega direto.
+
+        PT humana (ou original já em PT) entrega; PT automática
+        opt-in, EN humana e outra tradução fora do alvo ficam de
+        reserva enquanto fontes seguintes podem trazer algo melhor
+        -- a reserva é entregue no fim se nada melhor vier. Com
+        reserva guardada, só candidata de penalidade menor entrega
+        (EN humana não substitui PT automática opt-in; substitui a
+        monolíngue). Monolíngue de fonte que procura tradução segue
+        de reserva, como no núcleo.
+        """
+        if not candidate or not getattr(candidate, "text", ""):
+            return "seguir"
+        penalidade = self._penalidade_candidata(candidate)
+        estado = _CASCATA.get()
+        if penalidade == 0:
+            return "entregar"
+        if tem_reserva:
+            reserva = (estado or {}).get("reserva")
+            if reserva is not None:
+                return (
+                    "entregar"
+                    if penalidade < self._penalidade_candidata(reserva)
+                    else "seguir"
+                )
+            # Reserva do núcleo sem registro local: critério dele.
+            metodo = getattr(super(), "_acao_da_candidata", None)
+            if callable(metodo):
+                return str(metodo(candidate, provider_name, quer_traducao, tem_reserva))
+            return "seguir"
+        if quer_traducao and (
+            penalidade < 4 or provider_name in getattr(self, "TRANSLATION_SEEKERS", ())
+        ):
+            if estado is not None:
+                estado["reserva"] = candidate
+            return "reserva"
+        return "entregar"
 
     def _super_com_forcar(self, nome: str, *args: Any, forcar: bool = False) -> Any:
         """Chama hooks do núcleo 0.10.6+ sem passar kwargs não suportados."""
@@ -536,20 +637,60 @@ class LyricsEngine(_nucleo.LyricsEngine):
             forcar=forcar,
         ):
             return True
-        # Fonte que pode traduzir vale consultar p/ subir a existente
-        # monolíngue/automática, mesmo com rank pior que o teto. Com
-        # tradução automática opt-in ligada, qualquer fonte sincronizada
-        # pode entregar bilíngue automática na entrega.
-        tipo = str(tipo_atual or "").strip().lower()
-        if tipo not in {"nenhuma", "automatica"}:
+        # Existente fora do topo da hierarquia (monolíngue,
+        # automática, EN/outra humana): fonte que pode traduzir
+        # vale consultar p/ subir, mesmo com rank pior que o teto.
+        # Com automática opt-in ligada, qualquer fonte sincronizada
+        # pode entregar bilíngue automática do alvo na entrega.
+        atual = self._penalidade_atual(tipo_atual)
+        if not atual:
             return False
         if provider_name in getattr(self, "TRANSLATING_PROVIDERS", ()):
             return True
+        if provider_name in getattr(self, "TRANSLATION_SEEKERS", ()):
+            return True
         return bool(
-            tipo == "nenhuma"
+            atual > 1
             and getattr(self.settings, "lyrics_auto_translation", False)
             and getattr(self.settings, "lyrics_translation_lang", "")
         )
+
+    def _comparar_candidata(
+        self,
+        candidate: Any,
+        provider_name: str,
+        better_than: Any,
+        tipo_atual: str,
+        forcar: bool,
+        *,
+        assumido: bool,
+    ) -> bool:
+        atual = self._penalidade_atual(tipo_atual)
+        if (
+            atual is None
+            or better_than is None
+            or not getattr(candidate, "synchronized", True)
+        ):
+            # Sem teto, sem tipo conhecido ou candidata plana: quem
+            # decide é o hook do núcleo (contrato antigo preservado).
+            nome = "_candidata_melhor" if assumido else "_candidata_final_melhor"
+            args = (
+                (candidate, provider_name, better_than, tipo_atual)
+                if assumido
+                else (candidate, better_than, tipo_atual)
+            )
+            return bool(self._super_com_forcar(nome, *args, forcar=forcar))
+        penalidade = self._penalidade_candidata(candidate, assumido=assumido)
+        if penalidade != atual:
+            return penalidade < atual  # sobe sem force; nunca rebaixa
+        rank = lyrics_source_rank(
+            getattr(candidate, "source", ""),
+            bilingual=bool(getattr(candidate, "bilingual", False)),
+            translation_kind=getattr(candidate, "translation_kind", ""),
+        )
+        if rank is None:
+            rank = getattr(self, "PROVIDER_RANKS", {}).get(provider_name, better_than)
+        return rank <= better_than if forcar else rank < better_than
 
     def _candidata_melhor(
         self,
@@ -559,28 +700,15 @@ class LyricsEngine(_nucleo.LyricsEngine):
         tipo_atual: str,
         forcar: bool = False,
     ) -> bool:
-        if self._traducao_vence(candidate, tipo_atual):
-            return True
-        return self._super_com_forcar(
-            "_candidata_melhor",
-            candidate,
-            provider_name,
-            better_than,
-            tipo_atual,
-            forcar=forcar,
+        return self._comparar_candidata(
+            candidate, provider_name, better_than, tipo_atual, forcar, assumido=True
         )
 
     def _candidata_final_melhor(
         self, candidate: Any, better_than: Any, tipo_atual: str, forcar: bool = False
     ) -> bool:
-        if self._traducao_vence(candidate, tipo_atual, assumido=False):
-            return True
-        return self._super_com_forcar(
-            "_candidata_final_melhor",
-            candidate,
-            better_than,
-            tipo_atual,
-            forcar=forcar,
+        return self._comparar_candidata(
+            candidate, "", better_than, tipo_atual, forcar, assumido=False
         )
 
     def _inject_metadata(self, *args: Any, **kwargs: Any) -> Any:
@@ -766,7 +894,22 @@ class LyricsEngine(_nucleo.LyricsEngine):
             )
         return super()._deliver(file_path, candidate, result, *args, **kwargs)
 
-    def fetch_and_inject(self, *args: Any, **kwargs: Any) -> Any:
+    def fetch_and_inject(
+        self, *args: Any, current_language: str = "", **kwargs: Any
+    ) -> Any:
+        # ``current_language`` é extra local (idioma da letra já
+        # gravada, ex.: ``es+en``): o núcleo só recebe o tipo, e sem
+        # o idioma a hierarquia não sabe que EN humana está abaixo
+        # de PT. Vai no contexto da cascata, nunca p/ o núcleo.
+        token = _CASCATA.set(
+            {"idioma_atual": str(current_language or ""), "reserva": None}
+        )
+        try:
+            return self._fetch_and_inject_local(*args, **kwargs)
+        finally:
+            _CASCATA.reset(token)
+
+    def _fetch_and_inject_local(self, *args: Any, **kwargs: Any) -> Any:
         # Quiet/Atalho da UI valem p/ as linhas da letra mesmo quando
         # quem chama não passa quiet: linha intermediária de letra não
         # vaza p/ o resultado do Atalho (só o resumo total) nem p/ o

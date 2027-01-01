@@ -30,7 +30,7 @@ def _settings(**valores):
 def test_padrao_procura_traducao():
     s = QobuzDLSettings()
     assert s.fetch_translation is True
-    assert s.lyrics_translation_lang == "pt"
+    assert s.lyrics_translation_lang == "pt-BR"
 
 
 def test_recusar_traducao_no_reset_zera_o_idioma_efetivo():
@@ -46,7 +46,7 @@ def test_aceitar_traducao_no_reset_mantem_o_idioma_da_conta():
 
 def test_config_antigo_sem_a_chave_continua_procurando():
     s = _settings(account_language="pt")
-    assert s.lyrics_translation_lang == "pt"
+    assert s.lyrics_translation_lang == "pt-BR"
 
 
 def test_atribuicao_posterior_respeita_a_escolha():
