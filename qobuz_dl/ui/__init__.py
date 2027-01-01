@@ -338,8 +338,23 @@ def _status_inline_supported() -> bool:
             sys.platform == "darwin"
             and "/Containers/Data/Application/" in os.path.expanduser("~")
         )
-        if _stat.S_ISREG(modo) or (_stat.S_ISFIFO(modo) and not ios):
+        if _stat.S_ISREG(modo):
             return False
+        if _stat.S_ISFIFO(modo):
+            # Canal de exibição do a-Shell: stdout/stderr no mesmo
+            # pipe. Pipe do usuário p/ outro comando tem inode
+            # próprio e recebe texto limpo, sem redesenho/ANSI.
+            try:
+                erro = os.fstat(sys.stderr.fileno())
+                saida = os.fstat(sys.stdout.fileno())
+                mesmo_canal = bool(
+                    saida.st_ino
+                    and (saida.st_dev, saida.st_ino) == (erro.st_dev, erro.st_ino)
+                )
+            except Exception:
+                mesmo_canal = False
+            if not (ios and mesmo_canal):
+                return False
         return bool(sys.stdout.isatty()) or ios
     except Exception:
         return False

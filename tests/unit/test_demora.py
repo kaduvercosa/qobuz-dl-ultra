@@ -1099,3 +1099,64 @@ def test_permanente_substitui_viva_na_mesma_linha_capa_salva():
     assert "\r\033[K[+] Capa salva\n" in texto
     assert "\n\n" not in texto
     assert "\033[K\n" not in texto  # nenhum \n extra na transição
+
+
+def test_pipe_usuario_ashell_nao_recebe_redesenho(monkeypatch):
+    """Canal de exibição do a-Shell (stdout/stderr mesmo pipe) ganha
+    viva; pipe do usuário p/ outro comando recebe texto limpo."""
+    import os as _os
+
+    from qobuz_dl.auxiliares import demora
+
+    leitura, escrita = _os.pipe()
+    leitura2, escrita2 = _os.pipe()
+    try:
+        canal = _os.fdopen(_os.dup(escrita), "w")
+        monkeypatch.setattr(demora.sys, "stdout", canal)
+        monkeypatch.setattr(demora.sys, "stderr", canal)
+        monkeypatch.setattr(demora, "_eh_ios", lambda: True)
+        assert demora._terminal_vivo() is True
+        # stderr p/ outro comando: inode próprio, sem redesenho.
+        outro = _os.fdopen(_os.dup(escrita2), "w")
+        monkeypatch.setattr(demora.sys, "stderr", outro)
+        assert demora._terminal_vivo() is False
+    finally:
+        for fd in (leitura, escrita, leitura2, escrita2):
+            _os.close(fd)
+
+
+def test_json_etapa_ativa_nao_perde_evento():
+    relogio, saida, eventos = Relogio(), [], []
+    vigia = _vigia(
+        relogio, saida, json_modo=True, etapa_ativa=True, eventos=eventos.append
+    )
+    espera = vigia.iniciar("consultando perfil", servico="Qobuz")
+    relogio.avancar(6)
+    vigia.tick()
+    assert eventos and eventos[-1]["tipo"] == "aviso"
+    espera.concluir()
+
+
+def test_watch_permanente_do_nucleo_nao_some():
+    """Só espera do usuário local (watch): permanente do núcleo sai."""
+    relogio, saida = Relogio(), []
+    vigia = _vigia(relogio, saida)
+    vigia.iniciar("monitorando a pasta", aguardando_usuario=True)
+    vigia._escrever_do_nucleo("\r\033[K[*] Letra: Musixmatch · 5s")
+    assert saida and "Musixmatch" in saida[-1]
+    vigia._escrever_do_nucleo("[!] Letra: Musixmatch · 30s\n")
+    assert saida[-1] == "[!] Letra: Musixmatch · 30s\n"
+
+
+def test_rotulo_gigante_tela_estreita_cabe():
+    relogio, saida = Relogio(), []
+    vigia = _vigia(relogio, saida, largura=40)
+    espera = vigia.iniciar(
+        "executando hook",
+        servico="webhook.notificacoes.minhaempresa.com.br",
+        espera_conhecida=90,
+    )
+    assert saida
+    linha = saida[0].removeprefix("\n").removeprefix("\r\033[K")
+    assert len(linha) <= 39
+    espera.concluir()

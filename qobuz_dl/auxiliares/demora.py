@@ -148,8 +148,26 @@ def _eh_ios() -> bool:
     )
 
 
+def _mesmo_canal_exibicao() -> bool:
+    """stdout/stderr no mesmo pipe: canal de exibição do a-Shell.
+
+    No a-Shell a tela recebe stdout/stderr pelo mesmo canal (pipe
+    sem TTY); pipe aberto pelo usuário p/ outro comando tem inode
+    próprio, diferente do canal da tela no outro fluxo. É o que
+    separa a exibição nativa de um ``| comando``/``2>| comando``.
+    """
+    try:
+        saida = os.fstat(sys.stdout.fileno())
+        erro = os.fstat(sys.stderr.fileno())
+    except Exception:
+        return False
+    return bool(
+        saida.st_ino and (saida.st_dev, saida.st_ino) == (erro.st_dev, erro.st_ino)
+    )
+
+
 def _fluxo_redirecionado(fluxo: Any) -> bool:
-    """Arquivo regular (log) ou pipe fora do iOS: nada de transitória."""
+    """Arquivo regular (log) ou pipe do usuário: nada de transitória."""
     try:
         import stat as _stat
 
@@ -158,7 +176,9 @@ def _fluxo_redirecionado(fluxo: Any) -> bool:
         return False
     if _stat.S_ISREG(modo):
         return True
-    return bool(_stat.S_ISFIFO(modo) and not _eh_ios())
+    if _stat.S_ISFIFO(modo):
+        return not (_eh_ios() and _mesmo_canal_exibicao())
+    return False
 
 
 def _terminal_vivo() -> bool:
@@ -695,6 +715,19 @@ class VigiaDemora:
         # os segmentos do meio cedem antes do tempo do fim.
         limite = max(1, self._largura() - 1)
         sep = " · " if self._unicode() else " | "
+        # Rótulo gigante (servidor de webhook em tela estreita)
+        # também cede: sem teto ele sozinho quebra a linha e o
+        # redesenho só limpa a última linha física.
+        teto_rotulo = max(8, limite - 8)
+        if _largura_celulas(rotulo) > teto_rotulo:
+            reticencias = "…" if self._unicode() else "."
+            sufixo = ": " if rotulo.endswith(": ") else " "
+            corte = ""
+            for caractere in rotulo:
+                if _largura_celulas(corte + caractere) > teto_rotulo - 3:
+                    break
+                corte += caractere
+            rotulo = corte.rstrip() + reticencias + sufixo
         while _largura_celulas(rotulo + resto) > limite:
             partes = resto.split(sep)
             if len(partes) <= 2:
@@ -833,13 +866,26 @@ class VigiaDemora:
                 self._limpar_slot(dono="nucleo")
                 return
             if not corpo.endswith("\n"):
-                if self._slot_dono == "local" or self.config.etapa_ativa:
+                # Espera local de trabalho/etapa dona da linha. Só
+                # espera do usuário (watch/login, sem permanente
+                # própria) não suprime a espera real do núcleo.
+                local_de_trabalho = any(
+                    not r.aguardando_usuario for r in self._ativos.values()
+                )
+                if (self._slot_dono == "local" and local_de_trabalho) or (
+                    self.config.etapa_ativa and local_de_trabalho
+                ):
                     return
                 if self._tty():
                     self._desenhar_viva(corpo, "nucleo")
                 return
             bruto = corpo
-        if bruto.strip() and not self._ativos:
+        # Permanente do núcleo só é duplicata se há espera local de
+        # trabalho capaz de emitir a dela; no watch (só espera do
+        # usuário, sem permanente) a do núcleo é a única e sai.
+        if bruto.strip() and not any(
+            not r.aguardando_usuario for r in self._ativos.values()
+        ):
             self._escrever_permanente(bruto.rstrip("\n"))
 
     def _linha_permanente(
@@ -957,9 +1003,18 @@ class VigiaDemora:
             # a viva local anterior some em vez de ficar velha.
             self._limpar_viva(dono="local")
             return
-        if self.config.etapa_ativa and not all(r.aguardando_usuario for r in devidos):
+        if (
+            not self.config.json_modo
+            and self.config.etapa_ativa
+            and not all(r.aguardando_usuario for r in devidos)
+        ):
             # Etapa inline dona da linha: a genérica não disputa.
-            # Espera do usuário (validade do login) ainda mostra.
+            # Espera do usuário (validade do login) ainda mostra e
+            # JSON nunca perde o evento por causa da etapa.
+            return
+        if self._slot_dono == "nucleo" and all(r.aguardando_usuario for r in devidos):
+            # Watch: a espera real do núcleo é dona da linha; a
+            # genérica do modo não alterna com ela a cada tick.
             return
         if self.config.json_modo:
             # Evento só no canal de eventos, no máximo 1x/s no agregado.
