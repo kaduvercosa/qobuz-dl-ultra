@@ -149,7 +149,9 @@ _TipoBlocoNucleo: Any = None
 _respiro_nucleo: Any = None
 _juntar_nucleo: Any = None
 try:  # renderer único do núcleo novo (espaçamento igual nos três)
-    from ultra_core.ui import renderer as _renderer_nucleo
+    import importlib as _importlib
+
+    _renderer_nucleo = _importlib.import_module("ultra_core.ui.renderer")
 
     _BlocoNucleo = getattr(_renderer_nucleo, "Bloco", None)
     _RendererNucleo = getattr(_renderer_nucleo, "Renderer", None)

@@ -23,7 +23,9 @@ _CompletudeNucleo: Any = None
 _finalizar_nucleo: Any = None
 _marcar_nucleo: Any = None
 try:  # núcleo novo: contrato compartilhado dos três programas
-    from ultra_core.biblioteca import nomes as _nomes_nucleo
+    import importlib as _importlib
+
+    _nomes_nucleo = _importlib.import_module("ultra_core.biblioteca.nomes")
 
     _CompletudeNucleo = getattr(_nomes_nucleo, "CompletudeAlbum", None)
     _finalizar_nucleo = getattr(_nomes_nucleo, "finalizar_pasta_album", None)
