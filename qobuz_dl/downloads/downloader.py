@@ -4899,9 +4899,10 @@ class Download:
         # uma vez, no fim da faixa). A pausa escondida de 1 s somava
         # 1 s x N faixas mesmo com --delay 0.
         handoff = current_handoff.get()
-        try:
-            track_url_dict["url"]
-        except KeyError:
+        if not (
+            isinstance(track_url_dict, dict)
+            and (track_url_dict.get("url") or track_url_dict.get("url_template"))
+        ):
             ui.skip("Faixa nao disponivel para download")
             _anotar_motivo("faixa indisponível para download")
             return False
@@ -5161,7 +5162,11 @@ class Download:
             _reaproveitou_inicial = (
                 attempt_fmt == int(self.quality)
                 and isinstance(track_url_dict, dict)
-                and bool(track_url_dict.get("url") or track_url_dict.get("sample"))
+                and bool(
+                    track_url_dict.get("url")
+                    or track_url_dict.get("url_template")
+                    or track_url_dict.get("sample")
+                )
             )
 
             async def _renovar_e_baixar(_fmt: Any = attempt_fmt) -> Any:
@@ -5239,6 +5244,22 @@ class Download:
                     )
                     _registrar_resultado("skipped")
                     return False
+
+                if "url" not in fresh_track_dict and "url_template" in fresh_track_dict:
+                    await tqdm_download_segments(
+                        fresh_track_dict,
+                        filename,
+                        desc,
+                        is_parallel=is_parallel,
+                        session=self.http_session,
+                        segment_workers=getattr(self.settings, "segment_workers", None),
+                        position_pool=position_pool,
+                        progress_bar=getattr(self.settings, "progress_bar", True),
+                    )
+                    success = True
+                    final_fmt = attempt_fmt
+                    _stream_entregue = fresh_track_dict
+                    break
 
                 if "url" in fresh_track_dict:
                     try:

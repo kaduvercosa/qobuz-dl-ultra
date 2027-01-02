@@ -189,7 +189,17 @@ def make_m3u(pl_directory: Any, remote_items: Any = None) -> None:
     # 2. Casa os arquivos locais com a ordem da API do Qobuz (4 passes).
     if remote_items:
         # Pré-indexa os arquivos locais em dicionários para buscas O(1).
-        by_tid = {str(f["qobuz_id"]): f for f in local_files_info if f.get("qobuz_id")}
+        by_tid: dict[str, dict[str, Any]] = {}
+        for _f in local_files_info:
+            if not _f.get("qobuz_id"):
+                continue
+            _tid = str(_f["qobuz_id"])
+            _atual = by_tid.get(_tid)
+            if _atual is None or (
+                str(_f["path"]).lower().endswith(".flac")
+                and not str(_atual["path"]).lower().endswith(".flac")
+            ):
+                by_tid[_tid] = _f
         # ISRC e título NÃO identificam uma faixa de forma única (a mesma
         # gravação aparece em single e álbum; o mesmo título, em álbuns
         # diferentes). Por isso guardamos listas e só aceitamos um arquivo
@@ -321,8 +331,24 @@ def make_m3u(pl_directory: Any, remote_items: Any = None) -> None:
                 for text in re.split(r"(\d+)", s)
             ]
 
+        # Cópias locais da mesma faixa (reparo FLAC + MP3 íntegro):
+        # exporta uma só, preferindo FLAC; repetição remota de
+        # verdade é tratada no caminho com remote_items acima.
+        _por_id: dict[str, dict[str, Any]] = {}
+        _sem_id: list[dict[str, Any]] = []
+        for _f in local_files_info:
+            _tid = str(_f.get("qobuz_id") or "")
+            if not _tid:
+                _sem_id.append(_f)
+                continue
+            _atual = _por_id.get(_tid)
+            if _atual is None or (
+                str(_f["path"]).lower().endswith(".flac")
+                and not str(_atual["path"]).lower().endswith(".flac")
+            ):
+                _por_id[_tid] = _f
         ordered_files = sorted(
-            local_files_info,
+            [*_sem_id, *_por_id.values()],
             key=lambda x: natural_sort_key(os.path.basename(x["path"])),
         )
 
