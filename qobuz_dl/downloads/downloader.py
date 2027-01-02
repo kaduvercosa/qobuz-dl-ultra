@@ -1695,6 +1695,21 @@ class Download:
                 _local_retomada = bool(
                     _caminho_local and os.path.isfile(_caminho_local)
                 )
+                if _local_retomada and getattr(
+                    self.settings, "verify_after_download", False
+                ):
+                    # Corrompido com tags legíveis não entra no
+                    # atalho sem URL: volta ao fluxo normal, que
+                    # isola o arquivo e baixa a reposição.
+                    (
+                        _ok_integridade,
+                        _msg,
+                    ) = await asyncio.get_running_loop().run_in_executor(
+                        heavy_executor(getattr(self.settings, "max_workers", 1)),
+                        lambda: verify_audio_integrity(_caminho_local),
+                    )
+                    if _ok_integridade is False:
+                        _local_retomada = False
             streamable, reason = is_track_streamable(i)
             if not streamable and not _local_retomada:
                 ui.skip(f"Indisponível: {t_title} ({reason})")
@@ -4620,13 +4635,35 @@ class Download:
                 if _caminho_existente and os.path.isfile(_caminho_existente):
                     if _forcar_download:
                         _existente_outro_formato = _caminho_existente
+                        from qobuz_dl.auxiliares.plataforma import (
+                            ajustar_nome_faixa,
+                        )
+
                         _base, _ext = os.path.splitext(final_file)
-                        final_file = f"{_base} [{track_id_str}]{_ext}"
+                        final_file = ajustar_nome_faixa(
+                            root_dir,
+                            os.path.relpath(
+                                f"{_base} [{track_id_str}]{_ext}", root_dir
+                            ),
+                            track_id=track_id_str,
+                        )
                     else:
                         final_file = _caminho_existente
                 else:
+                    from qobuz_dl.auxiliares.plataforma import ajustar_nome_faixa
+
                     _base, _ext = os.path.splitext(final_file)
-                    _distinto = f"{_base} [{track_id_str}]{_ext}"
+
+                    def _candidato(sufixo: str) -> str:
+                        # Orçamento Windows recalculado com o sufixo
+                        # (ID/contador preservados no ajuste).
+                        return ajustar_nome_faixa(
+                            root_dir,
+                            os.path.relpath(f"{_base}{sufixo}{_ext}", root_dir),
+                            track_id=track_id_str,
+                        )
+
+                    _distinto = _candidato(f" [{track_id_str}]")
                     _n = 2
                     while os.path.exists(_distinto):
                         try:
@@ -4635,7 +4672,7 @@ class Download:
                             _id_distinto = None
                         if not _id_distinto or str(_id_distinto) == track_id_str:
                             break
-                        _distinto = f"{_base} [{track_id_str}] ({_n}){_ext}"
+                        _distinto = _candidato(f" [{track_id_str}] ({_n})")
                         _n += 1
                     final_file = _distinto
 
