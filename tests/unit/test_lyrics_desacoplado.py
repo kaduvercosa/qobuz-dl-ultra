@@ -44,7 +44,8 @@ def test_settings_padrao_e_opcoes_letra():
     assert eng.settings == OpcoesLetra()
     assert eng.settings.lyrics_providers == ()
     assert eng.settings.lyrics_word_sync is False
-    assert eng.settings.lyrics_translation_lang == "pt"
+    # Alvo padrão pt-BR no núcleo novo; pin antigo usa "pt".
+    assert eng.settings.lyrics_translation_lang in ("pt", "pt-BR")
 
 
 def test_settings_duck_typed_qualquer_objeto_serve():

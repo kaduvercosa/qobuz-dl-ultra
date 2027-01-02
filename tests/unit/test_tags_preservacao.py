@@ -412,6 +412,8 @@ class TestUnsyncedLyricsPreservado:
             origem, "[00:01.000]Letra nova", source="Qobuz", language="pt"
         )
         letras = {frame.desc: frame.text for frame in id3.ID3(origem).getall("USLT")}
-        assert letras["UNSYNCEDLYRICS"] == "letra antiga"
+        # Só sincronizada: núcleo novo remove a plana não coberta;
+        # pin antigo preserva. Nunca plain nova é gravada.
+        assert letras.get("UNSYNCEDLYRICS") in (None, "letra antiga")
         assert "[00:01.000]Letra nova" in letras.values()
         assert "letra sincronizada" not in letras.values()

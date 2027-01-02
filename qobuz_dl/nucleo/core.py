@@ -2503,6 +2503,7 @@ class QobuzDL:
                 self.settings.pl_existing = 0
                 self.settings.pl_skipped = 0
                 self.settings.pl_failed = 0
+                self.settings.pl_partial = 0
                 self.settings.pl_itens = []
             resumable_ids = set()
             if (
@@ -2759,6 +2760,7 @@ class QobuzDL:
                 existing = getattr(self.settings, "pl_existing", 0)
                 skip = getattr(self.settings, "pl_skipped", 0)
                 fail = getattr(self.settings, "pl_failed", 0)
+                partial = getattr(self.settings, "pl_partial", 0)
 
                 # report.json da playlist ja foi sendo montado faixa a faixa
                 # (postprocess.update_track_status, chamado de dentro de
@@ -2768,7 +2770,9 @@ class QobuzDL:
                 # modo "como albuns" cada faixa cai na pasta do proprio
                 # album e nao ha um report.json unico de playlist pra fechar.
                 if not getattr(self, "playlist_as_albums", False) and not _dry:
-                    await postprocess.finalize_report(new_path, completo=(fail == 0))
+                    await postprocess.finalize_report(
+                        new_path, completo=(fail == 0 and partial == 0)
+                    )
 
                 ui.summary_downloads(
                     "DA PLAYLIST",
@@ -2778,6 +2782,12 @@ class QobuzDL:
                     existing=existing,
                     skipped=skip,
                     failed=fail,
+                    partial=partial,
+                    pares=(
+                        [("Parciais (por completar)", str(partial), "warn")]
+                        if partial
+                        else []
+                    ),
                     **downloader.dados_resumo(getattr(self.settings, "pl_itens", [])),
                     elapsed=time.monotonic() - _playlist_started,
                 )
@@ -2790,6 +2800,9 @@ class QobuzDL:
                     total=len(items),
                     ja_existentes=existing,
                     falhas=fail,
+                    parciais=partial,
+                    incompleto=bool(partial or fail),
+                    parcial=bool(partial),
                     tempo_s=round(time.monotonic() - _playlist_started, 3),
                 )
 
@@ -2896,6 +2909,7 @@ class QobuzDL:
             self.settings.pl_existing = 0
             self.settings.pl_skipped = 0
             self.settings.pl_failed = 0
+            self.settings.pl_partial = 0
             self.settings.pl_itens = []
 
         if track_urls:
@@ -2992,6 +3006,7 @@ class QobuzDL:
                 succ = getattr(self.settings, "pl_success", 0)
                 skip = getattr(self.settings, "pl_skipped", 0)
                 fail = getattr(self.settings, "pl_failed", 0)
+                partial = getattr(self.settings, "pl_partial", 0)
 
                 ui.summary_downloads(
                     "DO LOTE DE FAIXAS",
@@ -3001,6 +3016,12 @@ class QobuzDL:
                     existing=getattr(self.settings, "pl_existing", 0),
                     skipped=skip,
                     failed=fail,
+                    partial=partial,
+                    pares=(
+                        [("Parciais (por completar)", str(partial), "warn")]
+                        if partial
+                        else []
+                    ),
                     **downloader.dados_resumo(getattr(self.settings, "pl_itens", [])),
                     elapsed=time.monotonic() - _batch_started,
                 )
@@ -3013,6 +3034,9 @@ class QobuzDL:
                     total=total_track_urls,
                     ja_existentes=getattr(self.settings, "pl_existing", 0),
                     falhas=fail,
+                    parciais=partial,
+                    incompleto=bool(partial or fail),
+                    parcial=bool(partial),
                     tempo_s=round(time.monotonic() - _batch_started, 3),
                 )
 
@@ -4379,6 +4403,7 @@ class QobuzDL:
         self.settings.pl_existing = 0
         self.settings.pl_skipped = 0
         self.settings.pl_failed = 0
+        self.settings.pl_partial = 0
         self.settings.pl_itens = []
         resumable_ids = set()
         if not getattr(self.settings, "verify_after_download", False):
@@ -4483,13 +4508,16 @@ class QobuzDL:
         exis = getattr(self.settings, "pl_existing", 0)
         skip = getattr(self.settings, "pl_skipped", 0)
         fail = getattr(self.settings, "pl_failed", 0)
+        partial = getattr(self.settings, "pl_partial", 0)
 
         # Mesmo raciocinio do outro fluxo de playlist (handle_url): o
         # report.json ja foi montado faixa a faixa dentro de
         # downloader.download_track(); aqui so fecha o estado, e so quando
         # existe uma pasta unica pra playlist (nao playlist_as_albums).
         if not getattr(self, "playlist_as_albums", False):
-            await postprocess.finalize_report(pl_directory, completo=(fail == 0))
+            await postprocess.finalize_report(
+                pl_directory, completo=(fail == 0 and partial == 0)
+            )
 
         ui.summary_downloads(
             "DA PLAYLIST IMPORTADA",
@@ -4499,6 +4527,10 @@ class QobuzDL:
             existing=exis,
             skipped=skip,
             failed=fail,
+            partial=partial,
+            pares=(
+                [("Parciais (por completar)", str(partial), "warn")] if partial else []
+            ),
             **downloader.dados_resumo(getattr(self.settings, "pl_itens", [])),
             elapsed=time.monotonic() - _import_started,
         )
@@ -4511,6 +4543,9 @@ class QobuzDL:
             total=len(track_ids),
             ja_existentes=exis,
             falhas=fail,
+            parciais=partial,
+            incompleto=bool(partial or fail),
+            parcial=bool(partial),
             tempo_s=round(time.monotonic() - _import_started, 3),
         )
         return bool(outcomes) and all(outcome is True for outcome in outcomes)

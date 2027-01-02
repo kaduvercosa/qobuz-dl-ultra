@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import re
 import time
@@ -46,7 +47,7 @@ class PendingTrack:
     id: str
     numero: str
     titulo: str
-    situacao: str  # "pulada" | "falha" | "pendente"
+    situacao: str  # "pulada" | "falha" | "parcial" | "pendente"
     motivo: str = ""
 
 
@@ -66,7 +67,7 @@ def read_pending(folder: str) -> PendingAlbum | None:
     """
     report_path = os.path.join(folder, postprocess.REPORT_FILENAME)
     if not os.path.isfile(report_path):
-        return None
+        return _pendentes_sentinela(folder)
     report = postprocess._load_report(report_path)
     # `_load_report` sempre devolve dict (vazio se ilegivel).
     if report.get("tipo") != "album":
@@ -100,11 +101,70 @@ def read_pending(folder: str) -> PendingAlbum | None:
             )
         )
     if not pendentes:
-        return None
+        # Relatório limpo não apaga sentinela/[INCOMPLETE]: parcial
+        # gravado lá continua pendente de complementação.
+        return _pendentes_sentinela(folder)
     return PendingAlbum(
         folder=folder,
         album_id=album_id,
         title=str(ident.get("titulo") or os.path.basename(folder)),
+        tracks=pendentes,
+    )
+
+
+def _pendentes_sentinela(folder: str) -> PendingAlbum | None:
+    """Pendências da sentinela ``.streamrip.json``/pasta [INCOMPLETE].
+
+    Sem `.report.json` (ou com ele limpo), faixa com
+    ``incompletudes``/``parcial`` na sentinela segue p/ o retry
+    completar (letras/tags/capa), nunca some como concluída.
+    """
+    sentinel_path = os.path.join(folder, ".streamrip.json")
+    if not os.path.isfile(sentinel_path):
+        return None
+    try:
+        with open(sentinel_path, encoding="utf-8") as arquivo:
+            payload = json.load(arquivo)
+    except (OSError, ValueError):
+        return None
+    if not isinstance(payload, dict):
+        return None
+    album_id = postprocess._norm_id(
+        payload.get("album_id") or payload.get("id") or payload.get("item_id")
+    )
+    faixas = payload.get("tracks") or payload.get("faixas") or []
+    if not album_id or not isinstance(faixas, list):
+        return None
+    pendentes: list[PendingTrack] = []
+    for pos, faixa in enumerate(faixas, start=1):
+        if not isinstance(faixa, dict):
+            continue
+        incompletudes = faixa.get("incompletudes") or []
+        if not (incompletudes or faixa.get("parcial")):
+            continue
+        track_id = postprocess._norm_id(faixa.get("id"))
+        if not track_id:
+            continue
+        motivo = str(faixa.get("motivo") or "")
+        if not motivo and incompletudes:
+            motivo = "por completar: " + ", ".join(str(item) for item in incompletudes)
+        pendentes.append(
+            PendingTrack(
+                id=track_id,
+                numero=str(faixa.get("numero") or pos),
+                titulo=str(faixa.get("title") or faixa.get("titulo") or "Faixa"),
+                situacao="parcial",
+                motivo=motivo,
+            )
+        )
+    if not pendentes:
+        return None
+    return PendingAlbum(
+        folder=folder,
+        album_id=album_id,
+        title=str(
+            payload.get("album") or payload.get("title") or os.path.basename(folder)
+        ),
         tracks=pendentes,
     )
 
@@ -114,7 +174,7 @@ def find_pending(root: str) -> list[PendingAlbum]:
     found: list[PendingAlbum] = []
     for current, dirs, files in os.walk(root):
         dirs[:] = sorted(d for d in dirs if _estado_pasta(d) != "in_progress")
-        if postprocess.REPORT_FILENAME not in files:
+        if postprocess.REPORT_FILENAME not in files and ".streamrip.json" not in files:
             continue
         pending = read_pending(current)
         if pending is not None:
@@ -136,6 +196,7 @@ def album_folder_for_retry(folder: str) -> str:
 _STATUS_LABEL = {
     "pulada": "indisponível",
     "falha": "falhou",
+    "parcial": "parcial (por completar)",
     "pendente": "pendente",
 }
 
@@ -192,7 +253,7 @@ async def retry_album_folder(app: QobuzDL, pending: PendingAlbum) -> dict[str, i
     else:
         still = {t.id: t for t in pending.tracks}
 
-    counts = {"baixadas": 0, "indisponiveis": 0, "falhas": 0}
+    counts = {"baixadas": 0, "indisponiveis": 0, "falhas": 0, "parciais": 0}
     blocos = []
     for pos, track in enumerate(pending.tracks, start=1):
         label = f"{track.numero}. {track.titulo}".strip(". ")
@@ -206,6 +267,9 @@ async def retry_album_folder(app: QobuzDL, pending: PendingAlbum) -> dict[str, i
         elif remaining.situacao == "falha":
             counts["falhas"] += 1
             status, resultado = "erro", _STATUS_LABEL["falha"]
+        elif remaining.situacao == "parcial":
+            counts["parciais"] += 1
+            status, resultado = "atencao", _STATUS_LABEL["parcial"]
         else:
             counts["indisponiveis"] += 1
             status = "atencao"
@@ -232,6 +296,11 @@ async def retry_album_folder(app: QobuzDL, pending: PendingAlbum) -> dict[str, i
             tom="atencao" if counts["indisponiveis"] else "inalterado",
         ),
         ui.LinhaResumo(
+            "Parciais (por completar)",
+            str(counts["parciais"]),
+            tom="atencao" if counts["parciais"] else "inalterado",
+        ),
+        ui.LinhaResumo(
             "Erros",
             str(counts["falhas"]),
             tom="erro" if counts["falhas"] else "inalterado",
@@ -243,7 +312,13 @@ async def retry_album_folder(app: QobuzDL, pending: PendingAlbum) -> dict[str, i
             "RESUMO DAS PENDENTES",
             linhas,
             conclusao=f"Álbum: {pending.title}.",
-            status_conclusao="erro" if counts["falhas"] else "alterado",
+            status_conclusao=(
+                "erro"
+                if counts["falhas"]
+                else "atencao"
+                if counts["parciais"]
+                else "alterado"
+            ),
         )
     )
     return counts
@@ -262,5 +337,5 @@ async def run_retry(app: QobuzDL, root: str) -> int:
     total_falhas = 0
     for pending in albums:
         counts = await retry_album_folder(app, pending)
-        total_falhas += counts["falhas"]
+        total_falhas += counts["falhas"] + counts.get("parciais", 0)
     return 1 if total_falhas else 0

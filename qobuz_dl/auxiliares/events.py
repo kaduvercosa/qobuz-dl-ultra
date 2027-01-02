@@ -476,7 +476,8 @@ def _falhas_do_relatorio(relatorio: dict[str, Any]) -> list[dict[str, Any]]:
         download = faixa.get("download") or {}
         if not isinstance(download, dict):
             continue
-        if _situacao(download.get("situacao")) != "falha":
+        situacao = _situacao(download.get("situacao"))
+        if situacao not in ("falha", "parcial", "pulada"):
             continue
         ident = faixa.get("identificacao") or {}
         titulo = ""
@@ -490,6 +491,8 @@ def _falhas_do_relatorio(relatorio: dict[str, Any]) -> list[dict[str, Any]]:
                 "titulo": titulo or str(faixa.get("titulo") or ""),
                 "motivo": motivo,
                 "motivo_curto": motivo_curto(motivo),
+                "situacao": situacao,
+                "parcial": situacao == "parcial",
             }
         )
     return falhas
@@ -508,6 +511,7 @@ def resumo_sessao() -> dict[str, Any]:
         "faixas_novas": sum(1 for _s, nova in estados if nova),
         "faixas_falhas": sum(1 for s, _n in estados if s == "falha"),
         "faixas_puladas": sum(1 for s, _n in estados if s == "pulada"),
+        "faixas_parciais": sum(1 for s, _n in estados if s == "parcial"),
     }
 
 

@@ -576,6 +576,7 @@ async def test_completar_passa_idioma_gravada(monkeypatch, tmp_path):
 
     obj._fetch_qobuz_lyrics_json = sem_letra_qobuz
     monkeypatch.setattr(downloader.metadata, "tag_flac", lambda *a, **k: None)
+    monkeypatch.setattr(downloader, "auditar_faixa_existente", lambda *a, **k: ())
     import qobuz_dl.letras.retro_tagger as rt
 
     monkeypatch.setattr(
@@ -682,6 +683,15 @@ async def test_completar_sem_letra_e_com_falhas_de_letra(monkeypatch, tmp_path):
     arquivo = tmp_path / "01. Faixa 1.mp3"
     arquivo.write_bytes(b"audio")
     monkeypatch.setattr(downloader.metadata, "tag_mp3", lambda *a, **k: None)
+    monkeypatch.setattr(
+        downloader,
+        "auditar_faixa_existente",
+        lambda *a, **k: (
+            ()
+            if not k.get("fetch_lyrics") or k.get("letra_ausencia_provada")
+            else ("letras",)
+        ),
+    )
     meta = {"id": "track-1", "title": "Faixa 1", "album": {"title": "Album"}}
 
     # Sem buscar letra: tags bastam.
@@ -712,7 +722,8 @@ async def test_completar_sem_letra_e_com_falhas_de_letra(monkeypatch, tmp_path):
         raise RuntimeError("leitura ruim")
 
     monkeypatch.setattr(rt, "inspect_existing_lyrics", inspect_explode)
-    assert await obj._completar_faixa_existente(
+    # Erro de letra não vira completo: parcial honesto (False).
+    assert not await obj._completar_faixa_existente(
         str(arquivo), str(tmp_path), dict(meta), {"title": "Album"}, is_track=False
     )
     assert chamadas["qobuz_lyrics_response"] is None
@@ -897,7 +908,12 @@ async def test_retry_relatorio_sem_pendencias_conta_baixada(tmp_path):
             return True
 
     counts = await retry_missing.retry_album_folder(App(), pendente)
-    assert counts == {"baixadas": 1, "indisponiveis": 0, "falhas": 0}
+    assert counts == {
+        "baixadas": 1,
+        "indisponiveis": 0,
+        "falhas": 0,
+        "parciais": 0,
+    }
 
 
 async def test_retry_sem_relatorio_nao_vira_sucesso(tmp_path):

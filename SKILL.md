@@ -93,6 +93,7 @@ Tamanhos aproximados em linhas. **“Mexa aqui quando…”** é o atalho para a
 ### 3.1 Entrada, comandos e configuração
 | Módulo | Papel | Mexa aqui quando… |
 | :--- |:--- |:--- |
+| 2027-01-02 | **Existente incompleto honesto + renderer do núcleo (sem publicar; PyPI segue 2.8.3):** existente em pasta limpa/`[INCOMPLETE]` auditado localmente (letras sincronizadas/ausência provada, tags, COMMENT, capa embutida, ordenação exata) e completado sem duplicar/rebaixar áudio/capa válida; completa provada sem stream/rede à toa, `Já existe` acentuado; erro de letra/capa/tags = parcial em resumo/relatório/sentinela/eventos/Atalho/JSON/`retry` (sentinela inclusa), nunca Concluído completo; `[INCOMPLETE]` só sai com letras/tags/capa/booklet provados; paralelo na ordem do álbum, espaçamento pelo renderer único do núcleo novo com ponte no pin, motivo repetido agregado, booklet 🅴 final sem `[E]` novo. Validação no aparelho pendente após Pull | `downloads/{downloader,completude}.py`, `ui/__init__.py`, `tags/metadata.py`, `auxiliares/events.py`, `biblioteca/retry_missing.py`, `nucleo/core.py`, `tests/unit/test_existente_incompleto_honesto.py`, `CHANGELOG.md`, `SKILL.md` |
 | `__init__.py` | `__version__`; `main`/`Client` carregados sob demanda (evita import circular) | subir versão |
 | `__main__.py` | `python -m qobuz_dl` | raramente |
 | `commands.py` (~1170) | **Todos** os subcomandos e flags (argparse); parser colorido e traduzido p/ PT; `qobuz_dl_args()` monta o parser | criar/alterar comando ou flag |

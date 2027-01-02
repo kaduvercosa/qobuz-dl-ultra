@@ -240,7 +240,7 @@ def test_ordem_da_cascata_de_letras_e_a_compartilhada():
     # Quem pode segurar reserva esperando tradução humana e quem é
     # consultado com reserva na mão (tradução humana vence; Google
     # opt-in só na entrega, depois da cascata humana).
-    assert LyricsEngine.TRANSLATION_SEEKERS == (
+    base_seekers = (
         "_provider_qobuz",
         "_provider_lrcred",
         "_provider_betterlyrics",
@@ -248,7 +248,16 @@ def test_ordem_da_cascata_de_letras_e_a_compartilhada():
         "_provider_musixmatch",
         "_provider_unison",
     )
-    assert LyricsEngine.TRANSLATING_PROVIDERS == LyricsEngine.TRANSLATION_SEEKERS
+    # Núcleo novo amplia os seekers (LyricsPlus/SimpMusic também
+    # traduzem); núcleo do pin tem só a base. Ordem base intacta.
+    assert LyricsEngine.TRANSLATION_SEEKERS[: len(base_seekers)] == base_seekers
+    assert set(LyricsEngine.TRANSLATION_SEEKERS) <= set(LyricsEngine.PROVIDERS)
+    # Quem traduz inclui os seekers (núcleo novo soma LyricsPlus/
+    # SimpMusic aos tradutores sem virar seeker de reserva).
+    assert set(LyricsEngine.TRANSLATION_SEEKERS) <= set(
+        LyricsEngine.TRANSLATING_PROVIDERS
+    )
+    assert set(LyricsEngine.TRANSLATING_PROVIDERS) <= set(LyricsEngine.PROVIDERS)
     # Orçamento de espera por fonte (cooldown/retries), não teto total.
     assert le.LYRICS_NETWORK_BUDGET == 15.0
 
@@ -343,6 +352,11 @@ async def test_album_capa_acima_do_digital_booklet(monkeypatch, tmp_path, capsys
 
     async def fake_cover(*args, **kwargs):
         ordem.append("capa")
+        # Capa salva de verdade: cover.jpg na pasta do álbum.
+        import os
+
+        with open(os.path.join(args[1], "cover.jpg"), "wb") as arquivo:
+            arquivo.write(b"capa")
         dl_mod.ui.ok("Capa salva")
         return "Apple/iTunes"
 

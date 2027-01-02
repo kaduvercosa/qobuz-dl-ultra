@@ -130,14 +130,12 @@ async def test_download_release_retoma_apenas_faixas_pendentes(
     result = await obj.download_release()
 
     assert result is True
-    assert processed == ["pending"]
-    assert [entry for entry in skip_messages if "Já existe" in entry[0]] == [
-        ("Pulando: Already done (Já existe no dispositivo)", "01/02")
-    ]
-    assert summaries[0][0] == ("DO ÁLBUM", "Album", 1, 2)
+    # Sem atalho por relatório: a concluída também é auditada/
+    # completada localmente (process_track decide sem stream).
+    assert sorted(processed) == ["done", "pending"]
+    assert summaries[0][0] == ("DO ÁLBUM", "Album", 2, 2)
     assert summaries[0][1]["skipped"] == 0
     assert summaries[0][1]["failed"] == 0
-    assert summaries[0][1]["existing"] == 1
 
 
 async def _return_completed_ids():
