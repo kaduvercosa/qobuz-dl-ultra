@@ -134,7 +134,7 @@ _PREFERENCIAS: tuple[dict[str, Any], ...] = (
         "rotulo": "Nome dos arquivos de faixa",
         "chave": "track_format",
         "opcoes": (
-            (DEFAULT_TRACK, "Padrão: número - título"),
+            (DEFAULT_TRACK, "Padrão: número. título (versão)"),
             ("{track_number} - {track_title_base}", "Número - título"),
             ("{track_title_base}", "Somente título"),
         ),

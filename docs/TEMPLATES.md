@@ -9,12 +9,18 @@ mais exemplos; aqui está a lista completa e as regras.
 | `config.ini` | Flag | Padrão | Para quê |
 |:--- |:--- |:--- |:--- |
 | `folder_format` | `-ff`, `--folder-format` | `{release_type}/{album_artist} - {album_title} ({year}) [{quality_tag}]` | caminho da pasta do álbum |
-| `track_format` | `-tf`, `--track-format` | `{track_number}. {track_title_base} {explicit}` | nome do arquivo |
+| `track_format` | `-tf`, `--track-format` | `{track_number}. {track_title_base} ({version}) {explicit}` | nome do arquivo |
 | `fallback_folder_format` | `-fbff`, `--fallback-folder-format` | mesmo padrão do `folder_format` | usado quando o principal falha |
-| `multiple_disc_track_format` | `--multiple-disc-track-format` | `{disc_number}.{track_number} - {track_title_base} {explicit}` | nome do arquivo com `multiple_disc_one_dir` |
+| `multiple_disc_track_format` | `--multiple-disc-track-format` | `{disc_number}.{track_number} - {track_title_base} ({version}) {explicit}` | nome do arquivo com `multiple_disc_one_dir` |
 
 Para reaplicar os formatos a arquivos que já estão no disco, sem baixar de novo:
 `qobuz-dl organize` (veja `--dry-run` primeiro).
+
+Valor já salvo no `config.ini` é preservado como escrito: o padrão novo com
+`({version})` só vale para quem não definiu o formato (custom sem `{version}`
+continua sem versão no nome). Playlist usa `{artist} - {track_title}` (o título
+completo já traz a versão, sem duplicar). No `organize`, a versão da faixa é a
+tag `VERSION` ou, sem ela, o sufixo do `TITLE` — nunca a versão do álbum.
 
 Na pasta, `{album_artist}`/`{artist}` são só o 1º artista principal — da lista
 estruturada da API no download e da tag (`ALBUMARTIST` multivalorada ou unida,
@@ -72,7 +78,7 @@ arquivo (`track_format`), os artistas continuam todos, como nas tags.
 | `{track_title}` | título com a versão e, se explícita, um `🅴` final: `Faixa (Remix) 🅴` |
 | `{track_title_base}` | título sem a versão e sem marcador final (some com `{explicit}` sem duplicar) |
 | `{tracktitle}` | o mesmo que `{track_title}` |
-| `{version}` | versão da faixa ou vazio |
+| `{version}` | versão da faixa ou vazio (sem versão o `({version})` do padrão some sem `()`; sufixo já no título não duplica — `Live Forever` + versão `Live` mantém o `(Live)`, `Song (Live)` + `Live` não repete; 🅴 é o último token) |
 | `{track_artist}`, `{artist}` | artista da faixa |
 | `{album_artist}`, `{albumartist}` | artista do álbum |
 | `{track_composer}` | compositor da faixa |
@@ -102,7 +108,7 @@ track_format = {track_number}. {track_title_base} - {track_artist}
 track_format = {track_number} - {track_title} [{isrc}]
 
 # Vários discos numa pasta só (com multiple_disc_one_dir = true)
-multiple_disc_track_format = {disc_number}.{track_number} - {track_title_base} {explicit}
+multiple_disc_track_format = {disc_number}.{track_number} - {track_title_base} ({version}) {explicit}
 ```
 
 ## Pegadinhas conhecidas

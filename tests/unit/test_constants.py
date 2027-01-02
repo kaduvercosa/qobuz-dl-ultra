@@ -20,7 +20,7 @@ def test_default_folder_e_string():
 
 
 def test_default_track_contem_placeholders_essenciais():
-    for ph in ("{track_number}", "{track_title_base}", "{explicit}"):
+    for ph in ("{track_number}", "{track_title_base}", "({version})", "{explicit}"):
         assert ph in constants.DEFAULT_TRACK
 
 
@@ -71,9 +71,14 @@ def test_defaults_sao_interpolaveis():
 
 
 def test_default_track_interpolavel():
-    dados = {"track_number": "01", "track_title_base": "Nome", "explicit": ""}
+    dados = {
+        "track_number": "01",
+        "track_title_base": "Nome",
+        "version": "Live",
+        "explicit": "",
+    }
     resultado = constants.DEFAULT_TRACK.format(**dados)
-    assert "Nome" in resultado
+    assert resultado.strip() == "01. Nome (Live)"
 
 
 def test_default_multiple_disc_interpolavel():
@@ -81,7 +86,8 @@ def test_default_multiple_disc_interpolavel():
         "disc_number": "1",
         "track_number": "03",
         "track_title_base": "Faixa",
+        "version": "Remix",
         "explicit": "🅴",
     }
     resultado = constants.DEFAULT_MULTIPLE_DISC_TRACK.format(**dados)
-    assert resultado == "1.03 - Faixa 🅴"
+    assert resultado == "1.03 - Faixa (Remix) 🅴"

@@ -132,6 +132,7 @@ _EXEMPLO_FAIXA = {
     "track_title_base": "Speak to Me",
     "track_title": "Speak to Me",
     "tracktitle": "Speak to Me",
+    "version": "",
     "explicit": "",
     "ExplicitFlag": "",
     "artist": "Pink Floyd",
@@ -895,9 +896,13 @@ def _etapa_qualidade(estado: _Estado) -> None:
 
 def _exemplo(formato: str, valores: dict[str, str]) -> str:
     try:
-        return string.Formatter().vformat(formato, (), _Exemplo(valores)).strip()
+        texto = string.Formatter().vformat(formato, (), _Exemplo(valores))
     except (ValueError, KeyError, IndexError):
         return formato
+    # Preview igual ao nome real: "({version})" sem versão some
+    # sem "()" nem espaço duplo.
+    texto = texto.replace("()", "").replace("[]", "")
+    return " ".join(texto.split()).strip()
 
 
 class _Exemplo(dict):

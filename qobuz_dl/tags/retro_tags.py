@@ -139,11 +139,15 @@ class _VivaTags:
         ativa: bool = True,
     ) -> None:
         if tty is None:
-            tty = bool(getattr(sys.stderr, "isatty", lambda: False)())
+            # stdout redirecionado + stderr TTY: viva no stderr;
+            # sem TTY nenhum (pipe/log): nada de transitória.
+            from qobuz_dl.auxiliares.demora import terminal_vivo
+
+            tty = terminal_vivo()
         self._ativa = bool(ativa and tty)
         self._limiar = max(0.0, float(limiar))
         self._escrever = escrever
-        self._largura = max(20, int(largura or 80))
+        self._largura = max(8, int(largura or 80))
         self._cor = bool(cor)
         self._accent = accent or ""
         self._unicode = bool(unicode_)
@@ -246,7 +250,16 @@ class _VivaTags:
         if not self._etapas or instante - self._ultimo_bloco < self._limiar:
             self._limpar()
             return
-        from qobuz_dl.auxiliares.demora import _duracao, _sem_acento
+        from qobuz_dl.auxiliares.demora import (
+            _duracao,
+            _largura_celulas,
+            _sem_acento,
+            barra_ativa,
+        )
+
+        if barra_ativa():
+            self._limpar()  # barra tqdm dona da linha
+            return
 
         etapa, provedor, teto, inicio = min(
             self._etapas.values(), key=lambda item: item[3]
@@ -257,9 +270,9 @@ class _VivaTags:
         sep = " · " if self._unicode else " | "
         # Nunca a última coluna: o prefixo ``[*] `` conta na largura.
         # Etapa/provedor/tempo sobrevivem; o provedor encurta primeiro.
-        limite = max(1, self._largura - 1 - 4)
+        limite = max(4, max(8, self._largura - 1) - 4)  # células, piso 8
         texto = f"{etapa}: {provedor}{sep}{tempo}"
-        if len(texto) > limite:
+        if _largura_celulas(texto) > limite:
             sobra = limite - len(etapa) - len(sep) - len(tempo) - 2
             reticencias = "…" if self._unicode else "..."
             provedor = (
@@ -270,18 +283,26 @@ class _VivaTags:
             texto = (
                 f"{etapa}: {provedor}{sep}{tempo}" if provedor else f"{etapa}: {tempo}"
             )
-            if len(texto) > limite:
-                texto = texto[:limite].rstrip()
+            if _largura_celulas(texto) > limite:
+                corte = ""
+                for caractere in texto:
+                    if _largura_celulas(corte + caractere) > limite:
+                        break
+                    corte += caractere
+                texto = corte.rstrip()
         if not self._unicode:
             texto = _sem_acento(texto)
         cabeca, _, resto = texto.partition(": ")
-        rotulo = f"[*] {cabeca}: "
+        # Corte estreito pode comer o resto: sem ": " pendurado
+        # estourando a última coluna.
+        rotulo = f"[*] {cabeca}: " if resto else f"[*] {cabeca}"
         linha = (
             f"{self._accent}{rotulo}\033[0m{resto}"
             if self._cor and self._accent
             else f"{rotulo}{resto}"
         )
-        prefixo = "" if self._linha else "\n"
+        # Painel/bloco que já deixou um branco: sem segundo branco.
+        prefixo = "" if self._linha or ui.estado.ultima_linha_vazia else "\n"
         self._emitir(prefixo + "\r\033[K" + linha)
         self._linha = True
 

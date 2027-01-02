@@ -15,6 +15,22 @@ publicar, renomeie a seção para a nova versão e a data.
 
 ## Não lançado
 
+- **Painel/resumo/versão (sem publicar):** respiro painel->demora
+  sincronizado (viva só prefixa branco sem branco prévio/fora de
+  bloco, permanente na mesma linha; ponte local + API do núcleo
+  novo por detecção), `step_inline`/viva truncados por células a
+  largura-1 (piso 8), barra tqdm ativa suprime viva/step_inline
+  (stall no postfix), stdout redirecionado + stderr TTY vive no
+  stderr e sem TTY nada de transitória (tags retro idem). Resumo
+  de álbum/faixa com subtítulo ``Artista — Título`` (principal,
+  sem duplicar; lote de um artista só idem) e par ``Destino``
+  final com qualidade real/``[INCOMPLETE]``. Filename padrão com
+  ``({version})`` (faixa e multi-disco; núcleo antigo ganha ponte
+  local, custom já salvo preservado como escrito, sufixo explícito
+  não duplica -- ``Live Forever`` + ``Live`` mantém, 🅴 último,
+  playlist ``{track_title}`` sem duplicar, organize extrai a
+  versão da faixa do TITLE sem tag VERSION, nunca a do álbum).
+
 - **Renomeio seguro: raiz por identidade (sem publicar):** mesma
   regra do `renomear_pasta_seguro` centralizado no ultra-core
   (Devin #138) na cópia local -- raiz configurada por caminho com

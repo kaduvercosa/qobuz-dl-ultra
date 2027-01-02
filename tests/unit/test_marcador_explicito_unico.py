@@ -195,8 +195,11 @@ class TestNomeArquivo:
         attr = self._attr("X [E]", True)
         # Playlist: {artist} - {track_title} já leva o marcador.
         assert "{artist} - {track_title}".format(**attr) == "Artista - X 🅴"
-        # Multi-disco padrão e template salvo antigo sem {explicit}.
-        assert DEFAULT_MULTIPLE_DISC_TRACK.format(**attr) == "02.01 - X 🅴"
+        # Multi-disco padrão (sem versão o "()" some na limpeza do
+        # nome) e template salvo antigo sem {explicit}.
+        assert downloader.limpar_nome(DEFAULT_MULTIPLE_DISC_TRACK.format(**attr)) == (
+            "02.01 - X 🅴"
+        )
         antigo = "{disc_number}.{track_number} - {track_title_base}".format(**attr)
         assert stem_com_marcador(antigo, True) == "02.01 - X 🅴"
         # Álbum: base limpa + {explicit} soma um só.

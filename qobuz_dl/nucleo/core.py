@@ -3054,9 +3054,22 @@ class QobuzDL:
                 fail = getattr(self.settings, "pl_failed", 0)
                 partial = getattr(self.settings, "pl_partial", 0)
 
+                # Subtítulo do lote: artista principal só quando o
+                # lote inteiro é dele (vários artistas não inventa).
+                _artistas_lote = {
+                    str(_item.get("artista") or "").strip()
+                    for _item in getattr(self.settings, "pl_itens", []) or []
+                    if isinstance(_item, dict)
+                    and str(_item.get("artista") or "").strip()
+                }
+                _subtitulo_lote = (
+                    downloader.subtitulo_resumo(_artistas_lote.pop(), "")
+                    if len(_artistas_lote) == 1
+                    else ""
+                )
                 ui.summary_downloads(
                     "DO LOTE DE FAIXAS",
-                    "",
+                    _subtitulo_lote,
                     succ,
                     total_track_urls,
                     existing=getattr(self.settings, "pl_existing", 0),

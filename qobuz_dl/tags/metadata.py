@@ -398,13 +398,16 @@ def _make_sort_name(name: Any) -> str:
 
 # # Acrescenta a versão sem duplicá-la quando ela já faz parte do título.
 def _get_title_with_version(title: str = "", version: str = "") -> str:
-    """Get track title with version suffix if present."""
-    item_title = title
-    if version:
-        item_title = (
-            f"{title} ({version})" if version.lower() not in title.lower() else title
-        )
-    return item_title
+    """Título com versão, sem duplicar sufixo explícito.
+
+    ``Live Forever`` + ``Live`` ganha ``(Live)``; ``Song (Live)``
+    + ``Live`` não duplica (palavra solta não é versão).
+    """
+    from qobuz_dl.auxiliares.marcador_explicito import titulo_ja_traz_versao
+
+    if version and not titulo_ja_traz_versao(title, version):
+        return f"{title} ({version})"
+    return title
 
 
 # # Monta o título de uma faixa, incluindo versão e obra clássica quando existir.
