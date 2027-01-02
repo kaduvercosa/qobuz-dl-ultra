@@ -35,6 +35,10 @@
 # ============================================================================
 
 import asyncio
+
+# Sleep real da vigia (capturado no import): trocar asyncio.sleep
+# no processo não pode virar busy-loop que trava o laço.
+_SLEEP_REAL = asyncio.sleep
 import collections
 import contextlib
 import difflib
@@ -151,23 +155,49 @@ class _VivaTags:
         self._tarefa: asyncio.Task | None = None
 
     def iniciar(self) -> None:
-        """Arma a tarefa do laço principal (no-op fora da superfície)."""
-        if not self._ativa or self._parada or self._tarefa is not None:
+        """Arma a tarefa do laço principal (no-op fora da superfície).
+
+        Vigia encerrada por timeout/cancelamento é religável: a
+        referência morta não bloqueia a próxima (display do `tags`
+        nunca congela por vigia encerrada, contrato #137).
+        """
+        if not self._ativa or self._parada:
+            return
+        if self._tarefa is not None and not self._tarefa.done():
             return
         try:
             loop = asyncio.get_running_loop()
         except RuntimeError:
             return
-        self._tarefa = loop.create_task(self._vigiar())
+        tarefa = loop.create_task(self._vigiar())
+        self._tarefa = tarefa
+
+        def _ao_encerrar(encerrada: asyncio.Task) -> None:
+            if self._tarefa is encerrada:
+                self._tarefa = None
+            if encerrada.cancelled():
+                with contextlib.suppress(Exception):
+                    self._limpar()
+
+        tarefa.add_done_callback(_ao_encerrar)
 
     async def _vigiar(self) -> None:
         intervalo = max(0.01, min(1.0, self._limiar / 5 if self._limiar else 1.0))
         try:
             while not self._parada:
-                self.tick()
-                await asyncio.sleep(intervalo)
+                # Tick/escrita falhou: a vigia sobrevive e o bloco
+                # seguinte continua saindo com flush na ordem certa.
+                with contextlib.suppress(Exception):
+                    self.tick()
+                await _SLEEP_REAL(intervalo)
         except asyncio.CancelledError:
+            # Timeout/cancelamento não deixa viva congelada.
+            with contextlib.suppress(Exception):
+                self._limpar()
             return
+        finally:
+            if self._tarefa is asyncio.current_task():
+                self._tarefa = None
 
     def etapa(
         self, chave: Any, etapa: str, provedor: str, teto: float | None = None
@@ -196,7 +226,9 @@ class _VivaTags:
 
     def _limpar(self) -> None:
         if self._linha:
-            self._emitir("\r\033[K\n")
+            # Limpar nunca segura o bloco/flush seguinte.
+            with contextlib.suppress(Exception):
+                self._emitir("\r\033[K\n")
             self._linha = False
 
     def _emitir(self, texto: str) -> None:

@@ -81,8 +81,13 @@ no PyPI e o que a `master` tem além da tag (na última sincronização,
   2.8.3): existente não prova completude -- auditoria local de
   letras/tags/COMMENT/capa/ordenação, completar sem duplicar nem
   rebaixar, parcial honesto em resumo/sentinela/Atalho/`retry`,
-  `[INCOMPLETE]` só sai provado; renderer do núcleo novo com
-  ponte no pin, blocos do paralelo na ordem do álbum.
+  `[INCOMPLETE]` só sai provado; renderer do núcleo #137 com
+  ponte no pin: paralelo SEM ordem entre faixas (Baixando/
+  Concluído na hora, flush imediato), um branco Booklet ->
+  primeiro Baixando, nenhum entre blocos, viva de espera 5 s;
+  ordenação por álbum só no `tags`. Pasta pelo cálculo do
+  núcleo ([FLAC 24/48], misto sem prometer teto, organize
+  sondando arquivos sem dividir álbum misto).
 - **`tags` em streaming** (master não lançada; PyPI 2.8.3): bloco com
   flush quando a vez chega, também com API e em pipe, na ordem certa
   por álbum (painel ÁLBUM uma vez, faixas na ordem dentro dele, quem

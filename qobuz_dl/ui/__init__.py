@@ -26,6 +26,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import contextvars
 import dataclasses
@@ -34,7 +35,7 @@ import os
 import re
 import shutil  # noqa: F401 -- ponto de monkeypatch (ui.shutil)
 import sys
-import threading
+import time
 import types
 import unicodedata
 from collections.abc import Iterable, Iterator
@@ -42,6 +43,12 @@ from enum import Enum
 from typing import Any
 
 from ultra_core.ui import terminal as _terminal_nucleo
+
+# Sleep REAL da vigia, capturado no import: quem troca
+# ``asyncio.sleep`` no processo (teste, embed) não pode transformar
+# a vigia de faixa em busy-loop que nunca cede o laço e trava o
+# download inteiro (foi o que travou a suíte com o núcleo #137).
+_SLEEP_REAL = asyncio.sleep
 from ultra_core.ui.apresentacao import (
     Apresentacao as Apresentacao,
 )
@@ -161,6 +168,29 @@ try:  # renderer único do núcleo novo (espaçamento igual nos três)
 except Exception:  # núcleo publicado antigo: ponte local equivalente
     pass
 
+# Renderer do ultra-core #137 (respiro seção -> primeiro Baixando,
+# coerência Baixando/Concluído da mesma faixa, viva de espera após
+# 5 s, paralelo sem ordenação entre faixas): com ele, quem manda é o
+# núcleo; sem ele (pin do CI/publicado), a ponte local abaixo
+# reproduz o mesmo contrato -- clones editáveis desencontrados
+# continuam funcionando nas duas direções.
+_NUCLEO_137 = hasattr(TerminalUI, "verificar_linha_viva_faixa")
+
+
+def _aceita_kwarg(funcao: Any, nome: str) -> bool:
+    try:
+        import inspect
+
+        return nome in inspect.signature(funcao).parameters
+    except (TypeError, ValueError):
+        return False
+
+
+_EMIT_ACEITA_TIPO = _aceita_kwarg(TerminalUI.emit, "_tipo")
+_EMIT_KIND_ACEITA_TIPO = _aceita_kwarg(TerminalUI._emit_kind, "tipo")
+_BEGIN_ACEITA_TITULO = _aceita_kwarg(TerminalUI.begin_track_view, "titulo")
+_EMIT_TAGGED_ACEITA_TIPO = _aceita_kwarg(TerminalUI._emit_tagged, "tipo")
+
 from qobuz_dl.ui import color as _color
 from qobuz_dl.ui.color import (
     ACCENT_DARK,
@@ -191,7 +221,6 @@ __all__ = [
     "renderer",
     "emitir_blocos",
     "definir_atalho",
-    "registrar_ordem_blocos",
     "parece_rotulo",
     "begin_track_view",
     "end_track_view",
@@ -438,100 +467,6 @@ def juntar_blocos(*blocos: Any) -> str:
     return "\n".join(saida)
 
 
-class OrdemBlocos:
-    """Gate de ordem dos blocos de faixa no paralelo (streaming certo).
-
-    O trabalho roda em paralelo, mas o bloco permanente de cada faixa
-    só sai na ordem do álbum: quem conclui antes espera a vez (linhas
-    guardadas, sem segurar worker), igual ao ``tags``. Chave é o
-    índice da faixa (``01/07``); chave fora da lista sai direto.
-    """
-
-    def __init__(self, chaves: Iterable[Any]) -> None:
-        self.chaves = [str(c) for c in chaves if str(c or "")]
-        self.posicao = {chave: i for i, chave in enumerate(self.chaves)}
-        self.proxima = 0
-        self.buffer: dict[str, list[tuple[Any, str, bool]]] = {}
-        self.concluidas: set[str] = set()
-        self.trava = threading.RLock()
-        self.descarregando = False
-
-    def deve_esperar(self, chave: Any) -> bool:
-        chave = str(chave or "")
-        return (
-            chave in self.posicao
-            and self.posicao[chave] > self.proxima
-            and not self.descarregando
-        )
-
-    def guardar(self, chave: Any, texto: Any, end: str, sempre: bool) -> None:
-        with self.trava:
-            self.buffer.setdefault(str(chave), []).append((texto, end, sempre))
-
-    def concluir(self, chave: Any, emitir: Any) -> None:
-        """Marca a faixa pronta e descarrega os blocos contíguos na ordem."""
-        with self.trava:
-            chave = str(chave or "")
-            if chave in self.posicao:
-                self.concluidas.add(chave)
-            while self.proxima < len(self.chaves):
-                atual = self.chaves[self.proxima]
-                if atual not in self.concluidas:
-                    break
-                linhas = self.buffer.pop(atual, [])
-                self.proxima += 1
-                self.descarregando = True
-                try:
-                    for texto, end, sempre in linhas:
-                        emitir(texto, end, sempre)
-                finally:
-                    self.descarregando = False
-
-    def descarregar_tudo(self, emitir: Any) -> None:
-        """Fim do álbum/aborto: nada guardado fica preso."""
-        with self.trava:
-            for chave in self.chaves:
-                self.concluidas.add(chave)
-            self.concluir("", emitir)
-            restantes = [l for linhas in self.buffer.values() for l in linhas]
-            self.buffer.clear()
-            self.descarregando = True
-            try:
-                for texto, end, sempre in restantes:
-                    emitir(texto, end, sempre)
-            finally:
-                self.descarregando = False
-
-
-_ordem_atual: contextvars.ContextVar[OrdemBlocos | None] = contextvars.ContextVar(
-    "qobuz_ordem_blocos", default=None
-)
-
-
-_chave_ordem_atual: contextvars.ContextVar[str] = contextvars.ContextVar(
-    "qobuz_chave_ordem", default=""
-)
-
-
-def registrar_ordem_blocos(chaves: Iterable[Any]) -> tuple[OrdemBlocos, Any]:
-    """Liga o gate de ordem p/ as faixas do álbum; devolve (gate, token)."""
-    gate = OrdemBlocos(chaves)
-    return gate, _ordem_atual.set(gate)
-
-
-def encerrar_ordem_blocos(gate: OrdemBlocos, token: Any) -> None:
-    def _emitir(texto: Any, end: str, sempre: bool) -> None:
-        if str(texto) == "" and end == "\n":
-            return  # branco entre blocos de faixa não existe
-        if sempre:
-            _terminal.emit_always(texto, end=end)
-        else:
-            _terminal.emit(texto, end=end)
-
-    gate.descarregar_tudo(_emitir)
-    _ordem_atual.reset(token)
-
-
 class _AccentQobuz(Accent):
     """Accent do núcleo com os escapes históricos de color.py.
 
@@ -567,8 +502,15 @@ def _detect_unicode() -> bool:
 
 
 def _write_locked(text: Any, end: str) -> None:
-    """Thread-safe write to stdout with optional flushing (já no print_lock)."""
+    """Thread-safe write to stdout with optional flushing (já no print_lock).
+
+    Flush imediato sempre: Baixando/Concluído aparecem à medida que
+    acontecem (paralelo sem segurar), nunca presos no buffer do
+    stdout -- no a-Shell isso lia como terminal travado (#137).
+    """
     _terminal_nucleo._saida_padrao(str(text), end)
+    with contextlib.suppress(Exception):
+        sys.stdout.flush()
 
 
 def _status_inline_supported() -> bool:
@@ -664,10 +606,45 @@ class _TerminalQobuz(TerminalUI):
     _unicode_forcado = _propriedade_estado("unicode_enabled")
 
     # Captura da escrita única da caixa (emit_box): enquanto não é
-    # None, emit/emit_always só coletam (texto, end, sempre) aqui,
-    # sem trocar método da instância. Quem reemite é o emit_box,
-    # já com o branco de depois fundido na mesma escrita.
-    _captura_caixa: list[tuple[Any, str, bool]] | None = None
+    # None, emit/emit_always só coletam (texto, end, sempre, tipo)
+    # aqui, sem trocar método da instância. Quem reemite é o
+    # emit_box, já com o branco de depois fundido na mesma escrita.
+    _captura_caixa: list[tuple[Any, str, bool, str | None]] | None = None
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        # Ponte do renderer #137 p/ núcleo antigo (com o novo, quem
+        # manda é o núcleo e estes campos ficam dormentes): respiro
+        # de seção pendente, última permanente/parcial e o registro
+        # das faixas abertas p/ a viva de espera e a coerência da
+        # mesma faixa. Nada aqui segura nem ordena o paralelo.
+        self._respiro_pendente_ponte = False
+        self._ultima_parcial_ponte = False
+        self._ultima_permanente_em = time.monotonic()
+        self._faixas_ponte: dict[int, dict[str, Any]] = {}
+        self._vigia_faixa_ponte: asyncio.Task[None] | None = None
+        self._viva_faixa_ativa_ponte = False
+        self._ultima_viva_faixa_em_ponte = 0.0
+        if not hasattr(self, "relogio"):
+            self.relogio = time.monotonic
+
+    def configure(self, **kwargs: Any) -> None:
+        super().configure(**kwargs)
+        self._respiro_pendente_ponte = False
+        self._ultima_parcial_ponte = False
+        self._ultima_permanente_em = self.relogio()
+
+    def _redefinir_ponte(self) -> None:
+        """Zera a ponte do renderer (testes/boot): sem resíduo."""
+        self._respiro_pendente_ponte = False
+        self._ultima_parcial_ponte = False
+        self._ultima_permanente_em = self.relogio()
+        self._faixas_ponte.clear()
+        self._viva_faixa_ativa_ponte = False
+        self._ultima_viva_faixa_em_ponte = 0.0
+        tarefa, self._vigia_faixa_ponte = self._vigia_faixa_ponte, None
+        if tarefa is not None and not tarefa.done():
+            tarefa.cancel()
 
     @property
     def cor_ligada(self) -> bool:
@@ -766,59 +743,312 @@ class _TerminalQobuz(TerminalUI):
         return max(BOX_MIN, min(teto, self.width() - 1))
 
     # -- saída: monkeypatch de emit/emit_always/_write_locked --------------
-    def _gate_ordem(self) -> tuple[OrdemBlocos | None, str]:
-        gate = _ordem_atual.get()
-        if gate is None:
-            return None, ""
-        chave = _chave_ordem_atual.get()
-        if not chave:
-            try:
-                chave = str(self._indice.get() or "")
-            except Exception:
-                chave = ""
-        return gate, chave
+    # -- renderer #137: respiro/coerência/viva (ponte p/ núcleo antigo) --
+    def _tipo_efetivo(self, tipo: str | None) -> str:
+        if tipo:
+            return tipo
+        return "faixa" if self._vista.get() is not None else "secao"
 
-    def _guardar_no_gate(self, texto: Any, end: str, sempre: bool) -> bool:
-        gate, chave = self._gate_ordem()
-        if gate is None or not chave or not gate.deve_esperar(chave):
+    def _antes_faixa_inicio(self, sempre: bool = False) -> None:
+        """Um branco entre seção e o primeiro Baixando (ponte #137).
+
+        Ex.: ``Concluído: Digital Booklet`` -> branco -> ``[01/15]
+        Baixando``. Entre blocos de faixa não entra (a permanente
+        anterior de faixa já consumiu o respiro pendente) e branco
+        já impresso não duplica. Com núcleo novo quem faz é ele.
+        """
+        if _NUCLEO_137 or not self._respiro_pendente_ponte:
+            return
+        if (
+            not self._teve_saida
+            or self._ultima_linha_vazia
+            or self._ultima_parcial_ponte
+            or estado.atalho
+            or (self.quiet and not sempre)
+        ):
+            return
+        self._respiro_pendente_ponte = False
+        if sempre:
+            self.emit_always("", _tipo="painel")
+        else:
+            self.emit("", _tipo="painel")
+
+    def _registrar_tipo_ponte(self, texto: Any, end: str, tipo: str) -> None:
+        if _NUCLEO_137:
+            return
+        if str(texto).strip():
+            # Seção arma o respiro do próximo Baixando; faixa e
+            # painel consomem (painel já deixa o branco depois).
+            self._respiro_pendente_ponte = tipo == "secao"
+        elif end == "\n":
+            self._respiro_pendente_ponte = False  # branco impresso
+
+    def _faixa_ponte(self) -> dict[str, Any] | None:
+        vista = self._vista.get()
+        if vista is None:
+            return None
+        return self._faixas_ponte.get(id(vista))
+
+    def _concluido_emitido(self) -> bool:
+        vista = self._vista.get()
+        if vista is None:
             return False
-        if str(texto) == "" and end == "\n":
-            return True  # branco entre blocos de faixa: descartado
-        gate.guardar(chave, texto, end, sempre)
-        return True
+        if getattr(vista, "concluido_emitido", False):
+            return True
+        ponte = self._faixas_ponte.get(id(vista))
+        return bool(ponte and ponte["concluido"])
 
-    def begin_track_view(self, parallel: bool = False) -> Any:
-        token = super().begin_track_view(parallel)
-        gate = _ordem_atual.get()
-        if gate is not None and parallel:
-            try:
-                chave = str(self._indice.get() or "")
-            except Exception:
-                chave = ""
-            _chave_ordem_atual.set(chave)
+    def begin_track_view(self, parallel: bool = False, titulo: Any = None) -> Any:
+        """Abre a vista da faixa; ``titulo`` nomeia a viva de espera.
+
+        Abrir NÃO segura nem ordena nada: no paralelo cada faixa
+        imprime Baixando/Concluído à medida que acontece, com flush
+        imediato; só a coerência da mesma faixa é garantida.
+        """
+        if _BEGIN_ACEITA_TITULO:
+            token = getattr(super(), "begin_track_view")(parallel, titulo=titulo)  # noqa: B009 -- assinatura difere entre núcleos (mypy)
+        else:
+            token = super().begin_track_view(parallel)
+        vista = self._vista.get()
+        if vista is not None:
+            # Núcleo antigo punha branco entre blocos de faixa
+            # (_prefixo_inicial_faixa/_emit_bloco_faixa): o contrato
+            # #137 é bloco colado no anterior, respiro só de
+            # seção/painel -- pré-marca como já separada.
+            if hasattr(vista, "separada_do_anterior"):
+                vista.separada_do_anterior = True
+            self._faixas_ponte[id(vista)] = {
+                "titulo": str(titulo or ""),
+                "indice": str(self._indice.get() or ""),
+                "inicio": self.relogio(),
+                "baixando": False,
+                "concluido": False,
+                "paralelo": bool(parallel),
+            }
+            self._garantir_vigia_faixa_ponte()
         return token
 
     def end_track_view(self, token: Any) -> None:
-        gate, chave = self._gate_ordem()
+        vista = self._vista.get()
+        if vista is not None:
+            self._faixas_ponte.pop(id(vista), None)
+            if not self._faixas_ponte and self._viva_faixa_ativa_ponte:
+                # Última faixa fechou sem permanente ocupar o slot:
+                # nada de viva congelada na tela.
+                with contextlib.suppress(Exception):
+                    self.limpar_linha_viva()
+                self._viva_faixa_ativa_ponte = False
         super().end_track_view(token)
-        if gate is not None and chave:
 
-            def _emitir(texto: Any, end: str, sempre: bool) -> None:
-                if str(texto) == "" and end == "\n":
-                    return
-                if sempre:
-                    self.emit_always(texto, end=end)
-                else:
-                    self.emit(texto, end=end)
+    def suporta_linha_viva(self) -> bool:
+        # a-Shell/iOS: stdout pode não ser TTY e mesmo assim a viva
+        # desenha (mesma regra da etapa inline daqui).
+        return bool(globals()["_status_inline_supported"]())
 
-            gate.concluir(chave, _emitir)
-            _chave_ordem_atual.set("")
+    def limpar_linha_viva(self) -> None:
+        """Apaga o slot vivo (etapa/demora) sem avançar linha."""
+        with self.print_lock:
+            self._limpar_pendente_qobuz(avancar=False)
+            self._viva_faixa_ativa_ponte = False
 
-    def emit(self, texto: Any = "", end: str = "\n") -> None:
-        if self._captura_caixa is None and self._guardar_no_gate(texto, end, False):
+    def _garantir_vigia_faixa_ponte(self) -> None:
+        """Uma vigia só no laço principal (sem thread nova: a-Shell).
+
+        Com núcleo novo a vigia é dele. Vigia morta por
+        timeout/cancelamento é recriada na próxima faixa: display
+        nunca fica congelado por vigia encerrada.
+        """
+        if _NUCLEO_137:
             return
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return
+        if self._vigia_faixa_ponte is not None and not self._vigia_faixa_ponte.done():
+            return
+        tarefa = loop.create_task(self._vigiar_faixas_ponte())
+        self._vigia_faixa_ponte = tarefa
+
+        def _ao_encerrar(encerrada: asyncio.Task[None]) -> None:
+            if self._vigia_faixa_ponte is encerrada:
+                self._vigia_faixa_ponte = None
+            if encerrada.cancelled() and self._viva_faixa_ativa_ponte:
+                with contextlib.suppress(Exception):
+                    self.limpar_linha_viva()
+                self._viva_faixa_ativa_ponte = False
+
+        tarefa.add_done_callback(_ao_encerrar)
+
+    async def _vigiar_faixas_ponte(self) -> None:
+        try:
+            self._indice.set("")
+            self._vista.set(None)
+            while self._faixas_ponte:
+                # Escrita/texto falhou: a vigia sobrevive.
+                with contextlib.suppress(Exception):
+                    self.verificar_linha_viva_faixa()
+                await _SLEEP_REAL(0.25)
+        except asyncio.CancelledError:
+            # Timeout/cancelamento não deixa linha viva congelada.
+            if self._viva_faixa_ativa_ponte:
+                with contextlib.suppress(Exception):
+                    self.limpar_linha_viva()
+                self._viva_faixa_ativa_ponte = False
+            raise
+        finally:
+            if self._vigia_faixa_ponte is asyncio.current_task():
+                self._vigia_faixa_ponte = None
+
+    async def _vigiar_faixas(self) -> None:
+        """Vigia do núcleo #137 com sleep real (ver ``_SLEEP_REAL``).
+
+        Mesmo contrato do núcleo: sem índice/vista herdados, viva
+        única via ``verificar_linha_viva_faixa``, cancelamento limpa
+        a viva congelada e a tarefa se desregistra ao sair.
+        """
+        try:
+            self._indice.set("")
+            self._vista.set(None)
+            while True:
+                with self.print_lock:
+                    abertas = bool(getattr(self, "_faixas_abertas", None))
+                if not abertas:
+                    return
+                with contextlib.suppress(Exception):
+                    self.verificar_linha_viva_faixa()
+                await _SLEEP_REAL(0.25)
+        except asyncio.CancelledError:
+            if getattr(self, "_viva_faixa_ativa", False):
+                with contextlib.suppress(Exception):
+                    self.limpar_linha_viva()
+                self._viva_faixa_ativa = False
+            raise
+        finally:
+            if getattr(self, "_vigia_faixa", None) is asyncio.current_task():
+                self._vigia_faixa = None
+
+    def verificar_linha_viva_faixa(self) -> bool:
+        """Linha viva única após 5 s sem permanente, com faixa aberta.
+
+        Nomeia a espera/motivo (``Aguardando: [01/15] Título · sem
+        atualização há 7s``); se a demora já ocupa o slot nomeando
+        o motivo dela, cede -- um slot só, nunca duas vivas.
+        Quiet/Atalho/sem superfície: nada de transitória. Com
+        núcleo novo, quem verifica é ele (mesmo contrato).
+        """
+        if _NUCLEO_137:
+            metodo = getattr(super(), "verificar_linha_viva_faixa", None)
+            return bool(callable(metodo) and metodo())
+        if self.quiet or estado.atalho or not self.suporta_linha_viva():
+            return False
+        agora = self.relogio()
+        if agora - self._ultima_viva_faixa_em_ponte < 0.9 and (
+            self._viva_faixa_ativa_ponte
+        ):
+            return False
+        abertas = [p for p in self._faixas_ponte.values() if not p["concluido"]]
+        if not abertas:
+            return False
+        # A espera conta da abertura da faixa mais antiga ou da
+        # última permanente, o que for depois: silêncio anterior à
+        # faixa não dispara a viva na largada.
+        referencia = max(self._ultima_permanente_em, min(p["inicio"] for p in abertas))
+        if agora - referencia < 5.0:
+            return False
+        mod = sys.modules.get("qobuz_dl.auxiliares.demora")
+        dono = getattr(mod, "dono_linha_viva", None) if mod is not None else None
+        if callable(dono) and dono() == "demora":
+            return False  # a demora já nomeia espera/motivo
+        mais_antiga = min(abertas, key=lambda p: p["inicio"])
+        nome = mais_antiga["titulo"] or "faixa"
+        if mais_antiga["indice"]:
+            nome = f"[{mais_antiga['indice']}] {nome}"
+        if len(abertas) > 1:
+            nome = f"{len(abertas)} faixas · {nome}"
+        espera = int(agora - referencia)
+        self._ultima_viva_faixa_em_ponte = agora
+        self.step_inline(f"Aguardando: {nome} · sem atualização há {espera}s")
+        self._viva_faixa_ativa_ponte = True
+        return True
+
+    def progress(self, mensagem: Any) -> None:
+        """Largada da faixa: sai na hora, com flush, sem ordenar.
+
+        Baixando tardio (após o Concluído da mesma faixa) é
+        suprimido: dentro da faixa é sempre Baixando -> Concluído.
+        """
+        if self._concluido_emitido():
+            return
+        ponte = self._faixa_ponte()
+        if ponte is not None:
+            ponte["baixando"] = True
+            if not ponte["titulo"]:
+                cabeca = str(mensagem).partition(_TAIL_MARK)[0]
+                ponte["titulo"] = (
+                    cabeca.partition("Baixando:")[2].strip()
+                    or cabeca.partition("Em Progresso:")[2].strip()
+                    or cabeca.strip()
+                )
+            if not ponte["indice"]:
+                ponte["indice"] = str(self._indice.get() or "")
+        if _NUCLEO_137:
+            super().progress(mensagem)
+            return
+        self._antes_faixa_inicio()
+        super().progress(mensagem)
+
+    def finish_track_view(self, title: Any, success: bool) -> None:
+        if not success and not globals()["FECHAR_ARVORE_SEM_CONCLUSAO"]:
+            return
+        if _NUCLEO_137:
+            super().finish_track_view(title, success)
+            return
+        vista = self._vista.get()
+        ponte = self._faixa_ponte()
+        if vista is None or vista.existente or ponte is None or ponte["concluido"]:
+            return
+        vai_fechar = bool(
+            success
+            or (vista.paralelo and (vista.letras or vista.ramos))
+            or (not vista.paralelo and vista.aberto)
+        )
+        if not vai_fechar:
+            return
+        if not ponte["baixando"]:
+            # Largada sintetizada, com o respiro de seção do
+            # primeiro Baixando; o Baixando tardio é suprimido.
+            self.progress(f"Baixando: {title}")
+        ponte["titulo"] = ponte["titulo"] or str(title)
+        # Marca antes de imprimir: nada da faixa sai depois do
+        # Concluído, nem reentrante nem tardio.
+        ponte["concluido"] = True
+        super().finish_track_view(title, success)
+
+    def anotar_ramo(self, rotulo: str, *itens: Any) -> None:
+        if self._concluido_emitido():
+            return  # ramo tardio nunca sai depois do Concluído
+        super().anotar_ramo(rotulo, *itens)
+
+    def search(self, mensagem: Any) -> None:
+        if self._concluido_emitido():
+            return
+        super().search(mensagem)
+
+    def done(self, mensagem: Any) -> None:
+        if self._concluido_emitido():
+            return
+        super().done(mensagem)
+
+    def lyrics(self, mensagem: Any) -> None:
+        if self._concluido_emitido():
+            return
+        super().lyrics(mensagem)
+
+    def emit(
+        self, texto: Any = "", end: str = "\n", *, _tipo: str | None = None
+    ) -> None:
         if self._captura_caixa is not None:
-            self._captura_caixa.append((texto, end, False))
+            self._captura_caixa.append((texto, end, False, _tipo))
             return
         if (
             str(texto) == ""
@@ -828,20 +1058,30 @@ class _TerminalQobuz(TerminalUI):
             and not self._em_bloco_aberto_local()
         ):
             return  # branco seguinte não soma o segundo branco
+        tipo = self._tipo_efetivo(_tipo)
+        if tipo == "faixa_inicio":
+            self._antes_faixa_inicio()
         funcao = globals().get("emit")
         if funcao is not None and funcao is not _emit_original:
             _chamar_emit(funcao, texto, end)
             # Saída capturada também é saída: o respiro do painel
             # (um branco antes/depois, sem duplicar) lê este estado.
             self._registrar(texto, end)
+            if not self.quiet:
+                self._registrar_tipo_ponte(texto, end, tipo)
             return
-        super().emit(texto, end=end)
+        if _EMIT_ACEITA_TIPO:
+            getattr(super(), "emit")(texto, end=end, _tipo=_tipo)  # noqa: B009 -- assinatura difere entre núcleos (mypy)
+        else:
+            super().emit(texto, end=end)
+        if not self.quiet:
+            self._registrar_tipo_ponte(texto, end, tipo)
 
-    def emit_always(self, texto: Any = "", end: str = "\n") -> None:
-        if self._captura_caixa is None and self._guardar_no_gate(texto, end, True):
-            return
+    def emit_always(
+        self, texto: Any = "", end: str = "\n", *, _tipo: str | None = None
+    ) -> None:
         if self._captura_caixa is not None:
-            self._captura_caixa.append((texto, end, True))
+            self._captura_caixa.append((texto, end, True, _tipo))
             return
         if (
             str(texto) == ""
@@ -851,10 +1091,14 @@ class _TerminalQobuz(TerminalUI):
             and not self._em_bloco_aberto_local()
         ):
             return
+        tipo = self._tipo_efetivo(_tipo)
+        if tipo == "faixa_inicio":
+            self._antes_faixa_inicio(sempre=True)
         funcao = globals().get("emit_always")
         if funcao is not None and funcao is not _emit_always_original:
             _chamar_emit(funcao, texto, end)
             self._registrar(texto, end)
+            self._registrar_tipo_ponte(texto, end, tipo)
             return
         if estado.atalho:
             # Atalho: só o resumo total é resultado. Aviso/erro/menu
@@ -870,7 +1114,11 @@ class _TerminalQobuz(TerminalUI):
             self.atalho = bool(estado.atalho)
         except Exception:
             pass
-        super().emit_always(texto, end=end)
+        if _EMIT_ACEITA_TIPO:
+            getattr(super(), "emit_always")(texto, end=end, _tipo=_tipo)  # noqa: B009 -- assinatura difere entre núcleos (mypy)
+        else:
+            super().emit_always(texto, end=end)
+        self._registrar_tipo_ponte(texto, end, tipo)
 
     def _registrar(self, texto: Any, fim: str) -> None:
         super()._registrar(texto, fim)
@@ -878,6 +1126,12 @@ class _TerminalQobuz(TerminalUI):
             str(texto) == "" or str(texto).endswith("\n")
         )
         self._teve_saida = self._teve_saida or bool(str(texto)) or bool(fim)
+        self._ultima_parcial_ponte = fim != "\n" and bool(str(texto).strip())
+        if fim == "\n" and str(texto).strip():
+            # Permanente de verdade: a viva de espera conta os 5 s
+            # daqui (linha viva não reseta o próprio relógio).
+            self._ultima_permanente_em = self.relogio()
+        self._viva_faixa_ativa_ponte = False
 
     def _em_bloco_aberto_local(self) -> bool:
         metodo = getattr(super(), "_em_bloco_aberto", None)
@@ -907,7 +1161,7 @@ class _TerminalQobuz(TerminalUI):
         # Captura a escrita única da caixa p/ fundir o branco de
         # depois nela (núcleo antigo não o põe): uma escrita só,
         # como sempre foi, sem branco solto capturado à parte.
-        coletadas: list[tuple[Any, str, bool]] = []
+        coletadas: list[tuple[Any, str, bool, str | None]] = []
         captura_anterior = self._captura_caixa
         self._captura_caixa = coletadas
         try:
@@ -917,14 +1171,16 @@ class _TerminalQobuz(TerminalUI):
         finally:
             self._captura_caixa = captura_anterior
         if coletadas and not self._em_bloco_aberto_local():
-            texto, end, sempre = coletadas[-1]
+            texto, end, sempre, tipo = coletadas[-1]
             if not str(texto).endswith("\n"):
-                coletadas[-1] = (str(texto) + "\n", end, sempre)
-        for texto, end, sempre in coletadas:
+                coletadas[-1] = (str(texto) + "\n", end, sempre, tipo)
+        for texto, end, sempre, tipo in coletadas:
+            # Painel consome o respiro de seção nas duas versões.
+            tipo = tipo or "painel"
             if sempre:
-                self.emit_always(texto, end=end)
+                self.emit_always(texto, end=end, _tipo=tipo)
             else:
-                self.emit(texto, end=end)
+                self.emit(texto, end=end, _tipo=tipo)
 
     def separator(self) -> None:
         # Branco já impresso (ex.: o de depois do painel) não ganha
@@ -966,10 +1222,25 @@ class _TerminalQobuz(TerminalUI):
                 texto = "\n" + texto
             if uteis[-1].tipo is TipoBloco.PAINEL:
                 texto += "\n"
+        # Entrada/saída do respiro igual ao núcleo novo: bloco de
+        # faixa após seção respira um branco; o último bloco manda
+        # no respiro do próximo Baixando (seção arma, faixa/painel
+        # consome).
+        tipo_entrada = {
+            TipoBloco.FAIXA: "faixa_inicio",
+            TipoBloco.PAINEL: "painel",
+            TipoBloco.SECAO: "secao",
+            TipoBloco.LINHA: "secao",
+        }[uteis[0].tipo]
         if sempre:
-            self.emit_always(texto)
+            self.emit_always(texto, _tipo=tipo_entrada)
         else:
-            self.emit(texto)
+            self.emit(texto, _tipo=tipo_entrada)
+        if not self.quiet or sempre:
+            self._respiro_pendente_ponte = uteis[-1].tipo in (
+                TipoBloco.SECAO,
+                TipoBloco.LINHA,
+            )
 
     def renderer(self) -> Any:
         """Renderer único ligado a este terminal (núcleo ou ponte local)."""
@@ -1027,9 +1298,6 @@ class _TerminalQobuz(TerminalUI):
         return False
 
     def step_inline(self, mensagem: Any) -> None:
-        gate, chave = self._gate_ordem()
-        if gate is not None and chave and gate.deve_esperar(chave):
-            return  # viva de quem espera a vez não salta na frente
         if self.quiet:
             return
         if not globals()["_status_inline_supported"]():
@@ -1062,12 +1330,18 @@ class _TerminalQobuz(TerminalUI):
                 mod.definir_etapa_ativa(True)
 
     # -- mensagens: divergências preservadas --------------------------------
-    def _emit_kind(self, kind: str, mensagem: Any) -> None:
+    def _emit_kind(self, kind: str, mensagem: Any, tipo: str | None = None) -> None:
         funcao = globals().get("_emit_kind")
         if funcao is not None and funcao is not _emit_kind_original:
             funcao(kind, mensagem)
             return
-        super()._emit_kind(kind, mensagem)
+        if _EMIT_KIND_ACEITA_TIPO:
+            getattr(super(), "_emit_kind")(kind, mensagem, tipo=tipo)  # noqa: B009 -- assinatura difere entre núcleos (mypy)
+        elif tipo == "faixa_inicio":
+            self._antes_faixa_inicio()
+            super()._emit_kind(kind, mensagem)
+        else:
+            super()._emit_kind(kind, mensagem)
 
     def ok(self, mensagem: Any) -> None:
         self._emit_tagged(globals()["SUCCESS"], "+", mensagem)
@@ -1082,6 +1356,8 @@ class _TerminalQobuz(TerminalUI):
         self._emit_tagged(globals()["HIGHLIGHT"], "*", mensagem)
 
     def skip(self, mensagem: Any) -> None:
+        if self._concluido_emitido():
+            return  # aviso tardio nunca sai depois do Concluído
         vista = self._vista.get()
         normalizado = str(mensagem).casefold()
         existente = (
@@ -1094,16 +1370,24 @@ class _TerminalQobuz(TerminalUI):
         repetida = "mesma faixa repetida" in normalizado
         if vista and (existente or repetida):
             vista.existente = True
+        # Existente/repetida é a primeira (e única) linha do bloco:
+        # após seção respira um branco, entre faixas nasce colada.
+        tipo = "faixa_inicio" if vista and (existente or repetida) else None
+        if tipo and not _EMIT_TAGGED_ACEITA_TIPO:
+            self._antes_faixa_inicio(sempre=existente)
+        extra: dict[str, Any] = {"tipo": tipo} if _EMIT_TAGGED_ACEITA_TIPO else {}
         if existente:
-            self._emit_tagged(globals()["WARNING"], "!", mensagem, sempre=True)
+            self._emit_tagged(globals()["WARNING"], "!", mensagem, sempre=True, **extra)
         else:
-            self._emit_tagged(globals()["GRAY"], "-", mensagem)
+            self._emit_tagged(globals()["GRAY"], "-", mensagem, **extra)
 
     def tagged_lines(self, kind: str, message: Any) -> list[str]:
         if estado.atalho:
             # Linhas formatadas p/ escrita direta (letra/tradução/
             # verificação via tqdm.write no motor e no downloader):
             # no Atalho nenhuma vira resultado -- só o resumo total.
+            return []
+        if self._concluido_emitido():
             return []
         vista = self._vista.get()
         rotulo = self._rotulo_letra(message) if vista else None
@@ -1136,11 +1420,6 @@ class _TerminalQobuz(TerminalUI):
             vista.aberto = True
         cor, tag = self._tons()[kind]
         return self._tagged(cor, tag, message)
-
-    def finish_track_view(self, title: Any, success: bool) -> None:
-        if not success and not globals()["FECHAR_ARVORE_SEM_CONCLUSAO"]:
-            return
-        super().finish_track_view(title, success)
 
     def caixa(
         self,
@@ -1449,6 +1728,7 @@ def redefinir_estado() -> None:
             setattr(estado, campo.name, campo.default_factory())
         else:
             setattr(estado, campo.name, campo.default)
+    _terminal._redefinir_ponte()
 
 
 @contextlib.contextmanager
@@ -1683,10 +1963,17 @@ class _RendererLocal:
 
     @contextlib.contextmanager
     def bloco_faixa(
-        self, indice: str | None = None, *, paralelo: bool = False
+        self, indice: str | None = None, *, paralelo: bool = False, titulo: Any = None
     ) -> Iterator[_FaixaLocal]:
         token_indice = self.terminal.set_track_index(indice)
-        token_vista = self.terminal.begin_track_view(parallel=paralelo)
+        # Terminal antigo/fake sem `titulo`: clone desencontrado
+        # continua igual, sem receber argumento que não declara.
+        if _aceita_kwarg(self.terminal.begin_track_view, "titulo"):
+            token_vista = self.terminal.begin_track_view(
+                parallel=paralelo, titulo=titulo
+            )
+        else:
+            token_vista = self.terminal.begin_track_view(parallel=paralelo)
         try:
             yield _FaixaLocal(self.terminal)
         finally:
@@ -1721,6 +2008,28 @@ class _RendererLocal:
 
     def detalhe(self, mensagem: Any, indent: int = 4) -> None:
         self.terminal.detail(mensagem, indent=indent)
+
+    def emissor_ordenado(
+        self,
+        grupos: Any,
+        *,
+        texto_viva: Any = None,
+        espera_viva_s: float = 5.0,
+        relogio: Any = None,
+    ) -> Any:
+        """Emissão ordenada por álbum -- SÓ do ``tags``, nunca do download."""
+        from ultra_core.ui.emissor import EmissorOrdenado
+
+        viva = self.linha_viva if self.terminal.suporta_linha_viva() else None
+        return EmissorOrdenado(
+            grupos,
+            emitir=lambda bloco: self.emitir(bloco),
+            linha_viva=viva,
+            limpar_viva=self.limpar_linha_viva,
+            texto_viva=texto_viva,
+            espera_viva_s=espera_viva_s,
+            relogio=relogio or time.monotonic,
+        )
 
 
 def renderer() -> Any:
@@ -1912,8 +2221,8 @@ def run_in_executor(loop: Any, executor: Any, fn: Any, *args: Any) -> Any:
     return loop.run_in_executor(executor, ctx.run, fn, *args)
 
 
-def begin_track_view(parallel: bool = False) -> Any:
-    return _terminal.begin_track_view(parallel)
+def begin_track_view(parallel: bool = False, titulo: Any = None) -> Any:
+    return _terminal.begin_track_view(parallel, titulo=titulo)
 
 
 def end_track_view(token: Any) -> None:

@@ -190,6 +190,18 @@ FALLBACK_TIERS = [27, 7, 6, 5]
 # antes de a faixa inteira falhar.
 SEGMENTO_TENTATIVAS = 8
 SEGMENTO_LEITURA_S = 60.0  # espera por dados de um trecho antes de reconectar
+SEGMENTO_PRIMEIRO_BYTE_S = 30.0  # teto p/ o 1º byte do segmento (200 sem áudio)
+
+
+class _SemAudioSegmento(ConnectionError):
+    """Segmento HTTP 200 sem áudio: repetir o MESMO link não recupera.
+
+    Fora do retry do segmento (tenacity): sobe na hora p/ quem chama
+    pedir descritor novo do mesmo tier e reiniciar o conjunto de
+    segmentos com link fresco.
+    """
+
+
 SEGMENTO_CONEXAO_S = 15.0
 SEGMENTO_ESPERA_MAX_S = 60  # espera máxima entre uma tentativa e a seguinte
 # Consulta de tamanho (HEAD) dos segmentos: com HTTP/2 todas as consultas viajam
@@ -1009,18 +1021,152 @@ def _resolver_destino_album_com_trava(
     return os.path.join(base_path, nome), f" [{album_id}] (3)"
 
 
-def _renomear_pasta_seguro(origem: str, destino: str) -> str:
+def _invalidar_cache_renomeio(origem: str, destino: str) -> None:
+    from qobuz_dl.auxiliares.plataforma import invalidar_cache_pasta
+
+    invalidar_cache_pasta(
+        os.path.dirname(origem), os.path.dirname(destino), origem, destino
+    )
+
+
+def _renomear_pasta_aninhada(origem: str, destino: str, *, ancestral: bool) -> str:
+    """Troca origem/destino aninhados via temporária irmã (ver acima)."""
+    _origem_abs = os.path.abspath(origem)
+    _destino_abs = os.path.abspath(destino)
+    if ancestral:
+        # Cadeia destino -> ... -> pai da origem: cada nível só pode
+        # conter o próximo, senão há conteúdo alheio no destino.
+        _rel = os.path.relpath(_origem_abs, _destino_abs).split(os.sep)
+        _nivel = _destino_abs
+        for _parte in _rel:
+            try:
+                if os.listdir(_nivel) != [_parte]:
+                    ui.warn(
+                        "Pasta de destino já existe e não foi sobrescrita: "
+                        f"{os.path.basename(destino)} (mantida "
+                        f"{os.path.basename(origem)})"
+                    )
+                    return origem
+            except OSError:
+                return origem
+            _nivel = os.path.join(_nivel, _parte)
+        _base_temp = os.path.dirname(_destino_abs)
+    else:
+        if os.path.exists(destino) and (
+            not os.path.isdir(destino) or os.listdir(destino)
+        ):
+            ui.warn(
+                "Pasta de destino já existe e não foi sobrescrita: "
+                f"{os.path.basename(destino)} (mantida "
+                f"{os.path.basename(origem)})"
+            )
+            return origem
+        _base_temp = os.path.dirname(_origem_abs)
+    if not _base_temp or _base_temp == os.sep:
+        return origem
+    # Nome temporário curto e independente do álbum (nome de 250
+    # bytes + sufixo estouraria o limite do volume), reservado de
+    # forma exclusiva com mkdir antes da troca.
+    _temp = ""
+    for _n in range(1, 100):
+        _candidato = os.path.join(_base_temp, f".renomeando-{os.getpid()}-{_n}")
+        try:
+            os.mkdir(_candidato)
+        except FileExistsError:
+            continue
+        except OSError:
+            return origem
+        _temp = _candidato
+        break
+    if not _temp:
+        return origem
+    _movido = False
+    try:
+        os.rmdir(_temp)
+        os.rename(_origem_abs, _temp)
+        _movido = True
+        if ancestral:
+            _nivel = os.path.dirname(_origem_abs)
+            while True:
+                os.rmdir(_nivel)
+                if _nivel == _destino_abs:
+                    break
+                _nivel = os.path.dirname(_nivel)
+        else:
+            os.makedirs(os.path.dirname(_destino_abs), exist_ok=True)
+        os.rename(_temp, _destino_abs)
+    except OSError as e:
+        # Recuperação: conteúdo nunca fica na temporária sem aviso.
+        # No descendente a origem foi recriada vazia como pai do
+        # destino: remove a cadeia vazia recriada (só rmdir, de
+        # baixo p/ cima) antes de restaurar; se algo não sair com
+        # segurança, devolve a temporária nomeada.
+        if _movido and os.path.isdir(_temp):
+            try:
+                if not ancestral:
+                    _nivel = os.path.dirname(_destino_abs)
+                    while True:
+                        os.rmdir(_nivel)
+                        if _nivel == _origem_abs:
+                            break
+                        _nivel = os.path.dirname(_nivel)
+                if not os.path.exists(_origem_abs):
+                    os.makedirs(os.path.dirname(_origem_abs), exist_ok=True)
+                    os.rename(_temp, _origem_abs)
+                else:
+                    raise OSError("origem recriada com conteúdo")
+            except OSError:
+                if os.path.isdir(_temp):
+                    ui.warn(
+                        "Não foi possível corrigir o nome da pasta; conteúdo "
+                        f"preservado em {_temp} ({e})"
+                    )
+                    return _temp
+        if not _movido:
+            with contextlib.suppress(OSError):
+                os.rmdir(_temp)
+        ui.warn(f"Não foi possível corrigir o nome da pasta ({e})")
+        return origem
+    _invalidar_cache_renomeio(origem, destino)
+    return destino
+
+
+def _renomear_pasta_seguro(
+    origem: str, destino: str, *, raiz: str | None = None
+) -> str:
     """Renomeia a pasta sem sobrescrever destino; devolve o caminho final.
 
     Destino igual à origem: nada a fazer. Destino existente vazio:
     remove e renomeia. Destino existente com conteúdo: NÃO mescla
     nem apaga -- mantém a origem e avisa (a qualidade real continua
     no resumo/sentinela; a pasta fica com o nome anterior).
+
+    Destino ancestral da origem (ex.: ``{album_title}/{bit_depth:02}``
+    provisório ``Álbum/[IN PROGRESS] 24``, final misto ``Álbum``) ou
+    descendente dela: troca via pasta temporária irmã, só quando a
+    cadeia entre os dois contém apenas a própria origem -- conteúdo
+    alheio no caminho recusa sem tocar em nada. Falha no meio tenta
+    restaurar a origem no lugar.
     """
     if not origem or not destino or os.path.abspath(origem) == os.path.abspath(destino):
         return origem
     if not os.path.isdir(origem):
         return origem
+    _origem_abs = os.path.abspath(origem)
+    _destino_abs = os.path.abspath(destino)
+    if raiz and os.path.abspath(str(raiz)) in (_origem_abs, _destino_abs):
+        # Template sem componente (ex.: {bit_depth} misto) põe o
+        # álbum na raiz da biblioteca: renomear a raiz inteira
+        # moveria os outros álbuns junto -- nunca.
+        ui.warn(
+            "Pasta é a raiz da biblioteca e não foi renomeada: "
+            f"{os.path.basename(origem) or origem} (mantida)"
+        )
+        return origem
+    _ancestral = _origem_abs.startswith(_destino_abs + os.sep)
+    _descendente = _destino_abs.startswith(_origem_abs + os.sep)
+    if _ancestral or _descendente:
+        return _renomear_pasta_aninhada(origem, destino, ancestral=_ancestral)
     if os.path.exists(destino):
         try:
             if os.path.isdir(destino) and not os.listdir(destino):
@@ -1037,11 +1183,18 @@ def _renomear_pasta_seguro(origem: str, destino: str) -> str:
     try:
         os.makedirs(os.path.dirname(destino) or ".", exist_ok=True)
         os.rename(origem, destino)
-        from qobuz_dl.auxiliares.plataforma import invalidar_cache_pasta
-
-        invalidar_cache_pasta(
-            os.path.dirname(origem), os.path.dirname(destino), origem, destino
-        )
+        # Destino irmão de um ancestral da origem (ex.: final
+        # [INCOMPLETE] ao lado de Álbum/, trabalho em Álbum/24):
+        # a cadeia que só continha a origem não fica vazia p/ trás.
+        _pai_destino = os.path.dirname(_destino_abs)
+        _nivel = os.path.dirname(_origem_abs)
+        while _nivel != _pai_destino and _nivel.startswith(_pai_destino + os.sep):
+            try:
+                os.rmdir(_nivel)
+            except OSError:
+                break
+            _nivel = os.path.dirname(_nivel)
+        _invalidar_cache_renomeio(origem, destino)
         return destino
     except OSError as e:
         ui.warn(f"Não foi possível corrigir o nome da pasta ({e})")
@@ -2184,7 +2337,11 @@ class Download:
                     if _estado_marcador_pasta(os.path.basename(_existente)) != "ok":
                         self.retomada_incompleta = True
                     working_dirn = await rodar(
-                        "escrita", _renomear_pasta_seguro, _existente, target_dirn
+                        "escrita",
+                        _renomear_pasta_seguro,
+                        _existente,
+                        target_dirn,
+                        raiz=str(self.path),
                     )
 
         try:
@@ -2399,8 +2556,10 @@ class Download:
                         )
                 return True
 
-            # Sem branco entre preparação (capa/booklet) e Baixando:
-            # respiro é só do painel, um antes/depois (renderer).
+            # Respiro do renderer #137: um branco entre a seção da
+            # preparação (Concluído do Digital Booklet) e o primeiro
+            # Baixando; nenhum branco entre blocos de faixa e painel
+            # com um branco antes/depois.
 
             semaphore, pipeline_ctx = build_slots(
                 active_workers, self.settings, parallel=is_parallel
@@ -2541,23 +2700,20 @@ class Download:
                     _origem_capa = await aguardar_capa_antes_audio(cover_task)
                     if _origem_capa is not None:
                         cover_source = _origem_capa
-                _gate_ordem = None
-                _token_ordem = None
-                if is_parallel:
-                    _gate_ordem, _token_ordem = ui.registrar_ordem_blocos(
-                        ui.index_from_meta(t, album_meta) or "" for t in album_tracks
-                    )
-                try:
-                    pending_results = await run_bounded(
-                        album_track_items,
-                        _bounded_process_track,
-                        limit=max(1, active_workers),
-                    )
-                    # Faixas que ainda estão no pós-processamento (pipeline).
-                    pending_results = await resolve_pending(pending_results)
-                finally:
-                    if _gate_ordem is not None:
-                        ui.encerrar_ordem_blocos(_gate_ordem, _token_ordem)
+                # Paralelo SEM ordenação/fila de exibição (renderer
+                # #137): Baixando/Concluído de cada faixa saem com
+                # flush à medida que acontecem, na ordem em que
+                # acontecerem entre faixas -- faixa travada não
+                # segura o terminal. Só a coerência da MESMA faixa
+                # é garantida (Baixando antes do Concluído). A
+                # ordenação por álbum continua só no `tags`.
+                pending_results = await run_bounded(
+                    album_track_items,
+                    _bounded_process_track,
+                    limit=max(1, active_workers),
+                )
+                # Faixas que ainda estão no pós-processamento (pipeline).
+                pending_results = await resolve_pending(pending_results)
                 for (idx, _track), result in zip(album_track_items, pending_results):
                     results[idx] = result
             except (KeyboardInterrupt, asyncio.CancelledError) as exc:
@@ -2799,25 +2955,41 @@ class Download:
                 else:
                     _destino_final = _renderizado
                 final_dirn = await rodar(
-                    "escrita", _renomear_pasta_seguro, working_dirn, _destino_final
+                    "escrita",
+                    _renomear_pasta_seguro,
+                    working_dirn,
+                    _destino_final,
+                    raiz=str(self.path),
                 )
                 if final_dirn == working_dirn and is_standard_album and not _completo:
                     # Destino corrigido ocupado: mantém o marcador
                     # [INCOMPLETE] no nome provisório, sem sobrescrever.
                     final_dirn = await rodar(
-                        "escrita", _renomear_pasta_seguro, working_dirn, incomplete_dirn
+                        "escrita",
+                        _renomear_pasta_seguro,
+                        working_dirn,
+                        incomplete_dirn,
+                        raiz=str(self.path),
                     )
                 elif final_dirn == working_dirn and is_standard_album and _completo:
                     # Correção de qualidade bloqueada (destino ocupado):
                     # finaliza no destino calculado sem o marcador de
                     # trabalho, em vez de deixar [IN PROGRESS] p/ trás.
                     final_dirn = await rodar(
-                        "escrita", _renomear_pasta_seguro, working_dirn, target_dirn
+                        "escrita",
+                        _renomear_pasta_seguro,
+                        working_dirn,
+                        target_dirn,
+                        raiz=str(self.path),
                     )
             elif is_standard_album and working_dirn == inprogress_dirn:
                 final_dirn = target_dirn if _completo else incomplete_dirn
                 final_dirn = await rodar(
-                    "escrita", _renomear_pasta_seguro, working_dirn, final_dirn
+                    "escrita",
+                    _renomear_pasta_seguro,
+                    working_dirn,
+                    final_dirn,
+                    raiz=str(self.path),
                 )
             dirn = final_dirn
 
@@ -3492,7 +3664,11 @@ class Download:
                             dirn = _existente
                         else:
                             dirn = await rodar(
-                                "escrita", _renomear_pasta_seguro, _existente, dirn
+                                "escrita",
+                                _renomear_pasta_seguro,
+                                _existente,
+                                dirn,
+                                raiz=str(self.path),
                             )
                 try:
                     await rodar("escrita", os.makedirs, dirn, exist_ok=True)
@@ -3701,8 +3877,9 @@ class Download:
                 if _origem_capa is not None:
                     cover_source = _origem_capa
 
-                # Faixa avulsa igual ao álbum: capa primeiro, sem
-                # branco entre preparação e Baixando (só painel respira).
+                # Faixa avulsa igual ao álbum: capa primeiro e o
+                # respiro de seção antes do primeiro Baixando
+                # (renderer #137; painel um antes/depois).
                 try:
                     success = await self._download_and_tag(
                         dirn,
@@ -3807,7 +3984,11 @@ class Download:
                             _dirn_real
                         ) != os.path.abspath(dirn):
                             _novo_dirn = await rodar(
-                                "escrita", _renomear_pasta_seguro, dirn, _dirn_real
+                                "escrita",
+                                _renomear_pasta_seguro,
+                                dirn,
+                                _dirn_real,
+                                raiz=str(self.path),
                             )
                             if _novo_dirn != dirn:
                                 _arquivo = getattr(self, "last_downloaded_file", None)
@@ -4173,7 +4354,7 @@ class Download:
         token = ui.set_track_index(
             ui.index_from_meta(track_meta, album_meta, display_index, display_total)
         )
-        view_token = ui.begin_track_view(parallel)
+        view_token = ui.begin_track_view(parallel, titulo=_get_title(track_meta))
         try:
             call_kwargs = dict(kwargs)
             call_kwargs.pop("_claimed", None)
@@ -5241,6 +5422,9 @@ class Download:
         qualities_to_try = tiers_para_tentar(
             self.quality, permitir_fallback=bool(self.downgrade_quality)
         )
+        # Fallback de qualidade só com setinha explícita + motivo
+        # (24b -> 16b): nunca descer de tier em silêncio.
+        _motivo_tier_anterior: list = []
         success = False
         final_fmt = int(self.quality)
         # Stream que realmente entregou (fallback incluído).
@@ -5424,8 +5608,11 @@ class Download:
 
             if attempt_fmt != int(self.quality):
                 ui.warn(
-                    "Nível pedido indisponível nesta tentativa: "
-                    f"tentando em {TIER_NAMES[attempt_fmt]}..."
+                    _aviso_fallback_qualidade(
+                        self.quality,
+                        attempt_fmt,
+                        _motivo_tier_anterior[-1] if _motivo_tier_anterior else None,
+                    )
                 )
 
             async def get_fresh_url(
@@ -5449,6 +5636,49 @@ class Download:
                 or track_url_dict.get("sample")
             )
 
+            def _fonte_url_fresca(
+                stream_inicial: Any, _get_fresh: Any = get_fresh_url
+            ) -> Any:
+                """Fonte de URL p/ o direto: 1ª tentativa usa o link já
+                sondado; cada retry pede LINK NOVO à API (URL fresca),
+                inclusive após HTTP 200 sem áudio (corpo vazio/nenhum
+                byte) -- repetir o mesmo link assinado não recupera.
+                ``holder["dict"]`` guarda o stream que entregou."""
+                holder: dict = {"dict": stream_inicial, "primeira": True}
+
+                async def _fonte() -> Any:
+                    if holder["primeira"]:
+                        holder["primeira"] = False
+                        return holder["dict"]["url"]
+                    renovado = await _get_fresh(force_segments=False)
+                    if renovado.get("sample") or not renovado.get("url"):
+                        raise RuntimeError("link novo sem áudio direto neste tier")
+                    holder["dict"] = renovado
+                    return renovado["url"]
+
+                return holder, _fonte  # noqa: B023 -- fábrica por tier, holder próprio
+
+            async def _baixar_segmentado(stream: Any) -> Any:
+                """Segmentado com link novo se vier 200 sem áudio."""
+
+                async def _baixar(descritor: Any) -> None:
+                    await tqdm_download_segments(
+                        descritor,
+                        filename,
+                        desc,
+                        is_parallel=is_parallel,
+                        session=self.http_session,
+                        segment_workers=getattr(self.settings, "segment_workers", None),
+                        position_pool=position_pool,
+                        progress_bar=getattr(self.settings, "progress_bar", True),
+                    )
+
+                return await _segmentado_com_link_novo(
+                    stream,
+                    _baixar,
+                    lambda: get_fresh_url(force_segments=True),
+                )
+
             async def _renovar_e_baixar(_fmt: Any = attempt_fmt) -> Any:
                 """Renova a URL reaproveitada UMA vez e tenta o direto de novo.
 
@@ -5468,21 +5698,10 @@ class Download:
                         # descartar a faixa como indisponível.
                         if "url_template" not in renovado:
                             return False
-                        await tqdm_download_segments(
-                            renovado,
-                            filename,
-                            desc,
-                            is_parallel=is_parallel,
-                            session=self.http_session,
-                            segment_workers=getattr(
-                                self.settings, "segment_workers", None
-                            ),
-                            position_pool=position_pool,
-                            progress_bar=getattr(self.settings, "progress_bar", True),
-                        )
-                        return renovado
+                        return await _baixar_segmentado(renovado)
+                    _holder_r, _fonte_r = _fonte_url_fresca(renovado)
                     await tqdm_download(
-                        renovado["url"],
+                        _fonte_r,
                         filename,
                         desc,
                         is_parallel=is_parallel,
@@ -5495,7 +5714,7 @@ class Download:
                         progress_bar=getattr(self.settings, "progress_bar", True),
                         retries=getattr(self.settings, "retries", 5),
                     )
-                    return renovado
+                    return _holder_r["dict"]
                 except (_PermanentDownloadError, LocalDownloadIOError):
                     raise
                 except Exception as renova_e:
@@ -5526,25 +5745,16 @@ class Download:
                     return False
 
                 if "url" not in fresh_track_dict and "url_template" in fresh_track_dict:
-                    await tqdm_download_segments(
-                        fresh_track_dict,
-                        filename,
-                        desc,
-                        is_parallel=is_parallel,
-                        session=self.http_session,
-                        segment_workers=getattr(self.settings, "segment_workers", None),
-                        position_pool=position_pool,
-                        progress_bar=getattr(self.settings, "progress_bar", True),
-                    )
+                    _stream_entregue = await _baixar_segmentado(fresh_track_dict)
                     success = True
                     final_fmt = attempt_fmt
-                    _stream_entregue = fresh_track_dict
                     break
 
                 if "url" in fresh_track_dict:
                     try:
+                        _holder, _fonte = _fonte_url_fresca(fresh_track_dict)
                         await tqdm_download(
-                            fresh_track_dict["url"],
+                            _fonte,
                             filename,
                             desc,
                             is_parallel=is_parallel,
@@ -5559,7 +5769,7 @@ class Download:
                         )
                         success = True
                         final_fmt = attempt_fmt
-                        _stream_entregue = fresh_track_dict
+                        _stream_entregue = _holder["dict"]
                         break
                     except _PermanentDownloadError as e:
                         if abort_event.is_set():
@@ -5648,23 +5858,11 @@ class Download:
 
                         if "url_template" in fresh_track_dict:
                             try:
-                                await tqdm_download_segments(
-                                    fresh_track_dict,
-                                    filename,
-                                    desc,
-                                    is_parallel=is_parallel,
-                                    session=self.http_session,
-                                    segment_workers=getattr(
-                                        self.settings, "segment_workers", None
-                                    ),
-                                    position_pool=position_pool,
-                                    progress_bar=getattr(
-                                        self.settings, "progress_bar", True
-                                    ),
+                                _stream_entregue = await _baixar_segmentado(
+                                    fresh_track_dict
                                 )
                                 success = True
                                 final_fmt = attempt_fmt
-                                _stream_entregue = fresh_track_dict
                                 break
                             except LocalDownloadIOError as seg_e:
                                 ui.error(
@@ -5686,11 +5884,15 @@ class Download:
                                     f"{TIER_NAMES.get(attempt_fmt, attempt_fmt)}: {seg_e}"
                                 )
                                 _anotar_motivo(seg_e)
+                                _motivo_tier_anterior.append(seg_e)
                                 continue
                         else:
                             ui.error(
                                 "Nenhum formato valido retornado pelo servidor "
                                 f"para o tier {TIER_NAMES.get(attempt_fmt, attempt_fmt)}."
+                            )
+                            _motivo_tier_anterior.append(
+                                "servidor sem formato válido neste tier"
                             )
                             continue
 
@@ -5717,6 +5919,7 @@ class Download:
                     f"Falha no tier {TIER_NAMES.get(attempt_fmt, attempt_fmt)}: {e}"
                 )
                 _anotar_motivo(e)
+                _motivo_tier_anterior.append(e)
                 continue
 
         if not success and not abort_event.is_set():
@@ -7022,6 +7225,25 @@ def _numero(valor: Any) -> float:
         return 0.0
 
 
+TIER_SETA = {27: "24b >96kHz", 7: "24b até 96kHz", 6: "16b/44.1kHz", 5: "MP3"}
+
+
+def _aviso_fallback_qualidade(pedido: Any, tentativa: Any, motivo: Any) -> str:
+    """Setinha explícita do fallback: ``24b -> 16b/44.1kHz (motivo)``.
+
+    Descer de tier nunca é silencioso: o aviso nomeia de onde para
+    onde e por quê (ex.: HTTP 200 sem áudio persistindo no tier
+    pedido, mesmo com link novo a cada retry).
+    """
+    motivo_curto = _motivo_curto_da_falha(motivo) if motivo else "tier anterior falhou"
+    return (
+        "Qualidade menor: "
+        f"{TIER_SETA.get(int(pedido), pedido)} -> "
+        f"{TIER_SETA.get(int(tentativa), tentativa)} "
+        f"({motivo_curto}); tentando..."
+    )
+
+
 def _motivo_curto_da_falha(exc: BaseException, limite: int = 70) -> str:
     """Só o último motivo da falha, sem o texto repetido das tentativas.
 
@@ -7744,6 +7966,24 @@ def _estimar_total_segmentos(n_segments: int, tamanhos: dict) -> int:
     return int(round(estimativa))
 
 
+async def _segmentado_com_link_novo(stream: Any, baixar: Any, renovar: Any) -> Any:
+    """Baixa segmentado; 200 sem áudio renova o descritor UMA vez.
+
+    O conjunto inteiro reinicia com o link novo do mesmo tier
+    (template/chave/segmentos coerentes entre si), em vez de repetir
+    o link que não entregou áudio. Devolve o stream que entregou.
+    """
+    try:
+        await baixar(stream)
+        return stream
+    except _SemAudioSegmento:
+        novo = await renovar()
+        if not isinstance(novo, dict) or "url_template" not in novo:
+            raise
+        await baixar(novo)
+        return novo
+
+
 async def tqdm_download_segments(
     track_url_dict: Any,
     fname: Any,
@@ -7874,7 +8114,12 @@ async def tqdm_download_segments(
             stop=stop_after_attempt(SEGMENTO_TENTATIVAS),
             wait=wait_exponential(multiplier=2, min=2, max=SEGMENTO_ESPERA_MAX_S),
             retry=retry_if_not_exception_type(
-                (KeyboardInterrupt, SystemExit, asyncio.CancelledError)
+                (
+                    KeyboardInterrupt,
+                    SystemExit,
+                    asyncio.CancelledError,
+                    _SemAudioSegmento,
+                )
             ),
             reraise=True,
         ):
@@ -7902,7 +8147,39 @@ async def tqdm_download_segments(
                     ),
                 ) as r:
                     r.raise_for_status()
-                    async for chunk in r.aiter_bytes(chunk_size=524288):
+                    # 200 sem áudio no segmento: teto p/ o primeiro
+                    # byte e corpo vazio viram falha NOMEADA dentro
+                    # da tentativa (tenacity retenta), nunca segmento
+                    # vazio seguindo p/ o decrypt/UUID.
+                    # Chunk pequeno: aiter_bytes agrega até chunk_size
+                    # -- com 512 KiB o teto mediria o bloco cheio, não
+                    # o primeiro byte, e conexão lenta mas entregando
+                    # áudio seria descartada como "sem áudio".
+                    _iter_seg = r.aiter_bytes(chunk_size=8192).__aiter__()
+                    try:
+                        _primeiro = await asyncio.wait_for(
+                            _iter_seg.__anext__(), SEGMENTO_PRIMEIRO_BYTE_S
+                        )
+                    except StopAsyncIteration:
+                        raise _SemAudioSegmento(
+                            f"HTTP {r.status_code} sem áudio no segmento "
+                            f"{seg_num} (corpo vazio)"
+                        ) from None
+                    except asyncio.TimeoutError:
+                        raise _SemAudioSegmento(
+                            f"HTTP {r.status_code} sem áudio no segmento "
+                            f"{seg_num}: nenhum byte em "
+                            f"{SEGMENTO_PRIMEIRO_BYTE_S:g}s"
+                        ) from None
+
+                    async def _chunks_segmento(
+                        _primeiro: Any = _primeiro, _iter_seg: Any = _iter_seg
+                    ) -> Any:
+                        yield _primeiro
+                        async for _chunk in _iter_seg:
+                            yield _chunk
+
+                    async for chunk in _chunks_segmento():
                         if abort_event.is_set():
                             return bytearray()
                         seg_data.extend(chunk)
@@ -7911,6 +8188,10 @@ async def tqdm_download_segments(
                             _barra_ref[0].somar(len(chunk))
                         _contar_bytes(len(chunk))
                         await rede.consumir(len(chunk))  # --limit-rate
+                if not seg_data and not abort_event.is_set():
+                    raise _SemAudioSegmento(
+                        f"HTTP 200 sem áudio no segmento {seg_num} (corpo vazio)"
+                    )
                 return seg_data
 
     async def write_segment_file(file: Any, data: bytes) -> None:

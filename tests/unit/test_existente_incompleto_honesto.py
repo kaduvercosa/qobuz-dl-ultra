@@ -133,18 +133,12 @@ def test_renderer_sem_branco_entre_faixas_e_painel_respira():
     assert com_painel.count("\n\n") == 1
 
 
-def test_gate_ordem_blocos():
-    gate, token = ui.registrar_ordem_blocos(["01/02", "02/02"])
-    emitidos = []
-    try:
-        gate.guardar("02/02", "[02/02] segunda", "\n", True)
-        gate.concluir("02/02", lambda texto, end, sempre: emitidos.append(texto))
-        assert emitidos == []
-        gate.guardar("01/02", "[01/02] primeira", "\n", True)
-        gate.concluir("01/02", lambda texto, end, sempre: emitidos.append(texto))
-    finally:
-        ui.encerrar_ordem_blocos(gate, token)
-    assert emitidos == ["[01/02] primeira", "[02/02] segunda"]
+def test_sem_gate_de_ordem_no_download():
+    # Renderer #137: download paralelo não tem gate/fila de
+    # exibição -- Baixando/Concluído saem à medida que acontecem.
+    # Ordenação por álbum continua só no `tags` (emissor ordenado).
+    assert not hasattr(ui, "registrar_ordem_blocos")
+    assert not hasattr(ui, "OrdemBlocos")
 
 
 def test_capa_candidata_nao_rebaixa(tmp_path):

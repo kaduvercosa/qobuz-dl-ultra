@@ -11,6 +11,7 @@ limpa o destino vazio. Paridade com o tidal-dl-ultra (PR #137).
 
 import json
 import os
+import pathlib
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -581,6 +582,108 @@ def test_multi_disco_qualidade_mista_uma_pasta_de_album(tmp_path, monkeypatch):
     album = albuns.pop()
     assert "24" in album and "96" in album and "16" in album and "44.1" in album
     assert os.path.isfile(os.path.join(album, "cover.jpg"))
+    assert not pasta.exists()
+
+
+def test_album_misto_uma_pasta_so_com_capa_e_booklet(tmp_path, monkeypatch):
+    # Álbum misto NÃO se divide por qualidade: uma pasta só preserva
+    # o álbum como unidade (ordem das faixas, capa e booklet
+    # juntos) e a etiqueta lista as qualidades reais sondadas sem
+    # prometer o teto da maior; dividir quebraria o álbum em pastas
+    # parciais, cada uma fingindo ser o álbum com parte das faixas.
+    from ultra_core.qualidade import QualidadeReal
+
+    mapa = {
+        "velha1.flac": {
+            **_attrs("Um", "01"),
+            "_qualidade_real": QualidadeReal(formato="FLAC", bits=24, taxa_hz=96000),
+        },
+        "velha2.flac": {
+            **_attrs("Dois", "02"),
+            "_qualidade_real": QualidadeReal(formato="FLAC", bits=16, taxa_hz=44100),
+        },
+    }
+    _metadata(monkeypatch, mapa)
+    raiz, pasta = _biblioteca(tmp_path)
+    (pasta / "cover.jpg").write_bytes(b"capa")
+    (pasta / "Digital Booklet.txt").write_text("booklet", encoding="utf-8")
+
+    resultado = _organizar(
+        raiz,
+        tmp_path,
+        folder_format="{album_artist}/{album_title} [{quality_tag}]",
+    )
+    assert resultado["errors"] == 0
+    # A barra da etiqueta sanitiza p/ ／ no componente da pasta.
+    destino = raiz / "Artista" / "Meu álbum [FLAC 24／96 · 16／44.1]"
+    assert (destino / "01 - Um.flac").is_file()
+    assert (destino / "02 - Dois.flac").is_file()
+    assert (destino / "cover.jpg").is_file()
+    assert (destino / "Digital Booklet.txt").is_file()
+    # Nenhuma pasta parcial por qualidade ao lado.
+    assert sorted(os.listdir(raiz / "Artista")) == [
+        "Meu álbum [FLAC 24／96 · 16／44.1]"
+    ]
+    assert not pasta.exists()
+
+
+def test_album_misto_sampling_rate_numerico_nao_bloqueia(tmp_path, monkeypatch):
+    # {sampling_rate:.1f} em álbum misto (sem taxa única) rende
+    # vazio e organiza; não bloqueia a pasta com ValueError.
+    from ultra_core.qualidade import QualidadeReal
+
+    mapa = {
+        "velha1.flac": {
+            **_attrs("Um", "01"),
+            "_qualidade_real": QualidadeReal(formato="FLAC", bits=24, taxa_hz=96000),
+        },
+        "velha2.flac": {
+            **_attrs("Dois", "02"),
+            "_qualidade_real": QualidadeReal(formato="FLAC", bits=16, taxa_hz=44100),
+        },
+    }
+    _metadata(monkeypatch, mapa)
+    raiz, pasta = _biblioteca(tmp_path)
+    resultado = _organizar(
+        raiz,
+        tmp_path,
+        folder_format="{album_artist}/{album_title} [{sampling_rate:.1f}]",
+    )
+    assert resultado["errors"] == 0
+    destino = pathlib.Path(_destino(resultado))
+    assert destino.parent == raiz / "Artista"
+    assert (destino / "01 - Um.flac").is_file()
+    assert (destino / "02 - Dois.flac").is_file()
+    assert not pasta.exists()
+
+
+def test_album_misto_bit_depth_numerico_sem_subpasta_zero(tmp_path, monkeypatch):
+    # {bit_depth:02} em álbum misto rende vazio e a parte some do
+    # caminho -- nunca subpasta "00" de qualidade fictícia.
+    from ultra_core.qualidade import QualidadeReal
+
+    mapa = {
+        "velha1.flac": {
+            **_attrs("Um", "01"),
+            "_qualidade_real": QualidadeReal(formato="FLAC", bits=24, taxa_hz=96000),
+        },
+        "velha2.flac": {
+            **_attrs("Dois", "02"),
+            "_qualidade_real": QualidadeReal(formato="FLAC", bits=16, taxa_hz=44100),
+        },
+    }
+    _metadata(monkeypatch, mapa)
+    raiz, pasta = _biblioteca(tmp_path)
+    resultado = _organizar(
+        raiz,
+        tmp_path,
+        folder_format="{album_artist}/{album_title}/{bit_depth:02}",
+    )
+    assert resultado["errors"] == 0
+    destino = raiz / "Artista" / "Meu álbum"
+    assert (destino / "01 - Um.flac").is_file()
+    assert (destino / "02 - Dois.flac").is_file()
+    assert not (destino / "00").exists()
     assert not pasta.exists()
 
 

@@ -34,8 +34,10 @@ def _imprimir(linhas):
 
 
 def _faixa(parallel, eventos, success=True):
-    tok = ui.begin_track_view(parallel)
+    tok = ui.begin_track_view(parallel, titulo=TIT)
     try:
+        # Fluxo real: Baixando sai na largada, antes dos ramos.
+        ui.progress("Em Progresso: " + TIT)
         _imprimir(ui.tagged_lines("search", "Procurando letras: " + TIT))
         ui.done(ui.tail("Audio", "57.4 MB " + "\u00b7" + " 3.7 s"))
         for kind, msg in eventos:
@@ -67,15 +69,19 @@ def test_sequencial_um_so_fechamento_na_ultima_linha(tela, nome):
     linhas = [ln for ln in tela if ln.strip()]
     fim = ui.tree_last()
     assert sum(fim in ln for ln in linhas) == 1
+    assert "Baixando" in linhas[0]
     assert fim in linhas[-1] and "Conclu" in linhas[-1]
-    assert all(ui.tree_mid() in ln for ln in linhas[:-1])
+    assert all(ui.tree_mid() in ln for ln in linhas[1:-1])
 
 
 @pytest.mark.parametrize("nome", CASOS)
 def test_paralelo_bloco_unico_com_um_fechamento(tela, nome):
     _faixa(True, CASOS[nome])
-    assert len(tela) == 1  # tudo numa escrita so'
-    linhas = tela[0].splitlines()
+    # Baixando na largada (flush imediato) + bloco de fechamento
+    # numa escrita só, sem segurar nem ordenar entre faixas.
+    assert len(tela) == 2
+    assert "Baixando" in tela[0]
+    linhas = tela[1].splitlines()
     fim = ui.tree_last()
     assert "Conclu" in linhas[0]
     # o ultimo ramo do bloco e' o unico └─ alem do titulo "Concluido"

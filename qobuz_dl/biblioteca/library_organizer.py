@@ -85,11 +85,13 @@ from qobuz_dl.playlists.playlist_links import (
 )
 from qobuz_dl.qualidade_real import (
     QualidadeReal,
-    agregar_qualidades,
+    agregado_de_arquivos,
     qualidade_de_registro,
+    qualidade_do_arquivo,
     valores_template_agregado,
     valores_template_faixa,
 )
+from qobuz_dl.tags.qualidade_real import vazio_para_campo
 
 logger = logging.getLogger(__name__)
 AUDIO_EXTENSIONS = (".flac", ".mp3")
@@ -544,6 +546,21 @@ def _audio_files(root: str, include_playlists: bool) -> list[str]:
     return sorted(found)
 
 
+def _formatar(template: str, attrs: dict[str, Any]) -> str:
+    """``str.format`` com campo vazio aceitando especificador numérico.
+
+    ``{sampling_rate:.1f}`` em álbum misto (sem taxa única) rende
+    vazio em vez de ``ValueError`` que bloqueava a pasta inteira;
+    placeholder desconhecido continua erro (KeyError).
+    """
+    return template.format(
+        **{
+            chave: vazio_para_campo(chave) if valor == "" else valor
+            for chave, valor in attrs.items()
+        }
+    )
+
+
 def _formatted_destinations(
     root: str,
     source: str,
@@ -562,10 +579,10 @@ def _formatted_destinations(
     # um placeholder desconhecido. Pasta usa o agregado do álbum;
     # faixa, a qualidade real dela.
     pasta_attrs = attrs_pasta if attrs_pasta is not None else attrs
-    folder_format.format(**pasta_attrs)
-    track_format.format(**attrs)
+    _formatar(folder_format, pasta_attrs)
+    _formatar(track_format, attrs)
     if multiple_disc_one_dir and _number(str(attrs.get("disc_count", ""))) > 1:
-        multiple_disc_track_format.format(**attrs)
+        _formatar(multiple_disc_track_format, attrs)
     # ``album_dir`` vem do cache por álbum do planejamento: sem ele,
     # cada faixa relistava a raiz da biblioteca dentro do
     # process_folder_format_with_subdirs (conferência de colisão).
@@ -599,7 +616,7 @@ def _formatted_destinations(
     attrs_sem_marcador["explicit"] = ""
     attrs_sem_marcador["ExplicitFlag"] = ""
     track_stem = _safe_stem(
-        track_stem_source.format(**attrs_sem_marcador), legacy_charmap
+        _formatar(track_stem_source, attrs_sem_marcador), legacy_charmap
     )
     if not track_stem:
         raise ValueError("o formato da faixa produziu um nome vazio")
@@ -1141,26 +1158,38 @@ def _plan_moves(
     audio = audio_real
 
     # Primeira passada: attrs de todas as faixas, para a pasta de
-    # cada álbum sair do AGREGADO real das faixas do álbum inteiro
-    # (misto [FLAC 24/192 · 24/96] numa pasta só, sem dividir — inclusive
-    # multi-disco com qualidades diferentes entre discos, devin PR #95).
+    # cada álbum sair do AGREGADO real sondado dos arquivos do
+    # álbum inteiro (cálculo do núcleo #137). Álbum misto NÃO se
+    # divide por qualidade: uma pasta só preserva o álbum como
+    # unidade -- ordem das faixas, capa e booklet juntos -- e a
+    # etiqueta da pasta lista as qualidades reais distintas
+    # (misto [FLAC 24/192 · 24/96]) sem prometer o teto da maior;
+    # dividir quebraria o álbum em pastas parciais, cada uma
+    # fingindo ser o álbum com só parte das faixas. Vale também
+    # multi-disco com qualidades diferentes entre discos (#95).
     _attrs_por_fonte: dict[str, dict[str, Any]] = {}
-    _qualidades_por_pasta: dict[str, list[Any]] = {}
+    _fontes_por_pasta: dict[str, list[str]] = {}
     for _fonte in audio:
+        _fontes_por_pasta.setdefault(raiz_por_fonte[_fonte], []).append(_fonte)
         try:
             _attrs = metadata_for_file(_fonte, artists_with_comma)
         except Exception:
-            # A segunda passada relê e registra o erro no plano;
-            # aqui só falta o agregado desta faixa.
+            # A segunda passada relê e registra o erro no plano; a
+            # sonda do agregado ainda tenta o arquivo direto.
             continue
         _attrs_por_fonte[key(_fonte)] = _attrs
-        _pasta_chave = raiz_por_fonte[_fonte]
-        _qualidades_por_pasta.setdefault(_pasta_chave, []).append(
-            _attrs.get("_qualidade_real")
-        )
+
+    def _sondar_organize(caminho: str) -> Any:
+        # Probe já feito na leitura de tags (sem reabrir o arquivo);
+        # fonte que falhou ali sonda o arquivo real agora.
+        attrs = _attrs_por_fonte.get(key(caminho))
+        if attrs is not None:
+            return attrs.get("_qualidade_real")
+        return qualidade_do_arquivo(caminho)
+
     _agregado_por_pasta = {
-        chave: agregar_qualidades(qualidades)
-        for chave, qualidades in _qualidades_por_pasta.items()
+        chave: agregado_de_arquivos(fontes, sondar=_sondar_organize)
+        for chave, fontes in _fontes_por_pasta.items()
     }
 
     for source in audio:
@@ -1190,7 +1219,7 @@ def _plan_moves(
             # Valida placeholder desconhecido antes do cache, com o
             # mesmo erro de antes (o process_folder sozinho só avisaria
             # e usaria o texto literal).
-            folder_format.format(**attrs_pasta)
+            _formatar(folder_format, attrs_pasta)
             _chave_pasta = (
                 root_key,
                 tuple((campo, repr(attrs_pasta.get(campo))) for campo in campos_pasta),

@@ -134,7 +134,8 @@ class TestAgregadoETemplates:
         valores = valores_template_faixa(Q96)
         assert valores["quality_tag"] == "FLAC 24/96"
         assert valores["bit_depth"] == 24
-        assert valores["sampling_rate"] == "96"
+        # Numérico (núcleo #137): {sampling_rate:.1f} funciona no template.
+        assert valores["sampling_rate"] == 96
         assert valores["quality"] == 7
 
 
@@ -197,6 +198,125 @@ class TestPasta:
             destino
         )
         assert destino.is_dir() and not origem.exists()
+
+    def test_renomeio_destino_ancestral_album_misto(self, tmp_path):
+        # {album_title}/{bit_depth:02}: provisório numerado, final
+        # misto sem profundidade = pasta pai da de trabalho.
+        origem = tmp_path / "Artista" / "Álbum" / "[IN PROGRESS] 24"
+        origem.mkdir(parents=True)
+        (origem / "01.flac").write_bytes(b"x")
+        destino = tmp_path / "Artista" / "Álbum"
+        resultado = downloader._renomear_pasta_seguro(str(origem), str(destino))
+        assert resultado == str(destino)
+        assert (destino / "01.flac").read_bytes() == b"x"
+        assert not origem.exists()
+        assert [p.name for p in (tmp_path / "Artista").iterdir()] == ["Álbum"]
+
+    def test_renomeio_ancestral_com_conteudo_alheio_recusa(self, tmp_path):
+        origem = tmp_path / "Álbum" / "[IN PROGRESS] 24"
+        origem.mkdir(parents=True)
+        (origem / "01.flac").write_bytes(b"x")
+        (tmp_path / "Álbum" / "16").mkdir()
+        destino = tmp_path / "Álbum"
+        assert downloader._renomear_pasta_seguro(str(origem), str(destino)) == str(
+            origem
+        )
+        assert (origem / "01.flac").exists()
+        assert (tmp_path / "Álbum" / "16").is_dir()
+
+    def test_renomeio_destino_descendente(self, tmp_path):
+        origem = tmp_path / "Álbum"
+        origem.mkdir()
+        (origem / "01.flac").write_bytes(b"x")
+        destino = origem / "24"
+        assert downloader._renomear_pasta_seguro(str(origem), str(destino)) == str(
+            destino
+        )
+        assert (destino / "01.flac").read_bytes() == b"x"
+
+    def test_renomeio_incomplete_nao_deixa_ancestral_vazio(self, tmp_path):
+        origem = tmp_path / "Artista" / "Álbum" / "[IN PROGRESS] 24"
+        origem.mkdir(parents=True)
+        (origem / "01.flac").write_bytes(b"x")
+        destino = tmp_path / "Artista" / "[INCOMPLETE] Álbum"
+        assert downloader._renomear_pasta_seguro(str(origem), str(destino)) == str(
+            destino
+        )
+        assert (destino / "01.flac").exists()
+        assert not (tmp_path / "Artista" / "Álbum").exists()
+
+    def test_renomeio_ancestral_falha_restaura_origem(self, tmp_path, monkeypatch):
+        origem = tmp_path / "Álbum" / "[IN PROGRESS] 24"
+        origem.mkdir(parents=True)
+        (origem / "01.flac").write_bytes(b"x")
+        destino = tmp_path / "Álbum"
+        _rename_real = downloader.os.rename
+        _chamadas = {"n": 0}
+
+        def _rename_falho(src, dst):
+            _chamadas["n"] += 1
+            if _chamadas["n"] == 2:
+                raise OSError("falha simulada")
+            return _rename_real(src, dst)
+
+        monkeypatch.setattr(downloader.os, "rename", _rename_falho)
+        assert downloader._renomear_pasta_seguro(str(origem), str(destino)) == str(
+            origem
+        )
+        assert (origem / "01.flac").read_bytes() == b"x"
+        assert [p.name for p in tmp_path.iterdir()] == ["Álbum"]
+
+    def test_renomeio_raiz_biblioteca_nunca_move(self, tmp_path):
+        # {bit_depth} misto: álbum na raiz; final uniforme não move
+        # a biblioteca inteira (outro álbum fica onde estava).
+        raiz = tmp_path / "Música"
+        (raiz / "Outro Álbum").mkdir(parents=True)
+        (raiz / "01.flac").write_bytes(b"x")
+        resultado = downloader._renomear_pasta_seguro(
+            str(raiz), str(raiz / "16"), raiz=str(raiz)
+        )
+        assert resultado == str(raiz)
+        assert (raiz / "Outro Álbum").is_dir()
+        assert (raiz / "01.flac").exists()
+        assert not (raiz / "16").exists()
+        # E o inverso: subpasta não vira a raiz.
+        origem = raiz / "24"
+        origem.mkdir()
+        assert downloader._renomear_pasta_seguro(
+            str(origem), str(raiz), raiz=str(raiz)
+        ) == str(origem)
+
+    def test_renomeio_descendente_falha_restaura_origem(self, tmp_path, monkeypatch):
+        origem = tmp_path / "Álbum"
+        origem.mkdir()
+        (origem / "01.flac").write_bytes(b"x")
+        destino = origem / "24"
+        _rename_real = downloader.os.rename
+        _chamadas = {"n": 0}
+
+        def _rename_falho(src, dst):
+            _chamadas["n"] += 1
+            if _chamadas["n"] == 2:
+                raise OSError("falha simulada")
+            return _rename_real(src, dst)
+
+        monkeypatch.setattr(downloader.os, "rename", _rename_falho)
+        assert downloader._renomear_pasta_seguro(str(origem), str(destino)) == str(
+            origem
+        )
+        assert (origem / "01.flac").read_bytes() == b"x"
+        assert [p.name for p in tmp_path.iterdir()] == ["Álbum"]
+
+    def test_renomeio_ancestral_nome_longo(self, tmp_path):
+        nome = "A" * 250
+        origem = tmp_path / nome / "[IN PROGRESS] 24"
+        origem.mkdir(parents=True)
+        (origem / "01.flac").write_bytes(b"x")
+        destino = tmp_path / nome
+        assert downloader._renomear_pasta_seguro(str(origem), str(destino)) == str(
+            destino
+        )
+        assert (destino / "01.flac").exists()
 
     def test_pasta_legada_unica_e_adotada(self, tmp_path):
         legada = tmp_path / "Album [FLAC 24]"
@@ -391,3 +511,18 @@ async def test_album_parcial_corrige_pasta(monkeypatch, tmp_path, no_http_sessio
     assert any("[INCOMPLETE]" in p and p.endswith("[FLAC 24／96]") for p in pastas), (
         pastas
     )
+
+
+def test_vazio_formatavel_preserva_preenchimento():
+    from qobuz_dl.tags.qualidade_real import VazioFormatavel
+
+    # Preenchimento que str vazia aceita vale; numérico rende vazio.
+    assert "{isrc:0>12}".format(isrc=VazioFormatavel()) == "000000000000"
+    assert "{sampling_rate:.1f}".format(sampling_rate=VazioFormatavel()) == ""
+
+
+def test_vazio_numerico_nao_vira_zero():
+    from qobuz_dl.tags.qualidade_real import vazio_para_campo
+
+    assert "{bit_depth:02}".format(bit_depth=vazio_para_campo("bit_depth")) == ""
+    assert "{isrc:0>12}".format(isrc=vazio_para_campo("isrc")) == "000000000000"
