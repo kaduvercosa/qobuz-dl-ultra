@@ -642,7 +642,7 @@ Você pode personalizar profundamente seu `config.ini` ou usar as flags CLI `-ff
 | `{album_title_base}` | Título do álbum base estritamente *sem* os detalhes da versão. | `Random Access Memories` |
 | `{track_title}` / `{tracktitle}` | Título da faixa (inclui versão, se presente). | `Get Lucky (Radio Edit)` |
 | `{track_title_base}` | Título da faixa base estritamente *sem* os detalhes da versão. | `Get Lucky` |
-| `{version}` / `{album_version}` | Apenas a string da versão. | `Deluxe` |
+| `{version}` / `{album_version}` | Apenas a string da versão. O padrão do nome da faixa é `{track_number}. {track_title_base} ({version}) {explicit}` (sem versão o `()` some, sufixo já no título não duplica, 🅴 por último; formato já salvo no `config.ini` é preservado como escrito). | `Deluxe` |
 | `{version_tag}` | Tag de versão inteligente (prepende um traço: ` - Deluxe`). Não deixa espaços de fuga se estiver vazio! | ` - Deluxe` |
 | **Números e Datas** | | |
 | `{track_number}` | O número da faixa (sempre acolchoado com zero inicial). | `08` |

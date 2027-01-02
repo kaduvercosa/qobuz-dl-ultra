@@ -210,6 +210,10 @@ _EXTRAS_QOBUZ: tuple[ChaveConfig, ...] = tuple(
     # do núcleo, mudando só default/completável/migração onde anotado.
     replace(_COMUNS["accent_color"], completavel=False),
     replace(_COMUNS["folder_format"], completavel=False),
+    # track_format: padrão novo com ({version}); núcleo antigo
+    # traz o template sem versão na chave comum e o completar
+    # gravaria o velho por cima do padrão local.
+    replace(_COMUNS["track_format"], padrao=DEFAULT_TRACK),
     replace(
         _COMUNS["multiple_disc_track_format"],
         padrao=DEFAULT_MULTIPLE_DISC_TRACK,

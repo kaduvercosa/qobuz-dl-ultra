@@ -997,12 +997,14 @@ def test_nucleo_arbitrado_sem_duplicar_nem_apagar_local():
     assert len(saida) == 1  # nada duplicou nem apagou a local
     espera.concluir()
     assert saida[-1] == "\r\033[K"
-    # Sem espera local: núcleo dono do slot, branco só antes.
+    # Sem espera local: núcleo dono do slot já limpo (branco que a
+    # viva local deixou) -- sem segundo branco antes dele.
     vigia._escrever_do_nucleo("\n\r\033[K[*] Aguardando: MusicBrainz · 5s")
     vigia._escrever_do_nucleo("\r\033[K[*] Aguardando: MusicBrainz · 6s")
     vigia._escrever_do_nucleo("\r\033[K\n")
-    assert saida[-3].startswith("\n\r\033[K[*] ")
+    assert saida[-3].startswith("\r\033[K[*] ")
     assert saida[-2].startswith("\r\033[K[*] ")
+    assert "\n\n" not in "".join(saida)
     assert saida[-1] == "\r\033[K"
     # Permanente do núcleo sem espera local sai uma vez, arbitrada.
     vigia._escrever_do_nucleo("[!] Aguardando: MusicBrainz · 30s\n")

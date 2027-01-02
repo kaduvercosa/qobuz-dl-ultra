@@ -129,16 +129,84 @@ def titulo_com_marcador(texto: Any, explicito: Optional[bool]) -> str:
     return bruto
 
 
+def versao_sem_envoltorio(versao: Any) -> str:
+    """Versão limpa p/ ``({version})``: ``"(Remix)"`` vira ``Remix``."""
+    texto = sem_marcadores(versao).strip()
+    if len(texto) >= 2 and (
+        (texto.startswith("(") and texto.endswith(")"))
+        or (texto.startswith("[") and texto.endswith("]"))
+    ):
+        texto = texto[1:-1].strip()
+    return texto
+
+
+def titulo_ja_traz_versao(titulo: Any, versao: Any) -> bool:
+    """O título já termina com a versão como sufixo explícito?
+
+    Só sufixo delimitado conta -- ``(Remix)``, ``[Remix]``,
+    ``- Remix``/``– Remix``/``— Remix`` no fim (caixa ignorada).
+    Palavra solta não é versão: ``Live Forever`` com versão
+    ``Live`` continua ganhando o ``(Live)`` do padrão.
+    """
+    texto = sem_marcadores(titulo).strip()
+    alvo = versao_sem_envoltorio(versao)
+    if not texto or not alvo:
+        return False
+    baixo, alvo_baixo = texto.lower(), alvo.lower()
+    return any(
+        baixo.endswith(sufixo)
+        for sufixo in (
+            f"({alvo_baixo})",
+            f"[{alvo_baixo}]",
+            f"- {alvo_baixo}",
+            f"– {alvo_baixo}",
+            f"— {alvo_baixo}",
+        )
+    )
+
+
+def separar_versao_titulo(titulo: Any, versao: Any = None) -> tuple[str, str]:
+    """``(base, versão)`` sem duplicar sufixo explícito.
+
+    Com versão conhecida: sufixo igual no título sai da base e a
+    versão volta uma vez (``Song (Live)`` + ``Live`` ->
+    ``("Song", "Live")``; ``Live Forever`` + ``Live`` mantém os
+    dois). Sem versão conhecida (organize sem tag VERSION):
+    extrai o sufixo entre parênteses/colchetes do TITLE.
+    """
+    base = sem_marcadores(titulo).strip()
+    conhecida = versao_sem_envoltorio(versao)
+    if conhecida:
+        if titulo_ja_traz_versao(base, conhecida):
+            padrao = re.compile(
+                r"\s*(?:\("
+                + re.escape(conhecida)
+                + r"\)|\["
+                + re.escape(conhecida)
+                + r"\]|[-–—]\s*"
+                + re.escape(conhecida)
+                + r")\s*$",
+                re.IGNORECASE,
+            )
+            base = padrao.sub("", base).rstrip()
+        return base, conhecida
+    achado = re.match(r"^(.*\S)\s*[\(\[]([^\(\)\[\]]+)[\)\]]\s*$", base)
+    if achado:
+        return achado.group(1).rstrip(), achado.group(2).strip()
+    return base, ""
+
+
 def titulo_versao_canonico(titulo: Any, versao: Any, explicito: Optional[bool]) -> str:
     """``Título (Versão) 🅴``: marcador da API sai da base, um só no fim.
 
-    A versão só entra se ainda não estiver no título (mesma regra de
-    ``_get_title_with_version``/``_get_title``); marcador colado na
-    versão também não duplica.
+    A versão só entra se ainda não for sufixo explícito do título
+    (``Live Forever`` + ``Live`` ganha ``(Live)``; ``Song (Live)``
+    + ``Live`` não duplica); marcador colado na versão também não
+    duplica e o 🅴 é o último token.
     """
     base = sem_marcadores(titulo)
-    versao_limpa = sem_marcadores(versao)
-    if versao_limpa and versao_limpa.lower() not in base.lower():
+    versao_limpa = versao_sem_envoltorio(versao)
+    if versao_limpa and not titulo_ja_traz_versao(base, versao_limpa):
         base = f"{base} ({versao_limpa})" if base else f"({versao_limpa})"
     return titulo_com_marcador(base, explicito)
 
@@ -370,11 +438,14 @@ __all__ = [
     "normalizar_isrc",
     "renomear_para_destino",
     "renomear_so_marcador",
+    "separar_versao_titulo",
     "sem_marcador_final",
     "sem_marcadores",
     "stem_com_marcador",
     "tem_marcador",
     "tem_marcador_final",
     "titulo_com_marcador",
+    "titulo_ja_traz_versao",
+    "versao_sem_envoltorio",
     "titulo_versao_canonico",
 ]

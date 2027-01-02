@@ -214,6 +214,15 @@ def _terminal_vivo() -> bool:
     return _eh_ios()
 
 
+def terminal_vivo() -> bool:
+    """Há terminal p/ linha transitória no stderr (ver ``_terminal_vivo``).
+
+    stdout redirecionado + stderr TTY: a viva vive no stderr.
+    Sem TTY nenhum (pipe/log): nada de transitória, só permanente.
+    """
+    return _terminal_vivo()
+
+
 def _largura_celulas(texto: str) -> int:
     """Largura visível aproximada (CJK=2, combinante=0), sem ANSI."""
     total = 0
@@ -234,8 +243,20 @@ __all__ = [
     "EsperaDemora",
     "EventoDemora",
     "VigiaDemora",
+    "assumir_linha_viva",
+    "barra_ativa",
+    "branco_ja_impresso",
     "configurar_demora",
+    "definir_barra_ativa",
     "definir_etapa_ativa",
+    "dono_linha_viva",
+    "estado_linha_viva",
+    "marcar_barra_ativa",
+    "registrar_saida_externa",
+    "registrar_saida_permanente",
+    "reiniciar_linha_viva",
+    "sincronizar_respiro",
+    "terminal_vivo",
     "dormir_async",
     "dormir_sync",
     "formatar_espera",
@@ -354,6 +375,10 @@ class ConfigDemora:
     # a demora genérica não disputa o slot enquanto ela está na
     # tela (espera do usuário, ex. validade do login, ainda mostra).
     etapa_ativa: bool = False
+    # Barra tqdm visível dona da linha transitória: a viva da
+    # demora e o step_inline calam (o aviso de stall é o postfix
+    # da própria barra, ``sem dados há Xs``).
+    barra_ativa: bool = False
     escrever: Callable[[str], None] | None = None  # None = stderr
     eventos: Callable[[dict[str, Any]], None] | None = None
     relogio: Callable[[], float] = time.monotonic
@@ -517,9 +542,20 @@ class VigiaDemora:
         self._historico: list[_Registro] = []  # esperas >= permanente
         self._duracoes: list[float] = []
         self._linha_viva = False
-        # Dono do slot transitório único: "" | "local" | "nucleo".
-        # Só quem é dono apaga; redesenho troca o texto no lugar.
+        # Dono do slot transitório único: "" | "local" | "nucleo" |
+        # "etapa". Só quem é dono apaga; redesenho troca o texto
+        # no lugar.
         self._slot_dono = ""
+        # Estado da tela p/ o respiro exato (mesmo contrato do
+        # núcleo): "desconhecido" (nada registrado), "conteudo"/
+        # "branco"/"parcial" (última saída permanente), "viva"
+        # (slot ocupado), "slot_limpo" (slot apagado no lugar, o
+        # branco antes dele já existe) e "demora_permanente".
+        # Painel que já deixou um branco registra "branco" e a
+        # viva seguinte não soma o segundo branco.
+        self._estado_tela = "desconhecido"
+        self._em_bloco = False
+        self._barras_ativas = 0
         self._ultima_viva_em = 0.0
         self._ultimo_permanente_em: float | None = None
         self._tarefa: asyncio.Task[None] | None = None
@@ -531,10 +567,13 @@ class VigiaDemora:
         return float(self.config.relogio())
 
     def _largura(self) -> int:
+        # Piso 8 (igual ao núcleo): piso maior que a janela estreita
+        # quebra a viva na última coluna e cada redesenho vira
+        # permanente repetida.
         if self.config.largura:
-            return max(20, int(self.config.largura))
+            return max(8, int(self.config.largura))
         try:
-            return max(20, shutil.get_terminal_size().columns)
+            return max(8, shutil.get_terminal_size().columns)
         except Exception:
             return 80
 
@@ -567,6 +606,142 @@ class VigiaDemora:
         if self.config.ativo and self.config.eventos is not None:
             with contextlib.suppress(Exception):
                 self.config.eventos(evento.como_dict())
+
+    # -- respiro/slot único (contrato do núcleo, ponte local) -------------
+    def estado_linha_viva(self) -> str:
+        """Estado da tela p/ o respiro (ver ``_estado_tela`` no init)."""
+        return self._estado_tela
+
+    def branco_ja_impresso(self) -> bool:
+        """Já há um branco antes do próximo slot/permanente?
+
+        ``True`` com branco impresso (painel), slot limpo ou viva
+        ocupando o slot: quem desenha a seguir não soma o segundo
+        branco.
+        """
+        return self._estado_tela in ("branco", "slot_limpo", "viva")
+
+    def registrar_saida_permanente(
+        self, *, ultima_vazia: bool, parcial: bool = False, em_bloco: bool = False
+    ) -> None:
+        """Registra a última saída permanente (respiro do próximo slot).
+
+        ``em_bloco``: permanente de bloco aberto (faixa
+        ``Baixando``...``Concluído``); a próxima viva nasce colada,
+        sem branco interno. Painel/resumo que deixa um branco
+        depois registra ``ultima_vazia=True`` e a viva seguinte
+        ocupa a linha desse branco, sem segundo branco.
+        """
+        self._em_bloco = bool(em_bloco)
+        if parcial:
+            self._estado_tela = "parcial"
+        elif ultima_vazia:
+            self._estado_tela = "branco"
+        else:
+            self._estado_tela = "conteudo"
+        self._slot_dono = ""
+        self._linha_viva = False
+        self.config.etapa_ativa = False
+
+    def sincronizar_respiro(
+        self, *, branco_impresso: bool | None = None, em_bloco: bool | None = None
+    ) -> bool:
+        """Sincroniza o respiro com saída impressa fora da demora.
+
+        Quem imprime painel fora do renderer chama logo após
+        imprimir: ``branco_impresso=True`` registra o branco já na
+        tela (a viva seguinte não soma outro), ``False`` registra
+        conteúdo colado (a viva abre o branco exato, fora de
+        bloco). ``None`` só consulta. Não escreve nada.
+        """
+        if em_bloco is not None:
+            self._em_bloco = bool(em_bloco)
+        if branco_impresso is not None and self._estado_tela not in (
+            "viva",
+            "slot_limpo",
+        ):
+            self.registrar_saida_permanente(
+                ultima_vazia=bool(branco_impresso), em_bloco=self._em_bloco
+            )
+        return self.branco_ja_impresso()
+
+    def registrar_saida_externa(
+        self, texto: object = "", *, fim: str = "\n", em_bloco: bool | None = None
+    ) -> bool:
+        """Registra texto impresso fora da demora; devolve o branco."""
+        bruto = str(texto or "") + fim
+        if em_bloco is not None:
+            self._em_bloco = bool(em_bloco)
+        if self._estado_tela in ("viva", "slot_limpo"):
+            return self.branco_ja_impresso()
+        parcial = not bruto.endswith("\n") and bool(bruto.strip())
+        ultima_vazia = bruto.endswith("\n\n") or (not bruto.strip() and "\n" in bruto)
+        self.registrar_saida_permanente(
+            ultima_vazia=ultima_vazia, parcial=parcial, em_bloco=self._em_bloco
+        )
+        return self.branco_ja_impresso()
+
+    def assumir_linha_viva(
+        self, dono: str = "etapa", *, em_bloco: bool | None = None
+    ) -> str:
+        """Ocupa o slot vivo e devolve o prefixo a escrever antes do texto.
+
+        Branco já impresso/slot ocupado ou limpo: prefixo só apaga
+        no lugar. Conteúdo colado fora de bloco: um ``\\n`` abre o
+        branco exato. Em bloco aberto: colada na linha seguinte,
+        sem branco interno. Parcial: termina a linha (e abre o
+        branco fora de bloco).
+        """
+        if em_bloco is not None:
+            self._em_bloco = bool(em_bloco)
+        if self._estado_tela in ("viva", "slot_limpo", "branco"):
+            prefixo = "\r\033[K"
+        elif self._estado_tela == "parcial":
+            prefixo = "\n\r\033[K" if self._em_bloco else "\n\n\r\033[K"
+        elif self._em_bloco and self._estado_tela in (
+            "conteudo",
+            "demora_permanente",
+        ):
+            prefixo = "\r\033[K"
+        else:  # conteudo, demora_permanente, desconhecido
+            prefixo = "\n\r\033[K"
+        self._slot_dono = dono
+        self._estado_tela = "viva"
+        self._linha_viva = dono == "local"
+        if dono == "etapa":
+            self.config.etapa_ativa = True
+        elif dono in ("local", "nucleo"):
+            self.config.etapa_ativa = False
+        return prefixo
+
+    def reiniciar_linha_viva(self) -> None:
+        """Esquece slot/estado da tela (boot novo no mesmo processo)."""
+        self._linha_viva = False
+        self._slot_dono = ""
+        self._estado_tela = "desconhecido"
+        self._em_bloco = False
+        self._ultima_viva_em = 0.0
+        self.config.etapa_ativa = False
+
+    def definir_barra_ativa(self, ativa: bool) -> bool:
+        """Barra tqdm visível: viva/step_inline calam, postfix avisa.
+
+        Contador (barras aninhadas/paralelas não desligam a
+        supressão da outra). Ao ligar, a viva na tela some no
+        lugar p/ a barra nascer limpa.
+        """
+        if ativa:
+            self._barras_ativas += 1
+        else:
+            self._barras_ativas = max(0, self._barras_ativas - 1)
+        self.config.barra_ativa = self._barras_ativas > 0
+        if self.config.barra_ativa:
+            self._limpar_slot()
+        return self.config.barra_ativa
+
+    def barra_ativa(self) -> bool:
+        """Barra tqdm visível neste instante (suprime a transitória)."""
+        return bool(self.config.barra_ativa or self._barras_ativas)
 
     # -- registro ---------------------------------------------------------
     def iniciar(
@@ -727,12 +902,12 @@ class VigiaDemora:
         # o "\r" seguinte cai na linha de baixo e cada redesenho
         # vira permanente repetida. O prefixo conta na largura e
         # os segmentos do meio cedem antes do tempo do fim.
-        limite = max(1, self._largura() - 1)
+        limite = max(8, self._largura() - 1)  # células, piso 8
         sep = " · " if self._unicode() else " | "
         # Rótulo gigante (servidor de webhook em tela estreita)
         # também cede: sem teto ele sozinho quebra a linha e o
         # redesenho só limpa a última linha física.
-        teto_rotulo = max(8, limite - 8)
+        teto_rotulo = max(4, limite - 8)
         if _largura_celulas(rotulo) > teto_rotulo:
             reticencias = "…" if self._unicode() else "."
             sufixo = ": " if rotulo.endswith(": ") else " "
@@ -774,21 +949,24 @@ class VigiaDemora:
         return f"{rotulo}{resto}"
 
     def _desenhar_viva(self, linha: str, dono: str) -> None:
-        """Desenha no slot único: branco antes só na primeira vez.
+        """Desenha no slot único com o respiro sincronizado.
 
-        Redesenho (mesmo dono ou troca de dono) sobrescreve a mesma
-        linha física com ``\r`` -- sem salto, sem apagar a tela e
-        sem uma segunda linha transitória embaixo.
+        Branco antes só sem branco prévio e fora de bloco: painel
+        que já deixou o branco (``registrar_saida_permanente``/
+        ``sincronizar_respiro``) não ganha o segundo, bloco aberto
+        nasce colado e redesenho/troca de dono sobrescreve a mesma
+        linha física. Barra tqdm ativa: nada de transitória (o
+        postfix da barra é o aviso).
         """
-        prefixo = "" if self._slot_dono else "\n"
+        if self.barra_ativa():
+            return
         if self.config.etapa_ativa and not self._slot_dono:
-            # Substitui a etapa inline na mesma linha física: o
-            # branco antes já é o dela, sem segunda linha embaixo.
-            prefixo = ""
-            self.config.etapa_ativa = False
-        self._escrever(prefixo + "\r\033[K" + linha)
-        self._slot_dono = dono
-        self._linha_viva = dono == "local"
+            # Etapa inline na tela sem slot registrado (ponte
+            # antiga): substitui na mesma linha física.
+            self._estado_tela = "viva"
+            self._slot_dono = "etapa"
+        prefixo = self.assumir_linha_viva(dono)
+        self._escrever(prefixo + linha)
 
     def _limpar_slot(self, dono: str | None = None, *, avancar: bool = False) -> bool:
         """Apaga o slot no lugar, sem avançar de linha.
@@ -805,8 +983,14 @@ class VigiaDemora:
                 self._linha_viva = False
             return False
         era_nucleo = self._slot_dono == "nucleo"
+        if self._slot_dono == "etapa":
+            self.config.etapa_ativa = False
         self._slot_dono = ""
         self._linha_viva = False
+        # Slot apagado no lugar: o branco antes dele já existe e a
+        # permanente/viva seguinte ocupa a mesma linha. Avançando,
+        # fica a linha em branco e o cursor na seguinte.
+        self._estado_tela = "branco" if avancar else "slot_limpo"
         # Redesenho imediato no próximo tick: quem limpa p/ imprimir
         # linha permanente não pode deixar a espera muda por ~1 s.
         self._ultima_viva_em = 0.0
@@ -857,6 +1041,11 @@ class VigiaDemora:
             self._escrever("\r\033[K")
             self.config.etapa_ativa = False
         self._escrever(linha + "\n")
+        # Permanente na mesma linha do slot: conteúdo colado p/ a
+        # próxima viva (branco exato fora de bloco, colada dentro).
+        self._estado_tela = "demora_permanente"
+        self._slot_dono = ""
+        self._linha_viva = False
 
     def _escrever_do_nucleo(self, texto: str) -> None:
         """Saída do vigia do núcleo arbitrada pelo slot único.
@@ -1054,6 +1243,8 @@ class VigiaDemora:
                     )
                 )
             return
+        if self.barra_ativa():
+            return  # barra tqdm dona da linha; stall é o postfix dela
         if not self._tty():
             return  # pipe/log: só permanentes, sem transitória nem ANSI
         if instante - self._ultima_viva_em < 0.9 and self._linha_viva:
@@ -1296,6 +1487,7 @@ def configurar_demora(**kwargs: Any) -> VigiaDemora:
             "ativo",
             "escrever",
             "eventos",
+            "barra_ativa",
         )
         if hasattr(vigia.config, chave)
     }
@@ -1329,8 +1521,18 @@ def _sincronizar_nucleo(kwargs: dict[str, Any]) -> None:
             "ativo",
             "escrever",
             "eventos",
+            "barra_ativa",
         }
     }
+    # Núcleo antigo sem barra_ativa no ConfigDemora rejeitaria a
+    # sincronização inteira: só manda o que ele declara.
+    if "barra_ativa" in aceitos:
+        vigia_nucleo = getattr(modulo, "vigia_padrao", None)
+        config_nucleo = (
+            getattr(vigia_nucleo(), "config", None) if callable(vigia_nucleo) else None
+        )
+        if not hasattr(config_nucleo, "barra_ativa"):
+            aceitos.pop("barra_ativa")
     if aceitos.get("ativo") is False:
         # Núcleo emite fechamento sem consultar ativo: sem callback.
         aceitos["eventos"] = None
@@ -1492,7 +1694,115 @@ def dono_linha_viva() -> str:
 
 def definir_etapa_ativa(ativa: bool) -> None:
     """Etapa inline da UI dona (ou não) da linha transitória única."""
-    vigia_padrao().config.etapa_ativa = bool(ativa)
+    vigia = vigia_padrao()
+    vigia.config.etapa_ativa = bool(ativa)
+    if not ativa and vigia._slot_dono == "etapa":
+        vigia._slot_dono = ""
+        vigia._estado_tela = "slot_limpo"
+
+
+def _repassar_nucleo(nome: str, *args: Any, **kwargs: Any) -> None:
+    """Mesmo respiro/barra no vigia do núcleo, se ele declarar a API.
+
+    Núcleo publicado antigo não tem ``sincronizar_respiro``/
+    ``definir_barra_ativa``: ``getattr`` e a ponte local manda
+    sozinha, sem depender de API que ainda não existe.
+    """
+    modulo = globals().get("_nucleo_demora")
+    funcao = getattr(modulo, nome, None)
+    if callable(funcao):
+        with contextlib.suppress(Exception):
+            funcao(*args, **kwargs)
+
+
+def estado_linha_viva() -> str:
+    """Estado da tela do vigia padrão (respiro da linha viva)."""
+    return vigia_padrao().estado_linha_viva()
+
+
+def branco_ja_impresso() -> bool:
+    """Já há branco antes do próximo slot/permanente no vigia padrão?"""
+    return vigia_padrao().branco_ja_impresso()
+
+
+def registrar_saida_permanente(
+    *, ultima_vazia: bool, parcial: bool = False, em_bloco: bool = False
+) -> None:
+    """Registra a última saída permanente (painel deixa 1 branco)."""
+    vigia_padrao().registrar_saida_permanente(
+        ultima_vazia=ultima_vazia, parcial=parcial, em_bloco=em_bloco
+    )
+    _repassar_nucleo(
+        "registrar_saida_permanente",
+        ultima_vazia=ultima_vazia,
+        parcial=parcial,
+        em_bloco=em_bloco,
+    )
+
+
+def sincronizar_respiro(
+    *, branco_impresso: bool | None = None, em_bloco: bool | None = None
+) -> bool:
+    """Sincroniza painel->demora: viva só prefixa sem branco prévio."""
+    resultado = vigia_padrao().sincronizar_respiro(
+        branco_impresso=branco_impresso, em_bloco=em_bloco
+    )
+    _repassar_nucleo(
+        "sincronizar_respiro", branco_impresso=branco_impresso, em_bloco=em_bloco
+    )
+    return resultado
+
+
+def registrar_saida_externa(
+    texto: object = "", *, fim: str = "\n", em_bloco: bool | None = None
+) -> bool:
+    """Registra texto impresso fora da demora no vigia padrão."""
+    resultado = vigia_padrao().registrar_saida_externa(
+        texto, fim=fim, em_bloco=em_bloco
+    )
+    _repassar_nucleo("registrar_saida_externa", texto, fim=fim, em_bloco=em_bloco)
+    return resultado
+
+
+def assumir_linha_viva(dono: str = "etapa", *, em_bloco: bool | None = None) -> str:
+    """Ocupa o slot vivo do vigia padrão; devolve o prefixo."""
+    return vigia_padrao().assumir_linha_viva(dono, em_bloco=em_bloco)
+
+
+def reiniciar_linha_viva() -> None:
+    """Esquece slot/estado da tela do vigia padrão."""
+    vigia_padrao().reiniciar_linha_viva()
+    _repassar_nucleo("reiniciar_linha_viva")
+
+
+def barra_ativa() -> bool:
+    """Barra tqdm visível: viva/step_inline suprimidos."""
+    return vigia_padrao().barra_ativa()
+
+
+def definir_barra_ativa(ativa: bool) -> bool:
+    """Marca barra tqdm visível (ou não) no vigia padrão e no núcleo."""
+    resultado = vigia_padrao().definir_barra_ativa(bool(ativa))
+    _repassar_nucleo("definir_barra_ativa", bool(ativa))
+    if not callable(
+        getattr(globals().get("_nucleo_demora"), "definir_barra_ativa", None)
+    ):
+        # Núcleo sem a API: a config dele (se declarar o campo)
+        # recebe o efetivo pela sincronização comum.
+        _sincronizar_nucleo({"barra_ativa": resultado})
+    return resultado
+
+
+@contextlib.contextmanager
+def marcar_barra_ativa(ativa: bool = True) -> Iterator[None]:
+    """Barra tqdm visível durante o bloco (desmarca ao sair)."""
+    if ativa:
+        definir_barra_ativa(True)
+    try:
+        yield
+    finally:
+        if ativa:
+            definir_barra_ativa(False)
 
 
 def resumo_esperas() -> list[str]:

@@ -325,6 +325,9 @@ class EstadoUI:
     ui_mode: str | None = None
     layout_interativo: str = "auto"
     pending_status: bool = False
+    # Etapa viva no stderr (stdout redirecionado, stderr TTY):
+    # limpar/apagar vai p/ o mesmo fluxo onde ela nasceu.
+    pending_stderr: bool = False
     ultima_linha_vazia: bool = False
     # Já saiu alguma linha: a linha viva (etapa/demora) só ganha o
     # branco antes se há saída acima dela, nunca no topo da tela.
@@ -839,11 +842,25 @@ class _TerminalQobuz(TerminalUI):
                     self.limpar_linha_viva()
                 self._viva_faixa_ativa_ponte = False
         super().end_track_view(token)
+        if not self._faixas_ponte:
+            # Bloco fechado: respiro volta a ser entre blocos.
+            _mod = sys.modules.get("qobuz_dl.auxiliares.demora")
+            _sync = getattr(_mod, "sincronizar_respiro", None) if _mod else None
+            if callable(_sync):
+                _sync(em_bloco=False)
 
     def suporta_linha_viva(self) -> bool:
         # a-Shell/iOS: stdout pode não ser TTY e mesmo assim a viva
-        # desenha (mesma regra da etapa inline daqui).
-        return bool(globals()["_status_inline_supported"]())
+        # desenha; stdout redirecionado + stderr TTY: viva no
+        # stderr. Sem TTY nenhum: nada de transitória.
+        if globals()["_status_inline_supported"]():
+            return True
+        try:
+            from qobuz_dl.auxiliares.demora import terminal_vivo
+
+            return bool(terminal_vivo())
+        except Exception:
+            return False
 
     def limpar_linha_viva(self) -> None:
         """Apaga o slot vivo (etapa/demora) sem avançar linha."""
@@ -1132,6 +1149,23 @@ class _TerminalQobuz(TerminalUI):
             # daqui (linha viva não reseta o próprio relógio).
             self._ultima_permanente_em = self.relogio()
         self._viva_faixa_ativa_ponte = False
+        # Sincroniza painel->demora: saída permanente (painel com
+        # um branco depois incluso) registra o respiro e a viva
+        # seguinte só prefixa branco sem branco prévio/fora de
+        # bloco -- nunca dois brancos. Núcleo novo recebe o mesmo
+        # registro pela ponte da demora (getattr lá).
+        try:
+            from qobuz_dl.auxiliares import demora as _demora
+
+            _demora.registrar_saida_permanente(
+                ultima_vazia=self._ultima_linha_vazia,
+                parcial=self._ultima_parcial_ponte,
+                em_bloco=bool(
+                    self._vista.get() is not None or self._em_bloco_aberto_local()
+                ),
+            )
+        except Exception:
+            pass
 
     def _em_bloco_aberto_local(self) -> bool:
         metodo = getattr(super(), "_em_bloco_aberto", None)
@@ -1270,16 +1304,19 @@ class _TerminalQobuz(TerminalUI):
         # mesma linha, sem ``\n`` extra nem branco dentro do bloco;
         # respiro só entre blocos/painel, pelo separador.
         mod_viva = sys.modules.get("qobuz_dl.auxiliares.demora")
-        viva_na_tela = bool(mod_viva is not None and mod_viva.tem_linha_viva())
+        _dono = getattr(mod_viva, "dono_linha_viva", None) if mod_viva else None
+        viva_na_tela = bool(callable(_dono) and _dono() == "demora")
         if self._pending_status:
             self._pending_status = False
             # Viva da demora na mesma linha física (substituiu a
             # etapa): quem avança é a limpeza dela, uma vez só --
             # avançar aqui também deixaria dois brancos seguidos.
             avancar_etapa = avancar and not viva_na_tela
+            fluxo = sys.stderr if estado.pending_stderr else sys.stdout
+            estado.pending_stderr = False
             try:
-                sys.stdout.write("\r\033[2K" + ("\n" if avancar_etapa else ""))
-                sys.stdout.flush()
+                fluxo.write("\r\033[2K" + ("\n" if avancar_etapa else ""))
+                fluxo.flush()
             except Exception:
                 pass
             self._ultima_linha_vazia = avancar_etapa
@@ -1298,36 +1335,59 @@ class _TerminalQobuz(TerminalUI):
         return False
 
     def step_inline(self, mensagem: Any) -> None:
+        """Etapa viva única: truncada, sem disputar barra/painel.
+
+        Células até largura-1 (piso 8), branco antes só sem branco
+        prévio/fora de bloco (respiro sincronizado com a demora),
+        barra tqdm ativa suprime (postfix é o aviso), stdout
+        redirecionado + stderr TTY vive no stderr e sem TTY
+        nenhum nada de transitória (etapa permanente).
+        """
         if self.quiet:
             return
-        if not globals()["_status_inline_supported"]():
+        _demora: Any = None
+        try:
+            from qobuz_dl.auxiliares import demora as _demora_mod
+
+            _demora = _demora_mod
+        except Exception:
+            pass
+        if _demora is not None and _demora.barra_ativa():
+            return
+        no_stdout = bool(globals()["_status_inline_supported"]())
+        if not no_stdout and not (_demora is not None and _demora.terminal_vivo()):
             self.step(mensagem)
             return
         with self.print_lock:
-            primeira = not self._pending_status
-            apagou_viva = self._limpar_pendente_qobuz(avancar=False)
             linha = self._tagged(globals()["HIGHLIGHT"], "*", mensagem)[0]
-            # Um branco antes só na primeira vez e se já houve
-            # saída acima; atualização (ou troca com a viva da
-            # demora, que já tinha o branco dela) sobrescreve no
-            # mesmo lugar, sem salto nem branco duplicado.
-            separar = (
-                primeira
-                and not apagou_viva
-                and self._teve_saida
-                and not self._ultima_linha_vazia
-            )
-            globals()["_write_locked"](("\n" if separar else "") + linha, "")
+            linha = _truncar_celulas_viva(linha, max(8, self.raw_width() - 1))
+            if _demora is not None:
+                prefixo = _demora.assumir_linha_viva(
+                    "etapa", em_bloco=self._vista.get() is not None
+                )
+            else:
+                prefixo = "\r\033[K"
+            if not self._teve_saida and prefixo.startswith("\n"):
+                prefixo = prefixo[1:]  # topo da tela sem branco
+            if no_stdout:
+                globals()["_write_locked"](prefixo + linha, "")
+                fluxo = sys.stdout
+            else:
+                fluxo = sys.stderr
+                try:
+                    fluxo.write(prefixo + linha)
+                except Exception:
+                    pass
             try:
-                sys.stdout.flush()
+                fluxo.flush()
             except Exception:
                 pass  # flush best-effort do status pendente
             self._pending_status = True
+            estado.pending_stderr = not no_stdout
             self._teve_saida = True
             self._ultima_linha_vazia = False
-            mod = sys.modules.get("qobuz_dl.auxiliares.demora")
-            if mod is not None:
-                mod.definir_etapa_ativa(True)
+            if _demora is not None:
+                _demora.definir_etapa_ativa(True)
 
     # -- mensagens: divergências preservadas --------------------------------
     def _emit_kind(self, kind: str, mensagem: Any, tipo: str | None = None) -> None:
@@ -1729,6 +1789,11 @@ def redefinir_estado() -> None:
         else:
             setattr(estado, campo.name, campo.default)
     _terminal._redefinir_ponte()
+    _mod_demora = sys.modules.get("qobuz_dl.auxiliares.demora")
+    if _mod_demora is not None:
+        _reiniciar = getattr(_mod_demora, "reiniciar_linha_viva", None)
+        if callable(_reiniciar):
+            _reiniciar()
 
 
 @contextlib.contextmanager
@@ -2636,6 +2701,47 @@ def truncate(text: Any, limit: Any) -> str:
             break
         result += char
     return result + "..."
+
+
+def _truncar_celulas_viva(texto: Any, limite: Any) -> str:
+    """Trunca a linha viva por células visíveis (ANSI não conta).
+
+    Limite é largura do terminal menos uma coluna, piso 8: ocupar
+    a última coluna quebra a linha no a-Shell e cada redesenho
+    vira permanente repetida. Reticências dentro do limite e
+    reset preservado p/ a cor não vazar p/ a linha seguinte.
+    """
+    limite = max(8, int(limite))
+    bruto = str(texto)
+    if _cell_width(bruto) <= limite:
+        return bruto
+    partes: list[str] = []
+    largura = 0
+    pos = 0
+    for achado in re.finditer(
+        r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\))", bruto
+    ):
+        for caractere in bruto[pos : achado.start()]:
+            celulas = _cell_width(caractere)
+            if largura + celulas > limite - 1:
+                partes.append("…")
+                if "\x1b[" in bruto:
+                    partes.append("\x1b[0m")
+                return "".join(partes)
+            partes.append(caractere)
+            largura += celulas
+        partes.append(achado.group(0))
+        pos = achado.end()
+    for caractere in bruto[pos:]:
+        celulas = _cell_width(caractere)
+        if largura + celulas > limite - 1:
+            partes.append("…")
+            if "\x1b[" in bruto:
+                partes.append("\x1b[0m")
+            return "".join(partes)
+        partes.append(caractere)
+        largura += celulas
+    return "".join(partes)
 
 
 def pad_cells(text: Any, cols: Any) -> str:

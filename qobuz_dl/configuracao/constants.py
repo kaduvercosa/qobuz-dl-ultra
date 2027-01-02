@@ -17,22 +17,47 @@
 # agregado das faixas: "FLAC 24/96" uniforme, "FLAC 24/192 · 24/96"
 # misto, "MP3 320" com bitrate conhecido (nunca bits do PCM de
 # origem). Exemplo: "Album/Pink Floyd - The Wall (1979) [FLAC 24/96]".
-# DEFAULT_TRACK: "{track_number}. {track_title_base} {explicit}" -- só
-# número + título base; o artista já está na pasta.
+# DEFAULT_TRACK: "{track_number}. {track_title_base} ({version})
+# {explicit}" -- número + título base + versão explícita (sem
+# versão o "()" some, sufixo já no título não duplica, 🅴 é o
+# último token); o artista já está na pasta. Valor já salvo no
+# config.ini é preservado como escrito (custom sem {version} idem).
 # PLAYLIST_FOLDER: playlists em "Playlist/<nome>", como Album/EP/Single.
 # OK_MAX_CHARACTER_LENGTH: teto do nome da faixa (180), truncado no meio
 # pelo núcleo.
+from ultra_core.biblioteca import nomes as _nomes_nucleo
 from ultra_core.biblioteca.nomes import (
     DEFAULT_FOLDER as DEFAULT_FOLDER,
-)
-from ultra_core.biblioteca.nomes import (
-    DEFAULT_TRACK as DEFAULT_TRACK,
 )
 from ultra_core.biblioteca.nomes import (
     OK_MAX_CHARACTER_LENGTH as OK_MAX_CHARACTER_LENGTH,
 )
 from ultra_core.biblioteca.nomes import (
     PLAYLIST_FOLDER as PLAYLIST_FOLDER,
+)
+
+
+def _com_versao(template: str) -> str:
+    """Template padrão com ``({version})`` após o título base.
+
+    Núcleo novo já traz (``TEMPLATE_FAIXA`` com versão); núcleo
+    publicado antigo não -- a ponte local insere antes do
+    ``{explicit}`` sem depender de API que ainda não existe.
+    """
+    if "{version}" in template:
+        return template
+    if " {explicit}" in template:
+        return template.replace(" {explicit}", " ({version}) {explicit}", 1)
+    return template + " ({version})"
+
+
+# DEFAULT_TRACK do núcleo (novo com versão; antigo ganha a ponte).
+DEFAULT_TRACK = _com_versao(
+    str(
+        getattr(_nomes_nucleo, "TEMPLATE_FAIXA", None)
+        or getattr(_nomes_nucleo, "DEFAULT_TRACK", "")
+        or "{track_number}. {track_title_base} {explicit}"
+    )
 )
 
 # Formato padrão específico para álbuns com MÚLTIPLOS DISCOS (prefixa o
@@ -44,7 +69,7 @@ from ultra_core.biblioteca.nomes import (
 # prefixa o disco no nome quando `multiple_disc_one_dir` junta tudo numa
 # pasta só -- trocar mudaria o nome dos arquivos de quem já usa o padrão.
 DEFAULT_MULTIPLE_DISC_TRACK = (
-    "{disc_number}.{track_number} - {track_title_base} {explicit}"
+    "{disc_number}.{track_number} - {track_title_base} ({version}) {explicit}"
 )
 
 # Nomes de álbum-artista que indicam coletânea (Various Artists).

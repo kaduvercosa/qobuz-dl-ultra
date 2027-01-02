@@ -32,6 +32,7 @@ def test_campos_e_padroes():
         "ui_mode",
         "layout_interativo",
         "pending_status",
+        "pending_stderr",
         "ultima_linha_vazia",
         "teve_saida",
         "espelho",
@@ -44,6 +45,7 @@ def test_campos_e_padroes():
     assert novo.espelho is None  # só o modo Atalho liga o espelho
     assert novo.atalho is False and novo.atalho_buffer == []
     assert novo.atalho_resumo_emitido is False
+    assert novo.pending_stderr is False
 
 
 def test_redefinir_estado_volta_ao_padrao():
@@ -154,7 +156,7 @@ def test_step_inline_atualiza_no_lugar_branco_so_antes(capsys, monkeypatch):
     assert "\n\n\n" not in saida  # nunca dois brancos seguidos
     assert "antes\n\n" in saida
     # Redesenhos no lugar: \r apaga sem avançar de linha.
-    assert saida.count("\r\x1b[2K") == 3
+    assert saida.count("\r\x1b[K") == 3
     assert "\r\x1b[2Kdepois" in saida
     assert ui.estado.pending_status is False
 

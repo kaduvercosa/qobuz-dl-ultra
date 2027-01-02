@@ -133,7 +133,8 @@ async def test_download_release_retoma_apenas_faixas_pendentes(
     # Sem atalho por relatório: a concluída também é auditada/
     # completada localmente (process_track decide sem stream).
     assert sorted(processed) == ["done", "pending"]
-    assert summaries[0][0] == ("DO ÁLBUM", "Album", 2, 2)
+    assert summaries[0][0] == ("DO ÁLBUM", "Artist — Album", 2, 2)
+    assert any(par[0] == "Destino" for par in summaries[0][1]["pares"])
     assert summaries[0][1]["skipped"] == 0
     assert summaries[0][1]["failed"] == 0
 

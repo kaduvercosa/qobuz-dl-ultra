@@ -71,6 +71,7 @@ from qobuz_dl.auxiliares.marcador_explicito import (
 from qobuz_dl.auxiliares.marcador_explicito import (
     evidencia_explicita,
     sem_marcadores,
+    separar_versao_titulo,
     stem_com_marcador,
     titulo_com_marcador,
 )
@@ -432,6 +433,14 @@ def metadata_for_file(path: str, artists_with_comma: Any = ()) -> dict[str, Any]
             or _qualidade_arquivo is None
         ):
             _qualidade_arquivo = _das_tags
+    # Versão da FAIXA ≠ versão do álbum: tag VERSION manda; sem
+    # ela, extrai o sufixo do TITLE (``Song (Live)`` -> base
+    # ``Song``, versão ``Live``) p/ o padrão ``({version})`` não
+    # duplicar nem herdar o ``Deluxe`` do álbum. ``album_version``
+    # é só ALBUM_VERSION, sem cair p/ a da faixa.
+    _base_faixa, _versao_faixa = separar_versao_titulo(
+        title, _first(tags, "VERSION") or None
+    )
     _valores_q = valores_template_faixa(_qualidade_arquivo)
     quality_tag = _valores_q["quality_tag"] or sufixo_qualidade(
         file_format, bit_depth_text
@@ -442,7 +451,7 @@ def metadata_for_file(path: str, artists_with_comma: Any = ()) -> dict[str, Any]
         "tracktitle": titulo_canonico,
         "albumartist": album_artist,
         "track_title": titulo_canonico,
-        "track_title_base": sem_marcadores(title),
+        "track_title_base": _base_faixa,
         "album_title": album,
         # Pasta intacta: album_title_base/version p/ folder_format
         # preservam o ALBUM como gravado (🅴 do álbum não some nem
@@ -461,8 +470,8 @@ def metadata_for_file(path: str, artists_with_comma: Any = ()) -> dict[str, Any]
         "isrc": _first(tags, "ISRC", "TSRC"),
         "year": year,
         "release_date": date,
-        "version": _first(tags, "VERSION", "ALBUM_VERSION"),
-        "album_version": _first(tags, "ALBUM_VERSION", "VERSION"),
+        "version": _versao_faixa,
+        "album_version": _first(tags, "ALBUM_VERSION"),
         "version_tag": "",
         "album_genre": _first(tags, "GENRE"),
         "genre": _first(tags, "GENRE"),

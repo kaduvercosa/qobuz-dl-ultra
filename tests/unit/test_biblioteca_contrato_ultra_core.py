@@ -56,7 +56,12 @@ def test_vocabulario_qobuz_e_shims_do_nucleo():
     assert SCHEMA_VERSION == 6
     # Templates/limites são os do núcleo...
     assert constants.DEFAULT_FOLDER == nomes_nucleo.DEFAULT_FOLDER
-    assert constants.DEFAULT_TRACK == nomes_nucleo.DEFAULT_TRACK
+    # Faixa: template do núcleo; núcleo antigo (sem {version}) ganha
+    # a ponte local ({version}), núcleo novo já vem com ela.
+    _track_nucleo = nomes_nucleo.DEFAULT_TRACK
+    if "{version}" not in _track_nucleo:
+        _track_nucleo = _track_nucleo.replace(" {explicit}", " ({version}) {explicit}")
+    assert constants.DEFAULT_TRACK == _track_nucleo
     assert constants.PLAYLIST_FOLDER == "Playlist"
     assert constants.OK_MAX_CHARACTER_LENGTH == 180
     # ...menos o multi-disco, que preserva o padrão histórico daqui
@@ -64,7 +69,7 @@ def test_vocabulario_qobuz_e_shims_do_nucleo():
     # não perder o marcador 🅴 da faixa explícita.
     assert (
         constants.DEFAULT_MULTIPLE_DISC_TRACK
-        == "{disc_number}.{track_number} - {track_title_base} {explicit}"
+        == "{disc_number}.{track_number} - {track_title_base} ({version}) {explicit}"
     )
     assert (
         constants.DEFAULT_MULTIPLE_DISC_TRACK

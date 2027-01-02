@@ -60,6 +60,8 @@ from qobuz_dl.api import musicbrainz
 from qobuz_dl.apple import links as apple_links
 from qobuz_dl.auxiliares import events, postprocess, vigia
 from qobuz_dl.auxiliares.demora import (
+    definir_barra_ativa,
+    marcar_barra_ativa,
     postfix_sem_dados,
     vigia_padrao,
     vigiar,
@@ -74,6 +76,7 @@ from qobuz_dl.auxiliares.diario_erros import (
 from qobuz_dl.auxiliares.ffmpeg import ErroFFmpeg, preflight, remux_flac_async
 from qobuz_dl.auxiliares.marcador_explicito import (
     sem_marcadores,
+    separar_versao_titulo,
     stem_com_marcador,
     tem_marcador,
     titulo_com_marcador,
@@ -432,6 +435,56 @@ def destination_label(path: Any, base: Any = None) -> str:
         if rel != "." and not rel.startswith(".."):
             return rel
     return path
+
+
+def subtitulo_resumo(artista: Any, titulo: Any) -> str:
+    """Subtítulo do resumo: ``Artista — Título``, sem duplicar.
+
+    Artista principal (álbum: o da pasta; faixa: performer
+    principal). Título que já começa pelo artista (ou igual a
+    ele) não repete; sem artista/título sai o que houver. Helper
+    do núcleo novo, se existir, manda (getattr, sem depender de
+    API que ainda não existe no publicado).
+    """
+    artista_txt = str(artista or "").strip()
+    titulo_txt = str(titulo or "").strip()
+    try:
+        import importlib
+
+        for nome_modulo in (
+            "ultra_core.ui.apresentacao",
+            "ultra_core.ui.terminal",
+            "ultra_core.ui",
+        ):
+            modulo = importlib.import_module(nome_modulo)
+            for nome in (
+                "nome_resumo",
+                "subtitulo_resumo",
+                "resumo_subtitulo",
+                "subtitulo_artista_titulo",
+                "titulo_resumo_artista",
+            ):
+                funcao = getattr(modulo, nome, None)
+                if callable(funcao):
+                    resultado = funcao(artista_txt, titulo_txt)
+                    if isinstance(resultado, str) and resultado.strip():
+                        return resultado.strip()
+    except Exception:
+        pass
+    if not artista_txt:
+        return titulo_txt
+    if not titulo_txt or titulo_txt.casefold() == artista_txt.casefold():
+        return artista_txt if not titulo_txt else titulo_txt
+    for separador in (" — ", " – ", " - "):
+        if titulo_txt.casefold().startswith((artista_txt + separador).casefold()):
+            return titulo_txt
+    return f"{artista_txt} — {titulo_txt}"
+
+
+def _par_destino(path: Any, base: Any = None) -> list[tuple[str, str, str]]:
+    """Par ``Destino`` do resumo: pasta final, qualidade/[INCOMPLETE]."""
+    rotulo = destination_label(path, base)
+    return [("Destino", rotulo, "info")] if rotulo else []
 
 
 def _album_duration_seconds(album_meta: Any) -> float:
@@ -3392,9 +3445,14 @@ class Download:
                     _pares_resumo.append(
                         ("Parciais (por completar)", str(partial_count), "warn")
                     )
+                # Destino FINAL (qualidade real/[INCOMPLETE] já no
+                # nome), não o provisório do cabeçalho.
+                _pares_resumo.extend(_par_destino(final_dirn, self.path))
                 ui.summary_downloads(
                     "DO ÁLBUM",
-                    album_title,
+                    subtitulo_resumo(
+                        album_attr.get("album_artist") or artist_name, album_title
+                    ),
                     downloaded_count,
                     track_count,
                     skipped=skipped_count,
@@ -4234,15 +4292,22 @@ class Download:
                     _diagnostico.append(_motivo_parcial)
                 ui.summary_downloads(
                     "DA FAIXA",
-                    track_title,
+                    subtitulo_resumo(
+                        _safe_get(track_meta, "performer", "name")
+                        or locals().get("artist", ""),
+                        track_title,
+                    ),
                     1 if success or _parcial_faixa else 0,
                     1,
                     failed=0 if success or _parcial_faixa else 1,
                     partial=1 if _parcial_faixa else 0,
                     pares=(
-                        [("Parciais (por completar)", "1", "warn")]
-                        if _parcial_faixa
-                        else []
+                        (
+                            [("Parciais (por completar)", "1", "warn")]
+                            if _parcial_faixa
+                            else []
+                        )
+                        + _par_destino(dirn, self.path)
                     ),
                     elapsed=time.monotonic() - _track_started,
                     **dados_resumo(
@@ -4315,6 +4380,7 @@ class Download:
             _itens.append(
                 {
                     "titulo": track_title,
+                    "artista": _safe_get(track_meta, "performer", "name") or "",
                     "pasta": dirn,
                     "album_id": str(
                         (track_meta.get("album", {}) or {}).get("id") or ""
@@ -6627,12 +6693,16 @@ class Download:
             "format": _valores_q["format"],
             "quality": _valores_q["quality"],
             "track_title": _titulo_faixa,
-            "track_title_base": sem_marcadores(track_metadata.get("title")),
-            "version": (
-                sem_marcadores(track_metadata.get("version"))
-                if track_metadata.get("version")
-                else track_metadata.get("version")
-            ),
+            # Base/versão separadas sem duplicar sufixo explícito:
+            # padrão "({version})" rende uma vez (Live Forever +
+            # Live mantém; Song (Live) + Live não duplica) e
+            # custom sem {version} sai como escrito.
+            "track_title_base": separar_versao_titulo(
+                track_metadata.get("title"), track_metadata.get("version")
+            )[0],
+            "version": separar_versao_titulo(
+                track_metadata.get("title"), track_metadata.get("version")
+            )[1],
             "year": track_metadata.get("release_date_original", "").split("-")[0],
             "disc_number": f"{track_metadata.get('media_number'):02}",
             "release_date": track_metadata.get("release_date_original"),
@@ -7152,6 +7222,7 @@ async def _tqdm_download_atomic(
     timeout_cfg = httpx.Timeout(60.0, connect=10.0)
     http = session or make_client(follow_redirects=True, timeout=timeout_cfg)
     bar = None
+    _barra_marcada = False
 
     if not is_parallel:
         ui.progress(ui.tail(f"Em Progresso: {track_name}", _progress_tail(track_name)))
@@ -7169,6 +7240,11 @@ async def _tqdm_download_atomic(
             dynamic_ncols=True,
             leave=False,
         )
+        if not _barra_desligada(progress_bar):
+            # Barra visível dona da linha: viva/step_inline calam,
+            # stall sai no postfix dela.
+            definir_barra_ativa(True)
+            _barra_marcada = True
     elif position_pool:
         ui.progress(ui.tail(f"Em Progresso: {track_name}", _progress_tail(track_name)))
 
@@ -7211,6 +7287,9 @@ async def _tqdm_download_atomic(
             barra.flush()
             bar.close()
             bar = None
+            if _barra_marcada:
+                definir_barra_ativa(False)
+                _barra_marcada = False
         if result.parts_note:
             ui.warn(
                 f"Partes indisponíveis ({result.parts_note}); baixei em uma conexão"
@@ -7242,6 +7321,9 @@ async def _tqdm_download_atomic(
             if barra is not None:
                 barra.flush()
             bar.close()
+        if _barra_marcada:
+            definir_barra_ativa(False)
+            _barra_marcada = False
         if owns_session:
             try:
                 await http.aclose()
@@ -7396,15 +7478,17 @@ async def fetch_qobuz_lyrics_json(
 
 
 def _get_title(item_dict: Any) -> Any:
-    """Get base track title without version."""
+    """Título com versão, sem duplicar sufixo explícito.
+
+    Palavra solta não conta: ``Live Forever`` + versão ``Live``
+    ganha ``(Live)``; ``Song (Live)`` + ``Live`` não duplica.
+    """
+    from qobuz_dl.auxiliares.marcador_explicito import titulo_ja_traz_versao
+
     item_title = item_dict.get("title")
     version = item_dict.get("version")
-    if version:
-        item_title = (
-            f"{item_title} ({version})"
-            if version.lower() not in item_title.lower()
-            else item_title
-        )
+    if version and not titulo_ja_traz_versao(item_title, version):
+        item_title = f"{item_title} ({version})"
     return item_title
 
 
@@ -8278,19 +8362,22 @@ async def tqdm_download_segments(
 
     try:
         async with open_segment_file() as file:
-            with tqdm(
-                total=total_size,
-                unit="iB",
-                unit_scale=True,
-                unit_divisor=1024,
-                desc=tqdm_desc,
-                bar_format=b_format,
-                position=position,
-                leave=False,
-                ncols=ncols,
-                dynamic_ncols=dynamic_ncols,
-                disable=is_parallel or _barra_desligada(progress_bar),
-            ) as bar:
+            with (
+                tqdm(
+                    total=total_size,
+                    unit="iB",
+                    unit_scale=True,
+                    unit_divisor=1024,
+                    desc=tqdm_desc,
+                    bar_format=b_format,
+                    position=position,
+                    leave=False,
+                    ncols=ncols,
+                    dynamic_ncols=dynamic_ncols,
+                    disable=is_parallel or _barra_desligada(progress_bar),
+                ) as bar,
+                marcar_barra_ativa(not (is_parallel or _barra_desligada(progress_bar))),
+            ):
                 _barra_ref.append(_BarraComThrottle(bar))
 
                 async def _vigiar_barra_segmentos() -> None:
