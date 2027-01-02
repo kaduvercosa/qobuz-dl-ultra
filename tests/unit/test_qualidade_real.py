@@ -199,6 +199,73 @@ class TestPasta:
         )
         assert destino.is_dir() and not origem.exists()
 
+    def test_renomeio_destino_ancestral_album_misto(self, tmp_path):
+        # {album_title}/{bit_depth:02}: provisório numerado, final
+        # misto sem profundidade = pasta pai da de trabalho.
+        origem = tmp_path / "Artista" / "Álbum" / "[IN PROGRESS] 24"
+        origem.mkdir(parents=True)
+        (origem / "01.flac").write_bytes(b"x")
+        destino = tmp_path / "Artista" / "Álbum"
+        resultado = downloader._renomear_pasta_seguro(str(origem), str(destino))
+        assert resultado == str(destino)
+        assert (destino / "01.flac").read_bytes() == b"x"
+        assert not origem.exists()
+        assert [p.name for p in (tmp_path / "Artista").iterdir()] == ["Álbum"]
+
+    def test_renomeio_ancestral_com_conteudo_alheio_recusa(self, tmp_path):
+        origem = tmp_path / "Álbum" / "[IN PROGRESS] 24"
+        origem.mkdir(parents=True)
+        (origem / "01.flac").write_bytes(b"x")
+        (tmp_path / "Álbum" / "16").mkdir()
+        destino = tmp_path / "Álbum"
+        assert downloader._renomear_pasta_seguro(str(origem), str(destino)) == str(
+            origem
+        )
+        assert (origem / "01.flac").exists()
+        assert (tmp_path / "Álbum" / "16").is_dir()
+
+    def test_renomeio_destino_descendente(self, tmp_path):
+        origem = tmp_path / "Álbum"
+        origem.mkdir()
+        (origem / "01.flac").write_bytes(b"x")
+        destino = origem / "24"
+        assert downloader._renomear_pasta_seguro(str(origem), str(destino)) == str(
+            destino
+        )
+        assert (destino / "01.flac").read_bytes() == b"x"
+
+    def test_renomeio_incomplete_nao_deixa_ancestral_vazio(self, tmp_path):
+        origem = tmp_path / "Artista" / "Álbum" / "[IN PROGRESS] 24"
+        origem.mkdir(parents=True)
+        (origem / "01.flac").write_bytes(b"x")
+        destino = tmp_path / "Artista" / "[INCOMPLETE] Álbum"
+        assert downloader._renomear_pasta_seguro(str(origem), str(destino)) == str(
+            destino
+        )
+        assert (destino / "01.flac").exists()
+        assert not (tmp_path / "Artista" / "Álbum").exists()
+
+    def test_renomeio_ancestral_falha_restaura_origem(self, tmp_path, monkeypatch):
+        origem = tmp_path / "Álbum" / "[IN PROGRESS] 24"
+        origem.mkdir(parents=True)
+        (origem / "01.flac").write_bytes(b"x")
+        destino = tmp_path / "Álbum"
+        _rename_real = downloader.os.rename
+        _chamadas = {"n": 0}
+
+        def _rename_falho(src, dst):
+            _chamadas["n"] += 1
+            if _chamadas["n"] == 2:
+                raise OSError("falha simulada")
+            return _rename_real(src, dst)
+
+        monkeypatch.setattr(downloader.os, "rename", _rename_falho)
+        assert downloader._renomear_pasta_seguro(str(origem), str(destino)) == str(
+            origem
+        )
+        assert (origem / "01.flac").read_bytes() == b"x"
+        assert [p.name for p in tmp_path.iterdir()] == ["Álbum"]
+
     def test_pasta_legada_unica_e_adotada(self, tmp_path):
         legada = tmp_path / "Album [FLAC 24]"
         legada.mkdir()

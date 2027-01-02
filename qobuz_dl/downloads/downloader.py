@@ -1021,6 +1021,87 @@ def _resolver_destino_album_com_trava(
     return os.path.join(base_path, nome), f" [{album_id}] (3)"
 
 
+def _invalidar_cache_renomeio(origem: str, destino: str) -> None:
+    from qobuz_dl.auxiliares.plataforma import invalidar_cache_pasta
+
+    invalidar_cache_pasta(
+        os.path.dirname(origem), os.path.dirname(destino), origem, destino
+    )
+
+
+def _renomear_pasta_aninhada(origem: str, destino: str, *, ancestral: bool) -> str:
+    """Troca origem/destino aninhados via temporária irmã (ver acima)."""
+    _origem_abs = os.path.abspath(origem)
+    _destino_abs = os.path.abspath(destino)
+    if ancestral:
+        # Cadeia destino -> ... -> pai da origem: cada nível só pode
+        # conter o próximo, senão há conteúdo alheio no destino.
+        _rel = os.path.relpath(_origem_abs, _destino_abs).split(os.sep)
+        _nivel = _destino_abs
+        for _parte in _rel:
+            try:
+                if os.listdir(_nivel) != [_parte]:
+                    ui.warn(
+                        "Pasta de destino já existe e não foi sobrescrita: "
+                        f"{os.path.basename(destino)} (mantida "
+                        f"{os.path.basename(origem)})"
+                    )
+                    return origem
+            except OSError:
+                return origem
+            _nivel = os.path.join(_nivel, _parte)
+        _base_temp = os.path.dirname(_destino_abs)
+        _nome_temp = os.path.basename(_destino_abs)
+    else:
+        if os.path.exists(destino) and (
+            not os.path.isdir(destino) or os.listdir(destino)
+        ):
+            ui.warn(
+                "Pasta de destino já existe e não foi sobrescrita: "
+                f"{os.path.basename(destino)} (mantida "
+                f"{os.path.basename(origem)})"
+            )
+            return origem
+        _base_temp = os.path.dirname(_origem_abs)
+        _nome_temp = os.path.basename(_origem_abs)
+    if not _base_temp or _base_temp == os.sep:
+        return origem
+    _temp = os.path.join(_base_temp, f".{_nome_temp}.renomeando-{os.getpid()}")
+    _n = 1
+    while os.path.exists(_temp):
+        _n += 1
+        _temp = os.path.join(_base_temp, f".{_nome_temp}.renomeando-{os.getpid()}-{_n}")
+    try:
+        os.rename(_origem_abs, _temp)
+        if ancestral:
+            _nivel = os.path.dirname(_origem_abs)
+            while True:
+                os.rmdir(_nivel)
+                if _nivel == _destino_abs:
+                    break
+                _nivel = os.path.dirname(_nivel)
+        else:
+            os.makedirs(os.path.dirname(_destino_abs), exist_ok=True)
+        os.rename(_temp, _destino_abs)
+    except OSError as e:
+        # Recuperação: conteúdo nunca fica na temporária sem aviso --
+        # volta para a origem (recriando a cadeia) se ela sumiu.
+        if os.path.isdir(_temp) and not os.path.exists(_origem_abs):
+            try:
+                os.makedirs(os.path.dirname(_origem_abs), exist_ok=True)
+                os.rename(_temp, _origem_abs)
+            except OSError:
+                ui.warn(
+                    "Não foi possível corrigir o nome da pasta; conteúdo "
+                    f"preservado em {_temp} ({e})"
+                )
+                return _temp
+        ui.warn(f"Não foi possível corrigir o nome da pasta ({e})")
+        return origem
+    _invalidar_cache_renomeio(origem, destino)
+    return destino
+
+
 def _renomear_pasta_seguro(origem: str, destino: str) -> str:
     """Renomeia a pasta sem sobrescrever destino; devolve o caminho final.
 
@@ -1028,11 +1109,24 @@ def _renomear_pasta_seguro(origem: str, destino: str) -> str:
     remove e renomeia. Destino existente com conteúdo: NÃO mescla
     nem apaga -- mantém a origem e avisa (a qualidade real continua
     no resumo/sentinela; a pasta fica com o nome anterior).
+
+    Destino ancestral da origem (ex.: ``{album_title}/{bit_depth:02}``
+    provisório ``Álbum/[IN PROGRESS] 24``, final misto ``Álbum``) ou
+    descendente dela: troca via pasta temporária irmã, só quando a
+    cadeia entre os dois contém apenas a própria origem -- conteúdo
+    alheio no caminho recusa sem tocar em nada. Falha no meio tenta
+    restaurar a origem no lugar.
     """
     if not origem or not destino or os.path.abspath(origem) == os.path.abspath(destino):
         return origem
     if not os.path.isdir(origem):
         return origem
+    _origem_abs = os.path.abspath(origem)
+    _destino_abs = os.path.abspath(destino)
+    _ancestral = _origem_abs.startswith(_destino_abs + os.sep)
+    _descendente = _destino_abs.startswith(_origem_abs + os.sep)
+    if _ancestral or _descendente:
+        return _renomear_pasta_aninhada(origem, destino, ancestral=_ancestral)
     if os.path.exists(destino):
         try:
             if os.path.isdir(destino) and not os.listdir(destino):
@@ -1049,11 +1143,18 @@ def _renomear_pasta_seguro(origem: str, destino: str) -> str:
     try:
         os.makedirs(os.path.dirname(destino) or ".", exist_ok=True)
         os.rename(origem, destino)
-        from qobuz_dl.auxiliares.plataforma import invalidar_cache_pasta
-
-        invalidar_cache_pasta(
-            os.path.dirname(origem), os.path.dirname(destino), origem, destino
-        )
+        # Destino irmão de um ancestral da origem (ex.: final
+        # [INCOMPLETE] ao lado de Álbum/, trabalho em Álbum/24):
+        # a cadeia que só continha a origem não fica vazia p/ trás.
+        _pai_destino = os.path.dirname(_destino_abs)
+        _nivel = os.path.dirname(_origem_abs)
+        while _nivel != _pai_destino and _nivel.startswith(_pai_destino + os.sep):
+            try:
+                os.rmdir(_nivel)
+            except OSError:
+                break
+            _nivel = os.path.dirname(_nivel)
+        _invalidar_cache_renomeio(origem, destino)
         return destino
     except OSError as e:
         ui.warn(f"Não foi possível corrigir o nome da pasta ({e})")
