@@ -584,6 +584,48 @@ def test_multi_disco_qualidade_mista_uma_pasta_de_album(tmp_path, monkeypatch):
     assert not pasta.exists()
 
 
+def test_album_misto_uma_pasta_so_com_capa_e_booklet(tmp_path, monkeypatch):
+    # Álbum misto NÃO se divide por qualidade: uma pasta só preserva
+    # o álbum como unidade (ordem das faixas, capa e booklet
+    # juntos) e a etiqueta lista as qualidades reais sondadas sem
+    # prometer o teto da maior; dividir quebraria o álbum em pastas
+    # parciais, cada uma fingindo ser o álbum com parte das faixas.
+    from ultra_core.qualidade import QualidadeReal
+
+    mapa = {
+        "velha1.flac": {
+            **_attrs("Um", "01"),
+            "_qualidade_real": QualidadeReal(formato="FLAC", bits=24, taxa_hz=96000),
+        },
+        "velha2.flac": {
+            **_attrs("Dois", "02"),
+            "_qualidade_real": QualidadeReal(formato="FLAC", bits=16, taxa_hz=44100),
+        },
+    }
+    _metadata(monkeypatch, mapa)
+    raiz, pasta = _biblioteca(tmp_path)
+    (pasta / "cover.jpg").write_bytes(b"capa")
+    (pasta / "Digital Booklet.txt").write_text("booklet", encoding="utf-8")
+
+    resultado = _organizar(
+        raiz,
+        tmp_path,
+        folder_format="{album_artist}/{album_title} [{quality_tag}]",
+    )
+    assert resultado["errors"] == 0
+    # A barra da etiqueta sanitiza p/ ／ no componente da pasta.
+    destino = raiz / "Artista" / "Meu álbum [FLAC 24／96 · 16／44.1]"
+    assert (destino / "01 - Um.flac").is_file()
+    assert (destino / "02 - Dois.flac").is_file()
+    assert (destino / "cover.jpg").is_file()
+    assert (destino / "Digital Booklet.txt").is_file()
+    # Nenhuma pasta parcial por qualidade ao lado.
+    assert sorted(os.listdir(raiz / "Artista")) == [
+        "Meu álbum [FLAC 24／96 · 16／44.1]"
+    ]
+    assert not pasta.exists()
+
+
 def test_troca_prefixo_disco_ativo_segue_as_faixas(tmp_path, monkeypatch):
     # devin PR #95: cover em CD 01 recriava CD 01 ao lado de Disco 01.
     _metadata(

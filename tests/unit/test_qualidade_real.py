@@ -134,7 +134,8 @@ class TestAgregadoETemplates:
         valores = valores_template_faixa(Q96)
         assert valores["quality_tag"] == "FLAC 24/96"
         assert valores["bit_depth"] == 24
-        assert valores["sampling_rate"] == "96"
+        # Numérico (núcleo #137): {sampling_rate:.1f} funciona no template.
+        assert valores["sampling_rate"] == 96
         assert valores["quality"] == 7
 
 

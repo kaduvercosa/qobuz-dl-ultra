@@ -15,6 +15,29 @@ publicar, renomeie a seção para a nova versão e a data.
 
 ## Não lançado
 
+- **Renderer e pasta do ultra-core #137, paralelo sem ordem (sem
+  publicar; PyPI segue 2.8.3):** o download paralelo não ordena nem
+  segura a exibição entre faixas -- `Baixando`/`Concluído` saem com
+  flush imediato à medida que acontecem (faixa travada não trava o
+  terminal), só a coerência da mesma faixa é garantida (Baixando
+  sempre antes do Concluído, tardio suprimido). Um branco entre o
+  Concluído do Digital Booklet e o primeiro Baixando, nenhum entre
+  blocos de faixa, painel com um branco antes/depois e linha viva
+  única após 5 s sem saída nomeando a espera (timeout de vigia não
+  congela o display). A ordenação por álbum continua só no `tags`.
+  Pasta padrão pelo cálculo do núcleo (formato + qualidade real,
+  `[FLAC 24/48]`; misto lista as distintas sem prometer teto;
+  `organize` sonda os arquivos e álbum misto fica numa pasta só,
+  com capa/booklet juntos, em vez de virar pastas parciais).
+  Núcleo antigo (pin/publicado) recebe ponte local equivalente;
+  clones editáveis desencontrados funcionam nas duas direções.
+  HTTP 200 sem áudio (corpo vazio ou nenhum byte em 30 s) é falha
+  nomeada e retentável com link novo a cada tentativa (direto e
+  segmentado); persistindo, descer de qualidade só com setinha
+  explícita e motivo (`24b até 96kHz -> 16b/44.1kHz`), e faixa
+  travada não segura as outras no paralelo. Validação no aparelho
+  pendente após Pull.
+
 - **Existente incompleto honesto + renderer do núcleo (sem
   publicar; PyPI segue 2.8.3):** faixa já no disco (pasta limpa ou
   `[INCOMPLETE]`) é auditada localmente -- letras sincronizadas
@@ -26,8 +49,9 @@ publicar, renomeie a seção para a nova versão e a data.
   (`incompletudes`), eventos/Atalho, JSON e `retry` (inclusive
   descoberto pela sentinela), nunca `Concluído` completo;
   `[INCOMPLETE]` só sai com letras/tags/capa/booklet provados,
-  senão mantém/restaura. Blocos do paralelo saem na ordem do
-  álbum pelo gate local e o espaçamento consome o renderer único
+  senão mantém/restaura. Blocos do paralelo saíam na ordem do
+  álbum pelo gate local (removido na fatia do renderer #137
+  acima) e o espaçamento consome o renderer único
   do ultra-core novo (sem branco entre Baixando/Concluído, painel
   com um respiro antes/depois), com ponte equivalente no núcleo
   do pin e clones editáveis desencontrados funcionando. Motivo

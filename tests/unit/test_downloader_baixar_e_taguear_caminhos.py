@@ -222,6 +222,7 @@ async def test_url_reaproveitada_403_renova_antes_de_pular(monkeypatch, tmp_path
     tentativas = []
 
     async def direto(url, filename, desc, **kwargs):
+        url = await url() if callable(url) else url
         tentativas.append(url)
         if url == "initial":
             raise downloader._PermanentDownloadError("HTTP 403")
@@ -251,6 +252,7 @@ async def test_url_renovada_403_tambem_pula(monkeypatch, tmp_path):
     tentativas = []
 
     async def direto(url, filename, desc, **kwargs):
+        url = await url() if callable(url) else url
         tentativas.append(url)
         raise downloader._PermanentDownloadError("HTTP 403")
 

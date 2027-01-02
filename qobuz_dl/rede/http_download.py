@@ -65,6 +65,13 @@ MAX_PARTS = 4
 PARTS_MIN_SIZE = 8 * 1024 * 1024
 PARTS_TENTATIVAS = 4  # 1 MiB
 DEFAULT_TIMEOUT = httpx.Timeout(60.0, connect=10.0)
+# HTTP 200/206 sem NENHUM byte do corpo: a espera pelo primeiro byte
+# tem teto próprio (menor que o read timeout entre chunks) e falha
+# NOMEADA -- sem isso a faixa travava até o read timeout genérico,
+# segurando a vaga do paralelo e sem dizer o que aconteceu. Estourar
+# é retentável: a próxima tentativa pede link novo ao chamador
+# (url callable) e, persistindo, a falha final nomeia o motivo.
+PRIMEIRO_BYTE_TIMEOUT_S = 30.0
 
 # Aceita str, função que devolve str (URL "fresca" a cada tentativa, útil
 # para links assinados que expiram) ou corrotina que devolve str.
@@ -77,6 +84,7 @@ __all__ = [
     "DownloadError",
     "DownloadResult",
     "LocalDownloadIOError",
+    "PRIMEIRO_BYTE_TIMEOUT_S",
     "PermanentDownloadError",
     "SizeMismatchError",
     "download_file",
@@ -825,6 +833,37 @@ _TRAVA_SEEK_WRITE = threading.Lock()
 # ----------------------------------------------------------------------------
 
 
+async def _chunks_com_primeiro_byte(chunks: Any, timeout_s: float, status: int) -> Any:
+    """Itera ``chunks`` com teto p/ o primeiro byte não-vazio do corpo.
+
+    HTTP 200 lento sem byte nenhum não pode travar a faixa (nem a
+    vaga dela no paralelo) até o read timeout genérico: estoura em
+    ``timeout_s`` como ``_Retry`` nomeado e a tentativa seguinte
+    recomeça -- com link novo, se o chamador passar url callable.
+    Depois do primeiro byte, quem manda é o read timeout do cliente.
+    """
+    iterador = chunks.__aiter__()
+    loop = asyncio.get_running_loop()
+    prazo = loop.time() + max(0.0, timeout_s)
+    while True:
+        restante = prazo - loop.time()
+        if restante <= 0:
+            raise _Retry(f"HTTP {status} sem áudio: nenhum byte em {timeout_s:g}s")
+        try:
+            chunk = await asyncio.wait_for(iterador.__anext__(), restante)
+        except StopAsyncIteration:
+            return
+        except asyncio.TimeoutError:
+            raise _Retry(
+                f"HTTP {status} sem áudio: nenhum byte em {timeout_s:g}s"
+            ) from None
+        if chunk:
+            yield chunk
+            break
+    async for chunk in iterador:
+        yield chunk
+
+
 async def download_file(
     client: httpx.AsyncClient,
     url: UrlSource,
@@ -844,11 +883,14 @@ async def download_file(
     sleep: Callable[[float], Awaitable[Any]] = asyncio.sleep,
     parts: int = 1,
     parts_min_size: int = PARTS_MIN_SIZE,
+    primeiro_byte_timeout_s: float = PRIMEIRO_BYTE_TIMEOUT_S,
 ) -> DownloadResult:
     """Baixa ``url`` para ``dest`` (escrita atômica via ``dest + ".part"``).
 
     - ``url`` pode ser uma função/corrotina: ela é chamada a CADA tentativa,
-      para obter uma URL assinada nova se a anterior expirou.
+      para obter uma URL assinada nova se a anterior expirou -- inclusive
+      após HTTP 200 sem áudio (corpo vazio ou nenhum byte dentro de
+      ``primeiro_byte_timeout_s``), que é falha nomeada e retentável.
     - ``on_progress(baixado, total_ou_None)`` recebe o valor ABSOLUTO já
       baixado (inclusive após retomadas/reinícios), então basta o chamador
       fazer ``bar.update(baixado - bar.n)``.
@@ -904,6 +946,7 @@ async def download_file(
                     on_progress=on_progress,
                     should_abort=should_abort,
                     min_size=parts_min_size,
+                    primeiro_byte_timeout_s=primeiro_byte_timeout_s,
                 )
                 return replace(parted, transferred=state.received)
             except _PartsIndisponivel as exc:
@@ -933,6 +976,7 @@ async def download_file(
                     chunk_size=chunk_size,
                     on_progress=on_progress,
                     should_abort=should_abort,
+                    primeiro_byte_timeout_s=primeiro_byte_timeout_s,
                 )
                 return replace(
                     result,
@@ -1010,6 +1054,7 @@ async def _attempt(
     chunk_size: int,
     on_progress: Optional[Callable[[int, Optional[int]], None]],
     should_abort: Optional[Callable[[], bool]],
+    primeiro_byte_timeout_s: float = PRIMEIRO_BYTE_TIMEOUT_S,
 ) -> DownloadResult:
     """Uma tentativa: retoma de ``part`` se existir e valida tudo."""
     loop = asyncio.get_running_loop()
@@ -1081,6 +1126,12 @@ async def _attempt(
             if encoding not in ("", "identity"):
                 total = None  # Content-Length descreve o corpo comprimido
 
+            if total == 0:
+                # 200 declarando zero bytes: sem áudio, nomeado já --
+                # e sem gravar total=0 no estado, senão a tentativa
+                # seguinte (link novo, corpo de verdade) morria em
+                # "tamanho total mudou entre tentativas".
+                raise _Retry(f"HTTP {status} sem áudio (corpo vazio)")
             if total is not None:
                 if state.total is not None and state.total != total:
                     _remove_partial_or_raise(part)
@@ -1128,10 +1179,14 @@ async def _attempt(
                         chunks = response.aiter_raw(chunk_size)
                     else:
                         chunks = response.aiter_bytes(chunk_size)
-                    async for chunk in chunks:
+                    recebidos_tentativa = 0
+                    async for chunk in _chunks_com_primeiro_byte(
+                        chunks, primeiro_byte_timeout_s, status
+                    ):
                         _check_abort(should_abort)
                         if not chunk:
                             continue
+                        recebidos_tentativa += len(chunk)
                         await escritor.enviar(chunk)
                         await rede.consumir(len(chunk))  # --limit-rate
                         written += len(chunk)
@@ -1180,8 +1235,14 @@ async def _attempt(
                 _remove_partial_or_raise(part)
                 state.reset()
                 raise _Retry("recebeu mais bytes do que o tamanho esperado")
-            if written == 0:
-                raise _Retry("resposta vazia")
+            if recebidos_tentativa == 0 and not (
+                target is not None and written >= target and written > 0
+            ):
+                # 200/206 que termina sem byte nenhum é falha
+                # nomeada e retentável (link novo na próxima
+                # tentativa), nunca arquivo vazio "concluído" nem
+                # retomada infinita do mesmo offset.
+                raise _Retry(f"HTTP {status} sem áudio (corpo vazio)")
             if target is not None and written < target:
                 # O parcial é mantido: a próxima tentativa retoma por Range.
                 raise _Retry(f"download incompleto ({written}/{target} bytes)")
@@ -1243,6 +1304,7 @@ async def _download_em_partes(
     on_progress: Optional[Callable[[int, Optional[int]], None]],
     should_abort: Optional[Callable[[], bool]],
     min_size: int,
+    primeiro_byte_timeout_s: float = PRIMEIRO_BYTE_TIMEOUT_S,
 ) -> DownloadResult:
     """Baixa ``dest`` em faixas de bytes, uma conexão por faixa.
 
@@ -1390,7 +1452,9 @@ async def _download_em_partes(
                     cr = _parse_content_range(r.headers.get("content-range"))
                     if cr is None or cr[0] != pos or cr[1] != fim or cr[2] != total:
                         raise _PartsIndisponivel("Content-Range inesperado numa parte")
-                    async for chunk in _iter_chunks(r):
+                    async for chunk in _chunks_com_primeiro_byte(
+                        _iter_chunks(r), primeiro_byte_timeout_s, r.status_code
+                    ):
                         _check_abort(should_abort)
                         if not chunk:
                             continue
@@ -1436,7 +1500,11 @@ async def _download_em_partes(
                 # Resposta terminou antes da faixa: tenta a parte que falta.
                 sem_progresso = 0 if pos > antes else sem_progresso + 1
                 if sem_progresso >= PARTS_TENTATIVAS:
-                    raise _Retry("parte incompleta")
+                    raise _Retry(
+                        "parte incompleta"
+                        if pos > antes
+                        else "HTTP 206 sem áudio numa parte (corpo vazio)"
+                    )
 
     tarefas = [asyncio.ensure_future(_baixa_faixa(i, f)) for i, f in faixas]
     try:

@@ -20,6 +20,7 @@ from __future__ import annotations
 
 from typing import Any, Optional
 
+from ultra_core import qualidade as _qualidade_nucleo
 from ultra_core.qualidade import (
     AgregadoQualidade,
     QualidadeReal,
@@ -27,9 +28,23 @@ from ultra_core.qualidade import (
     sondar_qualidade,
 )
 
+# Cálculo de pasta do ultra-core #137 (``[FLAC 24/48]`` uniforme,
+# misto listando as distintas sem prometer teto, organize sondando
+# os arquivos): com o núcleo novo quem calcula é ele; sem ele
+# (pin/publicado), a reserva local equivalente abaixo mantém o
+# mesmo resultado -- clone desencontrado não quebra nem promete.
+_valores_faixa_nucleo = getattr(_qualidade_nucleo, "valores_template_faixa", None)
+_valores_agregado_nucleo = getattr(_qualidade_nucleo, "valores_template_agregado", None)
+_registro_nucleo = getattr(_qualidade_nucleo, "qualidade_de_registro", None)
+_taxa_nucleo = getattr(_qualidade_nucleo, "taxa_para_hz", None)
+_agregar_arquivos_nucleo = getattr(
+    _qualidade_nucleo, "agregar_qualidades_de_arquivos", None
+)
+
 __all__ = [
     "AgregadoQualidade",
     "QualidadeReal",
+    "agregado_de_arquivos",
     "agregado_para_dict",
     "agregar_qualidades",
     "aplicar_agregado",
@@ -74,6 +89,9 @@ def taxa_para_hz(valor: Any) -> Optional[int]:
     A API normalizada do qopy entrega kHz, mas registros antigos e
     testes guardam Hz; acima de 1000 só pode ser Hz.
     """
+    if _taxa_nucleo is not None:
+        resultado: Optional[int] = _taxa_nucleo(valor)
+        return resultado
     numero = _numero(valor)
     if numero is None:
         return None
@@ -82,11 +100,17 @@ def taxa_para_hz(valor: Any) -> Optional[int]:
     return int(round(numero * 1000))
 
 
-def _khz_texto(taxa_hz: Optional[int]) -> str:
-    """96000 -> ``96``; 44100 -> ``44.1`` (placeholder ``{sampling_rate}``)."""
+def _khz_numero(taxa_hz: Optional[int]) -> Any:
+    """48000 -> ``48``; 44100 -> ``44.1`` (placeholder ``{sampling_rate}``).
+
+    Numérico de verdade, igual ao núcleo #137: template com
+    especificação ``{sampling_rate:.1f}`` funciona e o padrão
+    renderiza ``48`` sem zero à direita; desconhecida sai vazia.
+    """
     if not taxa_hz:
         return ""
-    return f"{taxa_hz / 1000:g}"
+    khz = taxa_hz / 1000
+    return int(khz) if khz.is_integer() else khz
 
 
 def qualidade_de_stream(stream: Any, tier: Any = None) -> QualidadeReal:
@@ -174,13 +198,26 @@ def qualidade_de_registro(
     bit_depth: Any = None,
     sampling_rate: Any = None,
     bitrate_kbps: Any = None,
+    *,
+    atmos: bool = False,
 ) -> QualidadeReal:
     """Qualidade gravada (banco/sentinela antiga) -> ``QualidadeReal``.
 
     ``sampling_rate`` aceita kHz ou Hz (registros dos dois programas).
-    MP3 não ganha bits/taxa do PCM de origem.
+    MP3 não ganha bits/taxa do PCM de origem. Cálculo do núcleo
+    #137 quando presente (``UNKNOWN``/vazio é desconhecida, nunca
+    teto); reserva local equivalente sem ele.
     """
+    if _registro_nucleo is not None:
+        resultado_registro: QualidadeReal = _registro_nucleo(
+            formato, bit_depth, sampling_rate, bitrate_kbps, atmos=atmos
+        )
+        return resultado_registro
+    if atmos:
+        return QualidadeReal(atmos=True)
     fmt = str(formato or "").strip().upper() or None
+    if fmt == "UNKNOWN":
+        return QualidadeReal()
     bits = _numero(bit_depth)
     bitrate = _numero(bitrate_kbps)
     if fmt in ("MP3", "AAC"):
@@ -349,7 +386,21 @@ def valores_template_agregado(agregado: AgregadoQualidade) -> dict[str, Any]:
     Com ``tem_desconhecida`` a tag descreve as conhecidas (decisão
     documentada da fatia): a pasta não esconde que há desconhecida no
     resumo/sentinela, mas também não apaga a qualidade que se sabe.
+
+    O cálculo (``quality_tag``/``format``/bits/taxa/bitrate) é do
+    núcleo #137 quando presente; aqui só entra o ``{quality}`` no
+    vocabulário de tier do Qobuz, que o núcleo não conhece.
     """
+    if _valores_agregado_nucleo is not None:
+        valores: dict[str, Any] = dict(_valores_agregado_nucleo(agregado))
+        if not agregado.distintas:
+            valores["quality"] = ""
+        else:
+            tier = (
+                tier_da_qualidade(agregado.distintas[0]) if agregado.uniforme else None
+            )
+            valores["quality"] = tier if tier is not None else "MIXED"
+        return valores
     if not agregado.distintas:
         return {
             "quality_tag": "",
@@ -362,14 +413,23 @@ def valores_template_agregado(agregado: AgregadoQualidade) -> dict[str, Any]:
     return {
         "quality_tag": agregado.quality_tag,
         "bit_depth": agregado.bit_depth if agregado.bit_depth is not None else "",
-        "sampling_rate": _khz_texto(agregado.taxa_hz),
+        "sampling_rate": _khz_numero(agregado.taxa_hz),
         "format": _formato_comum(agregado),
         "quality": tier if tier is not None else "MIXED",
     }
 
 
 def valores_template_faixa(qualidade: Optional[QualidadeReal]) -> dict[str, Any]:
-    """Placeholders de qualidade do nome da faixa, pela real dela."""
+    """Placeholders de qualidade do nome da faixa, pela real dela.
+
+    Cálculo do núcleo #137 quando presente; ``{quality}`` (tier do
+    Qobuz) é o acréscimo local, igual nas duas versões.
+    """
+    if _valores_faixa_nucleo is not None:
+        valores_faixa: dict[str, Any] = dict(_valores_faixa_nucleo(qualidade))
+        tier_faixa = tier_da_qualidade(qualidade)
+        valores_faixa["quality"] = tier_faixa if tier_faixa is not None else ""
+        return valores_faixa
     if qualidade is None or not qualidade.conhecida:
         return {
             "quality_tag": "",
@@ -382,7 +442,7 @@ def valores_template_faixa(qualidade: Optional[QualidadeReal]) -> dict[str, Any]
     return {
         "quality_tag": qualidade.rotulo_pasta,
         "bit_depth": qualidade.bits if qualidade.bits is not None else "",
-        "sampling_rate": _khz_texto(qualidade.taxa_hz),
+        "sampling_rate": _khz_numero(qualidade.taxa_hz),
         "format": qualidade.formato or "",
         "quality": tier if tier is not None else "",
     }
@@ -395,3 +455,20 @@ def aplicar_agregado(
     novo = dict(attr)
     novo.update(valores_template_agregado(agregado))
     return novo
+
+
+def agregado_de_arquivos(caminhos: Any, sondar: Any = None) -> AgregadoQualidade:
+    """Agregado do álbum sondando os arquivos que estão no disco.
+
+    É o cálculo da pasta no ``organize`` (núcleo #137): uniforme
+    ``[FLAC 24/48]``, misto lista as qualidades reais distintas sem
+    prometer a maior e sem dividir o álbum, ilegível conta como
+    desconhecida. ``sondar`` injetável p/ probe já cacheado (a
+    leitura de tags do organize); o padrão sonda o arquivo real.
+    Sem o núcleo novo, agrega localmente com a mesma regra.
+    """
+    probe = sondar if sondar is not None else qualidade_do_arquivo
+    if _agregar_arquivos_nucleo is not None:
+        resultado: AgregadoQualidade = _agregar_arquivos_nucleo(caminhos, sondar=probe)
+        return resultado
+    return agregar_qualidades(probe(caminho) for caminho in caminhos)

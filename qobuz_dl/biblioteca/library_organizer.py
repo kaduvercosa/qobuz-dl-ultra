@@ -85,8 +85,9 @@ from qobuz_dl.playlists.playlist_links import (
 )
 from qobuz_dl.qualidade_real import (
     QualidadeReal,
-    agregar_qualidades,
+    agregado_de_arquivos,
     qualidade_de_registro,
+    qualidade_do_arquivo,
     valores_template_agregado,
     valores_template_faixa,
 )
@@ -1141,26 +1142,38 @@ def _plan_moves(
     audio = audio_real
 
     # Primeira passada: attrs de todas as faixas, para a pasta de
-    # cada álbum sair do AGREGADO real das faixas do álbum inteiro
-    # (misto [FLAC 24/192 · 24/96] numa pasta só, sem dividir — inclusive
-    # multi-disco com qualidades diferentes entre discos, devin PR #95).
+    # cada álbum sair do AGREGADO real sondado dos arquivos do
+    # álbum inteiro (cálculo do núcleo #137). Álbum misto NÃO se
+    # divide por qualidade: uma pasta só preserva o álbum como
+    # unidade -- ordem das faixas, capa e booklet juntos -- e a
+    # etiqueta da pasta lista as qualidades reais distintas
+    # (misto [FLAC 24/192 · 24/96]) sem prometer o teto da maior;
+    # dividir quebraria o álbum em pastas parciais, cada uma
+    # fingindo ser o álbum com só parte das faixas. Vale também
+    # multi-disco com qualidades diferentes entre discos (#95).
     _attrs_por_fonte: dict[str, dict[str, Any]] = {}
-    _qualidades_por_pasta: dict[str, list[Any]] = {}
+    _fontes_por_pasta: dict[str, list[str]] = {}
     for _fonte in audio:
+        _fontes_por_pasta.setdefault(raiz_por_fonte[_fonte], []).append(_fonte)
         try:
             _attrs = metadata_for_file(_fonte, artists_with_comma)
         except Exception:
-            # A segunda passada relê e registra o erro no plano;
-            # aqui só falta o agregado desta faixa.
+            # A segunda passada relê e registra o erro no plano; a
+            # sonda do agregado ainda tenta o arquivo direto.
             continue
         _attrs_por_fonte[key(_fonte)] = _attrs
-        _pasta_chave = raiz_por_fonte[_fonte]
-        _qualidades_por_pasta.setdefault(_pasta_chave, []).append(
-            _attrs.get("_qualidade_real")
-        )
+
+    def _sondar_organize(caminho: str) -> Any:
+        # Probe já feito na leitura de tags (sem reabrir o arquivo);
+        # fonte que falhou ali sonda o arquivo real agora.
+        attrs = _attrs_por_fonte.get(key(caminho))
+        if attrs is not None:
+            return attrs.get("_qualidade_real")
+        return qualidade_do_arquivo(caminho)
+
     _agregado_por_pasta = {
-        chave: agregar_qualidades(qualidades)
-        for chave, qualidades in _qualidades_por_pasta.items()
+        chave: agregado_de_arquivos(fontes, sondar=_sondar_organize)
+        for chave, fontes in _fontes_por_pasta.items()
     }
 
     for source in audio:

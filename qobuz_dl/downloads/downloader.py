@@ -190,6 +190,7 @@ FALLBACK_TIERS = [27, 7, 6, 5]
 # antes de a faixa inteira falhar.
 SEGMENTO_TENTATIVAS = 8
 SEGMENTO_LEITURA_S = 60.0  # espera por dados de um trecho antes de reconectar
+SEGMENTO_PRIMEIRO_BYTE_S = 30.0  # teto p/ o 1º byte do segmento (200 sem áudio)
 SEGMENTO_CONEXAO_S = 15.0
 SEGMENTO_ESPERA_MAX_S = 60  # espera máxima entre uma tentativa e a seguinte
 # Consulta de tamanho (HEAD) dos segmentos: com HTTP/2 todas as consultas viajam
@@ -2399,8 +2400,10 @@ class Download:
                         )
                 return True
 
-            # Sem branco entre preparação (capa/booklet) e Baixando:
-            # respiro é só do painel, um antes/depois (renderer).
+            # Respiro do renderer #137: um branco entre a seção da
+            # preparação (Concluído do Digital Booklet) e o primeiro
+            # Baixando; nenhum branco entre blocos de faixa e painel
+            # com um branco antes/depois.
 
             semaphore, pipeline_ctx = build_slots(
                 active_workers, self.settings, parallel=is_parallel
@@ -2541,23 +2544,20 @@ class Download:
                     _origem_capa = await aguardar_capa_antes_audio(cover_task)
                     if _origem_capa is not None:
                         cover_source = _origem_capa
-                _gate_ordem = None
-                _token_ordem = None
-                if is_parallel:
-                    _gate_ordem, _token_ordem = ui.registrar_ordem_blocos(
-                        ui.index_from_meta(t, album_meta) or "" for t in album_tracks
-                    )
-                try:
-                    pending_results = await run_bounded(
-                        album_track_items,
-                        _bounded_process_track,
-                        limit=max(1, active_workers),
-                    )
-                    # Faixas que ainda estão no pós-processamento (pipeline).
-                    pending_results = await resolve_pending(pending_results)
-                finally:
-                    if _gate_ordem is not None:
-                        ui.encerrar_ordem_blocos(_gate_ordem, _token_ordem)
+                # Paralelo SEM ordenação/fila de exibição (renderer
+                # #137): Baixando/Concluído de cada faixa saem com
+                # flush à medida que acontecem, na ordem em que
+                # acontecerem entre faixas -- faixa travada não
+                # segura o terminal. Só a coerência da MESMA faixa
+                # é garantida (Baixando antes do Concluído). A
+                # ordenação por álbum continua só no `tags`.
+                pending_results = await run_bounded(
+                    album_track_items,
+                    _bounded_process_track,
+                    limit=max(1, active_workers),
+                )
+                # Faixas que ainda estão no pós-processamento (pipeline).
+                pending_results = await resolve_pending(pending_results)
                 for (idx, _track), result in zip(album_track_items, pending_results):
                     results[idx] = result
             except (KeyboardInterrupt, asyncio.CancelledError) as exc:
@@ -3701,8 +3701,9 @@ class Download:
                 if _origem_capa is not None:
                     cover_source = _origem_capa
 
-                # Faixa avulsa igual ao álbum: capa primeiro, sem
-                # branco entre preparação e Baixando (só painel respira).
+                # Faixa avulsa igual ao álbum: capa primeiro e o
+                # respiro de seção antes do primeiro Baixando
+                # (renderer #137; painel um antes/depois).
                 try:
                     success = await self._download_and_tag(
                         dirn,
@@ -4173,7 +4174,7 @@ class Download:
         token = ui.set_track_index(
             ui.index_from_meta(track_meta, album_meta, display_index, display_total)
         )
-        view_token = ui.begin_track_view(parallel)
+        view_token = ui.begin_track_view(parallel, titulo=_get_title(track_meta))
         try:
             call_kwargs = dict(kwargs)
             call_kwargs.pop("_claimed", None)
@@ -5241,6 +5242,9 @@ class Download:
         qualities_to_try = tiers_para_tentar(
             self.quality, permitir_fallback=bool(self.downgrade_quality)
         )
+        # Fallback de qualidade só com setinha explícita + motivo
+        # (24b -> 16b): nunca descer de tier em silêncio.
+        _motivo_tier_anterior: list = []
         success = False
         final_fmt = int(self.quality)
         # Stream que realmente entregou (fallback incluído).
@@ -5424,8 +5428,11 @@ class Download:
 
             if attempt_fmt != int(self.quality):
                 ui.warn(
-                    "Nível pedido indisponível nesta tentativa: "
-                    f"tentando em {TIER_NAMES[attempt_fmt]}..."
+                    _aviso_fallback_qualidade(
+                        self.quality,
+                        attempt_fmt,
+                        _motivo_tier_anterior[-1] if _motivo_tier_anterior else None,
+                    )
                 )
 
             async def get_fresh_url(
@@ -5448,6 +5455,28 @@ class Download:
                 or track_url_dict.get("url_template")
                 or track_url_dict.get("sample")
             )
+
+            def _fonte_url_fresca(
+                stream_inicial: Any, _get_fresh: Any = get_fresh_url
+            ) -> Any:
+                """Fonte de URL p/ o direto: 1ª tentativa usa o link já
+                sondado; cada retry pede LINK NOVO à API (URL fresca),
+                inclusive após HTTP 200 sem áudio (corpo vazio/nenhum
+                byte) -- repetir o mesmo link assinado não recupera.
+                ``holder["dict"]`` guarda o stream que entregou."""
+                holder: dict = {"dict": stream_inicial, "primeira": True}
+
+                async def _fonte() -> Any:
+                    if holder["primeira"]:
+                        holder["primeira"] = False
+                        return holder["dict"]["url"]
+                    renovado = await _get_fresh(force_segments=False)
+                    if renovado.get("sample") or not renovado.get("url"):
+                        raise RuntimeError("link novo sem áudio direto neste tier")
+                    holder["dict"] = renovado
+                    return renovado["url"]
+
+                return holder, _fonte  # noqa: B023 -- fábrica por tier, holder próprio
 
             async def _renovar_e_baixar(_fmt: Any = attempt_fmt) -> Any:
                 """Renova a URL reaproveitada UMA vez e tenta o direto de novo.
@@ -5481,8 +5510,9 @@ class Download:
                             progress_bar=getattr(self.settings, "progress_bar", True),
                         )
                         return renovado
+                    _holder_r, _fonte_r = _fonte_url_fresca(renovado)
                     await tqdm_download(
-                        renovado["url"],
+                        _fonte_r,
                         filename,
                         desc,
                         is_parallel=is_parallel,
@@ -5495,7 +5525,7 @@ class Download:
                         progress_bar=getattr(self.settings, "progress_bar", True),
                         retries=getattr(self.settings, "retries", 5),
                     )
-                    return renovado
+                    return _holder_r["dict"]
                 except (_PermanentDownloadError, LocalDownloadIOError):
                     raise
                 except Exception as renova_e:
@@ -5543,8 +5573,9 @@ class Download:
 
                 if "url" in fresh_track_dict:
                     try:
+                        _holder, _fonte = _fonte_url_fresca(fresh_track_dict)
                         await tqdm_download(
-                            fresh_track_dict["url"],
+                            _fonte,
                             filename,
                             desc,
                             is_parallel=is_parallel,
@@ -5559,7 +5590,7 @@ class Download:
                         )
                         success = True
                         final_fmt = attempt_fmt
-                        _stream_entregue = fresh_track_dict
+                        _stream_entregue = _holder["dict"]
                         break
                     except _PermanentDownloadError as e:
                         if abort_event.is_set():
@@ -5686,11 +5717,15 @@ class Download:
                                     f"{TIER_NAMES.get(attempt_fmt, attempt_fmt)}: {seg_e}"
                                 )
                                 _anotar_motivo(seg_e)
+                                _motivo_tier_anterior.append(seg_e)
                                 continue
                         else:
                             ui.error(
                                 "Nenhum formato valido retornado pelo servidor "
                                 f"para o tier {TIER_NAMES.get(attempt_fmt, attempt_fmt)}."
+                            )
+                            _motivo_tier_anterior.append(
+                                "servidor sem formato válido neste tier"
                             )
                             continue
 
@@ -5717,6 +5752,7 @@ class Download:
                     f"Falha no tier {TIER_NAMES.get(attempt_fmt, attempt_fmt)}: {e}"
                 )
                 _anotar_motivo(e)
+                _motivo_tier_anterior.append(e)
                 continue
 
         if not success and not abort_event.is_set():
@@ -7022,6 +7058,25 @@ def _numero(valor: Any) -> float:
         return 0.0
 
 
+TIER_SETA = {27: "24b >96kHz", 7: "24b até 96kHz", 6: "16b/44.1kHz", 5: "MP3"}
+
+
+def _aviso_fallback_qualidade(pedido: Any, tentativa: Any, motivo: Any) -> str:
+    """Setinha explícita do fallback: ``24b -> 16b/44.1kHz (motivo)``.
+
+    Descer de tier nunca é silencioso: o aviso nomeia de onde para
+    onde e por quê (ex.: HTTP 200 sem áudio persistindo no tier
+    pedido, mesmo com link novo a cada retry).
+    """
+    motivo_curto = _motivo_curto_da_falha(motivo) if motivo else "tier anterior falhou"
+    return (
+        "Qualidade menor: "
+        f"{TIER_SETA.get(int(pedido), pedido)} -> "
+        f"{TIER_SETA.get(int(tentativa), tentativa)} "
+        f"({motivo_curto}); tentando..."
+    )
+
+
 def _motivo_curto_da_falha(exc: BaseException, limite: int = 70) -> str:
     """Só o último motivo da falha, sem o texto repetido das tentativas.
 
@@ -7902,7 +7957,35 @@ async def tqdm_download_segments(
                     ),
                 ) as r:
                     r.raise_for_status()
-                    async for chunk in r.aiter_bytes(chunk_size=524288):
+                    # 200 sem áudio no segmento: teto p/ o primeiro
+                    # byte e corpo vazio viram falha NOMEADA dentro
+                    # da tentativa (tenacity retenta), nunca segmento
+                    # vazio seguindo p/ o decrypt/UUID.
+                    _iter_seg = r.aiter_bytes(chunk_size=524288).__aiter__()
+                    try:
+                        _primeiro = await asyncio.wait_for(
+                            _iter_seg.__anext__(), SEGMENTO_PRIMEIRO_BYTE_S
+                        )
+                    except StopAsyncIteration:
+                        raise ConnectionError(
+                            f"HTTP {r.status_code} sem áudio no segmento "
+                            f"{seg_num} (corpo vazio)"
+                        ) from None
+                    except asyncio.TimeoutError:
+                        raise ConnectionError(
+                            f"HTTP {r.status_code} sem áudio no segmento "
+                            f"{seg_num}: nenhum byte em "
+                            f"{SEGMENTO_PRIMEIRO_BYTE_S:g}s"
+                        ) from None
+
+                    async def _chunks_segmento(
+                        _primeiro: Any = _primeiro, _iter_seg: Any = _iter_seg
+                    ) -> Any:
+                        yield _primeiro
+                        async for _chunk in _iter_seg:
+                            yield _chunk
+
+                    async for chunk in _chunks_segmento():
                         if abort_event.is_set():
                             return bytearray()
                         seg_data.extend(chunk)
@@ -7911,6 +7994,10 @@ async def tqdm_download_segments(
                             _barra_ref[0].somar(len(chunk))
                         _contar_bytes(len(chunk))
                         await rede.consumir(len(chunk))  # --limit-rate
+                if not seg_data and not abort_event.is_set():
+                    raise ConnectionError(
+                        f"HTTP 200 sem áudio no segmento {seg_num} (corpo vazio)"
+                    )
                 return seg_data
 
     async def write_segment_file(file: Any, data: bytes) -> None:

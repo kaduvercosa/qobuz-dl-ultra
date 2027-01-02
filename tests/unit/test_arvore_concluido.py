@@ -122,9 +122,12 @@ def test_finish_track_view_sequencial_continua_sem_detalhes(monkeypatch):
         ui.finish_track_view("Faixa", True)
     finally:
         ui.end_track_view(token)
-    assert len(emitidas) == 1
-    assert emitidas[0][0] == "done" and "Concluído: Faixa" in emitidas[0][1]
-    assert ui._TAIL_MARK not in emitidas[0][1]
+    # Coerência #137: Concluído sem Baixando anterior sintetiza a
+    # largada antes -- nunca Concluído antes do Baixando.
+    assert [kind for kind, _msg in emitidas] == ["progress", "done"]
+    assert "Baixando: Faixa" in emitidas[0][1]
+    assert "Concluído: Faixa" in emitidas[1][1]
+    assert ui._TAIL_MARK not in emitidas[1][1]
 
 
 @pytest.mark.parametrize("colunas", [79, 60, 48, 40, 37])
