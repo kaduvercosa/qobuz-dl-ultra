@@ -1051,7 +1051,6 @@ def _renomear_pasta_aninhada(origem: str, destino: str, *, ancestral: bool) -> s
                 return origem
             _nivel = os.path.join(_nivel, _parte)
         _base_temp = os.path.dirname(_destino_abs)
-        _nome_temp = os.path.basename(_destino_abs)
     else:
         if os.path.exists(destino) and (
             not os.path.isdir(destino) or os.listdir(destino)
@@ -1063,16 +1062,29 @@ def _renomear_pasta_aninhada(origem: str, destino: str, *, ancestral: bool) -> s
             )
             return origem
         _base_temp = os.path.dirname(_origem_abs)
-        _nome_temp = os.path.basename(_origem_abs)
     if not _base_temp or _base_temp == os.sep:
         return origem
-    _temp = os.path.join(_base_temp, f".{_nome_temp}.renomeando-{os.getpid()}")
-    _n = 1
-    while os.path.exists(_temp):
-        _n += 1
-        _temp = os.path.join(_base_temp, f".{_nome_temp}.renomeando-{os.getpid()}-{_n}")
+    # Nome temporário curto e independente do álbum (nome de 250
+    # bytes + sufixo estouraria o limite do volume), reservado de
+    # forma exclusiva com mkdir antes da troca.
+    _temp = ""
+    for _n in range(1, 100):
+        _candidato = os.path.join(_base_temp, f".renomeando-{os.getpid()}-{_n}")
+        try:
+            os.mkdir(_candidato)
+        except FileExistsError:
+            continue
+        except OSError:
+            return origem
+        _temp = _candidato
+        break
+    if not _temp:
+        return origem
+    _movido = False
     try:
+        os.rmdir(_temp)
         os.rename(_origem_abs, _temp)
+        _movido = True
         if ancestral:
             _nivel = os.path.dirname(_origem_abs)
             while True:
@@ -1084,25 +1096,44 @@ def _renomear_pasta_aninhada(origem: str, destino: str, *, ancestral: bool) -> s
             os.makedirs(os.path.dirname(_destino_abs), exist_ok=True)
         os.rename(_temp, _destino_abs)
     except OSError as e:
-        # Recuperação: conteúdo nunca fica na temporária sem aviso --
-        # volta para a origem (recriando a cadeia) se ela sumiu.
-        if os.path.isdir(_temp) and not os.path.exists(_origem_abs):
+        # Recuperação: conteúdo nunca fica na temporária sem aviso.
+        # No descendente a origem foi recriada vazia como pai do
+        # destino: remove a cadeia vazia recriada (só rmdir, de
+        # baixo p/ cima) antes de restaurar; se algo não sair com
+        # segurança, devolve a temporária nomeada.
+        if _movido and os.path.isdir(_temp):
             try:
-                os.makedirs(os.path.dirname(_origem_abs), exist_ok=True)
-                os.rename(_temp, _origem_abs)
+                if not ancestral:
+                    _nivel = os.path.dirname(_destino_abs)
+                    while True:
+                        os.rmdir(_nivel)
+                        if _nivel == _origem_abs:
+                            break
+                        _nivel = os.path.dirname(_nivel)
+                if not os.path.exists(_origem_abs):
+                    os.makedirs(os.path.dirname(_origem_abs), exist_ok=True)
+                    os.rename(_temp, _origem_abs)
+                else:
+                    raise OSError("origem recriada com conteúdo")
             except OSError:
-                ui.warn(
-                    "Não foi possível corrigir o nome da pasta; conteúdo "
-                    f"preservado em {_temp} ({e})"
-                )
-                return _temp
+                if os.path.isdir(_temp):
+                    ui.warn(
+                        "Não foi possível corrigir o nome da pasta; conteúdo "
+                        f"preservado em {_temp} ({e})"
+                    )
+                    return _temp
+        if not _movido:
+            with contextlib.suppress(OSError):
+                os.rmdir(_temp)
         ui.warn(f"Não foi possível corrigir o nome da pasta ({e})")
         return origem
     _invalidar_cache_renomeio(origem, destino)
     return destino
 
 
-def _renomear_pasta_seguro(origem: str, destino: str) -> str:
+def _renomear_pasta_seguro(
+    origem: str, destino: str, *, raiz: str | None = None
+) -> str:
     """Renomeia a pasta sem sobrescrever destino; devolve o caminho final.
 
     Destino igual à origem: nada a fazer. Destino existente vazio:
@@ -1123,6 +1154,15 @@ def _renomear_pasta_seguro(origem: str, destino: str) -> str:
         return origem
     _origem_abs = os.path.abspath(origem)
     _destino_abs = os.path.abspath(destino)
+    if raiz and os.path.abspath(str(raiz)) in (_origem_abs, _destino_abs):
+        # Template sem componente (ex.: {bit_depth} misto) põe o
+        # álbum na raiz da biblioteca: renomear a raiz inteira
+        # moveria os outros álbuns junto -- nunca.
+        ui.warn(
+            "Pasta é a raiz da biblioteca e não foi renomeada: "
+            f"{os.path.basename(origem) or origem} (mantida)"
+        )
+        return origem
     _ancestral = _origem_abs.startswith(_destino_abs + os.sep)
     _descendente = _destino_abs.startswith(_origem_abs + os.sep)
     if _ancestral or _descendente:
@@ -2297,7 +2337,11 @@ class Download:
                     if _estado_marcador_pasta(os.path.basename(_existente)) != "ok":
                         self.retomada_incompleta = True
                     working_dirn = await rodar(
-                        "escrita", _renomear_pasta_seguro, _existente, target_dirn
+                        "escrita",
+                        _renomear_pasta_seguro,
+                        _existente,
+                        target_dirn,
+                        raiz=str(self.path),
                     )
 
         try:
@@ -2911,25 +2955,41 @@ class Download:
                 else:
                     _destino_final = _renderizado
                 final_dirn = await rodar(
-                    "escrita", _renomear_pasta_seguro, working_dirn, _destino_final
+                    "escrita",
+                    _renomear_pasta_seguro,
+                    working_dirn,
+                    _destino_final,
+                    raiz=str(self.path),
                 )
                 if final_dirn == working_dirn and is_standard_album and not _completo:
                     # Destino corrigido ocupado: mantém o marcador
                     # [INCOMPLETE] no nome provisório, sem sobrescrever.
                     final_dirn = await rodar(
-                        "escrita", _renomear_pasta_seguro, working_dirn, incomplete_dirn
+                        "escrita",
+                        _renomear_pasta_seguro,
+                        working_dirn,
+                        incomplete_dirn,
+                        raiz=str(self.path),
                     )
                 elif final_dirn == working_dirn and is_standard_album and _completo:
                     # Correção de qualidade bloqueada (destino ocupado):
                     # finaliza no destino calculado sem o marcador de
                     # trabalho, em vez de deixar [IN PROGRESS] p/ trás.
                     final_dirn = await rodar(
-                        "escrita", _renomear_pasta_seguro, working_dirn, target_dirn
+                        "escrita",
+                        _renomear_pasta_seguro,
+                        working_dirn,
+                        target_dirn,
+                        raiz=str(self.path),
                     )
             elif is_standard_album and working_dirn == inprogress_dirn:
                 final_dirn = target_dirn if _completo else incomplete_dirn
                 final_dirn = await rodar(
-                    "escrita", _renomear_pasta_seguro, working_dirn, final_dirn
+                    "escrita",
+                    _renomear_pasta_seguro,
+                    working_dirn,
+                    final_dirn,
+                    raiz=str(self.path),
                 )
             dirn = final_dirn
 
@@ -3604,7 +3664,11 @@ class Download:
                             dirn = _existente
                         else:
                             dirn = await rodar(
-                                "escrita", _renomear_pasta_seguro, _existente, dirn
+                                "escrita",
+                                _renomear_pasta_seguro,
+                                _existente,
+                                dirn,
+                                raiz=str(self.path),
                             )
                 try:
                     await rodar("escrita", os.makedirs, dirn, exist_ok=True)
@@ -3920,7 +3984,11 @@ class Download:
                             _dirn_real
                         ) != os.path.abspath(dirn):
                             _novo_dirn = await rodar(
-                                "escrita", _renomear_pasta_seguro, dirn, _dirn_real
+                                "escrita",
+                                _renomear_pasta_seguro,
+                                dirn,
+                                _dirn_real,
+                                raiz=str(self.path),
                             )
                             if _novo_dirn != dirn:
                                 _arquivo = getattr(self, "last_downloaded_file", None)

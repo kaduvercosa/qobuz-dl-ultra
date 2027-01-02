@@ -266,6 +266,58 @@ class TestPasta:
         assert (origem / "01.flac").read_bytes() == b"x"
         assert [p.name for p in tmp_path.iterdir()] == ["Álbum"]
 
+    def test_renomeio_raiz_biblioteca_nunca_move(self, tmp_path):
+        # {bit_depth} misto: álbum na raiz; final uniforme não move
+        # a biblioteca inteira (outro álbum fica onde estava).
+        raiz = tmp_path / "Música"
+        (raiz / "Outro Álbum").mkdir(parents=True)
+        (raiz / "01.flac").write_bytes(b"x")
+        resultado = downloader._renomear_pasta_seguro(
+            str(raiz), str(raiz / "16"), raiz=str(raiz)
+        )
+        assert resultado == str(raiz)
+        assert (raiz / "Outro Álbum").is_dir()
+        assert (raiz / "01.flac").exists()
+        assert not (raiz / "16").exists()
+        # E o inverso: subpasta não vira a raiz.
+        origem = raiz / "24"
+        origem.mkdir()
+        assert downloader._renomear_pasta_seguro(
+            str(origem), str(raiz), raiz=str(raiz)
+        ) == str(origem)
+
+    def test_renomeio_descendente_falha_restaura_origem(self, tmp_path, monkeypatch):
+        origem = tmp_path / "Álbum"
+        origem.mkdir()
+        (origem / "01.flac").write_bytes(b"x")
+        destino = origem / "24"
+        _rename_real = downloader.os.rename
+        _chamadas = {"n": 0}
+
+        def _rename_falho(src, dst):
+            _chamadas["n"] += 1
+            if _chamadas["n"] == 2:
+                raise OSError("falha simulada")
+            return _rename_real(src, dst)
+
+        monkeypatch.setattr(downloader.os, "rename", _rename_falho)
+        assert downloader._renomear_pasta_seguro(str(origem), str(destino)) == str(
+            origem
+        )
+        assert (origem / "01.flac").read_bytes() == b"x"
+        assert [p.name for p in tmp_path.iterdir()] == ["Álbum"]
+
+    def test_renomeio_ancestral_nome_longo(self, tmp_path):
+        nome = "A" * 250
+        origem = tmp_path / nome / "[IN PROGRESS] 24"
+        origem.mkdir(parents=True)
+        (origem / "01.flac").write_bytes(b"x")
+        destino = tmp_path / nome
+        assert downloader._renomear_pasta_seguro(str(origem), str(destino)) == str(
+            destino
+        )
+        assert (destino / "01.flac").exists()
+
     def test_pasta_legada_unica_e_adotada(self, tmp_path):
         legada = tmp_path / "Album [FLAC 24]"
         legada.mkdir()
