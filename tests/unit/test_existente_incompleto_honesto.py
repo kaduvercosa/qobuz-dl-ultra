@@ -461,3 +461,38 @@ def test_auditoria_mp3_e_sem_capa_quando_desligada(tmp_path):
     tags.add(APIC(encoding=3, mime="image/png", type=3, desc="cover", data=_png(8, 8)))
     tags.save(caminho)
     assert auditar_faixa_existente(str(caminho), "track-1", fetch_lyrics=False) == ()
+
+
+def test_auditoria_mp3_uslt_e_lrc_sem_fracao(tmp_path):
+    from types import SimpleNamespace
+
+    from mutagen.id3 import USLT
+
+    caminho = tmp_path / "faixa.mp3"
+    caminho.write_bytes(b"\xff\xfb" + b"\x00" * 200)
+    from mutagen.id3 import APIC, COMM, ID3, TALB, TIT2, TPE1, TRCK, TXXX
+
+    tags = ID3()
+    tags.add(TIT2(encoding=3, text="Faixa"))
+    tags.add(TALB(encoding=3, text="Album"))
+    tags.add(TPE1(encoding=3, text="Artista"))
+    tags.add(TRCK(encoding=3, text="1"))
+    tags.add(TXXX(encoding=3, desc="QOBUZTRACKID", text="track-1"))
+    tags.add(TXXX(encoding=3, desc="TITLESORT", text="Faixa"))
+    tags.add(TXXX(encoding=3, desc="ALBUMSORT", text="Album"))
+    tags.add(
+        COMM(
+            encoding=3,
+            lang="por",
+            desc="",
+            text="Qualidade: MP3\nhttps://open.qobuz.com/track/1",
+        )
+    )
+    tags.add(APIC(encoding=3, mime="image/png", type=3, desc="cover", data=_png(8, 8)))
+    tags.add(USLT(encoding=3, lang="por", desc="", text="[00:12]Verso"))
+    tags.save(caminho)
+    settings = SimpleNamespace(lyrics_format="lrc", lyrics_location="embutida")
+    assert auditar_faixa_existente(str(caminho), "track-1", settings=settings) == ()
+    arquivo = SimpleNamespace(lyrics_format="lrc", lyrics_location="arquivo")
+    (tmp_path / "faixa.lrc").write_text("[00:12:50]Verso\n", encoding="utf-8")
+    assert auditar_faixa_existente(str(caminho), "track-1", settings=arquivo) == ()

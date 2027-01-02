@@ -155,13 +155,21 @@ def _tags_do_arquivo(caminho: str) -> tuple[dict[str, list[str]], bool]:
             }
             for frame in audio_id3.values():
                 fid = str(getattr(frame, "FrameID", ""))
-                textos = [str(t) for t in getattr(frame, "text", []) or []]
+                _texto_frame = getattr(frame, "text", []) or []
+                textos = (
+                    [_texto_frame]
+                    if isinstance(_texto_frame, str)
+                    else [str(t) for t in _texto_frame]
+                )
                 if fid == "COMM":
                     tags.setdefault("COMMENT", []).extend(textos)
                 elif fid == "TXXX":
                     desc = str(getattr(frame, "desc", "") or "").upper()
                     if desc:
                         tags[desc] = textos
+                elif fid == "USLT":
+                    if textos:
+                        tags.setdefault("LYRICS", textos)
                 elif fid in mapa:
                     tags[mapa[fid]] = textos
     except Exception:
@@ -193,7 +201,7 @@ def _letra_nos_destinos(
                     ok = "begin=" in texto
                 else:
                     texto = _primeiro(tags, "LYRICS")
-                    ok = bool(re.search(r"\[\d+:\d+\.\d+\]", texto))
+                    ok = bool(re.search(r"\[\d+:\d+(?:[.:]\d+)?\]", texto))
             else:
                 sidecar = f"{base}.{fmt}"
                 try:
@@ -204,7 +212,7 @@ def _letra_nos_destinos(
                 ok = (
                     "begin=" in texto
                     if fmt == "ttml"
-                    else bool(re.search(r"\[\d+:\d+\.\d+\]", texto))
+                    else bool(re.search(r"\[\d+:\d+(?:[.:]\d+)?\]", texto))
                 )
             if not ok:
                 return False

@@ -2244,6 +2244,7 @@ class QobuzDL:
         # NÃO pule com base apenas no registro: o diretório pode existir com
         # uma ou mais faixas removidas. Deixe o downloader reconciliar cada
         # ID individualmente e baixar somente o que estiver faltando.
+        _incompleta_biblioteca = ""
         if _row and not album:
             # Parcial gravado no banco não pula: auditoria local do
             # arquivo decide; faltando, cai p/ completar no lugar.
@@ -2263,6 +2264,7 @@ class QobuzDL:
                     settings=self.settings,
                 )
                 if _faltando_row:
+                    _incompleta_biblioteca = _caminho_row
                     _row = None
                     existente = None
         if _row and not album:
@@ -2329,6 +2331,13 @@ class QobuzDL:
                 cover_cache=getattr(self, "_cover_cache", None),
                 letras_cache=getattr(self, "_letras_cache", None),
             )
+            if _incompleta_biblioteca:
+                dloader.existente_para_completar = _incompleta_biblioteca
+                if is_playlist and alt_path:
+                    try:
+                        link_existing_track(alt_path, item_id, _incompleta_biblioteca)
+                    except Exception as e:
+                        logger.debug(f"Falha ao ligar faixa à playlist: {e}")
             success = bool(
                 await dloader.download_id_by_type(
                     not album,

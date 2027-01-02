@@ -1461,6 +1461,9 @@ class Download:
     # Force interno (sem flag nova de download): sobrescreve a
     # faixa existente no mesmo lugar, sem cópia ao lado.
     force_download: bool = False
+    # Cópia já localizada na biblioteca (playlist): completa nela,
+    # sem duplicar na pasta da playlist.
+    existente_para_completar: Optional[str] = None
 
     def __init__(
         self,
@@ -4862,6 +4865,12 @@ class Download:
                     "Outra faixa já usa esse nome; salvando como "
                     f"{os.path.basename(final_file)}"
                 )
+
+        _existente_biblioteca = getattr(self, "existente_para_completar", None)
+        if _existente_biblioteca and await rodar(
+            "scan", os.path.isfile, _existente_biblioteca
+        ):
+            final_file = _existente_biblioteca
 
         if not await rodar("scan", os.path.exists, final_file):
             # Existente sem o marcador (ou com marcador a mais) na
