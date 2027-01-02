@@ -1073,9 +1073,10 @@ def _renomear_pasta_aninhada(origem: str, destino: str, *, ancestral: bool) -> s
                 for nome in os.listdir(_origem_abs)
                 if os.path.isdir(os.path.join(_origem_abs, nome))
                 and nome != _rel_destino[0]
-                # Mesmo conjunto do scan do núcleo (eh_pasta_disco):
-                # CD 01, CD-01, Disc/Disco/Disk 2, DVD 1.
-                and not re.match(r"(?i)(?:cd|dis[ck]o?|dvd)[\s._-]*\d+\b", nome)
+                # Rótulo de disco estrito (eh_pasta_disco(estrito) do
+                # núcleo): CD 01, CD-01, Disc/Disco/Disk 2, DVD 1 --
+                # "DVD 1 - Ao vivo" é coleção independente.
+                and not re.fullmatch(r"(?i)(?:cd|dis[ck]o?|dvd)[\s._-]*\d+", nome)
             ]
         except OSError:
             return origem
@@ -1200,6 +1201,18 @@ def _renomear_pasta_seguro(
         return origem
     _ancestral = _origem_real.startswith(_destino_real + os.sep)
     _descendente = _destino_real.startswith(_origem_real + os.sep)
+    if (_ancestral or _descendente) and (
+        os.path.islink(origem) or os.path.islink(destino)
+    ):
+        # Troca aninhada no alvo real quebraria o link do último
+        # componente: recusa sem tocar (renomear o link em si é o
+        # caminho irmão).
+        ui.warn(
+            "Pasta de destino já existe e não foi sobrescrita: "
+            f"{os.path.basename(destino)} (mantida "
+            f"{os.path.basename(origem)})"
+        )
+        return origem
     if _ancestral or _descendente:
         _final = _renomear_pasta_aninhada(
             _origem_real, _destino_real, ancestral=_ancestral
