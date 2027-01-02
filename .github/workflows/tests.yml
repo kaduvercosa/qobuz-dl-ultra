@@ -122,6 +122,12 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
+          # Piso explícito do instrumento do gate (mesmo do extra
+          # dev-full): sem ele a versão do coverage vinha só
+          # transitiva do pytest-cov e um release novo mudava o
+          # número/piso sem mudança de código. O core medido é o
+          # ctrace fixado no pyproject ([tool.coverage.run]).
+          python -m pip install "coverage>=7.18.1"
           pytest -m "not slow" -v -ra --tb=short --durations=20 \
             --cov=qobuz_dl \
             --cov-fail-under=84 \
