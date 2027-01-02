@@ -397,15 +397,15 @@ async def run_sync(
                     lib, source=source, only_ids=refresh["new_ids"], limit=limit
                 )
 
-        dl = {"downloaded": 0, "failed": 0, "failures": []}
-        if targets:
+        dl: dict[str, Any] = {"downloaded": 0, "failed": 0, "failures": []}
+        if targets and download_fn is not None:
             if confirm is not None and not await confirm(targets):
                 targets = []
             else:
                 dl = await download_albums(
                     lib,
                     targets,
-                    download_fn,  # type: ignore[arg-type]
+                    download_fn,
                     downloads_db=downloads_db,
                     sentinel_enabled=sentinel_enabled,
                     progress=progress,
@@ -418,7 +418,7 @@ async def run_sync(
                 await asyncio.to_thread(
                     atualizar,
                     run_id,
-                    int(dl["downloaded"]),  # type: ignore[call-overload]
+                    int(dl["downloaded"]),
                 )
             else:
                 await asyncio.to_thread(
@@ -427,7 +427,7 @@ async def run_sync(
                     albums_found=refresh["total"],
                     albums_new=refresh["new"],
                     albums_removed=refresh["removed"],
-                    albums_downloaded=int(dl["downloaded"]),  # type: ignore[call-overload]
+                    albums_downloaded=int(dl["downloaded"]),
                 )
         return {
             "status": "complete",

@@ -15,6 +15,36 @@ publicar, renomeie a seção para a nova versão e a data.
 
 ## Não lançado
 
+- **Retomada `[INCOMPLETE]` completa + respiro do painel + classe
+  nas letras (sem publicar; PyPI segue 2.8.3):** baixar de novo o
+  mesmo álbum cuja pasta está `[INCOMPLETE]`/`[IN PROGRESS]`
+  (variantes de caixa/espaço e tag de qualidade antiga incluídas,
+  identidade confirmada desempatando homônimos) retoma na mesma
+  pasta, sem duplicar nem rebaixar o áudio já entregue -- faixa
+  existente (inclusive em outro formato/nome, ex.: FLAC gravado
+  com a config agora em MP3) completa tags, capa embutida e letra
+  no mesmo arquivo, a faltante baixa, e o marcador só sai quando
+  tudo completa; falha mantém `[INCOMPLETE]`. `retry` refaz só
+  pendente/parcial e completa as existentes da pasta incompleta;
+  force interno sobrescreve no mesmo lugar, sem cópia ao lado.
+  Painel do álbum deixa exatamente um branco antes e um depois
+  (``Capa salva`` não fica agarrada na borda nem ganha segundo
+  branco do separador seguinte), nas duas versões do núcleo.
+  Overrides de letras declaram a assinatura nova com
+  `classe_atual` (provedor/candidata/final) e `_deliver` explícito:
+  classe do alvo sobe em qualquer rank, gravada melhor nunca
+  rebaixa, plain nunca vence; núcleo publicado antigo continua
+  servindo sem receber argumento que não declara. Mypy completo
+  verde (134 arquivos) contra núcleo publicado, pin do CI e núcleo
+  novo, sem nenhum `type: ignore` no pacote e baseline vazio:
+  causas corrigidas nos tipos/assinaturas (import canônico do
+  `lyrics_comment`, lambda/`_base`/`isinstance` redundante no
+  downloader, captura da caixa sem trocar método, ponte
+  `_limpar_pendente` tipada no helper, `windll` dinâmico,
+  `remove_option` no DEFAULT, guarda do `download_fn`,
+  `error -> NoReturn`, `Action.__call__` tipado e `parametros`
+  como `Mapping`).
+
 - **Layout da tradução juntas/separadas (sem publicar; PyPI segue
   2.8.3):** `lyrics_translation_layout = juntas|separadas`, padrão
   juntas -- original e tradução intercalados em `LYRICS` no mesmo

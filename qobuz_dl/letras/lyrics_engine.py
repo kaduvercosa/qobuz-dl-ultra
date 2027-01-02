@@ -30,6 +30,7 @@ import inspect as _inspect
 import re as _re
 import sys as _sys
 import types as _types
+from collections.abc import Mapping
 from typing import Any, ClassVar
 
 from ultra_core.letras import engine as _nucleo
@@ -1089,11 +1090,15 @@ class LyricsEngine(_nucleo.LyricsEngine):
     # --force, EN humana nunca vence PT automática opt-in e
     # --force renova sem rebaixar (penalidade maior nunca entra).
     def _tipo_candidata(self, candidate: Any, *, assumido: bool = True) -> str:
-        # Tipo com que seria entregue (automática opt-in entra na
-        # entrega), pelo critério do próprio núcleo quando ele existe.
-        # Na conferência final vale o tipo REAL: automática assumida
-        # que não entrou (Google falhou) não conta como tradução.
-        if assumido:
+        # Bilíngue: vale o tipo REAL da tradução dela. O núcleo novo
+        # devolve "automatica" p/ bilíngue fora do alvo elegível ao
+        # opt-in (a entrega traduziria o original p/ o alvo), mas a
+        # penalidade local é da candidata como ela é: ``es+en``
+        # humana continua a reserva EN (2), não vira automática fora
+        # do alvo (3) nem PT automática assumida (1) na seleção.
+        # Monolíngue assumida segue o núcleo (automática opt-in
+        # entra na entrega); na conferência final vale o tipo real.
+        if assumido and not getattr(candidate, "bilingual", False):
             metodo = getattr(super(), "_tipo_assumido", None)
             if callable(metodo):
                 return str(metodo(candidate))
@@ -1271,21 +1276,63 @@ class LyricsEngine(_nucleo.LyricsEngine):
             return "reserva"
         return "entregar"
 
-    def _super_com_forcar(self, nome: str, *args: Any, forcar: bool = False) -> Any:
-        """Chama hooks do núcleo 0.10.6+ sem passar kwargs não suportados."""
+    @staticmethod
+    def _classe_valida(classe_atual: Any) -> int | None:
+        """Classe só vale como int; estranha vira ``None`` (sem classe).
+
+        Clone/núcleo desencontrado pode passar qualquer coisa no
+        kwarg novo: comparar com int derrubaria o hook (e a letra)
+        em vez de cair na regra histórica.
+        """
+        if isinstance(classe_atual, bool) or not isinstance(classe_atual, int):
+            return None
+        return classe_atual
+
+    def _super_com_forcar(
+        self,
+        nome: str,
+        *args: Any,
+        forcar: bool = False,
+        classe_atual: Any = None,
+    ) -> Any:
+        """Chama hooks do núcleo sem passar kwargs não suportados.
+
+        Núcleo novo (classe PT, ultra-core #128/#131) recebe
+        ``forcar`` e ``classe_atual``; núcleo publicado antigo, que
+        não declara ``classe_atual``, recebe só o que declara -- a
+        assinatura nova daqui não quebra clone/núcleo desencontrado
+        em nenhum dos dois sentidos.
+        """
         metodo = getattr(super(), nome)
         try:
-            parametros = _inspect.signature(metodo).parameters.values()
-            aceita_forcar = any(
-                parametro.name == "forcar"
-                or parametro.kind is _inspect.Parameter.VAR_KEYWORD
-                for parametro in parametros
-            )
+            parametros = list(_inspect.signature(metodo).parameters.values())
         except (TypeError, ValueError):
-            aceita_forcar = False
-        if aceita_forcar:
-            return metodo(*args, forcar=forcar)
-        return metodo(*args)
+            parametros = []
+        absorve = any(
+            parametro.kind is _inspect.Parameter.VAR_KEYWORD for parametro in parametros
+        )
+        kwargs: dict[str, Any] = {}
+        if absorve or any(p.name == "forcar" for p in parametros):
+            kwargs["forcar"] = forcar
+        if absorve or any(p.name == "classe_atual" for p in parametros):
+            kwargs["classe_atual"] = self._classe_valida(classe_atual)
+        return metodo(*args, **kwargs)
+
+    def _classe_da_candidata(self, candidate: Any, *, assumido: bool) -> int:
+        """Classe PT (0-3) da candidata, pelo núcleo quando ele a tem.
+
+        Sem ``_classe_candidata`` (núcleo antigo), a penalidade local
+        (0-4) colapsa p/ a classe: EN humana (2) e outra tradução
+        (3) ficam separadas pelo desempate local em
+        ``_comparar_candidata``, monolíngue (4) vira classe 3.
+        """
+        metodo = getattr(super(), "_classe_candidata", None)
+        if callable(metodo):
+            try:
+                return int(metodo(candidate, assumida=assumido))
+            except Exception:
+                pass
+        return min(3, self._penalidade_candidata(candidate, assumido=assumido))
 
     def _provedor_pode_melhorar(
         self,
@@ -1293,13 +1340,25 @@ class LyricsEngine(_nucleo.LyricsEngine):
         better_than: Any,
         tipo_atual: str,
         forcar: bool = False,
+        classe_atual: Any = None,
     ) -> bool:
+        # Assinatura nova da classe PT: override que declara
+        # ``classe_atual`` decide sozinho (o adaptador legado do
+        # núcleo não o envolve), então a regra da classe mora aqui:
+        # gravada fora do alvo/monolíngue, qualquer fonte pode
+        # trazer a classe do alvo -- inclusive fonte sem tradução
+        # com original já no alvo -- e não pode ser pulada pelo
+        # rank/tipo históricos.
+        classe_atual = self._classe_valida(classe_atual)
+        if classe_atual is not None and classe_atual > 0 and self._idioma_alvo():
+            return True
         if self._super_com_forcar(
             "_provedor_pode_melhorar",
             provider_name,
             better_than,
             tipo_atual,
             forcar=forcar,
+            classe_atual=classe_atual,
         ):
             return True
         # Existente fora do topo da hierarquia (monolíngue,
@@ -1329,22 +1388,41 @@ class LyricsEngine(_nucleo.LyricsEngine):
         forcar: bool,
         *,
         assumido: bool,
+        classe_atual: Any = None,
     ) -> bool:
-        atual = self._penalidade_atual(tipo_atual)
         if not getattr(candidate, "synchronized", True) or not _linhas_lrc_local(
             str(getattr(candidate, "text", "") or "")
         ):
             return False  # plain nunca vence, em nenhuma hipótese
+        classe_atual = self._classe_valida(classe_atual)
+        if classe_atual is not None:
+            # Classe PT decide antes do rank/tipo locais: classe
+            # melhor sobe em qualquer rank (PT humana sobre
+            # ``es+en``), classe pior nunca rebaixa a gravada
+            # (``es+en`` sobre PT, monolíngue sobre bilíngue).
+            # Mesma classe cai no desempate fino daqui (EN humana
+            # reserva acima de outra tradução, rank, --force).
+            try:
+                classe_nova = self._classe_da_candidata(candidate, assumido=assumido)
+                if classe_nova != classe_atual:
+                    return classe_nova < classe_atual
+            except TypeError:
+                pass
+        atual = self._penalidade_atual(tipo_atual)
         if atual is None or better_than is None:
             # Sem teto ou sem tipo conhecido: quem decide é o hook
-            # do núcleo (contrato antigo preservado).
+            # do núcleo, já com a classe (contrato novo preservado).
             nome = "_candidata_melhor" if assumido else "_candidata_final_melhor"
             args = (
                 (candidate, provider_name, better_than, tipo_atual)
                 if assumido
                 else (candidate, better_than, tipo_atual)
             )
-            return bool(self._super_com_forcar(nome, *args, forcar=forcar))
+            return bool(
+                self._super_com_forcar(
+                    nome, *args, forcar=forcar, classe_atual=classe_atual
+                )
+            )
         penalidade = self._penalidade_candidata(candidate, assumido=assumido)
         if penalidade != atual:
             return penalidade < atual  # sobe sem force; nunca rebaixa
@@ -1364,16 +1442,34 @@ class LyricsEngine(_nucleo.LyricsEngine):
         better_than: Any,
         tipo_atual: str,
         forcar: bool = False,
+        classe_atual: Any = None,
     ) -> bool:
         return self._comparar_candidata(
-            candidate, provider_name, better_than, tipo_atual, forcar, assumido=True
+            candidate,
+            provider_name,
+            better_than,
+            tipo_atual,
+            forcar,
+            assumido=True,
+            classe_atual=classe_atual,
         )
 
     def _candidata_final_melhor(
-        self, candidate: Any, better_than: Any, tipo_atual: str, forcar: bool = False
+        self,
+        candidate: Any,
+        better_than: Any,
+        tipo_atual: str,
+        forcar: bool = False,
+        classe_atual: Any = None,
     ) -> bool:
         return self._comparar_candidata(
-            candidate, "", better_than, tipo_atual, forcar, assumido=False
+            candidate,
+            "",
+            better_than,
+            tipo_atual,
+            forcar,
+            assumido=False,
+            classe_atual=classe_atual,
         )
 
     def _inject_metadata(self, *args: Any, **kwargs: Any) -> Any:
@@ -1754,8 +1850,23 @@ class LyricsEngine(_nucleo.LyricsEngine):
         )
 
     def _deliver(
-        self, file_path: Any, candidate: Any, result: Any, *args: Any, **kwargs: Any
+        self,
+        file_path: Any,
+        candidate: Any,
+        result: Any,
+        embed_lyrics: Any = True,
+        save_lrc: Any = False,
+        dry_run: bool = False,
+        save_ttml: Any = False,
+        destinos: Any = None,
+        lyrics_separate_translation: bool | None = None,
+        forcar: bool = False,
+        **kwargs: Any,
     ) -> Any:
+        # Assinatura nova explícita (destinos/layout/force do
+        # núcleo): o adaptador legado do núcleo não envolve este
+        # override, e núcleo antigo recebe só os parâmetros que
+        # declara (filtro na chamada ao super, abaixo).
         # Tradução não pedida (`lyrics_translation_lang` vazio, ex.:
         # `fetch_translation = false`) não entra nem como campo
         # `LYRICS-<LANG>`/TTML: o núcleo preserva a única tradução
@@ -1846,8 +1957,29 @@ class LyricsEngine(_nucleo.LyricsEngine):
             campo_antes = bool(_valores_campo(str(file_path)))
         except Exception:
             campo_antes = False
-        resultado = super()._deliver(file_path, candidate, result, *args, **kwargs)
-        dry_run = bool(kwargs.get("dry_run", args[2] if len(args) > 2 else False))
+        _entrega: dict[str, Any] = {
+            "embed_lyrics": embed_lyrics,
+            "save_lrc": save_lrc,
+            "dry_run": dry_run,
+            "save_ttml": save_ttml,
+            "destinos": destinos,
+            "lyrics_separate_translation": lyrics_separate_translation,
+            "forcar": forcar,
+            **kwargs,
+        }
+        _super_deliver = super()._deliver
+        try:
+            _params = list(_inspect.signature(_super_deliver).parameters.values())
+        except (TypeError, ValueError):
+            _params = []
+        if _params and not any(
+            parametro.kind is _inspect.Parameter.VAR_KEYWORD for parametro in _params
+        ):
+            _aceitos = {parametro.name for parametro in _params}
+            _entrega = {
+                nome: valor for nome, valor in _entrega.items() if nome in _aceitos
+            }
+        resultado = _super_deliver(file_path, candidate, result, **_entrega)
         if resultado and not dry_run:
             # Upgrade seguro pós-entrega nos destinos escolhidos:
             # campo/TTML/sidecar plain só saem com substituta
@@ -1858,7 +1990,6 @@ class LyricsEngine(_nucleo.LyricsEngine):
                     converter_letra_existente,
                 )
 
-                destinos = kwargs.get("destinos", args[4] if len(args) > 4 else None)
                 formato = str(
                     getattr(destinos, "formato", "")
                     or getattr(self.settings, "lyrics_format", "")
@@ -1879,7 +2010,7 @@ class LyricsEngine(_nucleo.LyricsEngine):
                     and (_CASCATA.get() or {}).get("reserva_ttml") is not None
                 ):
                     formato = "lrc"
-                forcar_entrega = bool(kwargs.get("forcar", False))
+                forcar_entrega = bool(forcar)
                 converter_letra_existente(
                     str(file_path),
                     formato=formato,
@@ -1965,10 +2096,11 @@ class LyricsEngine(_nucleo.LyricsEngine):
         if _novos:
             import inspect as _inspect
 
+            _params: Mapping[str, _inspect.Parameter]
             try:
                 _params = _inspect.signature(super().fetch_and_inject).parameters
             except (TypeError, ValueError):  # pragma: no cover
-                _params = {}  # type: ignore[assignment]
+                _params = {}
             for nome, valor in _novos.items():
                 if nome in _params:
                     kwargs[nome] = valor

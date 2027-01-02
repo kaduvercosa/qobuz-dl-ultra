@@ -56,7 +56,7 @@ import mutagen.id3 as id3
 from mutagen.flac import FLAC
 from ultra_core.pool import run_pool
 
-from qobuz_dl import lyrics_comment, metadata, ui
+from qobuz_dl import ui
 from qobuz_dl.auxiliares.marcador_explicito import (
     evidencia_explicita,
     renomear_para_destino,
@@ -67,6 +67,7 @@ from qobuz_dl.color import GRAY, GREEN, OFF
 from qobuz_dl.color import WARNING as YELLOW
 from qobuz_dl.downloads.executors import escrita_executor, rodar, scan_executor
 from qobuz_dl.http_download import make_client
+from qobuz_dl.letras import lyrics_comment
 from qobuz_dl.playlists.playlist_links import (
     aplicar_plano_referencias,
     planejar_atualizacao_referencias,
@@ -74,7 +75,7 @@ from qobuz_dl.playlists.playlist_links import (
     trava_referencias_playlist,
 )
 from qobuz_dl.tags import comentario as _comentario
-from qobuz_dl.tags import link_tags
+from qobuz_dl.tags import link_tags, metadata
 from qobuz_dl.tags.sessao_arquivo import SessaoArquivo, leitura_cacheada_ou_none
 
 

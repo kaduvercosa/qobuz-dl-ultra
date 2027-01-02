@@ -184,12 +184,39 @@ def make_m3u(pl_directory: Any, remote_items: Any = None) -> None:
 
     local_files_info = [_read_info(f, p) for f, p in audio_paths]
 
+    # Cópias locais da mesma faixa (reparo FLAC + MP3 íntegro):
+    # uma só por ID nos dois caminhos de exportação. Colisão
+    # confere integridade (só os IDs com mais de uma cópia):
+    # íntegra confirmada > não verificada > inválida; FLAC só
+    # desempata entre cópias no mesmo estado -- FLAC corrompido
+    # com tag legível nunca descarta o MP3 íntegro.
+    def _melhor_copia(copias: list[dict[str, Any]]) -> dict[str, Any]:
+        if len(copias) == 1:
+            return copias[0]
+
+        def _chave(info: dict[str, Any]) -> tuple[int, bool]:
+            ok, _msg = verify_audio_integrity(info["path"])
+            estado = 2 if ok is True else 0 if ok is False else 1
+            return estado, str(info["path"]).lower().endswith(".flac")
+
+        return max(copias, key=_chave)
+
+    _grupos: dict[str, list[dict[str, Any]]] = {}
+    _sem_id: list[dict[str, Any]] = []
+    for _f in local_files_info:
+        _tid = str(_f.get("qobuz_id") or "")
+        if _tid:
+            _grupos.setdefault(_tid, []).append(_f)
+        else:
+            _sem_id.append(_f)
+    _por_id = {_tid: _melhor_copia(copias) for _tid, copias in _grupos.items()}
+
     ordered_files = []
 
     # 2. Casa os arquivos locais com a ordem da API do Qobuz (4 passes).
     if remote_items:
         # Pré-indexa os arquivos locais em dicionários para buscas O(1).
-        by_tid = {str(f["qobuz_id"]): f for f in local_files_info if f.get("qobuz_id")}
+        by_tid = _por_id
         # ISRC e título NÃO identificam uma faixa de forma única (a mesma
         # gravação aparece em single e álbum; o mesmo título, em álbuns
         # diferentes). Por isso guardamos listas e só aceitamos um arquivo
@@ -321,8 +348,10 @@ def make_m3u(pl_directory: Any, remote_items: Any = None) -> None:
                 for text in re.split(r"(\d+)", s)
             ]
 
+        # Uma cópia por ID (a melhor, acima); repetição remota de
+        # verdade é tratada no caminho com remote_items.
         ordered_files = sorted(
-            local_files_info,
+            [*_sem_id, *_por_id.values()],
             key=lambda x: natural_sort_key(os.path.basename(x["path"])),
         )
 

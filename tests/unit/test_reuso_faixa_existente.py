@@ -441,7 +441,7 @@ def test_pipeline_do_album_confere_antes_de_reaproveitar():
     fonte = inspect.getsource(downloader.Download._download_and_tag_impl)
     assert "adotar_copia_com_origem(" in fonte
     assert "esperado_do_qobuz(track_url_dict, track_metadata)" in fonte
-    assert "raiz_biblioteca=_base" in fonte  # arquivo movido também no álbum
+    assert "raiz_biblioteca=_raiz_biblioteca" in fonte  # arquivo movido também no álbum
     assert "verify_audio_integrity" in fonte
 
 

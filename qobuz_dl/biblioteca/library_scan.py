@@ -16,6 +16,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import re
 import sys as _sys
 import types as _types
 from pathlib import Path
@@ -31,9 +32,16 @@ from ultra_core.biblioteca.scan import (
 from ultra_core.biblioteca.scan import (
     _PAREN_SUFFIX_RE as _PAREN_SUFFIX_RE,
 )
-from ultra_core.biblioteca.scan import (
-    _STATE_PREFIX_RE as _STATE_PREFIX_RE,
-)
+
+try:
+    from ultra_core.biblioteca.scan import (
+        _STATE_PREFIX_RE as _STATE_PREFIX_RE,
+    )
+except ImportError:
+    # Núcleo novo (#131) moveu o marcador p/ biblioteca.nomes
+    # (estado_marcador_pasta); o nome histórico daqui continua
+    # valendo p/ quem importa o shim, nas duas versões do núcleo.
+    _STATE_PREFIX_RE = re.compile(r"^\s*\[(IN PROGRESS|INCOMPLETE)\]\s*", re.IGNORECASE)
 from ultra_core.biblioteca.scan import (
     _WHITESPACE_RE as _WHITESPACE_RE,
 )

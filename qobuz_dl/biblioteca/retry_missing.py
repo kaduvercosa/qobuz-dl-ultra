@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import re
 import time
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
@@ -28,9 +29,16 @@ from qobuz_dl.download_utils import remove_missing_placeholder
 if TYPE_CHECKING:
     from qobuz_dl.core import QobuzDL
 
-# Pastas que estão sendo baixadas agora: não mexer.
-_IN_PROGRESS_PREFIX = "[IN PROGRESS]"
-_INCOMPLETE_PREFIX = "[INCOMPLETE] "
+# Marcador de estado da pasta (mesma regra do núcleo/downloader:
+# variantes de caixa e sem espaço após o marcador valem).
+_MARCADOR_ESTADO_RE = re.compile(r"^\s*\[(IN PROGRESS|INCOMPLETE)\]\s*", re.IGNORECASE)
+
+
+def _estado_pasta(nome: str) -> str:
+    achado = _MARCADOR_ESTADO_RE.match(str(nome or ""))
+    if not achado:
+        return "ok"
+    return "in_progress" if achado.group(1).upper() == "IN PROGRESS" else "incomplete"
 
 
 @dataclass
@@ -105,7 +113,7 @@ def find_pending(root: str) -> list[PendingAlbum]:
     """Todos os álbuns com faixas pendentes dentro de `root` (recursivo)."""
     found: list[PendingAlbum] = []
     for current, dirs, files in os.walk(root):
-        dirs[:] = sorted(d for d in dirs if not d.startswith(_IN_PROGRESS_PREFIX))
+        dirs[:] = sorted(d for d in dirs if _estado_pasta(d) != "in_progress")
         if postprocess.REPORT_FILENAME not in files:
             continue
         pending = read_pending(current)
@@ -121,8 +129,7 @@ def album_folder_for_retry(folder: str) -> str:
     devolve ao nome normal no fim; ele parte do nome sem prefixo.
     """
     base_path, name = os.path.split(folder.rstrip("/\\"))
-    if name.startswith(_INCOMPLETE_PREFIX):
-        name = name[len(_INCOMPLETE_PREFIX) :]
+    name = _MARCADOR_ESTADO_RE.sub("", name, count=1)
     return os.path.join(base_path, name)
 
 
@@ -153,12 +160,37 @@ async def retry_album_folder(app: QobuzDL, pending: PendingAlbum) -> dict[str, i
     ids = [t.id for t in pending.tracks]
     await app.retry_album(pending.album_id, album_folder_for_retry(pending.folder), ids)
 
-    # A pasta pode ter mudado de nome ([INCOMPLETE] -> nome final): relê pelo
-    # caminho limpo e, se não achar, pelo original.
+    # A pasta pode ter mudado de nome (variante -> marcador canônico
+    # ou nome final): relê em todos os nomes possíveis. Relatório
+    # ilegível/ausente NÃO é sucesso: sem prova, a faixa segue
+    # pendente (falha), nunca "baixada".
     clean = album_folder_for_retry(pending.folder)
-    folder_now = clean if os.path.isdir(clean) else pending.folder
-    after = await asyncio.to_thread(read_pending, folder_now)
-    still = {t.id: t for t in (after.tracks if after else [])}
+    base_path, clean_name = os.path.split(clean)
+    candidatos = [
+        clean,
+        os.path.join(base_path, f"[INCOMPLETE] {clean_name}"),
+        os.path.join(base_path, f"[IN PROGRESS] {clean_name}"),
+        pending.folder,
+    ]
+    folder_now = next((c for c in candidatos if os.path.isdir(c)), pending.folder)
+    after = None
+    for candidato in candidatos:
+        if os.path.isdir(candidato):
+            after = await asyncio.to_thread(read_pending, candidato)
+            if after is not None:
+                folder_now = candidato
+                break
+    relatorio_legivel = any(
+        os.path.isfile(os.path.join(c, postprocess.REPORT_FILENAME))
+        for c in candidatos
+        if os.path.isdir(c)
+    )
+    if after is not None:
+        still = {t.id: t for t in after.tracks}
+    elif relatorio_legivel:
+        still = {}  # relatório sem pendências: completou
+    else:
+        still = {t.id: t for t in pending.tracks}
 
     counts = {"baixadas": 0, "indisponiveis": 0, "falhas": 0}
     blocos = []
