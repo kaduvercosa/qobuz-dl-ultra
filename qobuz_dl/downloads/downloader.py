@@ -1073,7 +1073,9 @@ def _renomear_pasta_aninhada(origem: str, destino: str, *, ancestral: bool) -> s
                 for nome in os.listdir(_origem_abs)
                 if os.path.isdir(os.path.join(_origem_abs, nome))
                 and nome != _rel_destino[0]
-                and not re.fullmatch(r"(?i)(cd|disc|disco|disk)\s*\d+", nome)
+                # Mesmo conjunto do scan do núcleo (eh_pasta_disco):
+                # CD 01, CD-01, Disc/Disco/Disk 2, DVD 1.
+                and not re.match(r"(?i)(?:cd|dis[ck]o?|dvd)[\s._-]*\d+\b", nome)
             ]
         except OSError:
             return origem
