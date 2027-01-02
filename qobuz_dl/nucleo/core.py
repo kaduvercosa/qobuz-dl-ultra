@@ -63,6 +63,7 @@ from qobuz_dl.biblioteca.faixa_existente import (
 )
 from qobuz_dl.configuracao.settings import QobuzDLSettings
 from qobuz_dl.downloads import downloader
+from qobuz_dl.downloads.completude import auditar_faixa_existente
 from qobuz_dl.downloads.executors import rodar
 from qobuz_dl.downloads.pipeline import build_slots, resolve_pending, run_in_pipeline
 from qobuz_dl.nucleo.exceptions import NonStreamable
@@ -2166,6 +2167,7 @@ class QobuzDL:
         suppress_header: bool = False,
         title: Any = None,
         suppress_track_summary: bool = False,
+        existente_para_completar: str = "",
     ) -> Any:
         """Baixa UM item (álbum ou faixa) já sabendo o `item_id`. É o
         "menor" ponto de entrada de download -- handle_url(),
@@ -2198,7 +2200,16 @@ class QobuzDL:
         # arquivo movido. Ver faixa_existente.py.
         existente = None
         _row: Any  # tupla do banco ou None (sem isto o mypy fixa o tipo na tupla)
-        if not album:
+        # Caminho já auditado pelo sync (vínculo da biblioteca): sem banco
+        # ele não seria reencontrado e duplicaria na playlist.
+        _existente_auditado = (
+            existente_para_completar
+            if not album
+            and existente_para_completar
+            and os.path.isfile(existente_para_completar)
+            else ""
+        )
+        if not album and not _existente_auditado:
             existente = await localizar_faixa_ja_baixada(
                 self.downloads_db,
                 item_id,
@@ -2214,6 +2225,8 @@ class QobuzDL:
             )
         if existente:
             _row = (str(item_id), existente.caminho, "downloaded", "track")
+        elif _existente_auditado:
+            _row = (str(item_id), _existente_auditado, "downloaded", "track")
         else:
             _row = await handle_download_id(
                 self.downloads_db, item_id, add_id=False, quality=self.quality
@@ -2243,6 +2256,32 @@ class QobuzDL:
         # NÃO pule com base apenas no registro: o diretório pode existir com
         # uma ou mais faixas removidas. Deixe o downloader reconciliar cada
         # ID individualmente e baixar somente o que estiver faltando.
+        _incompleta_biblioteca = ""
+        if _row and not album:
+            # Parcial gravado no banco não pula: auditoria local do
+            # arquivo decide; faltando, cai p/ completar no lugar.
+            _caminho_row = (
+                str(_row[1])
+                if isinstance(_row, (tuple, list)) and len(_row) > 1
+                else ""
+            )
+            if _caminho_row and os.path.isfile(_caminho_row):
+                _faltando_row = await rodar(
+                    "scan",
+                    auditar_faixa_existente,
+                    _caminho_row,
+                    item_id,
+                    embed_art=bool(getattr(self, "embed_art", True)),
+                    fetch_lyrics=bool(
+                        getattr(self, "fetch_lyrics", False)
+                        and not getattr(self.settings, "lyrics_destino_nenhum", False)
+                    ),
+                    settings=self.settings,
+                )
+                if _faltando_row:
+                    _incompleta_biblioteca = _caminho_row
+                    _row = None
+                    existente = None
         if _row and not album:
             # Faixa de playlist que já existe em outra pasta (álbum ou outra
             # playlist): não baixa de novo, mas a playlist passa a apontar
@@ -2307,6 +2346,13 @@ class QobuzDL:
                 cover_cache=getattr(self, "_cover_cache", None),
                 letras_cache=getattr(self, "_letras_cache", None),
             )
+            if _incompleta_biblioteca:
+                dloader.existente_para_completar = _incompleta_biblioteca
+                if is_playlist and alt_path:
+                    try:
+                        link_existing_track(alt_path, item_id, _incompleta_biblioteca)
+                    except Exception as e:
+                        logger.debug(f"Falha ao ligar faixa à playlist: {e}")
             success = bool(
                 await dloader.download_id_by_type(
                     not album,
@@ -2503,6 +2549,7 @@ class QobuzDL:
                 self.settings.pl_existing = 0
                 self.settings.pl_skipped = 0
                 self.settings.pl_failed = 0
+                self.settings.pl_partial = 0
                 self.settings.pl_itens = []
             resumable_ids = set()
             if (
@@ -2759,6 +2806,7 @@ class QobuzDL:
                 existing = getattr(self.settings, "pl_existing", 0)
                 skip = getattr(self.settings, "pl_skipped", 0)
                 fail = getattr(self.settings, "pl_failed", 0)
+                partial = getattr(self.settings, "pl_partial", 0)
 
                 # report.json da playlist ja foi sendo montado faixa a faixa
                 # (postprocess.update_track_status, chamado de dentro de
@@ -2768,7 +2816,9 @@ class QobuzDL:
                 # modo "como albuns" cada faixa cai na pasta do proprio
                 # album e nao ha um report.json unico de playlist pra fechar.
                 if not getattr(self, "playlist_as_albums", False) and not _dry:
-                    await postprocess.finalize_report(new_path, completo=(fail == 0))
+                    await postprocess.finalize_report(
+                        new_path, completo=(fail == 0 and partial == 0)
+                    )
 
                 ui.summary_downloads(
                     "DA PLAYLIST",
@@ -2778,6 +2828,12 @@ class QobuzDL:
                     existing=existing,
                     skipped=skip,
                     failed=fail,
+                    partial=partial,
+                    pares=(
+                        [("Parciais (por completar)", str(partial), "warn")]
+                        if partial
+                        else []
+                    ),
                     **downloader.dados_resumo(getattr(self.settings, "pl_itens", [])),
                     elapsed=time.monotonic() - _playlist_started,
                 )
@@ -2790,6 +2846,9 @@ class QobuzDL:
                     total=len(items),
                     ja_existentes=existing,
                     falhas=fail,
+                    parciais=partial,
+                    incompleto=bool(partial or fail),
+                    parcial=bool(partial),
                     tempo_s=round(time.monotonic() - _playlist_started, 3),
                 )
 
@@ -2896,6 +2955,7 @@ class QobuzDL:
             self.settings.pl_existing = 0
             self.settings.pl_skipped = 0
             self.settings.pl_failed = 0
+            self.settings.pl_partial = 0
             self.settings.pl_itens = []
 
         if track_urls:
@@ -2992,6 +3052,7 @@ class QobuzDL:
                 succ = getattr(self.settings, "pl_success", 0)
                 skip = getattr(self.settings, "pl_skipped", 0)
                 fail = getattr(self.settings, "pl_failed", 0)
+                partial = getattr(self.settings, "pl_partial", 0)
 
                 ui.summary_downloads(
                     "DO LOTE DE FAIXAS",
@@ -3001,6 +3062,12 @@ class QobuzDL:
                     existing=getattr(self.settings, "pl_existing", 0),
                     skipped=skip,
                     failed=fail,
+                    partial=partial,
+                    pares=(
+                        [("Parciais (por completar)", str(partial), "warn")]
+                        if partial
+                        else []
+                    ),
                     **downloader.dados_resumo(getattr(self.settings, "pl_itens", [])),
                     elapsed=time.monotonic() - _batch_started,
                 )
@@ -3013,6 +3080,9 @@ class QobuzDL:
                     total=total_track_urls,
                     ja_existentes=getattr(self.settings, "pl_existing", 0),
                     falhas=fail,
+                    parciais=partial,
+                    incompleto=bool(partial or fail),
+                    parcial=bool(partial),
                     tempo_s=round(time.monotonic() - _batch_started, 3),
                 )
 
@@ -4379,6 +4449,7 @@ class QobuzDL:
         self.settings.pl_existing = 0
         self.settings.pl_skipped = 0
         self.settings.pl_failed = 0
+        self.settings.pl_partial = 0
         self.settings.pl_itens = []
         resumable_ids = set()
         if not getattr(self.settings, "verify_after_download", False):
@@ -4483,13 +4554,16 @@ class QobuzDL:
         exis = getattr(self.settings, "pl_existing", 0)
         skip = getattr(self.settings, "pl_skipped", 0)
         fail = getattr(self.settings, "pl_failed", 0)
+        partial = getattr(self.settings, "pl_partial", 0)
 
         # Mesmo raciocinio do outro fluxo de playlist (handle_url): o
         # report.json ja foi montado faixa a faixa dentro de
         # downloader.download_track(); aqui so fecha o estado, e so quando
         # existe uma pasta unica pra playlist (nao playlist_as_albums).
         if not getattr(self, "playlist_as_albums", False):
-            await postprocess.finalize_report(pl_directory, completo=(fail == 0))
+            await postprocess.finalize_report(
+                pl_directory, completo=(fail == 0 and partial == 0)
+            )
 
         ui.summary_downloads(
             "DA PLAYLIST IMPORTADA",
@@ -4499,6 +4573,10 @@ class QobuzDL:
             existing=exis,
             skipped=skip,
             failed=fail,
+            partial=partial,
+            pares=(
+                [("Parciais (por completar)", str(partial), "warn")] if partial else []
+            ),
             **downloader.dados_resumo(getattr(self.settings, "pl_itens", [])),
             elapsed=time.monotonic() - _import_started,
         )
@@ -4511,6 +4589,9 @@ class QobuzDL:
             total=len(track_ids),
             ja_existentes=exis,
             falhas=fail,
+            parciais=partial,
+            incompleto=bool(partial or fail),
+            parcial=bool(partial),
             tempo_s=round(time.monotonic() - _import_started, 3),
         )
         return bool(outcomes) and all(outcome is True for outcome in outcomes)

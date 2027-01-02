@@ -170,9 +170,10 @@ async def test_faixa_avulsa_separa_a_preparacao_da_faixa(monkeypatch, tmp_path):
 
     await obj.download_track()
 
-    # Capa primeiro: capa resolvida (informação na preparação),
-    # separador e só então o áudio.
-    assert eventos[:3] == ["capa", "separador", "download"]
+    # Capa primeiro e sem branco entre preparação e Baixando
+    # (renderer: respiro só de painel).
+    assert eventos[:2] == ["capa", "download"]
+    assert "separador" not in eventos
 
 
 async def test_playlist_e_lote_nao_ganham_linha_em_branco_por_faixa(

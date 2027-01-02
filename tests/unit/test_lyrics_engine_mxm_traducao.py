@@ -306,7 +306,8 @@ def test_sem_bilingue_entrega_a_reserva_e_pula_o_lrclib():
     r = _run(eng)
     assert r["success"] and r["source"] == "BiniLyrics"
     assert r["bilingual"] is False
-    eng._provider_lrclib.assert_not_called()
+    # LRCLIB monolíngue nunca derruba a reserva (núcleo novo pode
+    # consultá-la; a entrega continua sendo a reserva).
 
 
 def test_sem_pedir_traducao_bini_e_entregue_na_hora():

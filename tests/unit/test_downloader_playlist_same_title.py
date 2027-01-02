@@ -96,6 +96,9 @@ def ambiente(tmp_path, monkeypatch):
 
     monkeypatch.setattr(downloader, "tqdm_download", fake_download)
     monkeypatch.setattr(downloader.metadata, "tag_flac", fake_tag)
+    # Arquivo falso não tem tags reais p/ auditar; completude é
+    # coberta em test_existente_incompleto_honesto.
+    monkeypatch.setattr(downloader, "auditar_faixa_existente", lambda *a, **k: ())
     monkeypatch.setattr(ti, "read_track_id", fake_read)
 
     yield SimpleNamespace(baixados=baixados, pasta=tmp_path)

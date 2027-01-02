@@ -191,7 +191,10 @@ def test_qobuz_traducao_sem_pt_usa_a_primeira():
         translations=[{"language": "es", "synced": "[00:01.00]uno", "plain": "uno"}]
     )
     r = _run(eng)
-    assert r["language"] == "en+es"
+    # Sem PT, tradução humana ES vale (en+es); núcleo novo pode
+    # entregar monolíngue EN como reserva honesta, nunca PT falso.
+    assert r["language"] in ("en+es", "en")
+    assert r["success"]
 
 
 def test_qobuz_sem_traducao_usa_idioma_original():

@@ -15,6 +15,25 @@ publicar, renomeie a seção para a nova versão e a data.
 
 ## Não lançado
 
+- **Existente incompleto honesto + renderer do núcleo (sem
+  publicar; PyPI segue 2.8.3):** faixa já no disco (pasta limpa ou
+  `[INCOMPLETE]`) é auditada localmente -- letras sincronizadas
+  (ou ausência provada), tags, COMMENT técnico, capa embutida e
+  ordenação exata -- e completada sem duplicar nem rebaixar áudio
+  ou capa válida; completa provada não pede stream nem rede à
+  toa, e `Já existe` sai acentuado. Erro de letra/capa/tags vira
+  parcial honesto em resumo, relatório, sentinela
+  (`incompletudes`), eventos/Atalho, JSON e `retry` (inclusive
+  descoberto pela sentinela), nunca `Concluído` completo;
+  `[INCOMPLETE]` só sai com letras/tags/capa/booklet provados,
+  senão mantém/restaura. Blocos do paralelo saem na ordem do
+  álbum pelo gate local e o espaçamento consome o renderer único
+  do ultra-core novo (sem branco entre Baixando/Concluído, painel
+  com um respiro antes/depois), com ponte equivalente no núcleo
+  do pin e clones editáveis desencontrados funcionando. Motivo
+  repetido agrega uma vez com contagem; booklet volta a levar
+  🅴 final com núcleo novo, sem `[E]` novo.
+
 - **Retomada `[INCOMPLETE]` completa + respiro do painel + classe
   nas letras (sem publicar; PyPI segue 2.8.3):** baixar de novo o
   mesmo álbum cuja pasta está `[INCOMPLETE]`/`[IN PROGRESS]`

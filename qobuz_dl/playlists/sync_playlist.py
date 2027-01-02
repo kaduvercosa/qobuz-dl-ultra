@@ -14,6 +14,7 @@ from send2trash import send2trash
 
 from qobuz_dl import ui
 from qobuz_dl.auxiliares.executores import perguntar_async
+from qobuz_dl.downloads.completude import auditar_faixa_existente
 from qobuz_dl.downloads.executors import rodar
 from qobuz_dl.identidade import chave_texto as _chave_texto
 from qobuz_dl.playlist_links import remove_links, valid_links
@@ -278,6 +279,38 @@ def _clean_empty_dirs(base_directory, exclude_dirs=None):
                 logger.debug("Não limpou o diretório %s", dir_path, exc_info=True)
 
 
+def _ids_incompletos(qobuz_dl, caminhos, remote_id_set):
+    """IDs remotos presentes (locais ou vinculados) ainda por completar.
+
+    Existência/vínculo não prova completude: faixa parcial da biblioteca
+    volta à lista de tentativas do sync, que a completa no lugar pelo
+    fluxo normal sem duplicar áudio. Arquivo ausente não entra aqui
+    (vínculo inválido já é filtrado; local ausente é tratado pelo scan).
+    """
+    incompletos = set()
+    for tid in remote_id_set:
+        caminho = caminhos.get(tid)
+        if not caminho or not os.path.isfile(caminho):
+            continue
+        faltando = auditar_faixa_existente(
+            caminho,
+            tid,
+            embed_art=bool(getattr(qobuz_dl, "embed_art", True)),
+            fetch_lyrics=bool(
+                getattr(qobuz_dl, "fetch_lyrics", False)
+                and not getattr(
+                    getattr(qobuz_dl, "settings", None),
+                    "lyrics_destino_nenhum",
+                    False,
+                )
+            ),
+            settings=getattr(qobuz_dl, "settings", None),
+        )
+        if faltando:
+            incompletos.add(tid)
+    return incompletos
+
+
 # # Fluxo principal: valida URL → busca remoto → compara local → confirma → sincroniza.
 async def sync_playlist(qobuz_dl, url, folder, auto_confirm=False):
     """
@@ -365,17 +398,26 @@ async def sync_playlist(qobuz_dl, url, folder, auto_confirm=False):
     # Faixas que pertencem à playlist mas moram na pasta de um álbum (ver
     # playlist_links.py) contam como já sincronizadas. Se saírem da playlist
     # só o LINK é removido: o arquivo é do álbum e nunca é apagado aqui.
-    linked_ids = set(valid_links(target_folder)) - set(local_tracks)
+    links_validos = valid_links(target_folder)
+    linked_ids = set(links_validos) - set(local_tracks)
     local_id_set = set(local_tracks.keys()) | linked_ids
     remote_id_set = set(remote_ids.keys())
     orphan_links = linked_ids - remote_id_set
 
-    # # Faixas remotas ausentes precisam ser baixadas; IDs locais ausentes do remoto são órfãos.
-    to_download_ids = remote_id_set - local_id_set
-    reconhecidos = await _reconhecer_sem_tag(untagged, to_download_ids, remote_ids)
-    to_download_ids -= set(reconhecidos)
+    # Presente/vinculada incompleta não conta como sincronizada: volta
+    # às tentativas para completar letras/tags/capa no lugar.
+    caminhos_presentes = {**links_validos, **local_tracks}
+    incompletos = await rodar(
+        "scan", _ids_incompletos, qobuz_dl, caminhos_presentes, remote_id_set
+    )
+
+    # # Faixas remotas ausentes/incompletas precisam ser baixadas/completadas;
+    # IDs locais ausentes do remoto são órfãos.
+    ausentes = remote_id_set - local_id_set
+    reconhecidos = await _reconhecer_sem_tag(untagged, ausentes, remote_ids)
+    to_download_ids = (ausentes - set(reconhecidos)) | incompletos
     to_delete_ids = set(local_tracks.keys()) - remote_id_set
-    already_synced = (local_id_set & remote_id_set) | set(reconhecidos)
+    already_synced = ((local_id_set & remote_id_set) - incompletos) | set(reconhecidos)
 
     ui.emit("")
     ap.emitir(
@@ -481,6 +523,9 @@ async def sync_playlist(qobuz_dl, url, folder, auto_confirm=False):
                     is_playlist=True,
                     playlist_index=playlist_idx,
                     playlist_total=len(remote_items),
+                    existente_para_completar=(
+                        caminhos_presentes.get(tid, "") if tid in incompletos else ""
+                    ),
                 )
                 if success:
                     downloaded_count += 1

@@ -34,9 +34,11 @@ import os
 import re
 import shutil  # noqa: F401 -- ponto de monkeypatch (ui.shutil)
 import sys
+import threading
 import types
 import unicodedata
 from collections.abc import Iterable, Iterator
+from enum import Enum
 from typing import Any
 
 from ultra_core.ui import terminal as _terminal_nucleo
@@ -62,7 +64,7 @@ from ultra_core.ui.apresentacao import (
     colorir_rotulo as colorir_rotulo,
 )
 from ultra_core.ui.apresentacao import (
-    juntar_blocos as juntar_blocos,
+    juntar_blocos as _juntar_apresentacao,
 )
 from ultra_core.ui.apresentacao import (
     parece_rotulo as parece_rotulo,
@@ -141,6 +143,24 @@ from ultra_core.ui.terminal import (
 )
 from ultra_core.ui.texto import quebrar_linha_ansi, quebrar_linhas
 
+_BlocoNucleo: Any = None
+_RendererNucleo: Any = None
+_TipoBlocoNucleo: Any = None
+_respiro_nucleo: Any = None
+_juntar_nucleo: Any = None
+try:  # renderer único do núcleo novo (espaçamento igual nos três)
+    import importlib as _importlib
+
+    _renderer_nucleo = _importlib.import_module("ultra_core.ui.renderer")
+
+    _BlocoNucleo = getattr(_renderer_nucleo, "Bloco", None)
+    _RendererNucleo = getattr(_renderer_nucleo, "Renderer", None)
+    _TipoBlocoNucleo = getattr(_renderer_nucleo, "TipoBloco", None)
+    _juntar_nucleo = getattr(_renderer_nucleo, "juntar_blocos", None)
+    _respiro_nucleo = getattr(_renderer_nucleo, "respiro_entre", None)
+except Exception:  # núcleo publicado antigo: ponte local equivalente
+    pass
+
 from qobuz_dl.ui import color as _color
 from qobuz_dl.ui.color import (
     ACCENT_DARK,
@@ -165,6 +185,13 @@ __all__ = [
     "apresentacao",
     "colorir_rotulo",
     "juntar_blocos",
+    "Bloco",
+    "TipoBloco",
+    "respiro_entre",
+    "renderer",
+    "emitir_blocos",
+    "definir_atalho",
+    "registrar_ordem_blocos",
     "parece_rotulo",
     "begin_track_view",
     "end_track_view",
@@ -281,6 +308,228 @@ estado = EstadoUI()
 
 def _registrar_buffer_atalho(texto: Any, end: str = "\n") -> None:
     estado.atalho_buffer.append((str(texto), end))
+
+
+class TipoBloco(str, Enum):
+    """Papel do bloco na tela -- decide o respiro (contrato do núcleo)."""
+
+    PAINEL = "painel"
+    FAIXA = "faixa"
+    SECAO = "secao"
+    LINHA = "linha"
+
+
+def _linhas_bloco(conteudo: Any) -> tuple[str, ...]:
+    if conteudo is None:
+        return ()
+    linhas_brutas = getattr(conteudo, "linhas", None)
+    if linhas_brutas is not None:
+        linhas = [str(linha) for linha in linhas_brutas]
+    elif isinstance(conteudo, (list, tuple)):
+        linhas = [str(linha) for linha in conteudo]
+    else:
+        linhas = str(conteudo).split("\n")
+    while linhas and not linhas[0].strip():
+        linhas.pop(0)
+    while linhas and not linhas[-1].strip():
+        linhas.pop()
+    return tuple(linhas)
+
+
+@dataclasses.dataclass(frozen=True)
+class Bloco:
+    """Bloco pronto p/ a tela; faixa nunca tem branco interno."""
+
+    linhas: tuple[str, ...]
+    tipo: TipoBloco = TipoBloco.SECAO
+
+    def __post_init__(self) -> None:
+        if self.tipo is TipoBloco.FAIXA:
+            object.__setattr__(
+                self, "linhas", tuple(l for l in self.linhas if l.strip())
+            )
+
+    @classmethod
+    def painel(cls, conteudo: Any) -> Bloco:
+        return cls(_linhas_bloco(conteudo), TipoBloco.PAINEL)
+
+    @classmethod
+    def faixa(cls, conteudo: Any) -> Bloco:
+        return cls(_linhas_bloco(conteudo), TipoBloco.FAIXA)
+
+    @classmethod
+    def secao(cls, conteudo: Any) -> Bloco:
+        return cls(_linhas_bloco(conteudo), TipoBloco.SECAO)
+
+    @classmethod
+    def linha(cls, conteudo: Any) -> Bloco:
+        return cls(_linhas_bloco(conteudo), TipoBloco.LINHA)
+
+    @property
+    def texto(self) -> str:
+        return "\n".join(self.linhas)
+
+    def __bool__(self) -> bool:
+        return any(linha.strip() for linha in self.linhas)
+
+
+def _tipo_de(bloco: Any) -> TipoBloco:
+    tipo = getattr(bloco, "tipo", None)
+    valor = getattr(tipo, "value", tipo)
+    try:
+        return TipoBloco(str(valor))
+    except ValueError:
+        return TipoBloco.SECAO
+
+
+def respiro_entre(anterior: Any, seguinte: Any) -> bool:
+    """Branco entre blocos: só painel/seção; faixa colada, linha colada."""
+    a, s = (
+        _tipo_de(anterior) if not isinstance(anterior, TipoBloco) else anterior,
+        _tipo_de(seguinte) if not isinstance(seguinte, TipoBloco) else seguinte,
+    )
+    if _respiro_nucleo is not None and _TipoBlocoNucleo is not None:
+        return bool(
+            _respiro_nucleo(_TipoBlocoNucleo(a.value), _TipoBlocoNucleo(s.value))
+        )
+    if TipoBloco.PAINEL in (a, s):
+        return True
+    if TipoBloco.LINHA in (a, s):
+        return False
+    return not (a is TipoBloco.FAIXA and s is TipoBloco.FAIXA)
+
+
+def _como_bloco_local(bruto: Any) -> Bloco:
+    if isinstance(bruto, Bloco):
+        return bruto
+    if getattr(bruto, "linhas", None) is not None:
+        return Bloco(_linhas_bloco(bruto), _tipo_de(bruto))
+    return Bloco.secao(bruto)
+
+
+def juntar_blocos(*blocos: Any) -> str:
+    """Junta blocos com o respiro do renderer, sem branco nas pontas.
+
+    Com núcleo novo delega ao ``juntar_blocos`` dele (convertendo o
+    bloco local); com núcleo antigo, a mesma regra roda aqui -- bloco
+    de faixa nunca ganha branco interno/entre, painel respira um.
+    """
+    if (
+        _juntar_nucleo is not None
+        and _BlocoNucleo is not None
+        and _TipoBlocoNucleo is not None
+    ):
+        convertidos = []
+        for bruto in blocos:
+            local = _como_bloco_local(bruto)
+            if local:
+                convertidos.append(
+                    _BlocoNucleo(local.linhas, _TipoBlocoNucleo(local.tipo.value))
+                )
+        return str(_juntar_nucleo(*convertidos))
+    partes = [b for b in (_como_bloco_local(x) for x in blocos) if b]
+    if not partes and blocos and all(isinstance(x, (list, tuple, str)) for x in blocos):
+        return str(_juntar_apresentacao(*blocos))
+    saida: list[str] = []
+    for i, bloco in enumerate(partes):
+        if i and respiro_entre(partes[i - 1].tipo, bloco.tipo):
+            saida.append("")
+        saida.extend(bloco.linhas)
+    return "\n".join(saida)
+
+
+class OrdemBlocos:
+    """Gate de ordem dos blocos de faixa no paralelo (streaming certo).
+
+    O trabalho roda em paralelo, mas o bloco permanente de cada faixa
+    só sai na ordem do álbum: quem conclui antes espera a vez (linhas
+    guardadas, sem segurar worker), igual ao ``tags``. Chave é o
+    índice da faixa (``01/07``); chave fora da lista sai direto.
+    """
+
+    def __init__(self, chaves: Iterable[Any]) -> None:
+        self.chaves = [str(c) for c in chaves if str(c or "")]
+        self.posicao = {chave: i for i, chave in enumerate(self.chaves)}
+        self.proxima = 0
+        self.buffer: dict[str, list[tuple[Any, str, bool]]] = {}
+        self.concluidas: set[str] = set()
+        self.trava = threading.RLock()
+        self.descarregando = False
+
+    def deve_esperar(self, chave: Any) -> bool:
+        chave = str(chave or "")
+        return (
+            chave in self.posicao
+            and self.posicao[chave] > self.proxima
+            and not self.descarregando
+        )
+
+    def guardar(self, chave: Any, texto: Any, end: str, sempre: bool) -> None:
+        with self.trava:
+            self.buffer.setdefault(str(chave), []).append((texto, end, sempre))
+
+    def concluir(self, chave: Any, emitir: Any) -> None:
+        """Marca a faixa pronta e descarrega os blocos contíguos na ordem."""
+        with self.trava:
+            chave = str(chave or "")
+            if chave in self.posicao:
+                self.concluidas.add(chave)
+            while self.proxima < len(self.chaves):
+                atual = self.chaves[self.proxima]
+                if atual not in self.concluidas:
+                    break
+                linhas = self.buffer.pop(atual, [])
+                self.proxima += 1
+                self.descarregando = True
+                try:
+                    for texto, end, sempre in linhas:
+                        emitir(texto, end, sempre)
+                finally:
+                    self.descarregando = False
+
+    def descarregar_tudo(self, emitir: Any) -> None:
+        """Fim do álbum/aborto: nada guardado fica preso."""
+        with self.trava:
+            for chave in self.chaves:
+                self.concluidas.add(chave)
+            self.concluir("", emitir)
+            restantes = [l for linhas in self.buffer.values() for l in linhas]
+            self.buffer.clear()
+            self.descarregando = True
+            try:
+                for texto, end, sempre in restantes:
+                    emitir(texto, end, sempre)
+            finally:
+                self.descarregando = False
+
+
+_ordem_atual: contextvars.ContextVar[OrdemBlocos | None] = contextvars.ContextVar(
+    "qobuz_ordem_blocos", default=None
+)
+
+
+_chave_ordem_atual: contextvars.ContextVar[str] = contextvars.ContextVar(
+    "qobuz_chave_ordem", default=""
+)
+
+
+def registrar_ordem_blocos(chaves: Iterable[Any]) -> tuple[OrdemBlocos, Any]:
+    """Liga o gate de ordem p/ as faixas do álbum; devolve (gate, token)."""
+    gate = OrdemBlocos(chaves)
+    return gate, _ordem_atual.set(gate)
+
+
+def encerrar_ordem_blocos(gate: OrdemBlocos, token: Any) -> None:
+    def _emitir(texto: Any, end: str, sempre: bool) -> None:
+        if str(texto) == "" and end == "\n":
+            return  # branco entre blocos de faixa não existe
+        if sempre:
+            _terminal.emit_always(texto, end=end)
+        else:
+            _terminal.emit(texto, end=end)
+
+    gate.descarregar_tudo(_emitir)
+    _ordem_atual.reset(token)
 
 
 class _AccentQobuz(Accent):
@@ -517,7 +766,57 @@ class _TerminalQobuz(TerminalUI):
         return max(BOX_MIN, min(teto, self.width() - 1))
 
     # -- saída: monkeypatch de emit/emit_always/_write_locked --------------
+    def _gate_ordem(self) -> tuple[OrdemBlocos | None, str]:
+        gate = _ordem_atual.get()
+        if gate is None:
+            return None, ""
+        chave = _chave_ordem_atual.get()
+        if not chave:
+            try:
+                chave = str(self._indice.get() or "")
+            except Exception:
+                chave = ""
+        return gate, chave
+
+    def _guardar_no_gate(self, texto: Any, end: str, sempre: bool) -> bool:
+        gate, chave = self._gate_ordem()
+        if gate is None or not chave or not gate.deve_esperar(chave):
+            return False
+        if str(texto) == "" and end == "\n":
+            return True  # branco entre blocos de faixa: descartado
+        gate.guardar(chave, texto, end, sempre)
+        return True
+
+    def begin_track_view(self, parallel: bool = False) -> Any:
+        token = super().begin_track_view(parallel)
+        gate = _ordem_atual.get()
+        if gate is not None and parallel:
+            try:
+                chave = str(self._indice.get() or "")
+            except Exception:
+                chave = ""
+            _chave_ordem_atual.set(chave)
+        return token
+
+    def end_track_view(self, token: Any) -> None:
+        gate, chave = self._gate_ordem()
+        super().end_track_view(token)
+        if gate is not None and chave:
+
+            def _emitir(texto: Any, end: str, sempre: bool) -> None:
+                if str(texto) == "" and end == "\n":
+                    return
+                if sempre:
+                    self.emit_always(texto, end=end)
+                else:
+                    self.emit(texto, end=end)
+
+            gate.concluir(chave, _emitir)
+            _chave_ordem_atual.set("")
+
     def emit(self, texto: Any = "", end: str = "\n") -> None:
+        if self._captura_caixa is None and self._guardar_no_gate(texto, end, False):
+            return
         if self._captura_caixa is not None:
             self._captura_caixa.append((texto, end, False))
             return
@@ -539,6 +838,8 @@ class _TerminalQobuz(TerminalUI):
         super().emit(texto, end=end)
 
     def emit_always(self, texto: Any = "", end: str = "\n") -> None:
+        if self._captura_caixa is None and self._guardar_no_gate(texto, end, True):
+            return
         if self._captura_caixa is not None:
             self._captura_caixa.append((texto, end, True))
             return
@@ -563,6 +864,12 @@ class _TerminalQobuz(TerminalUI):
             self._espelhar(texto)
             _registrar_buffer_atalho(texto, end)
             return
+        # Gate do Atalho é um só: o atributo do núcleo acompanha o
+        # estado local p/ o super() não bufferizar de novo por conta.
+        try:
+            self.atalho = bool(estado.atalho)
+        except Exception:
+            pass
         super().emit_always(texto, end=end)
 
     def _registrar(self, texto: Any, fim: str) -> None:
@@ -631,6 +938,48 @@ class _TerminalQobuz(TerminalUI):
             return
         super().blank()
 
+    def emitir_blocos(self, *blocos: Any, sempre: bool = False) -> None:
+        """Blocos com o respiro do renderer (núcleo novo ou ponte local)."""
+        uteis = [b for b in (_como_bloco_local(x) for x in blocos) if b]
+        if not uteis:
+            return
+        metodo = getattr(super(), "emitir_blocos", None)
+        if (
+            callable(metodo)
+            and _BlocoNucleo is not None
+            and _TipoBlocoNucleo is not None
+        ):
+            metodo(
+                *[
+                    _BlocoNucleo(b.linhas, _TipoBlocoNucleo(b.tipo.value))
+                    for b in uteis
+                ],
+                sempre=sempre,
+            )
+            return
+        texto = juntar_blocos(*uteis)
+        if self._vista.get() is None:
+            if not self._ultima_linha_vazia and (
+                uteis[0].tipo is TipoBloco.PAINEL
+                or (self._teve_saida and uteis[0].tipo is TipoBloco.SECAO)
+            ):
+                texto = "\n" + texto
+            if uteis[-1].tipo is TipoBloco.PAINEL:
+                texto += "\n"
+        if sempre:
+            self.emit_always(texto)
+        else:
+            self.emit(texto)
+
+    def renderer(self) -> Any:
+        """Renderer único ligado a este terminal (núcleo ou ponte local)."""
+        if _RendererNucleo is not None:
+            return _RendererNucleo(self)
+        return _RendererLocal(self)
+
+    def definir_atalho(self, ligado: bool) -> None:
+        _definir_atalho(bool(ligado))
+
     # Ponte de assinatura entre núcleos: o publicado declara
     # ``_limpar_pendente() -> None``, o pin do CI
     # ``(*, avancar=True) -> None`` e o novo ``() -> bool`` (quem
@@ -678,6 +1027,9 @@ class _TerminalQobuz(TerminalUI):
         return False
 
     def step_inline(self, mensagem: Any) -> None:
+        gate, chave = self._gate_ordem()
+        if gate is not None and chave and gate.deve_esperar(chave):
+            return  # viva de quem espera a vez não salta na frente
         if self.quiet:
             return
         if not globals()["_status_inline_supported"]():
@@ -1178,6 +1530,10 @@ def _definir_atalho(ligado: bool) -> None:
     elif not ligado and estado.atalho and not estado.atalho_resumo_emitido:
         _descarregar_buffer_atalho()
     estado.atalho = ligado
+    try:
+        _terminal.atalho = bool(ligado)
+    except Exception:
+        pass
 
 
 def _descarregar_buffer_atalho() -> None:
@@ -1233,6 +1589,154 @@ def encerrar_saida_atalho() -> None:
         estado.atalho_buffer.clear()
     estado.atalho = False
     estado.atalho_resumo_emitido = False
+
+
+class _FaixaLocal:
+    """Bloco de faixa da ponte local (mesma API do FaixaRenderer)."""
+
+    def __init__(self, terminal: Any) -> None:
+        self._terminal = terminal
+
+    def baixando(self, mensagem: Any) -> None:
+        self._terminal.progress(mensagem)
+
+    def etapa(self, mensagem: Any) -> None:
+        self._terminal.step_inline(mensagem)
+
+    def anotar_ramo(self, rotulo: str, *itens: Any) -> None:
+        self._terminal.anotar_ramo(rotulo, *itens)
+
+    def letras(self, mensagem: Any) -> None:
+        self._terminal.lyrics(mensagem)
+
+    def audio_transferido(self, mensagem: Any) -> None:
+        self._terminal.done(mensagem)
+
+    def existente(self, mensagem: Any) -> None:
+        self._terminal.skip(mensagem)
+
+    def concluir(self, titulo: Any, sucesso: bool = True) -> None:
+        self._terminal.finish_track_view(titulo, sucesso)
+
+
+class _RendererLocal:
+    """Renderer p/ núcleo antigo: mesmo contrato, desenho do terminal."""
+
+    def __init__(self, terminal: Any) -> None:
+        self.terminal = terminal
+
+    def configure(self, **kwargs: Any) -> None:
+        self.terminal.configure(**kwargs)
+
+    @property
+    def apresentacao(self) -> Any:
+        return self.terminal.apresentacao()
+
+    def emitir(self, *blocos: Any, sempre: bool = False) -> None:
+        self.terminal.emitir_blocos(*blocos, sempre=sempre)
+
+    def painel_linhas(
+        self, titulo: Any, *, pares: Any = (), linhas: Any = (), **kwargs: Any
+    ) -> Bloco:
+        return Bloco.painel(
+            self.apresentacao.painel(titulo, pares=pares, linhas=linhas, **kwargs)
+        )
+
+    def painel(
+        self,
+        titulo: Any,
+        *,
+        pares: Any = (),
+        linhas: Any = (),
+        sempre: bool = False,
+        **kwargs: Any,
+    ) -> None:
+        self.emitir(
+            self.painel_linhas(titulo, pares=pares, linhas=linhas, **kwargs),
+            sempre=sempre,
+        )
+
+    def cabecalho(self, kind: Any, rows: Any, **kwargs: Any) -> None:
+        self.terminal.header(kind, rows, **kwargs)
+
+    def resumo(self, title: Any, rows: Any = (), **kwargs: Any) -> None:
+        self.terminal.summary(title, rows, **kwargs)
+
+    def resumo_downloads(
+        self, kind: Any, name: Any, success: int, total: int, **kwargs: Any
+    ) -> None:
+        self.terminal.summary_downloads(kind, name, success, total, **kwargs)
+
+    def definir_atalho(self, ligado: bool) -> None:
+        _definir_atalho(bool(ligado))
+        if ligado:
+            garantir_logging_atalho()
+
+    def resultado_atalho(self, texto: Any = "") -> None:
+        emitir_resultado_atalho(texto)
+
+    def encerrar_atalho(self) -> None:
+        encerrar_saida_atalho()
+
+    def separador(self) -> None:
+        self.terminal.separator()
+
+    @contextlib.contextmanager
+    def bloco_faixa(
+        self, indice: str | None = None, *, paralelo: bool = False
+    ) -> Iterator[_FaixaLocal]:
+        token_indice = self.terminal.set_track_index(indice)
+        token_vista = self.terminal.begin_track_view(parallel=paralelo)
+        try:
+            yield _FaixaLocal(self.terminal)
+        finally:
+            self.terminal.end_track_view(token_vista)
+            self.terminal.reset_track_index(token_indice)
+
+    def linha_viva(self, mensagem: Any) -> None:
+        self.terminal.step_inline(mensagem)
+
+    def limpar_linha_viva(self) -> None:
+        metodo = getattr(self.terminal, "limpar_linha_viva", None)
+        if callable(metodo):
+            metodo()
+
+    def permanente(self, mensagem: Any, *, sempre: bool = False) -> None:
+        if sempre:
+            self.terminal.emit_always(mensagem)
+        else:
+            self.terminal.emit(mensagem)
+
+    def etapa(self, mensagem: Any) -> None:
+        self.terminal.step(mensagem)
+
+    def ok(self, mensagem: Any) -> None:
+        self.terminal.ok(mensagem)
+
+    def aviso(self, mensagem: Any) -> None:
+        self.terminal.warn(mensagem)
+
+    def erro(self, mensagem: Any) -> None:
+        self.terminal.error(mensagem)
+
+    def detalhe(self, mensagem: Any, indent: int = 4) -> None:
+        self.terminal.detail(mensagem, indent=indent)
+
+
+def renderer() -> Any:
+    """Renderer único do terminal atual (núcleo novo ou ponte local)."""
+    return _terminal.renderer()
+
+
+def emitir_blocos(*blocos: Any, sempre: bool = False) -> None:
+    _terminal.emitir_blocos(*blocos, sempre=sempre)
+
+
+def definir_atalho(ligado: bool) -> None:
+    """Gate do Atalho centralizado (um só, terminal e renderer)."""
+    _definir_atalho(bool(ligado))
+    if ligado:
+        garantir_logging_atalho()
 
 
 def raw_width(fallback: tuple[int, int] = FALLBACK) -> int:
@@ -1628,6 +2132,7 @@ def summary_downloads(
     failed: int = 0,
     notes: Iterable[Any] = (),
     existing: int = 0,
+    partial: int = 0,
     elapsed: float | None = None,
     total_bytes: float | None = None,
     *,
@@ -1661,6 +2166,17 @@ def summary_downloads(
             ]
         )
         qualidade = ""
+    _extra_resumo: dict[str, Any] = {}
+    if partial:
+        # Núcleo novo conta parcial; núcleo do pin mostra o par
+        # (quem chama já inclui) -- nunca some nem vira sucesso.
+        try:
+            import inspect as _inspect
+
+            if "partial" in _inspect.signature(_terminal.summary_downloads).parameters:
+                _extra_resumo["partial"] = partial
+        except (TypeError, ValueError):
+            pass
     _terminal.summary_downloads(
         kind,
         name,
@@ -1670,6 +2186,7 @@ def summary_downloads(
         failed=failed,
         notes=notes,
         existing=existing,
+        **_extra_resumo,
         elapsed=elapsed,
         total_bytes=total_bytes,
         itens=itens,

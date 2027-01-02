@@ -77,6 +77,12 @@ no PyPI e o que a `master` tem além da tag (na última sincronização,
   (`diario_erros.json`; `QOBUZ_DL_DIARIO_ERROS=off` desliga) p/ capa,
   letras e downloads, sem rebaixar nada e sem pular `--force`; com
   núcleo antigo o teto é imposto localmente e o diário é no-op.
+- **Existente incompleto honesto** (master não lançada; PyPI
+  2.8.3): existente não prova completude -- auditoria local de
+  letras/tags/COMMENT/capa/ordenação, completar sem duplicar nem
+  rebaixar, parcial honesto em resumo/sentinela/Atalho/`retry`,
+  `[INCOMPLETE]` só sai provado; renderer do núcleo novo com
+  ponte no pin, blocos do paralelo na ordem do álbum.
 - **`tags` em streaming** (master não lançada; PyPI 2.8.3): bloco com
   flush quando a vez chega, também com API e em pipe, na ordem certa
   por álbum (painel ÁLBUM uma vez, faixas na ordem dentro dele, quem

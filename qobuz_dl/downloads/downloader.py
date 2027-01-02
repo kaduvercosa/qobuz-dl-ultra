@@ -97,6 +97,13 @@ from qobuz_dl.configuracao.constants import (
     DEFAULT_TRACK,
 )
 from qobuz_dl.configuracao.settings import QobuzDLSettings, download_parts_efetivo
+from qobuz_dl.downloads.completude import (
+    CompletudeAlbum,
+    agregar_motivos,
+    auditar_faixa_existente,
+    finalizar_pasta_album,
+    motivo_incompletudes,
+)
 from qobuz_dl.downloads.executors import heavy_executor, lyrics_executor, rodar
 from qobuz_dl.downloads.fileio import remove_com_retry, replace_atomic
 from qobuz_dl.downloads.pipeline import (
@@ -1069,7 +1076,7 @@ def dados_resumo(itens: list[dict], diagnostico: list[str] | None = None) -> dic
     reais = [
         item.get("qualidade_real")
         for item in itens
-        if item.get("status") in ("ok", "existing")
+        if item.get("status") in ("ok", "existing", "partial")
         and isinstance(item.get("qualidade_real"), QualidadeReal)
     ]
     # Faixa baixada sem qualidade real registrada conta como
@@ -1102,11 +1109,19 @@ def dados_resumo(itens: list[dict], diagnostico: list[str] | None = None) -> dic
         (agregado is not None and not agregado.uniforme and agregado.total)
         or (agregado is None and entregues and not uniforme_legado)
     )
+    # Parcial só com o status do núcleo novo; no antigo, status
+    # desconhecido viraria glifo de ok -- aí sai como falha com o
+    # motivo, nunca como concluída.
+    _parcial_nucleo = (
+        "parcial" if getattr(ui, "_RendererNucleo", None) is not None else "falha"
+    )
     status_nucleo = {
         "ok": "ok",
         "existing": "existente",
         "skipped": "pulada",
         "failed": "falha",
+        "partial": _parcial_nucleo,
+        "parcial": _parcial_nucleo,
     }
     itens_resumo: list[ui.ItemResumo] = []
     for pos, item in enumerate(itens, start=1):
@@ -1129,6 +1144,10 @@ def dados_resumo(itens: list[dict], diagnostico: list[str] | None = None) -> dic
                 detalhe = f"já existia · {texto_item}"
         elif status == "skipped":
             detalhe = "pulada"
+        elif status in ("partial", "parcial"):
+            detalhe = item.get("erro") or item.get("motivo") or "por completar"
+            if detalhar and texto_item:
+                detalhe = f"{detalhe} · {texto_item}"
         elif status not in ("ok",):
             detalhe = item.get("erro") or "falhou"
         # Índice pronto por item (o mesmo da árvore/barra): o resumo
@@ -1442,6 +1461,9 @@ class Download:
     # Force interno (sem flag nova de download): sobrescreve a
     # faixa existente no mesmo lugar, sem cópia ao lado.
     force_download: bool = False
+    # Cópia já localizada na biblioteca (playlist): completa nela,
+    # sem duplicar na pasta da playlist.
+    existente_para_completar: Optional[str] = None
 
     def __init__(
         self,
@@ -1609,6 +1631,23 @@ class Download:
             except Exception as e:
                 logger.debug(f"Falha ao fechar http_session (ignorado): {e}")
 
+    async def _scan_local_cacheado(self, dirn: str) -> dict:
+        """Scan da pasta uma vez por álbum (existente não rescaneia por faixa)."""
+        cache = self.__dict__.setdefault("_scan_local_cache", {})
+        chave = os.path.abspath(str(dirn))
+        if chave in cache:
+            return cache[chave]
+        travas = self.__dict__.setdefault("_scan_local_travas", {})
+        trava = travas.setdefault(chave, asyncio.Lock())
+        async with trava:
+            if chave not in cache:
+                try:
+                    cache[chave] = await rodar("scan", scan_dest_folder, dirn)
+                except Exception:
+                    logger.debug("Scan local falhou", exc_info=True)
+                    cache[chave] = {}
+            return cache[chave]
+
     async def _process_track(
         self,
         idx: Any,
@@ -1649,6 +1688,8 @@ class Download:
             qualidade_real: Any = None,
             tier_entregue: Any = None,
             fallback: bool = False,
+            incompletudes: Any = None,
+            motivo: str = "",
         ) -> None:
             # Sucesso REAL + caminho + qualidade REAL da faixa p/ a
             # sentinela (payload único do núcleo) e para o agregado
@@ -1664,6 +1705,10 @@ class Download:
                     entrada["tier_entregue"] = tier_entregue
                 if fallback:
                     entrada["fallback"] = True
+                if incompletudes:
+                    entrada["incompletudes"] = list(incompletudes)
+                if motivo:
+                    entrada["motivo"] = motivo
                 sentinel_tracks[str(i.get("id"))] = entrada
 
         if abort_event.is_set():
@@ -1680,18 +1725,23 @@ class Download:
             t_label = _indice or format_track_label(i, _media_count, default=idx + 1)
             t_title = i.get("title", "Faixa Desconhecida")
 
-            # Retomada: faixa já no disco (identidade por ID) completa
-            # sem pedir stream -- catálogo pode ter virado amostra/
-            # indisponível na região e o áudio local continua válido.
+            # Existente no disco (identidade por ID, pasta limpa ou
+            # [INCOMPLETE]): audita/completa sem pedir stream -- sem
+            # rede à toa p/ pular completa, e catálogo virado amostra
+            # não derruba o áudio local válido.
             _local_retomada = False
-            if getattr(self, "retomada_incompleta", False) and not getattr(
-                self, "force_download", False
+            if not getattr(self, "force_download", False) and not getattr(
+                getattr(self, "settings", None), "force_download", False
             ):
-                try:
-                    _no_disco = await rodar("scan", scan_dest_folder, dirn)
-                except Exception:
-                    logger.debug("Scan local da retomada falhou", exc_info=True)
-                    _no_disco = {}
+                _scan = getattr(self, "_scan_local_cacheado", None)
+                if _scan is not None:
+                    _no_disco = await _scan(dirn)
+                else:
+                    try:
+                        _no_disco = await rodar("scan", scan_dest_folder, dirn)
+                    except Exception:
+                        logger.debug("Scan local falhou", exc_info=True)
+                        _no_disco = {}
                 _tid = str(i.get("id") or "")
                 _caminho_local = _no_disco.get(_tid) or _no_disco.get(
                     int(_tid) if _tid.isdigit() else _tid
@@ -1772,14 +1822,15 @@ class Download:
                     outcome = resultado_info.get("outcome")
                     if outcome is None:
                         outcome = "downloaded" if res is True else "failed"
-                    elif res is not True and outcome != "skipped":
-                        # Retorno diferente de True é falha, seja qual for o
-                        # resultado registrado (só "skipped" é exceção).
+                    elif res is not True and outcome not in ("skipped", "partial"):
+                        # Retorno diferente de True é falha (parcial é
+                        # áudio presente por completar, não falha total).
                         outcome = "failed"
 
                     status = {
                         "downloaded": "ok",
                         "existing": "ok",
+                        "partial": "parcial",
                         "skipped": "pulada",
                         "failed": "falha",
                     }.get(outcome, "falha")
@@ -1790,7 +1841,7 @@ class Download:
                         else (
                             str(resultado_info.get("motivo") or "")
                             or "Faixa indisponível ou ignorada"
-                            if outcome in ("skipped", "failed")
+                            if outcome in ("skipped", "failed", "partial")
                             else ""
                         )
                     )
@@ -1809,8 +1860,12 @@ class Download:
                         qualidade_real=_qualidade_faixa,
                         tier_entregue=resultado_info.get("tier_entregue"),
                         fallback=bool(resultado_info.get("fallback")),
+                        incompletudes=resultado_info.get("incompletudes"),
+                        motivo=motivo if outcome == "partial" else "",
                     )
 
+                    if outcome == "partial":
+                        return "partial"
                     if outcome == "existing":
                         return "existing"
                     if outcome == "skipped":
@@ -2204,6 +2259,7 @@ class Download:
         results: list[Any] = []
         # Sucesso real + caminho de cada faixa p/ a sentinela.
         sentinel_tracks: dict[str, dict] = {}
+        cover_source: Any = None
         abort_event.clear()
 
         original_sigint = None
@@ -2343,8 +2399,8 @@ class Download:
                         )
                 return True
 
-            # Separa a preparação (booklet, capas) das faixas, nos dois modos.
-            ui.separator()
+            # Sem branco entre preparação (capa/booklet) e Baixando:
+            # respiro é só do painel, um antes/depois (renderer).
 
             semaphore, pipeline_ctx = build_slots(
                 active_workers, self.settings, parallel=is_parallel
@@ -2448,14 +2504,11 @@ class Download:
 
             album_tracks = album_meta["tracks"]["items"]
             _bytes_antes = await rodar("scan", audio_bytes, dirn)
-            completed_ids = set()
-            if not getattr(self.settings, "verify_after_download", False) and not (
-                getattr(self, "retomada_incompleta", False)
-            ):
-                # Na retomada, "concluída" no relatório não prova
-                # tags/capa/letra: a faixa existente passa pelo
-                # completar (sem baixar o áudio), não pelo atalho.
-                completed_ids = await postprocess.resumable_track_ids(dirn)
+            # Sem atalho por relatório: "concluída" gravada não prova
+            # tags/capa/letra/COMMENT. Toda existente passa pela
+            # auditoria local (sem stream/rede se completa).
+            self.__dict__.pop("_scan_local_cache", None)
+            self.__dict__.pop("_scan_local_travas", None)
             results = [None] * len(album_tracks)
             album_track_items = list(enumerate(album_tracks))
 
@@ -2471,18 +2524,6 @@ class Download:
                     and not getattr(self, "retomada_incompleta", False)
                 ):
                     return "existing"
-                if str(track.get("id", "")) in completed_ids:
-                    index_token = ui.set_track_index(
-                        ui.index_from_meta(track, album_meta)
-                    )
-                    try:
-                        ui.skip(
-                            f"Pulando: {track.get('title', 'Faixa Desconhecida')} "
-                            "(Já existe no dispositivo)"
-                        )
-                    finally:
-                        ui.reset_track_index(index_token)
-                    return "existing"
                 return await process_track(idx, track)
 
             try:
@@ -2492,23 +2533,31 @@ class Download:
                 # abortado, nunca completo (devin PR #142).
                 _so_estas_album = getattr(self, "only_track_ids", None)
                 if not _capa_aguardada and any(
-                    str(t.get("id", "")) not in completed_ids
-                    and (
-                        _so_estas_album is None
-                        or str(t.get("id", "")) in _so_estas_album
-                    )
+                    _so_estas_album is None
+                    or str(t.get("id", "")) in _so_estas_album
+                    or getattr(self, "retomada_incompleta", False)
                     for t in album_tracks
                 ):
                     _origem_capa = await aguardar_capa_antes_audio(cover_task)
                     if _origem_capa is not None:
                         cover_source = _origem_capa
-                pending_results = await run_bounded(
-                    album_track_items,
-                    _bounded_process_track,
-                    limit=max(1, active_workers),
-                )
-                # Faixas que ainda estão no pós-processamento (pipeline).
-                pending_results = await resolve_pending(pending_results)
+                _gate_ordem = None
+                _token_ordem = None
+                if is_parallel:
+                    _gate_ordem, _token_ordem = ui.registrar_ordem_blocos(
+                        ui.index_from_meta(t, album_meta) or "" for t in album_tracks
+                    )
+                try:
+                    pending_results = await run_bounded(
+                        album_track_items,
+                        _bounded_process_track,
+                        limit=max(1, active_workers),
+                    )
+                    # Faixas que ainda estão no pós-processamento (pipeline).
+                    pending_results = await resolve_pending(pending_results)
+                finally:
+                    if _gate_ordem is not None:
+                        ui.encerrar_ordem_blocos(_gate_ordem, _token_ordem)
                 for (idx, _track), result in zip(album_track_items, pending_results):
                     results[idx] = result
             except (KeyboardInterrupt, asyncio.CancelledError) as exc:
@@ -2550,7 +2599,8 @@ class Download:
             # Histórico: registrado no `finally`, depois da pasta
             # corrigida, com a qualidade real de cada faixa baixada.
             failed_tracks = sum(
-                res is False or isinstance(res, BaseException) for res in results
+                res is False or res == "partial" or isinstance(res, BaseException)
+                for res in results
             )
 
             if cover_task is not None and not cover_task.done():
@@ -2612,7 +2662,7 @@ class Download:
             _qualidades_presentes: list[Any] = []
             _qualidade_por_id: dict[str, QualidadeReal] = {}
             _precisa_scan = any(
-                _res is True or _res == "existing"
+                _res is True or _res in ("existing", "partial")
                 for _t, _res in zip(_items_album, results)
                 if not isinstance(
                     sentinel_tracks.get(str(_t.get("id")), {}).get("qualidade_real"),
@@ -2629,7 +2679,7 @@ class Download:
                 except Exception:
                     _no_disco = {}
             for _t, _res in zip(_items_album, results):
-                if not (_res is True or _res == "existing"):
+                if not (_res is True or _res in ("existing", "partial")):
                     continue
                 _entrada = sentinel_tracks.get(str(_t.get("id")), {})
                 _q = _entrada.get("qualidade_real")
@@ -2660,7 +2710,48 @@ class Download:
                         _no_disco[str(_t.get("id"))], working_dirn
                     )
             _agregado_real = agregar_qualidades(_qualidades_presentes)
-            _completo = bool(results) and failed_tracks == 0 and not aborted_by_user
+            # Auditoria de completude do álbum: marcador só sai com
+            # letras/tags/capa/booklet provados. Parcial/falha de
+            # qualquer faixa, capa salva ausente ou booklet ausente
+            # mantém/restaura [INCOMPLETE] e resumo parcial honesto.
+            _incompletudes_album: list[str] = []
+            for _entrada_inc in sentinel_tracks.values():
+                _incompletudes_album.extend(_entrada_inc.get("incompletudes") or [])
+            # cover.jpg ausente só é incompletude se havia capa p/
+            # salvar (origem conhecida) e ela não pousou; sem fonte
+            # provada, ausência de capa não prende o marcador (a
+            # capa embutida já foi auditada por faixa).
+            _capa_album_ok = bool(
+                self.settings.no_cover
+                or os.path.isfile(os.path.join(working_dirn, "cover.jpg"))
+                or not cover_source
+            )
+            if not _capa_album_ok:
+                _incompletudes_album.append("capa")
+            _booklet_ok = bool(self.no_credits) or any(
+                nome.lower().endswith("tracklist.txt")
+                or "digital booklet" in nome.lower()
+                for nome in (
+                    os.listdir(working_dirn) if os.path.isdir(working_dirn) else []
+                )
+            )
+            if not _booklet_ok:
+                _incompletudes_album.append("booklet")
+            _completude = CompletudeAlbum(
+                letras="letras" not in _incompletudes_album and failed_tracks == 0,
+                tags=not any(
+                    x in _incompletudes_album for x in ("tags", "comment", "ordenação")
+                )
+                and failed_tracks == 0,
+                capa=_capa_album_ok and "capa" not in _incompletudes_album,
+                booklet=_booklet_ok,
+            )
+            _completo = bool(
+                results
+                and failed_tracks == 0
+                and not aborted_by_user
+                and _completude.completo
+            )
             _houve_fallback = any(
                 entrada.get("fallback") for entrada in sentinel_tracks.values()
             )
@@ -2734,10 +2825,9 @@ class Download:
                 ui.warn(
                     "Download abortado. Pasta marcada com sucesso como [INCOMPLETE]."
                 )
-            elif failed_tracks > 0 and is_standard_album:
+            elif not _completo and is_standard_album and results:
                 ui.warn(
-                    f"Álbum baixado parcialmente ({failed_tracks} faixas puladas). "
-                    "Pasta marcada como [INCOMPLETE]."
+                    "Álbum parcial (por completar). Pasta marcada como [INCOMPLETE]."
                 )
 
             # Histórico: só faixa baixada DE VERDADE (`True`), com a
@@ -2894,46 +2984,59 @@ class Download:
                         }
                         if _entrada.get("path"):
                             _faixa["path"] = _entrada["path"]
+                        if _entrada.get("incompletudes"):
+                            _faixa["incompletudes"] = list(_entrada["incompletudes"])
+                            _faixa["parcial"] = True
+                        if _entrada.get("motivo"):
+                            _faixa["motivo"] = _entrada["motivo"]
                         _q_faixa = _qualidade_por_id.get(str(_t.get("id")))
                         if _q_faixa is not None and _q_faixa.conhecida:
                             _faixa["qualidade"] = qualidade_para_dict(_q_faixa)
                         _faixas_sentinela.append(_faixa)
+                    _payload_sentinela = _sentinel.build_payload(
+                        "qobuz",
+                        self.item_id,
+                        db_album,
+                        db_artist,
+                        album_meta.get("tracks_count") or len(_items_album),
+                        _faixas_sentinela,
+                        release_date=release_date,
+                        quality=_sentinel.montar_qualidade(
+                            format=_formato_agregado,
+                            bit_depth=_agregado_real.bit_depth,
+                            sampling_rate=_agregado_real.sampling_rate_khz,
+                            tier=(
+                                tier_da_qualidade(_agregado_real.distintas[0])
+                                if _agregado_real.uniforme
+                                else None
+                            ),
+                            quality_tag=_agregado_real.quality_tag or None,
+                            misto=_agregado_real.misto or None,
+                            agregado=agregado_para_dict(_agregado_real),
+                        ),
+                    )
+                    if _incompletudes_album:
+                        _payload_sentinela["incompletudes"] = sorted(
+                            set(_incompletudes_album)
+                        )
+                        _payload_sentinela["parcial"] = True
                     await rodar(
                         "escrita",
                         _sentinel.write_sentinel,
                         final_dirn,
-                        _sentinel.build_payload(
-                            "qobuz",
-                            self.item_id,
-                            db_album,
-                            db_artist,
-                            album_meta.get("tracks_count") or len(_items_album),
-                            _faixas_sentinela,
-                            release_date=release_date,
-                            quality=_sentinel.montar_qualidade(
-                                format=_formato_agregado,
-                                bit_depth=_agregado_real.bit_depth,
-                                sampling_rate=_agregado_real.sampling_rate_khz,
-                                tier=(
-                                    tier_da_qualidade(_agregado_real.distintas[0])
-                                    if _agregado_real.uniforme
-                                    else None
-                                ),
-                                quality_tag=_agregado_real.quality_tag or None,
-                                misto=_agregado_real.misto or None,
-                                agregado=agregado_para_dict(_agregado_real),
-                            ),
-                        ),
+                        _payload_sentinela,
                     )
                 except Exception as _exc:
                     logger.debug(f"Sentinela nao gravada: {_exc}")
 
-            if _completo:
+            if results and not aborted_by_user:
                 # Agregado real no report (bits/taxa só uniforme) na mesma
                 # gravação do finalize: uma leitura/gravação só, HTML incluído.
+                # Parcial também finaliza (completo=False): HTML/evento
+                # de encerramento honestos, sem índice de completo.
                 await postprocess.finalize_report(
                     final_dirn,
-                    completo=True,
+                    completo=_completo,
                     qualidade_atingida=_quality_met_final,
                     qualidade_real={
                         "formato": _formato_agregado,
@@ -2942,7 +3045,7 @@ class Download:
                         "agregado": agregado_para_dict(_agregado_real),
                     },
                 )
-                if self.download_db:
+                if _completo and self.download_db:
                     postprocess.generate_index_entry(
                         self.download_db,
                         self.item_id,
@@ -2957,6 +3060,7 @@ class Download:
                     )
 
             skipped_count = sum(1 for r in results if r == "skipped")
+            partial_count = sum(1 for r in results if r == "partial")
             existing_count = sum(1 for r in results if r == "existing")
             real_failed = sum(
                 1 for r in results if r is False or isinstance(r, BaseException)
@@ -2975,6 +3079,8 @@ class Download:
                         _status = "ok"
                     elif _res == "existing":
                         _status = "existing"
+                    elif _res == "partial":
+                        _status = "partial"
                     elif _res == "skipped":
                         _status = "skipped"
                     else:
@@ -2991,7 +3097,7 @@ class Download:
                             "qualidade_real": _qualidade_por_id.get(
                                 str(_meta.get("id"))
                             )
-                            if _status in ("ok", "existing")
+                            if _status in ("ok", "existing", "partial")
                             else None,
                             # Alvo só quando houve tentativa em outro
                             # nível; máximo do catálogo abaixo do
@@ -3000,8 +3106,11 @@ class Download:
                             "erro": (
                                 f"{type(_res).__name__}: {_res}"
                                 if isinstance(_res, BaseException)
+                                else _entrada_item.get("motivo")
+                                if _status == "partial"
                                 else None
                             ),
+                            "motivo": _entrada_item.get("motivo") or "",
                         }
                     )
                 # Diagnóstico só com divergência REAL: fallback de
@@ -3041,11 +3150,21 @@ class Download:
                             entregue=agregar_qualidades(_baixadas_q).texto_resumo(),
                         )
                     )
+                _motivos_parciais = [
+                    str(sentinel_tracks.get(str(_m.get("id")), {}).get("motivo") or "")
+                    for _m, _r in zip(_items_album, results)
+                    if _r == "partial"
+                ]
+                _diagnostico.extend(agregar_motivos(_motivos_parciais))
                 _pares_resumo = (
                     [("Lista das puladas", ".missing.txt", "warn")]
                     if skipped_count > 0
                     else []
                 )
+                if partial_count:
+                    _pares_resumo.append(
+                        ("Parciais (por completar)", str(partial_count), "warn")
+                    )
                 ui.summary_downloads(
                     "DO ÁLBUM",
                     album_title,
@@ -3054,6 +3173,7 @@ class Download:
                     skipped=skipped_count,
                     failed=real_failed,
                     existing=existing_count,
+                    partial=partial_count,
                     pares=_pares_resumo,
                     elapsed=time.monotonic() - _album_started,
                     total_bytes=_bytes_baixados,
@@ -3068,13 +3188,17 @@ class Download:
                     total=track_count,
                     ja_existentes=existing_count,
                     falhas=real_failed,
+                    parciais=partial_count,
+                    incompleto=not _completo,
+                    parcial=bool(partial_count) or not _completo,
+                    faltaram=sorted(set(_incompletudes_album)) or None,
                     qualidade=_agregado_real.texto_resumo() or None,
                     pasta=final_dirn,
                     bytes=_bytes_baixados or None,
                     tempo_s=round(time.monotonic() - _album_started, 3),
                 )
 
-        return bool(results) and failed_tracks == 0 and not aborted_by_user
+        return bool(results) and _completo
 
     async def _avisar_isrc_repetido(self, track_meta: Any) -> None:
         """Avisa se a MESMA gravação (ISRC) já foi baixada com outro ID.
@@ -3171,6 +3295,8 @@ class Download:
         _qualidade_real_final: QualidadeReal = _qualidade_stream
         _tier_entregue: Any = None
         _fallback_faixa = False
+        _parcial_faixa = False
+        _motivo_parcial = ""
 
         is_sample_only = resposta_e_amostra(parse)
 
@@ -3575,12 +3701,8 @@ class Download:
                 if _origem_capa is not None:
                     cover_source = _origem_capa
 
-                # Faixa avulsa: separa a preparação (capa primeiro,
-                # informação acima) da faixa, como no álbum. Em
-                # playlist/lote não há fase de preparação -- as faixas
-                # se intercalam --, então ali não entra linha em branco.
-                if not getattr(self, "is_playlist", False):
-                    ui.separator()
+                # Faixa avulsa igual ao álbum: capa primeiro, sem
+                # branco entre preparação e Baixando (só painel respira).
                 try:
                     success = await self._download_and_tag(
                         dirn,
@@ -3605,7 +3727,11 @@ class Download:
                 finally:
                     _PROGRESS_NOTES.pop(rotulo_faixa, None)
                     if cover_task is not None and not cover_task.done():
-                        if locals().get("success") and save_cover_now:
+                        if (
+                            locals().get("success")
+                            or _resultado_faixa.get("outcome")
+                            in ("partial", "existing", "downloaded")
+                        ) and save_cover_now:
                             # Faixa já existia: o cover.jpg externo
                             # continua sendo restaurado (como antes da
                             # capa paralela), sem baixar o áudio de novo.
@@ -3627,7 +3753,9 @@ class Download:
                         # Limpeza best-effort: o arquivo pode já ter sumido.
                         pass
 
-                if success:
+                _parcial_faixa = _resultado_faixa.get("outcome") == "partial"
+                _motivo_parcial = str(_resultado_faixa.get("motivo") or "")
+                if success or _parcial_faixa:
                     _q_final = _resultado_faixa.get("qualidade_real")
                     if (
                         not isinstance(_q_final, QualidadeReal)
@@ -3713,7 +3841,9 @@ class Download:
                     numero=numero_report,
                     item_id=self.item_id,
                     titulo=track_title,
-                    status="ok" if success else "falha",
+                    status=(
+                        "ok" if success else "parcial" if _parcial_faixa else "falha"
+                    ),
                     artista=artist,
                     artista_album=report_track_artist,
                     tipo_lancamento=report_track_tipo_lancamento,
@@ -3724,7 +3854,12 @@ class Download:
                         if success and _resultado_faixa.get("outcome") == "existing"
                         else ""
                         if success
-                        else str(_resultado_faixa.get("motivo") or "Falha ou Pulada")
+                        else str(
+                            _resultado_faixa.get("motivo")
+                            or (
+                                "por completar" if _parcial_faixa else "Falha ou Pulada"
+                            )
+                        )
                     ),
                     isrc=track_meta.get("isrc", ""),
                     compositor=_safe_get(track_meta, "composer", "name", default=""),
@@ -3746,7 +3881,7 @@ class Download:
                     ),
                 )
 
-        if success and track_attr is not None and dirn is not None:
+        if (success or _parcial_faixa) and track_attr is not None and dirn is not None:
             db_artist = track_attr.get("artist", "Unknown")
             db_album = track_attr.get("album", "Unknown")
             # Banco/histórico com a qualidade REAL entregue: tier do
@@ -3822,9 +3957,9 @@ class Download:
             if dirn is not None:
                 await postprocess.finalize_report(
                     dirn,
-                    completo=bool(success),
+                    completo=bool(success) and not _parcial_faixa,
                     qualidade_atingida=bool(quality_met) and not _fallback_faixa
-                    if success
+                    if success or _parcial_faixa
                     else None,
                     qualidade_real={
                         "formato": _qualidade_real_final.formato or file_format,
@@ -3838,7 +3973,7 @@ class Download:
                             agregar_qualidades([_qualidade_real_final])
                         ),
                     }
-                    if success
+                    if success or _parcial_faixa
                     else None,
                 )
             try:
@@ -3849,7 +3984,7 @@ class Download:
                     else None
                 )
                 _diagnostico = []
-                if success and (_fallback_faixa or not quality_met):
+                if (success or _parcial_faixa) and (_fallback_faixa or not quality_met):
                     _diagnostico.append(
                         diagnostico_qualidade(
                             1,
@@ -3859,23 +3994,39 @@ class Download:
                             entregue=_qualidade,
                         )
                     )
+                if _parcial_faixa and _motivo_parcial:
+                    _diagnostico.append(_motivo_parcial)
                 ui.summary_downloads(
                     "DA FAIXA",
                     track_title,
-                    1 if success else 0,
+                    1 if success or _parcial_faixa else 0,
                     1,
-                    failed=0 if success else 1,
+                    failed=0 if success or _parcial_faixa else 1,
+                    partial=1 if _parcial_faixa else 0,
+                    pares=(
+                        [("Parciais (por completar)", "1", "warn")]
+                        if _parcial_faixa
+                        else []
+                    ),
                     elapsed=time.monotonic() - _track_started,
                     **dados_resumo(
                         [
                             {
                                 "titulo": track_title,
-                                "status": "ok" if success else "failed",
+                                "status": (
+                                    "ok"
+                                    if success
+                                    else "partial"
+                                    if _parcial_faixa
+                                    else "failed"
+                                ),
                                 "qualidade_real": _qualidade_real_final
-                                if success
+                                if success or _parcial_faixa
                                 else None,
                                 "alvo": _alvo if _fallback_faixa else None,
                                 "indice": _indice_da_faixa(track_meta),
+                                "motivo": _motivo_parcial,
+                                "erro": _motivo_parcial if _parcial_faixa else None,
                             }
                         ],
                         _diagnostico,
@@ -3886,10 +4037,14 @@ class Download:
                     "resumo",
                     tipo="faixa",
                     titulo=track_title,
-                    baixadas=1 if success else 0,
+                    baixadas=1 if success or _parcial_faixa else 0,
                     total=1,
                     ja_existentes=0,
-                    falhas=0 if success else 1,
+                    falhas=0 if success or _parcial_faixa else 1,
+                    parciais=1 if _parcial_faixa else 0,
+                    incompleto=_parcial_faixa,
+                    parcial=_parcial_faixa,
+                    faltaram=list(_resultado_faixa.get("incompletudes") or []) or None,
                     tempo_s=round(time.monotonic() - _track_started, 3),
                 )
             except Exception as e:
@@ -3904,6 +4059,8 @@ class Download:
             # (so nao fecha o estado); para playlist convem fazer essa chamada.
             if success:
                 self.settings.pl_success = getattr(self.settings, "pl_success", 0) + 1
+            elif _parcial_faixa:
+                self.settings.pl_partial = getattr(self.settings, "pl_partial", 0) + 1
             else:
                 self.settings.pl_skipped = getattr(self.settings, "pl_skipped", 0) + 1
             # Item do resumo rico da playlist/lote (quem orquestra imprime),
@@ -3926,7 +4083,11 @@ class Download:
                     "album_id": str(
                         (track_meta.get("album", {}) or {}).get("id") or ""
                     ),
-                    "status": "ok" if success else "failed",
+                    "status": (
+                        "ok" if success else "partial" if _parcial_faixa else "failed"
+                    ),
+                    "motivo": _motivo_parcial,
+                    "erro": _motivo_parcial if _parcial_faixa else None,
                     "indice": _indice_da_faixa(
                         track_meta,
                         _pos_playlist,
@@ -3934,7 +4095,9 @@ class Download:
                         if _pos_playlist
                         else None,
                     ),
-                    "qualidade_real": _qualidade_real_final if success else None,
+                    "qualidade_real": (
+                        _qualidade_real_final if success or _parcial_faixa else None
+                    ),
                     "alvo": (
                         ALVO_QUALIDADE.get(int(self.quality))
                         if _fallback_faixa and str(self.quality).isdigit()
@@ -3943,7 +4106,7 @@ class Download:
                 }
             )
 
-        return bool(success)
+        return bool(success) and not _parcial_faixa
 
     async def _com_lista_completa_de_faixas(self, track_metadata: dict) -> dict:
         """Faixa avulsa/playlist de álbum multi-disco: completa a lista de faixas.
@@ -4066,6 +4229,10 @@ class Download:
                     duracao_s=time.monotonic() - _inicio_download,
                     fallback=bool(_outcome.get("fallback")),
                 )
+            elif _outcome.get("outcome") == "partial":
+                # Parcial não é sucesso no diário nem fecha a árvore
+                # como Concluído; áudio presente segue p/ completar.
+                pass
             elif success is not True and _outcome.get("outcome") != "skipped":
                 await registrar_download(
                     _chave_diario,
@@ -4081,8 +4248,11 @@ class Download:
                 and isinstance(_q_arvore, QualidadeReal)
             ):
                 ui.anotar_ramo("Qualidade", rotulo_resumo(_q_arvore))
-            ui.finish_track_view(_get_title(track_meta), success is True)
-            return success
+            _parcial = _outcome.get("outcome") == "partial"
+            ui.finish_track_view(
+                _get_title(track_meta), success is True and not _parcial
+            )
+            return False if _parcial else success
         finally:
             try:
                 release_claims(claimed_paths)
@@ -4103,26 +4273,37 @@ class Download:
         cover_task: Any = None,
         letras_out: Optional[dict] = None,
         is_parallel: bool = False,
+        incompletudes_out: Optional[list] = None,
     ) -> bool:
         """Completa tags/capa/letra da faixa já entregue, sem baixar áudio.
 
-        Retomada do álbum ``[INCOMPLETE]``: o arquivo existente é o
-        áudio final (qualidade real dele manda, nunca rebaixa p/ o
-        tier/stream de agora nem cria cópia ao lado). Tags reaplicam
-        do catálogo no mesmo arquivo (capa embutida entra da capa do
-        álbum já resolvida uma vez), e a letra passa pelo motor com
-        os limites da gravada -- sobe de classe/rank, nunca rebaixa.
-        Falha de tags devolve ``False`` (álbum segue incompleto);
-        capa/letra ausente não derruba a faixa, como no download.
+        Existente (retomada ``[INCOMPLETE]`` ou pasta limpa) é o áudio
+        final: qualidade real dele manda, nunca rebaixa nem duplica.
+        Tags/COMMENT/ordenação reaplicam no mesmo arquivo, capa
+        embutida válida não rebaixa e a letra sobe de classe/rank
+        (PT humana > PT automática opt-in > EN humana), nunca rebaixa.
+        Devolve ``True`` só com auditoria final completa provada;
+        erro de letra/capa/tags devolve ``False`` com as
+        incompletudes em ``incompletudes_out`` -- parcial honesto,
+        nunca ``Concluído`` completo. Ausência de letra só prova
+        completude quando a cascata terminou sem erro/limite.
         """
+
+        def _registrar(faltando: Any) -> bool:
+            if incompletudes_out is not None:
+                incompletudes_out[:] = list(faltando)
+            return not faltando
+
+        _erro_capa = False
         loop = asyncio.get_running_loop()
         if cover_task is not None:
             try:
                 cover_source = await cover_task
-            except Exception as _erro_capa:
+            except Exception as _exc_capa:
+                _erro_capa = True
                 logger.debug("Busca de capa na retomada falhou", exc_info=True)
                 ui.warn(
-                    f"Capa não obtida ({_motivo_curto_da_falha(_erro_capa)}); "
+                    f"Capa não obtida ({_motivo_curto_da_falha(_exc_capa)}); "
                     "seguindo sem capa nova"
                 )
                 cover_source = None
@@ -4160,15 +4341,22 @@ class Download:
         except Exception as e:
             ui.error(f"Erro ao aplicar tags: {e}")
             logger.debug("Falha ao completar tags da existente", exc_info=True)
-            return False
-        if not (
+            return _registrar(("tags",))
+        _quer_letra = bool(
             getattr(self, "fetch_lyrics", False)
             and hasattr(self, "lyrics_engine")
             and not abort_event.is_set()
             and not getattr(self.settings, "lyrics_destino_nenhum", False)
-        ):
-            return True
-        idioma = getattr(self.settings, "lyrics_translation_lang", "pt-BR")
+        )
+        if not _quer_letra:
+            faltando = await self._auditar_existente(
+                final_file, track_metadata.get("id"), fetch_lyrics=False
+            )
+            if _erro_capa and "capa" not in faltando:
+                faltando = (*faltando, "capa")
+            return _registrar(faltando)
+        idioma = getattr(self.settings, "lyrics_translation_lang", "pt-BR") or "pt-BR"
+        _erro_busca_letra = False
         try:
             qobuz_lyrics_response = await self._fetch_qobuz_lyrics_json(
                 track_metadata["id"]
@@ -4181,6 +4369,7 @@ class Download:
                 else None
             )
         except Exception:
+            _erro_busca_letra = True
             logger.debug("Letra do Qobuz na retomada falhou", exc_info=True)
             qobuz_lyrics_response = None
             qobuz_translation_response = None
@@ -4296,7 +4485,59 @@ class Download:
                     resultado_letras, idioma, qobuz_translation_response
                 )
             )
-        return True
+        _res = resultado_letras if isinstance(resultado_letras, dict) else {}
+        _ausencia_provada = bool(
+            not _res.get("success")
+            and not _res.get("incompleto")
+            and not _res.get("parcial")
+            and not _res.get("error")
+            and not _erro_busca_letra
+        )
+        faltando = await self._auditar_existente(
+            final_file,
+            track_metadata.get("id"),
+            fetch_lyrics=True,
+            letra_ausencia_provada=_ausencia_provada,
+            idioma_alvo=str(idioma or "pt-BR"),
+        )
+        faltando_lista = list(faltando)
+        if (
+            _res.get("incompleto") or _res.get("parcial") or _res.get("error")
+        ) and "letras" not in faltando_lista:
+            # Erro da cascata com letra antiga gravada: não prova que
+            # a melhor (PT) foi buscada -- segue por completar.
+            if not _res.get("success"):
+                faltando_lista.insert(0, "letras")
+        if _erro_capa and "capa" not in faltando_lista:
+            faltando_lista.append("capa")
+        return _registrar(tuple(faltando_lista))
+
+    async def _auditar_existente(
+        self,
+        caminho: str,
+        track_id: Any = "",
+        *,
+        fetch_lyrics: bool = True,
+        letra_ausencia_provada: bool = False,
+        idioma_alvo: str = "pt-BR",
+    ) -> tuple[str, ...]:
+        """Auditoria local do existente (sem rede), fora do loop."""
+        return await rodar(
+            "scan",
+            auditar_faixa_existente,
+            caminho,
+            track_id,
+            embed_art=bool(getattr(self, "embed_art", True)),
+            fetch_lyrics=bool(
+                fetch_lyrics
+                and getattr(self, "fetch_lyrics", False)
+                and not getattr(self.settings, "lyrics_destino_nenhum", False)
+            ),
+            letra_ausencia_provada=letra_ausencia_provada,
+            idioma_alvo=idioma_alvo
+            or str(getattr(self.settings, "lyrics_translation_lang", "") or "pt-BR"),
+            settings=getattr(self, "settings", None),
+        )
 
     async def _download_and_tag_impl(
         self,
@@ -4339,6 +4580,7 @@ class Download:
                 "tier_entregue",
                 "fallback",
                 "motivo",
+                "incompletudes",
             ):
                 outcome_out.pop(_chave, None)
 
@@ -4353,11 +4595,15 @@ class Download:
             qualidade_real: Any = None,
             tier_entregue: Any = None,
             fallback: bool = False,
+            incompletudes: Any = None,
         ) -> None:
             if outcome_out is not None:
                 outcome_out["outcome"] = valor
                 if valor in ("downloaded", "existing"):
                     outcome_out.pop("motivo", None)  # erro de tier anterior não fica
+                    outcome_out.pop("incompletudes", None)
+                if incompletudes:
+                    outcome_out["incompletudes"] = list(incompletudes)
                 if caminho:
                     outcome_out["path"] = caminho
                 if isinstance(qualidade_real, QualidadeReal):
@@ -4366,6 +4612,73 @@ class Download:
                     outcome_out["tier_entregue"] = tier_entregue
                 if fallback:
                     outcome_out["fallback"] = True
+
+        async def _existente_resultado(
+            caminho: str,
+            qualidade: Any = None,
+            *,
+            embed_cover_path: Any = None,
+            cover_source: Any = None,
+            cover_task: Any = None,
+            letras_out: Any = None,
+            is_parallel: bool = False,
+            is_track: bool = False,
+        ) -> str:
+            """Existente auditado: completa o que falta, parcial se não prova.
+
+            Completa provada não busca capa/letra na rede (auditoria
+            local primeiro); incompleta completa no mesmo arquivo sem
+            rebaixar/duplicar. Devolve ``existing`` ou ``partial`` e
+            registra outcome/motivo/incompletudes.
+            """
+            faltando = await self._auditar_existente(caminho, track_metadata.get("id"))
+            if faltando:
+                incompletudes: list = []
+                completou = await self._completar_faixa_existente(
+                    caminho,
+                    root_dir,
+                    track_metadata,
+                    album_or_track_metadata,
+                    is_track=is_track,
+                    embed_cover_path=embed_cover_path,
+                    cover_source=cover_source,
+                    cover_task=cover_task,
+                    letras_out=letras_out,
+                    is_parallel=is_parallel,
+                    incompletudes_out=incompletudes,
+                )
+                faltando = (
+                    tuple(incompletudes)
+                    if incompletudes
+                    else (() if completou else faltando)
+                )
+            q = qualidade
+            if not isinstance(q, QualidadeReal) or not q.conhecida:
+                q = (
+                    await rodar("scan", qualidade_do_arquivo, caminho)
+                    or QualidadeReal()
+                )
+            self.last_downloaded_file = caminho
+            if faltando:
+                _anotar_motivo(motivo_incompletudes(faltando))
+                _registrar_resultado(
+                    "partial",
+                    caminho,
+                    qualidade_real=q,
+                    tier_entregue=tier_da_qualidade(q),
+                    incompletudes=faltando,
+                )
+                ui.warn(
+                    f"{os.path.basename(caminho)} ({motivo_incompletudes(faltando)})"
+                )
+                return "partial"
+            _registrar_resultado(
+                "existing",
+                caminho,
+                qualidade_real=q,
+                tier_entregue=tier_da_qualidade(q),
+            )
+            return "existing"
 
         # Qualidade do stream DESTA faixa (não o máximo do catálogo):
         # placeholders do nome do arquivo saem dela.
@@ -4553,6 +4866,12 @@ class Download:
                     f"{os.path.basename(final_file)}"
                 )
 
+        _existente_biblioteca = getattr(self, "existente_para_completar", None)
+        if _existente_biblioteca and await rodar(
+            "scan", os.path.isfile, _existente_biblioteca
+        ):
+            final_file = _existente_biblioteca
+
         if not await rodar("scan", os.path.exists, final_file):
             # Existente sem o marcador (ou com marcador a mais) na
             # mesma pasta não baixa duplicado: só adota com prova
@@ -4591,7 +4910,6 @@ class Download:
         if (
             not candidate_stems
             and track_id_str
-            and (getattr(self, "retomada_incompleta", False) or _forcar_download)
             and not await rodar("scan", os.path.exists, final_file)
         ):
             # Mesma faixa já entregue com outro nome/extensão (ex.:
@@ -4620,7 +4938,6 @@ class Download:
         if (
             not candidate_stems
             and track_id_str
-            and (getattr(self, "retomada_incompleta", False) or _forcar_download)
             and await rodar("scan", os.path.exists, final_file)
         ):
             # Mesmo nome de outra faixa (ex.: dois "Intro" com
@@ -4767,28 +5084,14 @@ class Download:
                             # sobrescrever a cópia.
                             continue
                         final_file = _copia
-                        _completou = await self._completar_faixa_existente(
+                        await _existente_resultado(
                             final_file,
-                            root_dir,
-                            track_metadata,
-                            album_or_track_metadata,
-                            is_track=is_track,
                             embed_cover_path=embed_cover_path,
                             cover_source=cover_source,
                             cover_task=cover_task,
                             letras_out=letras_out,
                             is_parallel=is_parallel,
-                        )
-                        if not _completou:
-                            _anotar_motivo("falha ao completar cópia existente")
-                            return False
-                        _q_copia = await _existente_com_qualidade_real()
-                        self.last_downloaded_file = final_file
-                        _registrar_resultado(
-                            "existing",
-                            final_file,
-                            qualidade_real=_q_copia,
-                            tier_entregue=tier_da_qualidade(_q_copia),
+                            is_track=is_track,
                         )
                         return True
                     if os.path.splitext(final_file)[1].lower() != extension:
@@ -4830,28 +5133,14 @@ class Download:
                                 # Cópia íntegra da mesma faixa já
                                 # existe: completa no lugar, nunca
                                 # destino de escrita da reposição.
-                                _completou = await self._completar_faixa_existente(
+                                await _existente_resultado(
                                     final_file,
-                                    root_dir,
-                                    track_metadata,
-                                    album_or_track_metadata,
-                                    is_track=is_track,
                                     embed_cover_path=embed_cover_path,
                                     cover_source=cover_source,
                                     cover_task=cover_task,
                                     letras_out=letras_out,
                                     is_parallel=is_parallel,
-                                )
-                                if not _completou:
-                                    _anotar_motivo("falha ao completar cópia existente")
-                                    return False
-                                _q_copia = await _existente_com_qualidade_real()
-                                self.last_downloaded_file = final_file
-                                _registrar_resultado(
-                                    "existing",
-                                    final_file,
-                                    qualidade_real=_q_copia,
-                                    tier_entregue=tier_da_qualidade(_q_copia),
+                                    is_track=is_track,
                                 )
                                 return True
                 elif ok is None:
@@ -4860,38 +5149,26 @@ class Download:
                         "mantendo o arquivo existente."
                     )
             if _integridade_ok:
+                # Existente não prova completude (pasta limpa ou
+                # [INCOMPLETE]): audita local, completa o que falta
+                # no mesmo arquivo e só pula como já existe com a
+                # auditoria completa; senão parcial honesto.
                 _q_existente = await _existente_com_qualidade_real()
-                if getattr(self, "retomada_incompleta", False):
-                    # Existente não prova completude: completa
-                    # tags/capa embutida/letra no mesmo arquivo,
-                    # sem baixar o áudio de novo nem rebaixar.
-                    _completou = await self._completar_faixa_existente(
-                        final_file,
-                        root_dir,
-                        track_metadata,
-                        album_or_track_metadata,
-                        is_track=is_track,
-                        embed_cover_path=embed_cover_path,
-                        cover_source=cover_source,
-                        cover_task=cover_task,
-                        letras_out=letras_out,
-                        is_parallel=is_parallel,
-                    )
-                    if not _completou:
-                        _anotar_motivo("falha ao completar tags da faixa existente")
-                        return False
-                    _q_existente = await _existente_com_qualidade_real()
-                ui.skip(
-                    f"{_skip_pfx}Pulando: {os.path.basename(final_file)} "
-                    f"(Ja existe · {rotulo_resumo(_q_existente)})"
-                )
-                self.last_downloaded_file = final_file
-                _registrar_resultado(
-                    "existing",
+                _resultado_existente = await _existente_resultado(
                     final_file,
-                    qualidade_real=_q_existente,
-                    tier_entregue=tier_da_qualidade(_q_existente),
+                    _q_existente,
+                    embed_cover_path=embed_cover_path,
+                    cover_source=cover_source,
+                    cover_task=cover_task,
+                    letras_out=letras_out,
+                    is_parallel=is_parallel,
+                    is_track=is_track,
                 )
+                if _resultado_existente == "existing":
+                    ui.skip(
+                        f"{_skip_pfx}Pulando: {os.path.basename(final_file)} "
+                        f"(Já existe · {rotulo_resumo(_q_existente)})"
+                    )
                 return True
 
         if abort_event.is_set():
@@ -4906,7 +5183,7 @@ class Download:
             isinstance(track_url_dict, dict)
             and (track_url_dict.get("url") or track_url_dict.get("url_template"))
         ):
-            ui.skip("Faixa nao disponivel para download")
+            ui.skip("Faixa não disponível para download")
             _anotar_motivo("faixa indisponível para download")
             return False
 
@@ -5505,32 +5782,14 @@ class Download:
                             await rodar("escrita", remove_com_retry, filename)
                         except OSError:
                             pass
-                        if getattr(self, "retomada_incompleta", False):
-                            _completou = await self._completar_faixa_existente(
-                                final_file,
-                                root_dir,
-                                track_metadata,
-                                album_or_track_metadata,
-                                is_track=is_track,
-                                embed_cover_path=embed_cover_path,
-                                cover_source=cover_source,
-                                cover_task=cover_task,
-                                letras_out=letras_out,
-                                is_parallel=is_parallel,
-                            )
-                            if not _completou:
-                                _anotar_motivo("falha ao completar cópia existente")
-                                return False
-                        _q_ent = (
-                            await rodar("scan", qualidade_do_arquivo, final_file)
-                            or QualidadeReal()
-                        )
-                        self.last_downloaded_file = final_file
-                        _registrar_resultado(
-                            "existing",
+                        await _existente_resultado(
                             final_file,
-                            qualidade_real=_q_ent,
-                            tier_entregue=tier_da_qualidade(_q_ent),
+                            embed_cover_path=embed_cover_path,
+                            cover_source=cover_source,
+                            cover_task=cover_task,
+                            letras_out=letras_out,
+                            is_parallel=is_parallel,
+                            is_track=is_track,
                         )
                         return True
                     # Cópia corrompida: isola e publica a reposição
@@ -5954,21 +6213,6 @@ class Download:
                 except OSError as e:
                     logger.debug(f"Renomear pela qualidade real falhou: {e}")
 
-        emit_progress_json(
-            self.settings,
-            "faixa_concluida",
-            track_id=self.item_id,
-            titulo=_get_title(track_metadata),
-            caminho=final_file,
-            qualidade=rotulo_resumo(_qualidade_final),
-            bytes=await rodar(
-                "scan",
-                lambda: (
-                    os.path.getsize(final_file) if os.path.isfile(final_file) else None
-                ),
-            ),
-        )
-
         delay_time = getattr(self.settings, "delay", 0)
         if delay_time == 0 and "--delay" in sys.argv:
             try:
@@ -6001,6 +6245,65 @@ class Download:
                     f"{os.path.basename(_existente_outro_formato)}"
                 )
         self.last_downloaded_file = final_file
+        # Auditoria final da faixa baixada: erro de letra/capa ou
+        # tags/COMMENT/ordenação faltando é parcial honesto, nunca
+        # "Concluído" completo. Ausência de letra provada na cascata
+        # (sem erro/limite) não é incompletude.
+        _res_letra = locals().get("resultado_letras")
+        _res_letra = _res_letra if isinstance(_res_letra, dict) else {}
+        _ausencia_letra = bool(
+            _res_letra
+            and not _res_letra.get("success")
+            and not _res_letra.get("incompleto")
+            and not _res_letra.get("parcial")
+            and not _res_letra.get("error")
+        )
+        _faltando_final = [
+            parte
+            for parte in await self._auditar_existente(
+                final_file,
+                track_metadata.get("id"),
+                letra_ausencia_provada=_ausencia_letra,
+            )
+            if parte in ("letras", "capa")
+        ]
+        if (
+            (
+                _res_letra.get("incompleto")
+                or _res_letra.get("parcial")
+                or _res_letra.get("error")
+            )
+            and not _res_letra.get("success")
+            and "letras" not in _faltando_final
+        ):
+            _faltando_final.insert(0, "letras")
+        emit_progress_json(
+            self.settings,
+            "faixa_parcial" if _faltando_final else "faixa_concluida",
+            track_id=self.item_id,
+            titulo=_get_title(track_metadata),
+            caminho=final_file,
+            qualidade=rotulo_resumo(_qualidade_final),
+            parcial=bool(_faltando_final),
+            motivo=motivo_incompletudes(_faltando_final) or None,
+            bytes=await rodar(
+                "scan",
+                lambda: (
+                    os.path.getsize(final_file) if os.path.isfile(final_file) else None
+                ),
+            ),
+        )
+        if _faltando_final:
+            _anotar_motivo(motivo_incompletudes(_faltando_final))
+            _registrar_resultado(
+                "partial",
+                final_file,
+                qualidade_real=_qualidade_final,
+                tier_entregue=_tier_entregue_final,
+                fallback=_fallback_final,
+                incompletudes=_faltando_final,
+            )
+            return True
         _registrar_resultado(
             "downloaded",
             final_file,
@@ -6421,11 +6724,10 @@ class Download:
             else raw_genre
         )
         tracks = meta.get("tracks", {}).get("items", [])
-        # Saída nova do qobuz é sempre 🅴 como último token, nunca
-        # [E] (o gerador do núcleo ainda formata [E] a partir do
-        # bool): o marcador vai já canonicalizado no título e o
-        # bool vai desligado p/ não duplicar. [E]/🅴 legado no
-        # título é deduplicado/movido p/ o fim ou removido se limpo.
+        # Saída nova é sempre 🅴 como último token, nunca [E].
+        # Núcleo novo canonicaliza a partir do bool; núcleo do pin
+        # formata [E] do bool, então lá o marcador vai no título e
+        # o bool desligado. Detecção pelo módulo, clones desencontrados.
         album = {
             "titulo": titulo_com_marcador(
                 album_title, bool(meta.get("parental_warning"))
@@ -6439,7 +6741,10 @@ class Download:
             # agrupado), nunca a maior faixa como o álbum inteiro.
             "qualidade": qualidade_rotulo
             or f"{file_format} ({bit_depth}-Bit / {sampling_rate} kHz)",
-            "explicito": False,
+            "explicito": bool(meta.get("parental_warning"))
+            if hasattr(_tracklist, "titulo_com_marcador_explicito")
+            or hasattr(_tracklist, "_titulo_tracklist")
+            else False,
             "total_discos": meta.get("media_count") or 1,
             "descricao": meta.get("description"),
             "faixas": [
@@ -6450,7 +6755,10 @@ class Download:
                         track.get("title", "Unknown Title"),
                         bool(track.get("parental_warning")),
                     ),
-                    "explicito": False,
+                    "explicito": bool(track.get("parental_warning"))
+                    if hasattr(_tracklist, "titulo_com_marcador_explicito")
+                    or hasattr(_tracklist, "_titulo_tracklist")
+                    else False,
                     "duracao": int(track.get("duration", 0)),
                     "creditos": [
                         line.strip()

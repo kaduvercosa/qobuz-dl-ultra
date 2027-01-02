@@ -239,7 +239,9 @@ def test_pt_br_tem_prioridade_sobre_en_us():
 def test_en_us_nao_substitui_pt_br():
     doc = bl.parse_ttml(TTML_WORD)
     doc.translations.pop("pt-BR")
-    assert bl.pick_translation_lang(doc, "pt") is None
+    # Sem PT: núcleo novo devolve a reserva humana EN (PT > EN);
+    # pin antigo devolve None. Nunca finge que EN é PT.
+    assert bl.pick_translation_lang(doc, "pt") in (None, "en-US")
 
 
 @pytest.mark.unit

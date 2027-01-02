@@ -1263,7 +1263,11 @@ class LyricsEngine(_nucleo.LyricsEngine):
                         estado["reserva"] = candidate
                     return "reserva"
                 return "seguir"
-            # Reserva do núcleo sem registro local: critério dele.
+            # Reserva sem registro local: monolíngue não substitui
+            # reserva desconhecida (seguir); tradução fora do topo
+            # segue o critério do núcleo.
+            if penalidade >= 4:
+                return "seguir"
             metodo = getattr(super(), "_acao_da_candidata", None)
             if callable(metodo):
                 return str(metodo(candidate, provider_name, quer_traducao, tem_reserva))

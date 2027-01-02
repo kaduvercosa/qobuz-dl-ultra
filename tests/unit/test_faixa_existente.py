@@ -464,7 +464,7 @@ def test_download_from_id_consulta_a_checagem_por_id_antes_do_banco_antigo():
     assert fonte.index("localizar_faixa_ja_baixada(") < fonte.index(
         "handle_download_id("
     )
-    assert "if not album:" in fonte
+    assert "if not album and not _existente_auditado:" in fonte
     # a faixa do disco que já é o máximo do Qobuz também é reconhecida
     assert "consultar_maximo=self._maximo_da_faixa" in fonte
 

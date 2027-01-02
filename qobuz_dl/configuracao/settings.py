@@ -421,6 +421,7 @@ class QobuzDLSettings:
     pl_existing: int
     pl_skipped: int
     pl_failed: int
+    pl_partial: int
 
     # Tags (``no_*`` desliga a tag correspondente)
     musicbrainz: bool
@@ -567,6 +568,7 @@ class QobuzDLSettings:
         self.pl_existing = 0
         self.pl_skipped = 0
         self.pl_failed = 0
+        self.pl_partial = 0
 
         self.no_album_artist_tag = kwargs.get("no_album_artist_tag", False)
         self.no_album_title_tag = kwargs.get("no_album_title_tag", False)

@@ -177,6 +177,7 @@ async def test_ffmpeg_indisponivel_mantem_arquivo_existente(monkeypatch, tmp_pat
     obj.settings.verify_after_download = True
     existing_file = tmp_path / "01 - Song.flac"
     existing_file.write_bytes(b"tagged audio")
+    monkeypatch.setattr(downloader, "auditar_faixa_existente", lambda *a, **k: ())
     monkeypatch.setattr(
         downloader,
         "verify_audio_integrity",

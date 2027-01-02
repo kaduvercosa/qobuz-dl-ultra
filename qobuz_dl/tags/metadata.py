@@ -1262,8 +1262,42 @@ def should_replace_embedded_cover(filename: Any, candidate_path: Any) -> Any:
         return False
 
 
-def _embed_flac_img(root_dir: Any, audio: FLAC, cover_override: Any = None) -> None:
-    """Embed cover art in FLAC file."""
+def _candidata_substitui_capa(existentes: list[bytes], candidate_path: Any) -> bool:
+    """Candidata só troca capa válida se for realmente melhor.
+
+    Sem capa atual, embute. Com capa atual: candidata ilegível,
+    menor/igual em área, ou não quadrada contra atual quadrada
+    preserva a existente (nunca rebaixa embed_cover/COMMENT).
+    """
+    if not candidate_path or not os.path.isfile(candidate_path):
+        return False
+    atuais = [dados for dados in existentes if dados]
+    if not atuais:
+        return True
+    try:
+        with open(candidate_path, "rb") as arquivo:
+            candidata = _image_dimensions(arquivo.read())
+    except OSError:
+        return False
+    if not candidata:
+        return False
+    areas: list[int] = []
+    atual_quadrada = False
+    for dados in atuais:
+        dims = _image_dimensions(dados)
+        if not dims:
+            return False
+        areas.append(dims[0] * dims[1])
+        atual_quadrada = atual_quadrada or _is_square(dims)
+    if atual_quadrada and not _is_square(candidata):
+        return False
+    return candidata[0] * candidata[1] > max(areas)
+
+
+def _embed_flac_img(
+    root_dir: Any, audio: FLAC, cover_override: Any = None, *, force: bool = False
+) -> bool:
+    """Embed cover art in FLAC file; True só se a capa trocou."""
     cover_image = _get_cover_path(root_dir, override=cover_override)
 
     if not cover_image or not os.path.isfile(cover_image):
@@ -1271,7 +1305,11 @@ def _embed_flac_img(root_dir: Any, audio: FLAC, cover_override: Any = None) -> N
             "Capa não embutida: arquivo de capa não encontrado "
             f"(procurado em '{root_dir}' e na pasta pai) -- faixa segue sem capa."
         )
-        return
+        return False
+    if not force and not _candidata_substitui_capa(
+        [pic.data for pic in audio.pictures if pic.data], cover_image
+    ):
+        return False
 
     try:
         # Remove imagens anteriores para não acumular capas duplicadas
@@ -1300,8 +1338,10 @@ def _embed_flac_img(root_dir: Any, audio: FLAC, cover_override: Any = None) -> N
         image.desc = "cover"
         image.data = image_data
         audio.add_picture(image)
+        return True
     except Exception as e:
         logger.error(f"Erro ao substituir capa no FLAC: {e}", exc_info=True)
+        return False
 
 
 def _mime_da_capa(dados: bytes) -> str:
@@ -1316,8 +1356,10 @@ def _mime_da_capa(dados: bytes) -> str:
 
 
 # # Adiciona a capa como frame APIC no ID3 do MP3.
-def _embed_id3_img(root_dir: Any, audio: id3.ID3, cover_override: Any = None) -> None:
-    """Embed cover art in MP3 file."""
+def _embed_id3_img(
+    root_dir: Any, audio: id3.ID3, cover_override: Any = None, *, force: bool = False
+) -> bool:
+    """Embed cover art in MP3 file; True só se a capa trocou."""
     cover_image = _get_cover_path(root_dir, override=cover_override)
 
     if not cover_image or not os.path.isfile(cover_image):
@@ -1325,7 +1367,14 @@ def _embed_id3_img(root_dir: Any, audio: id3.ID3, cover_override: Any = None) ->
             "Capa não embutida: arquivo de capa não encontrado "
             f"(procurado em '{root_dir}' e na pasta pai) -- faixa segue sem capa."
         )
-        return
+        return False
+    _existentes = [
+        getattr(frame, "data", b"")
+        for frame in audio.values()
+        if isinstance(frame, id3.APIC) and getattr(frame, "data", None)
+    ]
+    if not force and not _candidata_substitui_capa(_existentes, cover_image):
+        return False
 
     try:
         for key in list(audio.keys()):
@@ -1343,8 +1392,10 @@ def _embed_id3_img(root_dir: Any, audio: id3.ID3, cover_override: Any = None) ->
                     data=dados_capa,
                 )
             )
+        return True
     except OSError as e:
         logger.warning(f"Capa não embutida: falha ao ler '{cover_image}': {e}")
+        return False
 
 
 # # Aplica tags Vorbis, comentário técnico, capa e salva o FLAC final.
@@ -1876,7 +1927,9 @@ def tag_flac(
         )
     if em_image:
         cover_path = _get_cover_path(root_dir, override=embed_cover_path)
-        if cover_path:
+        if cover_path and _candidata_substitui_capa(
+            [pic.data for pic in audio.pictures if pic.data], cover_path
+        ):
             img_size_bytes = os.path.getsize(cover_path)
             req_size = getattr(settings, "embedded_art_size", "unknown")
             # Capa nova embutida: tag e linha acompanham sempre -- a fonte
@@ -2084,7 +2137,14 @@ def tag_mp3(
         )
     if em_image:
         cover_path = _get_cover_path(root_dir, override=embed_cover_path)
-        if cover_path:
+        if cover_path and _candidata_substitui_capa(
+            [
+                getattr(frame, "data", b"")
+                for frame in audio.values()
+                if isinstance(frame, id3.APIC) and getattr(frame, "data", None)
+            ],
+            cover_path,
+        ):
             img_size_bytes = os.path.getsize(cover_path)
             req_size = getattr(settings, "embedded_art_size", "unknown")
             # Capa nova embutida: TXXX COVER_SOURCE e linha acompanham
@@ -2167,7 +2227,18 @@ def tag_mp3(
     capa_bytes: bytes | None = None
     if em_image:
         _capa_path = _get_cover_path(root_dir, override=embed_cover_path)
-        if _capa_path and os.path.isfile(_capa_path):
+        if (
+            _capa_path
+            and os.path.isfile(_capa_path)
+            and _candidata_substitui_capa(
+                [
+                    getattr(frame, "data", b"")
+                    for frame in audio.values()
+                    if isinstance(frame, id3.APIC) and getattr(frame, "data", None)
+                ],
+                _capa_path,
+            )
+        ):
             try:
                 with open(_capa_path, "rb") as _f:
                     _dados = _f.read()
@@ -2294,6 +2365,20 @@ def _comentario_so_capa(comentario_atual: Any, valores: dict) -> str:
     return "\n".join(linhas)
 
 
+def _embutir_forcado(funcao: Any, root_dir: Any, audio: Any, cover_path: Any) -> Any:
+    """Chama embed com ``force`` só se a assinatura declarar (mocks/clones)."""
+    import inspect
+
+    parametros: Any = {}
+    try:
+        parametros = inspect.signature(funcao).parameters
+    except (TypeError, ValueError):
+        pass
+    if "force" in parametros:
+        return funcao(root_dir, audio, cover_override=cover_path, force=True)
+    return funcao(root_dir, audio, cover_override=cover_path)
+
+
 def replace_cover_only(
     filename: Any,
     cover_path: Any,
@@ -2326,12 +2411,14 @@ def replace_cover_only(
         sessao = SessaoArquivo(filename, link_tags.VOCABULARIO, preferir_local=True)
         audio = sessao.audio
         previous_apic = [f for k, f in audio.items() if k.startswith("APIC")]
-        _embed_id3_img(root_dir, audio, cover_override=cover_path)
+        _trocou = _embutir_forcado(_embed_id3_img, root_dir, audio, cover_path)
         if not [k for k in audio.keys() if k.startswith("APIC")]:
             # Falha ao ler a nova imagem: devolve a capa que já
             # existia e não salva nada.
             for frame in previous_apic:
                 audio.add(frame)
+            return False
+        if _trocou is False:
             return False
         comentario_atual = _id3_comment_text(audio)
         # Sem "Cover:" novo: capa nova sai "Capa embutida:" (06.1),
@@ -2353,12 +2440,14 @@ def replace_cover_only(
     sessao = SessaoArquivo(filename, link_tags.VOCABULARIO, preferir_local=True)
     flac_audio = sessao.audio
     previous_pictures = list(flac_audio.pictures)
-    _embed_flac_img(root_dir, flac_audio, cover_override=cover_path)
+    _trocou = _embutir_forcado(_embed_flac_img, root_dir, flac_audio, cover_path)
     if not flac_audio.pictures:
         # _embed_flac_img limpa as imagens antes de embutir; se
         # falhou, restaura e não salva nada.
         for picture in previous_pictures:
             flac_audio.add_picture(picture)
+        return False
+    if _trocou is False:
         return False
     comentario_flac: Any = flac_audio.get("COMMENT") or []
     texto_atual = _texto_como_estava(comentario_flac)
