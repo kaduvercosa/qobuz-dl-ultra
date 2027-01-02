@@ -1276,6 +1276,18 @@ class LyricsEngine(_nucleo.LyricsEngine):
             return "reserva"
         return "entregar"
 
+    @staticmethod
+    def _classe_valida(classe_atual: Any) -> int | None:
+        """Classe só vale como int; estranha vira ``None`` (sem classe).
+
+        Clone/núcleo desencontrado pode passar qualquer coisa no
+        kwarg novo: comparar com int derrubaria o hook (e a letra)
+        em vez de cair na regra histórica.
+        """
+        if isinstance(classe_atual, bool) or not isinstance(classe_atual, int):
+            return None
+        return classe_atual
+
     def _super_com_forcar(
         self,
         nome: str,
@@ -1303,7 +1315,7 @@ class LyricsEngine(_nucleo.LyricsEngine):
         if absorve or any(p.name == "forcar" for p in parametros):
             kwargs["forcar"] = forcar
         if absorve or any(p.name == "classe_atual" for p in parametros):
-            kwargs["classe_atual"] = classe_atual
+            kwargs["classe_atual"] = self._classe_valida(classe_atual)
         return metodo(*args, **kwargs)
 
     def _classe_da_candidata(self, candidate: Any, *, assumido: bool) -> int:
@@ -1337,13 +1349,9 @@ class LyricsEngine(_nucleo.LyricsEngine):
         # trazer a classe do alvo -- inclusive fonte sem tradução
         # com original já no alvo -- e não pode ser pulada pelo
         # rank/tipo históricos.
-        if classe_atual is not None:
-            try:
-                fora_do_alvo = classe_atual > 0
-            except TypeError:
-                fora_do_alvo = False
-            if fora_do_alvo and self._idioma_alvo():
-                return True
+        classe_atual = self._classe_valida(classe_atual)
+        if classe_atual is not None and classe_atual > 0 and self._idioma_alvo():
+            return True
         if self._super_com_forcar(
             "_provedor_pode_melhorar",
             provider_name,
@@ -1386,6 +1394,7 @@ class LyricsEngine(_nucleo.LyricsEngine):
             str(getattr(candidate, "text", "") or "")
         ):
             return False  # plain nunca vence, em nenhuma hipótese
+        classe_atual = self._classe_valida(classe_atual)
         if classe_atual is not None:
             # Classe PT decide antes do rank/tipo locais: classe
             # melhor sobe em qualquer rank (PT humana sobre

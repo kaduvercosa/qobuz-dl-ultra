@@ -608,3 +608,362 @@ def test_ajuste_windows_preserva_id_distinto():
     )
     assert a != b
     assert "[111111111]" in a and "[111111112]" in b
+
+
+# ------------------------------------------------- cobertura dos ramos
+def test_pasta_limpa_e_incompleta_mesmo_album_escolhe_incompleta(tmp_path):
+    limpa = tmp_path / "Album [FLAC 24]"
+    incompleta = tmp_path / "[INCOMPLETE] Album [FLAC 24]"
+    _sentinela(limpa, "album-1")
+    _sentinela(incompleta, "album-1")
+    encontrada = downloader._pasta_existente_do_album(
+        str(tmp_path), "Album [FLAC 24／96]", "album-1"
+    )
+    assert encontrada == str(incompleta)
+    assert limpa.exists()  # limpa não é mesclada nem apagada
+
+
+def test_duas_incompletas_mesmo_album_nao_escolhe(tmp_path):
+    _sentinela(tmp_path / "[INCOMPLETE] Album [FLAC 24]", "album-1")
+    _sentinela(tmp_path / "[incomplete]Album [FLAC 16]", "album-1")
+    assert (
+        downloader._pasta_existente_do_album(
+            str(tmp_path), "Album [FLAC 24／96]", "album-1"
+        )
+        is None
+    )
+
+
+def _obj_completar(monkeypatch, *, fetch_lyrics=False):
+    obj = object.__new__(downloader.Download)
+    obj.settings = SimpleNamespace(
+        max_workers=1,
+        lyrics_translation_lang="pt-BR",
+        lyrics_auto_translation=False,
+        lyrics_format="lrc",
+        lyrics_location="embutida",
+        lyrics_word_sync=False,
+        lyrics_translation_layout="juntas",
+        lyrics_destino_nenhum=False,
+    )
+    obj.embed_art = False
+    obj.fetch_lyrics = fetch_lyrics
+    return obj
+
+
+async def test_completar_capa_falha_e_tag_falha_mantem_incompleto(
+    monkeypatch, tmp_path
+):
+    import asyncio
+
+    arquivo = tmp_path / "01. Faixa 1.flac"
+    arquivo.write_bytes(b"audio")
+    obj = _obj_completar(monkeypatch)
+
+    async def capa_quebrada():
+        raise RuntimeError("sem capa")
+
+    def tag_quebrada(*a, **k):
+        raise RuntimeError("tag ruim")
+
+    monkeypatch.setattr(downloader.metadata, "tag_flac", tag_quebrada)
+    ok = await obj._completar_faixa_existente(
+        str(arquivo),
+        str(tmp_path),
+        {"id": "track-1", "title": "Faixa 1", "album": {"title": "Album"}},
+        {"title": "Album"},
+        is_track=False,
+        cover_task=asyncio.ensure_future(capa_quebrada()),
+    )
+    assert ok is False
+
+
+async def test_completar_sem_letra_e_com_falhas_de_letra(monkeypatch, tmp_path):
+    arquivo = tmp_path / "01. Faixa 1.mp3"
+    arquivo.write_bytes(b"audio")
+    monkeypatch.setattr(downloader.metadata, "tag_mp3", lambda *a, **k: None)
+    meta = {"id": "track-1", "title": "Faixa 1", "album": {"title": "Album"}}
+
+    # Sem buscar letra: tags bastam.
+    obj = _obj_completar(monkeypatch, fetch_lyrics=False)
+    assert await obj._completar_faixa_existente(
+        str(arquivo), str(tmp_path), dict(meta), {"title": "Album"}, is_track=False
+    )
+
+    # Letra do Qobuz e inspeção da gravada explodem: segue sem
+    # derrubar a faixa (motor recebe None e idioma vazio).
+    obj = _obj_completar(monkeypatch, fetch_lyrics=True)
+    chamadas = {}
+
+    class Motor:
+        def fetch_and_inject(self, **kwargs):
+            chamadas.update(kwargs)
+            return {"success": False}
+
+    obj.lyrics_engine = Motor()
+
+    async def explode(track_id, language=None):
+        raise RuntimeError("api fora")
+
+    obj._fetch_qobuz_lyrics_json = explode
+    import qobuz_dl.letras.retro_tagger as rt
+
+    def inspect_explode(*a, **k):
+        raise RuntimeError("leitura ruim")
+
+    monkeypatch.setattr(rt, "inspect_existing_lyrics", inspect_explode)
+    assert await obj._completar_faixa_existente(
+        str(arquivo), str(tmp_path), dict(meta), {"title": "Album"}, is_track=False
+    )
+    assert chamadas["qobuz_lyrics_response"] is None
+    assert chamadas["current_language"] == ""
+
+
+async def _process_track_retomada(monkeypatch, tmp_path, *, verify, integridade=True):
+    import asyncio
+
+    existente = tmp_path / "01. Faixa 1.flac"
+    existente.write_bytes(b"audio")
+    monkeypatch.setattr(
+        downloader, "scan_dest_folder", lambda root: {"1": str(existente)}
+    )
+    monkeypatch.setattr(
+        downloader,
+        "verify_audio_integrity",
+        lambda caminho: (integridade, "" if integridade else "corrompido"),
+    )
+    chamadas = []
+
+    async def report_track(i, t_num, status, motivo="", letras=None):
+        chamadas.append(status)
+
+    async def get_track_url(track_id, fmt_id):
+        raise AssertionError("retomada local não pede stream")
+
+    async def download_and_tag(*args, **kwargs):
+        return True
+
+    obj = SimpleNamespace(
+        quality=6,
+        client=SimpleNamespace(get_track_url=get_track_url),
+        retomada_incompleta=True,
+        force_download=False,
+        settings=SimpleNamespace(verify_after_download=verify, max_workers=1),
+        _download_and_tag=download_and_tag,
+    )
+    faixa = {"id": 1, "track_number": 1, "title": "Faixa 1", "streamable": False}
+    resultado = await downloader.Download._process_track(
+        obj,
+        0,
+        faixa,
+        dirn=str(tmp_path),
+        album_meta={},
+        is_multiple=False,
+        is_parallel=False,
+        position_pool=None,
+        semaphore=asyncio.Semaphore(1),
+        report_track=report_track,
+    )
+    return resultado, chamadas
+
+
+async def test_process_track_retomada_local_sem_stream(monkeypatch, tmp_path):
+    # Catálogo virou indisponível, mas o áudio local completa.
+    resultado, chamadas = await _process_track_retomada(
+        monkeypatch, tmp_path, verify=False
+    )
+    assert resultado is True
+    assert chamadas == ["ok"]
+
+
+async def test_process_track_retomada_local_corrompido_volta_ao_fluxo(
+    monkeypatch, tmp_path
+):
+    # Verificação reprova a cópia local: sem atalho, faixa
+    # indisponível no catálogo é pulada (reposicao vem do fluxo
+    # normal quando há stream).
+    resultado, chamadas = await _process_track_retomada(
+        monkeypatch, tmp_path, verify=True, integridade=False
+    )
+    assert resultado == "skipped"
+    assert chamadas == ["pulada"]
+
+
+async def test_process_track_retomada_scan_falha_segue_normal(monkeypatch, tmp_path):
+    import asyncio
+
+    def scan_explode(root):
+        raise RuntimeError("scan ruim")
+
+    monkeypatch.setattr(downloader, "scan_dest_folder", scan_explode)
+    chamadas = []
+
+    async def report_track(i, t_num, status, motivo="", letras=None):
+        chamadas.append(status)
+
+    obj = SimpleNamespace(
+        quality=6,
+        client=SimpleNamespace(),
+        retomada_incompleta=True,
+        settings=SimpleNamespace(verify_after_download=False, max_workers=1),
+    )
+    faixa = {"id": 1, "track_number": 1, "title": "Faixa 1", "streamable": False}
+    resultado = await downloader.Download._process_track(
+        obj,
+        0,
+        faixa,
+        dirn=str(tmp_path),
+        album_meta={},
+        is_multiple=False,
+        is_parallel=False,
+        position_pool=None,
+        semaphore=asyncio.Semaphore(1),
+        report_track=report_track,
+    )
+    assert resultado == "skipped"
+    assert chamadas == ["pulada"]
+
+
+def test_vt_windows_com_e_sem_windll(monkeypatch):
+    import ctypes
+
+    from qobuz_dl.auxiliares import plataforma
+
+    if hasattr(ctypes, "windll"):
+        monkeypatch.delattr(ctypes, "windll")
+    assert plataforma._habilitar_vt_windows() is False
+
+    modos = []
+
+    class Kernel32:
+        def GetStdHandle(self, handle_id):
+            return handle_id
+
+        def GetConsoleMode(self, handle, modo_ref):
+            return True
+
+        def SetConsoleMode(self, handle, modo):
+            modos.append((handle, modo))
+
+    monkeypatch.setattr(
+        ctypes, "windll", SimpleNamespace(kernel32=Kernel32()), raising=False
+    )
+    assert plataforma._habilitar_vt_windows() is True
+    assert [handle for handle, _modo in modos] == [-11, -12]
+    assert all(modo & 0x0004 for _handle, modo in modos)
+
+
+def test_painel_always_e_resumo_respiro(terminal_capturado):
+    ui.emit_box("TÍTULO", ["linha"], always=True)
+    ui.summary("RESUMO", [("Baixadas", "1/1", "ok")])
+    ui.ok("seguinte")
+    texto = "".join(terminal_capturado)
+    assert "\n\n\n" not in texto
+    assert "seguinte" in texto
+
+
+async def test_retry_relatorio_sem_pendencias_conta_baixada(tmp_path):
+    from qobuz_dl import postprocess
+
+    pasta = tmp_path / "[INCOMPLETE] Album"
+    pasta.mkdir()
+    report = {
+        "tipo": "album",
+        "identificacao": {"id": "A1", "titulo": "Album"},
+        "faixas": [
+            {
+                "numero": "01",
+                "id": "1",
+                "identificacao": {"titulo": "Faixa"},
+                "download": {"situacao": "falha", "motivo": "erro"},
+            }
+        ],
+    }
+    (pasta / postprocess.REPORT_FILENAME).write_text(
+        __import__("json").dumps(report), encoding="utf-8"
+    )
+    pendente = retry_missing.read_pending(str(pasta))
+    assert pendente is not None
+
+    class App:
+        async def retry_album(self, album_id, album_dir, track_ids):
+            # Completou: pasta limpa e relatório sem pendências.
+            limpa = tmp_path / "Album"
+            pasta.rename(limpa)
+            report["faixas"][0]["download"] = {"situacao": "ok"}
+            (limpa / postprocess.REPORT_FILENAME).write_text(
+                __import__("json").dumps(report), encoding="utf-8"
+            )
+            return True
+
+    counts = await retry_missing.retry_album_folder(App(), pendente)
+    assert counts == {"baixadas": 1, "indisponiveis": 0, "falhas": 0}
+
+
+async def test_retry_sem_relatorio_nao_vira_sucesso(tmp_path):
+    from qobuz_dl import postprocess
+
+    pasta = tmp_path / "[INCOMPLETE] Album"
+    pasta.mkdir()
+    report = {
+        "tipo": "album",
+        "identificacao": {"id": "A1", "titulo": "Album"},
+        "faixas": [
+            {
+                "numero": "01",
+                "id": "1",
+                "identificacao": {"titulo": "Faixa"},
+                "download": {"situacao": "falha", "motivo": "erro"},
+            }
+        ],
+    }
+    (pasta / postprocess.REPORT_FILENAME).write_text(
+        __import__("json").dumps(report), encoding="utf-8"
+    )
+    pendente = retry_missing.read_pending(str(pasta))
+    assert pendente is not None
+
+    class App:
+        async def retry_album(self, album_id, album_dir, track_ids):
+            # Relatório some: sem prova, segue falha (nunca baixada).
+            (pasta / postprocess.REPORT_FILENAME).unlink()
+            return False
+
+    counts = await retry_missing.retry_album_folder(App(), pendente)
+    assert counts["baixadas"] == 0
+    assert counts["falhas"] == 1
+
+
+def test_classe_atual_estranha_nao_derruba_hooks(monkeypatch):
+    motor = _motor()
+    # Classe não comparável: hook cai na regra histórica.
+    assert isinstance(
+        motor._provedor_pode_melhorar(
+            "_provider_lrclib", 1, "humana", classe_atual="x"
+        ),
+        bool,
+    )
+    assert isinstance(
+        _com_atual(
+            "es+en",
+            lambda: motor._candidata_melhor(
+                _candidata("es+pt", "humana"),
+                "_provider_musixmatch",
+                3,
+                "humana",
+                classe_atual=object(),
+            ),
+        ),
+        bool,
+    )
+
+    # Núcleo cuja _classe_candidata explode: penalidade local decide.
+    def explode(self, candidate, assumida=False):
+        raise RuntimeError("núcleo antigo")
+
+    monkeypatch.setattr(
+        le._nucleo.LyricsEngine, "_classe_candidata", explode, raising=False
+    )
+    assert (
+        motor._classe_da_candidata(_candidata("es+en", "humana"), assumido=False) == 2
+    )
