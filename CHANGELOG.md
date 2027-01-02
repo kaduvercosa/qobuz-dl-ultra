@@ -15,6 +15,16 @@ publicar, renomeie a seção para a nova versão e a data.
 
 ## Não lançado
 
+- **Cobertura com instrumento fixo (sem publicar):** `core =
+  "ctrace"` no `[tool.coverage.run]` (branch segue ligado) e piso
+  explícito do coverage -- `>=7.18.1` na perna do gate do CI e no
+  extra `dev-full` (`>=7.16,<7.17` no Python 3.10), `>=7.10.7` no
+  `dev` que vai p/ o a-Shell. No Python 3.14+ o padrão sysmon com
+  branch erra nos dois sentidos (linha após `async for` que levanta
+  conta como executada, coveragepy#2303; saída por raise vira
+  parcial falso), então local media outro instrumento que o gate
+  (Linux 3.12/Codecov) sem aviso; e sem piso a versão vinha só
+  transitiva do pytest-cov. Metas intactas: projeto 84, patch 60.
 - **Renderer e pasta do ultra-core #137, paralelo sem ordem (sem
   publicar; PyPI segue 2.8.3):** o download paralelo não ordena nem
   segura a exibição entre faixas -- `Baixando`/`Concluído` saem com

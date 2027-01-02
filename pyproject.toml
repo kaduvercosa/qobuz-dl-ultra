@@ -138,6 +138,13 @@ dev = [
     # nao so no `dev-full`).
     "respx>=0.23,<0.24",
     "pytest-cov>=5",
+    # Piso explícito do instrumento de cobertura, compatível com o
+    # constraints-ashell.txt (coverage==7.10.7 lá): sem ele a versão
+    # vinha só transitiva do pytest-cov e um release novo mudava o
+    # número sem mudança de código. O piso do GATE (perna Linux
+    # 3.12 do CI e extra dev-full, fora do a-Shell) é mais alto:
+    # coverage>=7.18.1, ver tests.yml e dev-full abaixo.
+    "coverage>=7.10.7",
     "pytest-randomly>=3.15",
     # Em paralelo: `pytest -n auto`. Fica desligado por padrao (sem `-n`).
     "pytest-xdist>=3.5",
@@ -164,6 +171,13 @@ dev-full = [
     # Qualidade (workflow qualidade.yml): codigo sem uso e vulnerabilidades.
     "vulture>=2.11,<3",
     "pip-audit>=2.7",
+    # Piso do instrumento de cobertura fora do a-Shell (dev-full não
+    # vai p/ lá): 7.18.1 corrigiu sysmon+branch (linha após assert
+    # falho/raise); no Python 3.10 a última linha é a 7.16 (7.17
+    # largou o 3.10), então piso+teto explícitos. Mesmo piso da
+    # perna de cobertura do CI (tests.yml).
+    "coverage>=7.18.1; python_version >= '3.11'",
+    "coverage>=7.16,<7.17; python_version < '3.11'",
 ]
 [project.urls]
 Homepage = "https://github.com/kaduvercosa/qobuz-dl-ultra"
@@ -233,6 +247,16 @@ filterwarnings = [
 [tool.coverage.run]
 source = ["qobuz_dl"]
 branch = true
+# Mesmo instrumento em toda perna/local que o do gate (Linux 3.12,
+# ctrace): no Python 3.14+ o padrão vira sysmon, que com branch
+# erra nos dois sentidos -- linha após `async for` que levanta conta
+# como executada (coveragepy#2303, causa no CPython) e saída por
+# raise vira parcial falso `->exit` (7.18.1). Sem fixar, um
+# `pytest --cov` local no 3.14+ media outro instrumento que o
+# Codecov/piso 84, sem aviso. Revisitar quando o upstream fechar
+# os dois casos. Sem extensão C (a-Shell) cai p/ pytrace com aviso:
+# correto, só lento -- cobertura não é caminho do programa lá.
+core = "ctrace"
 
 [tool.coverage.report]
 precision = 2
