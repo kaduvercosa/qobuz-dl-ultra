@@ -257,3 +257,44 @@ async def test_partes_sem_audio_volta_ao_fluxo_unico_com_link_novo(tmp_path):
     )
     assert destino.read_bytes() == dados
     assert links[-1] >= 2  # link novo foi pedido
+
+
+async def test_sonda_partes_lenta_sem_byte_volta_ao_fluxo_unico(tmp_path):
+    # Devin #176: sonda 206 sem byte tem o mesmo teto de primeiro
+    # byte; estourando, fluxo único com link novo recupera.
+    dados = bytes(range(256)) * 64
+    links = []
+
+    class _RespostaLenta(_Resposta):
+        async def aread(self):
+            await asyncio.sleep(30)
+            return dados[:1]
+
+    def handler(n, url, headers):
+        if url.endswith("link-1"):
+            return _RespostaLenta(
+                206, {"content-range": f"bytes 0-0/{len(dados)}"}, [dados[:1]]
+            )
+        return _Resposta(200, {"content-length": str(len(dados))}, [dados])
+
+    class _ClienteSonda(_Cliente):
+        def stream(self, method, url, headers=None, timeout=None):
+            self.urls.append(url)
+            return _Stream(handler(len(self.urls), url, dict(headers or {})))
+
+    cliente = _ClienteSonda(lambda n, url: None)
+    destino = tmp_path / "faixa.flac"
+    inicio = time.monotonic()
+    await hd.download_file(
+        cliente,
+        _fonte_links(links),
+        destino,
+        max_attempts=3,
+        sleep=_sem_espera,
+        parts=2,
+        parts_min_size=1024,
+        primeiro_byte_timeout_s=0.05,
+    )
+    assert time.monotonic() - inicio < 5
+    assert destino.read_bytes() == dados
+    assert links[-1] >= 2

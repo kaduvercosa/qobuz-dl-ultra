@@ -91,6 +91,7 @@ from qobuz_dl.qualidade_real import (
     valores_template_agregado,
     valores_template_faixa,
 )
+from qobuz_dl.tags.qualidade_real import VazioFormatavel
 
 logger = logging.getLogger(__name__)
 AUDIO_EXTENSIONS = (".flac", ".mp3")
@@ -545,6 +546,21 @@ def _audio_files(root: str, include_playlists: bool) -> list[str]:
     return sorted(found)
 
 
+def _formatar(template: str, attrs: dict[str, Any]) -> str:
+    """``str.format`` com campo vazio aceitando especificador numérico.
+
+    ``{sampling_rate:.1f}`` em álbum misto (sem taxa única) rende
+    vazio em vez de ``ValueError`` que bloqueava a pasta inteira;
+    placeholder desconhecido continua erro (KeyError).
+    """
+    return template.format(
+        **{
+            chave: VazioFormatavel() if valor == "" else valor
+            for chave, valor in attrs.items()
+        }
+    )
+
+
 def _formatted_destinations(
     root: str,
     source: str,
@@ -563,10 +579,10 @@ def _formatted_destinations(
     # um placeholder desconhecido. Pasta usa o agregado do álbum;
     # faixa, a qualidade real dela.
     pasta_attrs = attrs_pasta if attrs_pasta is not None else attrs
-    folder_format.format(**pasta_attrs)
-    track_format.format(**attrs)
+    _formatar(folder_format, pasta_attrs)
+    _formatar(track_format, attrs)
     if multiple_disc_one_dir and _number(str(attrs.get("disc_count", ""))) > 1:
-        multiple_disc_track_format.format(**attrs)
+        _formatar(multiple_disc_track_format, attrs)
     # ``album_dir`` vem do cache por álbum do planejamento: sem ele,
     # cada faixa relistava a raiz da biblioteca dentro do
     # process_folder_format_with_subdirs (conferência de colisão).
@@ -600,7 +616,7 @@ def _formatted_destinations(
     attrs_sem_marcador["explicit"] = ""
     attrs_sem_marcador["ExplicitFlag"] = ""
     track_stem = _safe_stem(
-        track_stem_source.format(**attrs_sem_marcador), legacy_charmap
+        _formatar(track_stem_source, attrs_sem_marcador), legacy_charmap
     )
     if not track_stem:
         raise ValueError("o formato da faixa produziu um nome vazio")
@@ -1203,7 +1219,7 @@ def _plan_moves(
             # Valida placeholder desconhecido antes do cache, com o
             # mesmo erro de antes (o process_folder sozinho só avisaria
             # e usaria o texto literal).
-            folder_format.format(**attrs_pasta)
+            _formatar(folder_format, attrs_pasta)
             _chave_pasta = (
                 root_key,
                 tuple((campo, repr(attrs_pasta.get(campo))) for campo in campos_pasta),

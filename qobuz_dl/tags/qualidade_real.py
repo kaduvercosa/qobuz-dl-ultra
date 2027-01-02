@@ -41,7 +41,28 @@ _agregar_arquivos_nucleo = getattr(
     _qualidade_nucleo, "agregar_qualidades_de_arquivos", None
 )
 
+
+class VazioFormatavel(str):
+    """Campo ausente que aceita qualquer especificador de formato.
+
+    ``{sampling_rate:.1f}`` num álbum misto (sem taxa única) rende
+    vazio, em vez de ``ValueError`` que deixava o álbum fora do
+    organize -- sem inventar zero nem a maior taxa do álbum.
+    """
+
+    def __format__(self, spec: str) -> str:
+        return ""
+
+
+def _vazios_formataveis(valores: dict[str, Any]) -> dict[str, Any]:
+    return {
+        chave: VazioFormatavel() if valor == "" else valor
+        for chave, valor in valores.items()
+    }
+
+
 __all__ = [
+    "VazioFormatavel",
     "AgregadoQualidade",
     "QualidadeReal",
     "agregado_de_arquivos",
@@ -400,23 +421,27 @@ def valores_template_agregado(agregado: AgregadoQualidade) -> dict[str, Any]:
                 tier_da_qualidade(agregado.distintas[0]) if agregado.uniforme else None
             )
             valores["quality"] = tier if tier is not None else "MIXED"
-        return valores
+        return _vazios_formataveis(valores)
     if not agregado.distintas:
-        return {
-            "quality_tag": "",
-            "bit_depth": "",
-            "sampling_rate": "",
-            "format": "",
-            "quality": "",
-        }
+        return _vazios_formataveis(
+            {
+                "quality_tag": "",
+                "bit_depth": "",
+                "sampling_rate": "",
+                "format": "",
+                "quality": "",
+            }
+        )
     tier = tier_da_qualidade(agregado.distintas[0]) if agregado.uniforme else None
-    return {
-        "quality_tag": agregado.quality_tag,
-        "bit_depth": agregado.bit_depth if agregado.bit_depth is not None else "",
-        "sampling_rate": _khz_numero(agregado.taxa_hz),
-        "format": _formato_comum(agregado),
-        "quality": tier if tier is not None else "MIXED",
-    }
+    return _vazios_formataveis(
+        {
+            "quality_tag": agregado.quality_tag,
+            "bit_depth": agregado.bit_depth if agregado.bit_depth is not None else "",
+            "sampling_rate": _khz_numero(agregado.taxa_hz),
+            "format": _formato_comum(agregado),
+            "quality": tier if tier is not None else "MIXED",
+        }
+    )
 
 
 def valores_template_faixa(qualidade: Optional[QualidadeReal]) -> dict[str, Any]:
@@ -429,23 +454,27 @@ def valores_template_faixa(qualidade: Optional[QualidadeReal]) -> dict[str, Any]
         valores_faixa: dict[str, Any] = dict(_valores_faixa_nucleo(qualidade))
         tier_faixa = tier_da_qualidade(qualidade)
         valores_faixa["quality"] = tier_faixa if tier_faixa is not None else ""
-        return valores_faixa
+        return _vazios_formataveis(valores_faixa)
     if qualidade is None or not qualidade.conhecida:
-        return {
-            "quality_tag": "",
-            "bit_depth": "",
-            "sampling_rate": "",
-            "format": "",
-            "quality": "",
-        }
+        return _vazios_formataveis(
+            {
+                "quality_tag": "",
+                "bit_depth": "",
+                "sampling_rate": "",
+                "format": "",
+                "quality": "",
+            }
+        )
     tier = tier_da_qualidade(qualidade)
-    return {
-        "quality_tag": qualidade.rotulo_pasta,
-        "bit_depth": qualidade.bits if qualidade.bits is not None else "",
-        "sampling_rate": _khz_numero(qualidade.taxa_hz),
-        "format": qualidade.formato or "",
-        "quality": tier if tier is not None else "",
-    }
+    return _vazios_formataveis(
+        {
+            "quality_tag": qualidade.rotulo_pasta,
+            "bit_depth": qualidade.bits if qualidade.bits is not None else "",
+            "sampling_rate": _khz_numero(qualidade.taxa_hz),
+            "format": qualidade.formato or "",
+            "quality": tier if tier is not None else "",
+        }
+    )
 
 
 def aplicar_agregado(

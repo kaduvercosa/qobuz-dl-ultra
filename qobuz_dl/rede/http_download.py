@@ -1338,7 +1338,23 @@ async def _download_em_partes(
         encoding = resp.headers.get("content-encoding", "identity").lower()
         etag = resp.headers.get("etag", "")
         last_modified = resp.headers.get("last-modified", "")
-        await resp.aread()
+        # Sonda também tem teto de primeiro byte e exige o byte
+        # pedido: 206 sem corpo não é suporte a partes, e esperar o
+        # read timeout genérico segurava a faixa à toa. Sem byte,
+        # volta já ao fluxo único (link novo na próxima tentativa).
+        try:
+            corpo_sonda = await asyncio.wait_for(resp.aread(), primeiro_byte_timeout_s)
+        except asyncio.TimeoutError:
+            raise _PartsIndisponivel(
+                f"HTTP {status} sem áudio na sonda de partes: "
+                f"nenhum byte em {primeiro_byte_timeout_s:g}s",
+                avisar=False,
+            ) from None
+        if status == 206 and not corpo_sonda:
+            raise _PartsIndisponivel(
+                "HTTP 206 sem áudio na sonda de partes (corpo vazio)",
+                avisar=False,
+            )
 
     if crange is None or crange[0] != 0 or crange[2] is None:
         raise _PartsIndisponivel("o servidor não informou o tamanho total")

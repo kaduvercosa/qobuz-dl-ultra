@@ -11,6 +11,7 @@ limpa o destino vazio. Paridade com o tidal-dl-ultra (PR #137).
 
 import json
 import os
+import pathlib
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -623,6 +624,36 @@ def test_album_misto_uma_pasta_so_com_capa_e_booklet(tmp_path, monkeypatch):
     assert sorted(os.listdir(raiz / "Artista")) == [
         "Meu álbum [FLAC 24／96 · 16／44.1]"
     ]
+    assert not pasta.exists()
+
+
+def test_album_misto_sampling_rate_numerico_nao_bloqueia(tmp_path, monkeypatch):
+    # {sampling_rate:.1f} em álbum misto (sem taxa única) rende
+    # vazio e organiza; não bloqueia a pasta com ValueError.
+    from ultra_core.qualidade import QualidadeReal
+
+    mapa = {
+        "velha1.flac": {
+            **_attrs("Um", "01"),
+            "_qualidade_real": QualidadeReal(formato="FLAC", bits=24, taxa_hz=96000),
+        },
+        "velha2.flac": {
+            **_attrs("Dois", "02"),
+            "_qualidade_real": QualidadeReal(formato="FLAC", bits=16, taxa_hz=44100),
+        },
+    }
+    _metadata(monkeypatch, mapa)
+    raiz, pasta = _biblioteca(tmp_path)
+    resultado = _organizar(
+        raiz,
+        tmp_path,
+        folder_format="{album_artist}/{album_title} [{sampling_rate:.1f}]",
+    )
+    assert resultado["errors"] == 0
+    destino = pathlib.Path(_destino(resultado))
+    assert destino.parent == raiz / "Artista"
+    assert (destino / "01 - Um.flac").is_file()
+    assert (destino / "02 - Dois.flac").is_file()
     assert not pasta.exists()
 
 

@@ -38,6 +38,7 @@ from qobuz_dl.auxiliares.plataforma import (
 )
 from qobuz_dl.color import OFF
 from qobuz_dl.color import WARNING as YELLOW
+from qobuz_dl.tags.qualidade_real import VazioFormatavel
 from qobuz_dl.utils import get_album_artist
 
 logger = logging.getLogger(__name__)
@@ -246,6 +247,12 @@ def process_folder_format_with_subdirs(
     e usa o texto original daquela parte (sanitizado/truncado), sem
     derrubar o resto; parte que sanitiza para vazio some.
     """
+    # Campo vazio (ex.: sampling_rate de álbum misto) aceita
+    # especificador numérico e rende vazio, sem ValueError.
+    attr_dict = {
+        chave: VazioFormatavel() if valor == "" else valor
+        for chave, valor in attr_dict.items()
+    }
     cleaned_parts = []
     for part in folder_format.split("/"):
         if not part:
