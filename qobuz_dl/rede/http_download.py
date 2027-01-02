@@ -1474,6 +1474,12 @@ async def _download_em_partes(
                             break
                     await _descarrega()
             except (_Retry, httpx.TransportError) as exc:
+                if "sem áudio" in str(exc):
+                    # Repetir o mesmo link nas partes não recupera:
+                    # volta já ao fluxo único, que pede link novo ao
+                    # chamador na tentativa seguinte.
+                    await _descarrega()
+                    raise _PartsIndisponivel(str(exc), avisar=False) from exc
                 # O que já chegou precisa estar no disco antes de retomar a
                 # faixa de `pos` (senão fica um buraco de zeros no meio).
                 await _descarrega()

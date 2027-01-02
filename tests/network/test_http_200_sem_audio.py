@@ -28,6 +28,9 @@ class _Resposta:
         self._chunks = list(chunks)
         self._atraso = atraso
 
+    async def aread(self):
+        return b"".join(self._chunks)
+
     async def aiter_bytes(self, chunk_size=None):
         if self._atraso:
             await asyncio.sleep(self._atraso)
@@ -191,3 +194,66 @@ def test_fallback_so_com_setinha_e_motivo():
     assert "24b >96kHz -> 16b/44.1kHz" in downloader._aviso_fallback_qualidade(
         27, 6, "tier anterior falhou"
     )
+
+
+async def test_segmentado_sem_audio_renova_descritor():
+    # Devin #176: segmento 200 vazio não repete o mesmo link --
+    # descritor novo do mesmo tier e conjunto reiniciado.
+    tentativas = []
+
+    async def baixar(stream):
+        tentativas.append(stream["url_template"])
+        if stream["url_template"] == "velho":
+            raise downloader._SemAudioSegmento(
+                "HTTP 200 sem áudio no segmento 0 (corpo vazio)"
+            )
+
+    async def renovar():
+        return {"url_template": "novo"}
+
+    entregue = await downloader._segmentado_com_link_novo(
+        {"url_template": "velho"}, baixar, renovar
+    )
+    assert tentativas == ["velho", "novo"]
+    assert entregue == {"url_template": "novo"}
+
+
+async def test_partes_sem_audio_volta_ao_fluxo_unico_com_link_novo(tmp_path):
+    # Parte 206 vazia: não insiste no mesmo link nas partes; o
+    # fluxo único pede link novo e recupera.
+    dados = bytes(range(256)) * 64  # 16 KiB
+    links = []
+
+    def handler(n, url, headers):
+        if url.endswith("link-1"):
+            # Sonda de partes ok (206, total), corpo das partes vazio.
+            if headers.get("Range") == "bytes=0-0":
+                return _Resposta(
+                    206,
+                    {"content-range": f"bytes 0-0/{len(dados)}"},
+                    [dados[:1]],
+                )
+            ini, fim = headers["Range"][6:].split("-")
+            return _Resposta(
+                206, {"content-range": f"bytes {ini}-{fim}/{len(dados)}"}, []
+            )
+        return _Resposta(200, {"content-length": str(len(dados))}, [dados])
+
+    class _ClientePartes(_Cliente):
+        def stream(self, method, url, headers=None, timeout=None):
+            self.urls.append(url)
+            return _Stream(handler(len(self.urls), url, dict(headers or {})))
+
+    cliente = _ClientePartes(lambda n, url: None)
+    destino = tmp_path / "faixa.flac"
+    await hd.download_file(
+        cliente,
+        _fonte_links(links),
+        destino,
+        max_attempts=3,
+        sleep=_sem_espera,
+        parts=2,
+        parts_min_size=1024,
+    )
+    assert destino.read_bytes() == dados
+    assert links[-1] >= 2  # link novo foi pedido

@@ -191,6 +191,17 @@ FALLBACK_TIERS = [27, 7, 6, 5]
 SEGMENTO_TENTATIVAS = 8
 SEGMENTO_LEITURA_S = 60.0  # espera por dados de um trecho antes de reconectar
 SEGMENTO_PRIMEIRO_BYTE_S = 30.0  # teto p/ o 1º byte do segmento (200 sem áudio)
+
+
+class _SemAudioSegmento(ConnectionError):
+    """Segmento HTTP 200 sem áudio: repetir o MESMO link não recupera.
+
+    Fora do retry do segmento (tenacity): sobe na hora p/ quem chama
+    pedir descritor novo do mesmo tier e reiniciar o conjunto de
+    segmentos com link fresco.
+    """
+
+
 SEGMENTO_CONEXAO_S = 15.0
 SEGMENTO_ESPERA_MAX_S = 60  # espera máxima entre uma tentativa e a seguinte
 # Consulta de tamanho (HEAD) dos segmentos: com HTTP/2 todas as consultas viajam
@@ -5478,6 +5489,27 @@ class Download:
 
                 return holder, _fonte  # noqa: B023 -- fábrica por tier, holder próprio
 
+            async def _baixar_segmentado(stream: Any) -> Any:
+                """Segmentado com link novo se vier 200 sem áudio."""
+
+                async def _baixar(descritor: Any) -> None:
+                    await tqdm_download_segments(
+                        descritor,
+                        filename,
+                        desc,
+                        is_parallel=is_parallel,
+                        session=self.http_session,
+                        segment_workers=getattr(self.settings, "segment_workers", None),
+                        position_pool=position_pool,
+                        progress_bar=getattr(self.settings, "progress_bar", True),
+                    )
+
+                return await _segmentado_com_link_novo(
+                    stream,
+                    _baixar,
+                    lambda: get_fresh_url(force_segments=True),
+                )
+
             async def _renovar_e_baixar(_fmt: Any = attempt_fmt) -> Any:
                 """Renova a URL reaproveitada UMA vez e tenta o direto de novo.
 
@@ -5497,19 +5529,7 @@ class Download:
                         # descartar a faixa como indisponível.
                         if "url_template" not in renovado:
                             return False
-                        await tqdm_download_segments(
-                            renovado,
-                            filename,
-                            desc,
-                            is_parallel=is_parallel,
-                            session=self.http_session,
-                            segment_workers=getattr(
-                                self.settings, "segment_workers", None
-                            ),
-                            position_pool=position_pool,
-                            progress_bar=getattr(self.settings, "progress_bar", True),
-                        )
-                        return renovado
+                        return await _baixar_segmentado(renovado)
                     _holder_r, _fonte_r = _fonte_url_fresca(renovado)
                     await tqdm_download(
                         _fonte_r,
@@ -5556,19 +5576,9 @@ class Download:
                     return False
 
                 if "url" not in fresh_track_dict and "url_template" in fresh_track_dict:
-                    await tqdm_download_segments(
-                        fresh_track_dict,
-                        filename,
-                        desc,
-                        is_parallel=is_parallel,
-                        session=self.http_session,
-                        segment_workers=getattr(self.settings, "segment_workers", None),
-                        position_pool=position_pool,
-                        progress_bar=getattr(self.settings, "progress_bar", True),
-                    )
+                    _stream_entregue = await _baixar_segmentado(fresh_track_dict)
                     success = True
                     final_fmt = attempt_fmt
-                    _stream_entregue = fresh_track_dict
                     break
 
                 if "url" in fresh_track_dict:
@@ -5679,23 +5689,11 @@ class Download:
 
                         if "url_template" in fresh_track_dict:
                             try:
-                                await tqdm_download_segments(
-                                    fresh_track_dict,
-                                    filename,
-                                    desc,
-                                    is_parallel=is_parallel,
-                                    session=self.http_session,
-                                    segment_workers=getattr(
-                                        self.settings, "segment_workers", None
-                                    ),
-                                    position_pool=position_pool,
-                                    progress_bar=getattr(
-                                        self.settings, "progress_bar", True
-                                    ),
+                                _stream_entregue = await _baixar_segmentado(
+                                    fresh_track_dict
                                 )
                                 success = True
                                 final_fmt = attempt_fmt
-                                _stream_entregue = fresh_track_dict
                                 break
                             except LocalDownloadIOError as seg_e:
                                 ui.error(
@@ -7799,6 +7797,24 @@ def _estimar_total_segmentos(n_segments: int, tamanhos: dict) -> int:
     return int(round(estimativa))
 
 
+async def _segmentado_com_link_novo(stream: Any, baixar: Any, renovar: Any) -> Any:
+    """Baixa segmentado; 200 sem áudio renova o descritor UMA vez.
+
+    O conjunto inteiro reinicia com o link novo do mesmo tier
+    (template/chave/segmentos coerentes entre si), em vez de repetir
+    o link que não entregou áudio. Devolve o stream que entregou.
+    """
+    try:
+        await baixar(stream)
+        return stream
+    except _SemAudioSegmento:
+        novo = await renovar()
+        if not isinstance(novo, dict) or "url_template" not in novo:
+            raise
+        await baixar(novo)
+        return novo
+
+
 async def tqdm_download_segments(
     track_url_dict: Any,
     fname: Any,
@@ -7929,7 +7945,12 @@ async def tqdm_download_segments(
             stop=stop_after_attempt(SEGMENTO_TENTATIVAS),
             wait=wait_exponential(multiplier=2, min=2, max=SEGMENTO_ESPERA_MAX_S),
             retry=retry_if_not_exception_type(
-                (KeyboardInterrupt, SystemExit, asyncio.CancelledError)
+                (
+                    KeyboardInterrupt,
+                    SystemExit,
+                    asyncio.CancelledError,
+                    _SemAudioSegmento,
+                )
             ),
             reraise=True,
         ):
@@ -7961,18 +7982,22 @@ async def tqdm_download_segments(
                     # byte e corpo vazio viram falha NOMEADA dentro
                     # da tentativa (tenacity retenta), nunca segmento
                     # vazio seguindo p/ o decrypt/UUID.
-                    _iter_seg = r.aiter_bytes(chunk_size=524288).__aiter__()
+                    # Chunk pequeno: aiter_bytes agrega até chunk_size
+                    # -- com 512 KiB o teto mediria o bloco cheio, não
+                    # o primeiro byte, e conexão lenta mas entregando
+                    # áudio seria descartada como "sem áudio".
+                    _iter_seg = r.aiter_bytes(chunk_size=8192).__aiter__()
                     try:
                         _primeiro = await asyncio.wait_for(
                             _iter_seg.__anext__(), SEGMENTO_PRIMEIRO_BYTE_S
                         )
                     except StopAsyncIteration:
-                        raise ConnectionError(
+                        raise _SemAudioSegmento(
                             f"HTTP {r.status_code} sem áudio no segmento "
                             f"{seg_num} (corpo vazio)"
                         ) from None
                     except asyncio.TimeoutError:
-                        raise ConnectionError(
+                        raise _SemAudioSegmento(
                             f"HTTP {r.status_code} sem áudio no segmento "
                             f"{seg_num}: nenhum byte em "
                             f"{SEGMENTO_PRIMEIRO_BYTE_S:g}s"
@@ -7995,7 +8020,7 @@ async def tqdm_download_segments(
                         _contar_bytes(len(chunk))
                         await rede.consumir(len(chunk))  # --limit-rate
                 if not seg_data and not abort_event.is_set():
-                    raise ConnectionError(
+                    raise _SemAudioSegmento(
                         f"HTTP 200 sem áudio no segmento {seg_num} (corpo vazio)"
                     )
                 return seg_data
