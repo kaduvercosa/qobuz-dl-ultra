@@ -2167,6 +2167,7 @@ class QobuzDL:
         suppress_header: bool = False,
         title: Any = None,
         suppress_track_summary: bool = False,
+        existente_para_completar: str = "",
     ) -> Any:
         """Baixa UM item (álbum ou faixa) já sabendo o `item_id`. É o
         "menor" ponto de entrada de download -- handle_url(),
@@ -2199,7 +2200,16 @@ class QobuzDL:
         # arquivo movido. Ver faixa_existente.py.
         existente = None
         _row: Any  # tupla do banco ou None (sem isto o mypy fixa o tipo na tupla)
-        if not album:
+        # Caminho já auditado pelo sync (vínculo da biblioteca): sem banco
+        # ele não seria reencontrado e duplicaria na playlist.
+        _existente_auditado = (
+            existente_para_completar
+            if not album
+            and existente_para_completar
+            and os.path.isfile(existente_para_completar)
+            else ""
+        )
+        if not album and not _existente_auditado:
             existente = await localizar_faixa_ja_baixada(
                 self.downloads_db,
                 item_id,
@@ -2215,6 +2225,8 @@ class QobuzDL:
             )
         if existente:
             _row = (str(item_id), existente.caminho, "downloaded", "track")
+        elif _existente_auditado:
+            _row = (str(item_id), _existente_auditado, "downloaded", "track")
         else:
             _row = await handle_download_id(
                 self.downloads_db, item_id, add_id=False, quality=self.quality
@@ -2260,7 +2272,10 @@ class QobuzDL:
                     _caminho_row,
                     item_id,
                     embed_art=bool(getattr(self, "embed_art", True)),
-                    fetch_lyrics=bool(getattr(self, "fetch_lyrics", False)),
+                    fetch_lyrics=bool(
+                        getattr(self, "fetch_lyrics", False)
+                        and not getattr(self.settings, "lyrics_destino_nenhum", False)
+                    ),
                     settings=self.settings,
                 )
                 if _faltando_row:

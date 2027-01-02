@@ -121,7 +121,7 @@ async def test_sync_retoma_vinculada_incompleta(tmp_path, monkeypatch):
         return "Playlist", [{"id": "7", "title": "Sete", "album": {}}]
 
     async def download_from_id(tid, **kwargs):
-        chamadas.append(tid)
+        chamadas.append((tid, kwargs))
         return True
 
     monkeypatch.setattr(sync_module, "_fetch_remote_tracks", fetch_remote)
@@ -142,4 +142,23 @@ async def test_sync_retoma_vinculada_incompleta(tmp_path, monkeypatch):
     )
 
     assert result is True
-    assert chamadas == ["7"]
+    assert chamadas[0][0] == "7"
+    assert chamadas[0][1]["existente_para_completar"] == str(biblioteca)
+
+
+def test_ids_incompletos_sem_destino_de_letra_nao_exige_letra(tmp_path, monkeypatch):
+    arquivo = tmp_path / "faixa.flac"
+    arquivo.write_bytes(b"audio")
+    vistos = {}
+
+    def auditar(*args, **kwargs):
+        vistos.update(kwargs)
+        return ()
+
+    monkeypatch.setattr(sync_module, "auditar_faixa_existente", auditar)
+    app = _app(True)
+    app.fetch_lyrics = True
+    app.settings.lyrics_destino_nenhum = True
+
+    assert sync_module._ids_incompletos(app, {"7": str(arquivo)}, {"7"}) == set()
+    assert vistos["fetch_lyrics"] is False

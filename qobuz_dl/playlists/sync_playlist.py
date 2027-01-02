@@ -296,7 +296,14 @@ def _ids_incompletos(qobuz_dl, caminhos, remote_id_set):
             caminho,
             tid,
             embed_art=bool(getattr(qobuz_dl, "embed_art", True)),
-            fetch_lyrics=bool(getattr(qobuz_dl, "fetch_lyrics", False)),
+            fetch_lyrics=bool(
+                getattr(qobuz_dl, "fetch_lyrics", False)
+                and not getattr(
+                    getattr(qobuz_dl, "settings", None),
+                    "lyrics_destino_nenhum",
+                    False,
+                )
+            ),
             settings=getattr(qobuz_dl, "settings", None),
         )
         if faltando:
@@ -406,9 +413,9 @@ async def sync_playlist(qobuz_dl, url, folder, auto_confirm=False):
 
     # # Faixas remotas ausentes/incompletas precisam ser baixadas/completadas;
     # IDs locais ausentes do remoto são órfãos.
-    to_download_ids = (remote_id_set - local_id_set) | incompletos
-    reconhecidos = await _reconhecer_sem_tag(untagged, to_download_ids, remote_ids)
-    to_download_ids -= set(reconhecidos)
+    ausentes = remote_id_set - local_id_set
+    reconhecidos = await _reconhecer_sem_tag(untagged, ausentes, remote_ids)
+    to_download_ids = (ausentes - set(reconhecidos)) | incompletos
     to_delete_ids = set(local_tracks.keys()) - remote_id_set
     already_synced = ((local_id_set & remote_id_set) - incompletos) | set(reconhecidos)
 
@@ -516,6 +523,9 @@ async def sync_playlist(qobuz_dl, url, folder, auto_confirm=False):
                     is_playlist=True,
                     playlist_index=playlist_idx,
                     playlist_total=len(remote_items),
+                    existente_para_completar=(
+                        caminhos_presentes.get(tid, "") if tid in incompletos else ""
+                    ),
                 )
                 if success:
                     downloaded_count += 1
