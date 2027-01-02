@@ -318,6 +318,35 @@ class TestPasta:
         )
         assert (destino / "01.flac").exists()
 
+    def test_renomeio_raiz_por_caminho_symlink_nunca_move(self, tmp_path):
+        # Raiz configurada via pai symlink, origem pelo caminho real:
+        # mesma pasta, guarda por identidade (Devin ultra-core #138).
+        real = tmp_path / "ssd"
+        raiz = real / "Música"
+        (raiz / "Outro Álbum").mkdir(parents=True)
+        (raiz / "01.flac").write_bytes(b"x")
+        disco = tmp_path / "disco"
+        disco.symlink_to(real, target_is_directory=True)
+        destino = real / "Música [FLAC]"
+        resultado = downloader._renomear_pasta_seguro(
+            str(raiz), str(destino), raiz=str(disco / "Música")
+        )
+        assert resultado == str(raiz)
+        assert (raiz / "Outro Álbum").is_dir()
+        assert not destino.exists()
+
+    def test_renomeio_descendente_com_subpasta_alheia_recusa(self, tmp_path):
+        origem = tmp_path / "Álbum"
+        (origem / "OutraEdicao").mkdir(parents=True)
+        (origem / "01.flac").write_bytes(b"x")
+        (origem / "OutraEdicao" / "alheia.flac").write_bytes(b"y")
+        destino = origem / "24"
+        assert downloader._renomear_pasta_seguro(str(origem), str(destino)) == str(
+            origem
+        )
+        assert (origem / "OutraEdicao" / "alheia.flac").exists()
+        assert not destino.exists()
+
     def test_pasta_legada_unica_e_adotada(self, tmp_path):
         legada = tmp_path / "Album [FLAC 24]"
         legada.mkdir()

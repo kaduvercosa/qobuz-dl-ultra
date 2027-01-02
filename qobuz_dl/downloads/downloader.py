@@ -1061,6 +1061,29 @@ def _renomear_pasta_aninhada(origem: str, destino: str, *, ancestral: bool) -> s
                 f"{os.path.basename(origem)})"
             )
             return origem
+        # Subpasta da origem que não é de disco (CD 01) nem o próprio
+        # destino vazio é conteúdo de outra edição/coleção morando
+        # na pasta: a troca inteira o deslocaria p/ dentro do álbum
+        # (mesma regra do renomear_pasta_seguro do núcleo, Devin
+        # ultra-core #138). Recusa sem tocar em nada.
+        _rel_destino = os.path.relpath(_destino_abs, _origem_abs).split(os.sep)
+        try:
+            _subpastas = [
+                nome
+                for nome in os.listdir(_origem_abs)
+                if os.path.isdir(os.path.join(_origem_abs, nome))
+                and nome != _rel_destino[0]
+                and not re.fullmatch(r"(?i)(cd|disc|disco|disk)\s*\d+", nome)
+            ]
+        except OSError:
+            return origem
+        if _subpastas:
+            ui.warn(
+                "Pasta de destino já existe e não foi sobrescrita: "
+                f"{os.path.basename(destino)} (mantida "
+                f"{os.path.basename(origem)})"
+            )
+            return origem
         _base_temp = os.path.dirname(_origem_abs)
     if not _base_temp or _base_temp == os.sep:
         return origem
@@ -1104,9 +1127,13 @@ def _renomear_pasta_aninhada(origem: str, destino: str, *, ancestral: bool) -> s
         if _movido and os.path.isdir(_temp):
             try:
                 if not ancestral:
+                    # Nível que o makedirs falho nem criou não pode
+                    # travar a restauração: rmdir só no que existe,
+                    # subindo até a origem mesmo com buraco no meio.
                     _nivel = os.path.dirname(_destino_abs)
                     while True:
-                        os.rmdir(_nivel)
+                        with contextlib.suppress(OSError):
+                            os.rmdir(_nivel)
                         if _nivel == _origem_abs:
                             break
                         _nivel = os.path.dirname(_nivel)
@@ -1154,7 +1181,13 @@ def _renomear_pasta_seguro(
         return origem
     _origem_abs = os.path.abspath(origem)
     _destino_abs = os.path.abspath(destino)
-    if raiz and os.path.abspath(str(raiz)) in (_origem_abs, _destino_abs):
+    # Identidade, não texto: raiz configurada por caminho com pai
+    # symlink e origem pelo caminho real são a mesma pasta --
+    # comparar só abspath deixava renomear a biblioteca inteira
+    # (mesma regra do núcleo, Devin ultra-core #138).
+    _origem_real = os.path.realpath(origem)
+    _destino_real = os.path.realpath(destino)
+    if raiz and os.path.realpath(str(raiz)) in (_origem_real, _destino_real):
         # Template sem componente (ex.: {bit_depth} misto) põe o
         # álbum na raiz da biblioteca: renomear a raiz inteira
         # moveria os outros álbuns junto -- nunca.
@@ -1163,10 +1196,17 @@ def _renomear_pasta_seguro(
             f"{os.path.basename(origem) or origem} (mantida)"
         )
         return origem
-    _ancestral = _origem_abs.startswith(_destino_abs + os.sep)
-    _descendente = _destino_abs.startswith(_origem_abs + os.sep)
+    _ancestral = _origem_real.startswith(_destino_real + os.sep)
+    _descendente = _destino_real.startswith(_origem_real + os.sep)
     if _ancestral or _descendente:
-        return _renomear_pasta_aninhada(origem, destino, ancestral=_ancestral)
+        _final = _renomear_pasta_aninhada(
+            _origem_real, _destino_real, ancestral=_ancestral
+        )
+        if _final == _destino_real:
+            return destino
+        if _final == _origem_real:
+            return origem
+        return _final
     if os.path.exists(destino):
         try:
             if os.path.isdir(destino) and not os.listdir(destino):
