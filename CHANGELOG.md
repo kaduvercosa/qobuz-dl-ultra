@@ -15,6 +15,15 @@ publicar, renomeie a seção para a nova versão e a data.
 
 ## Não lançado
 
+- **Renomeio seguro: raiz por identidade (sem publicar):** mesma
+  regra do `renomear_pasta_seguro` centralizado no ultra-core
+  (Devin #138) na cópia local -- raiz configurada por caminho com
+  pai symlink e origem pelo caminho real são a mesma pasta e nunca
+  renomeiam (antes a comparação textual deixava mover a biblioteca
+  inteira); destino descendente com subpasta alheia na origem
+  recusa sem deslocar outra edição p/ dentro do álbum (subpasta de
+  disco `CD 01` continua); recuperação de falha no meio não trava
+  em nível que o `makedirs` falho nem criou.
 - **Cobertura com instrumento fixo (sem publicar):** `core =
   "ctrace"` no `[tool.coverage.run]` (branch segue ligado) e piso
   explícito do coverage -- `>=7.18.1` na perna do gate do CI e no
