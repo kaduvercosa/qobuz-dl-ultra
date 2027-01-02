@@ -116,6 +116,7 @@ from qobuz_dl.downloads.storage import (
     format_bytes,
 )
 from qobuz_dl.downloads.track_identity import (
+    STATE_EXISTING,
     STATE_IN_PROGRESS,
     STATE_NEW,
     adotar_existente_variante_marcador,
@@ -4663,9 +4664,18 @@ class Download:
                             track_id=track_id_str,
                         )
 
-                    _candidatos = [_candidato(f" [{track_id_str}]")] + [
-                        _candidato(f" [{track_id_str}] ({_n})") for _n in range(2, 12)
-                    ]
+                    _candidatos = []
+                    for _sufixo in [f" [{track_id_str}]"] + [
+                        f" [{track_id_str}] ({_n})" for _n in range(2, 12)
+                    ]:
+                        try:
+                            _candidatos.append(_candidato(_sufixo))
+                        except ValueError:
+                            continue  # alternativo não cabe: descarta
+                    if not _candidatos:
+                        raise ValueError(
+                            "nenhum nome alternativo cabe no limite de caminho"
+                        )
                     # Reserva atômica (paralelo): homônimas não
                     # escolhem o mesmo destino ainda livre.
                     final_file, _estado_nome = await rodar(
@@ -4719,24 +4729,59 @@ class Download:
                         )
 
                         _base_rep, _ext_rep = os.path.splitext(final_file)
-                        _cands_rep = [
-                            ajustar_nome_faixa(
-                                root_dir,
-                                os.path.relpath(
-                                    f"{_base_rep}{sufixo}{extension}", root_dir
-                                ),
-                                track_id=track_id_str,
+                        _cands_rep = []
+                        for sufixo in ["", f" [{track_id_str}]"] + [
+                            f" [{track_id_str}] ({_n})" for _n in range(2, 12)
+                        ]:
+                            try:
+                                _cands_rep.append(
+                                    ajustar_nome_faixa(
+                                        root_dir,
+                                        os.path.relpath(
+                                            f"{_base_rep}{sufixo}{extension}",
+                                            root_dir,
+                                        ),
+                                        track_id=track_id_str,
+                                    )
+                                )
+                            except ValueError:
+                                continue
+                        if _cands_rep:
+                            final_file, _estado_rep = await rodar(
+                                "scan",
+                                resolve_output_path,
+                                _cands_rep,
+                                track_id_str,
+                                _claimed,
                             )
-                            for sufixo in ["", f" [{track_id_str}]"]
-                            + [f" [{track_id_str}] ({_n})" for _n in range(2, 12)]
-                        ]
-                        final_file, _estado_rep = await rodar(
-                            "scan",
-                            resolve_output_path,
-                            _cands_rep,
-                            track_id_str,
-                            _claimed,
-                        )
+                            if _estado_rep == STATE_EXISTING:
+                                # Cópia íntegra da mesma faixa já
+                                # existe: completa no lugar, nunca
+                                # destino de escrita da reposição.
+                                _completou = await self._completar_faixa_existente(
+                                    final_file,
+                                    root_dir,
+                                    track_metadata,
+                                    album_or_track_metadata,
+                                    is_track=is_track,
+                                    embed_cover_path=embed_cover_path,
+                                    cover_source=cover_source,
+                                    cover_task=cover_task,
+                                    letras_out=letras_out,
+                                    is_parallel=is_parallel,
+                                )
+                                if not _completou:
+                                    _anotar_motivo("falha ao completar cópia existente")
+                                    return False
+                                _q_copia = await _existente_com_qualidade_real()
+                                self.last_downloaded_file = final_file
+                                _registrar_resultado(
+                                    "existing",
+                                    final_file,
+                                    qualidade_real=_q_copia,
+                                    tier_entregue=tier_da_qualidade(_q_copia),
+                                )
+                                return True
                 elif ok is None:
                     ui.warn(
                         "Integridade não verificada (ffmpeg indisponível); "
@@ -5321,6 +5366,37 @@ class Download:
 
         is_mp3 = True if final_fmt == 5 else False
         extension = ".mp3" if is_mp3 else ".flac"
+        if os.path.splitext(final_file)[1].lower() != extension:
+            # Fallback entregou outro formato: destino definitivo
+            # só agora, com a extensão entregue, livre/reservado e
+            # sem sobrescrever homônima ocupada.
+            from qobuz_dl.auxiliares.plataforma import ajustar_nome_faixa
+
+            _base_ent, _ext_ent = os.path.splitext(final_file)
+            _cands_ent = []
+            for _sufixo in ["", f" [{track_id_str}]"] + [
+                f" [{track_id_str}] ({_n})" for _n in range(2, 12)
+            ]:
+                try:
+                    _cands_ent.append(
+                        ajustar_nome_faixa(
+                            root_dir,
+                            os.path.relpath(
+                                f"{_base_ent}{_sufixo}{extension}", root_dir
+                            ),
+                            track_id=track_id_str,
+                        )
+                    )
+                except ValueError:
+                    continue
+            if _cands_ent:
+                final_file, _estado_ent = await rodar(
+                    "scan",
+                    resolve_output_path,
+                    _cands_ent,
+                    track_id_str,
+                    _claimed,
+                )
 
         tag_function = metadata.tag_mp3 if is_mp3 else metadata.tag_flac
         # Faixa avulsa/playlist: busca a lista de faixas do álbum para a
