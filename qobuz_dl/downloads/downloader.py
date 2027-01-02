@@ -1684,7 +1684,9 @@ class Download:
             # sem pedir stream -- catálogo pode ter virado amostra/
             # indisponível na região e o áudio local continua válido.
             _local_retomada = False
-            if self.retomada_incompleta and not getattr(self, "force_download", False):
+            if getattr(self, "retomada_incompleta", False) and not getattr(
+                self, "force_download", False
+            ):
                 try:
                     _no_disco = await rodar("scan", scan_dest_folder, dirn)
                 except Exception:
@@ -2448,7 +2450,7 @@ class Download:
             _bytes_antes = await rodar("scan", audio_bytes, dirn)
             completed_ids = set()
             if not getattr(self.settings, "verify_after_download", False) and not (
-                self.retomada_incompleta
+                getattr(self, "retomada_incompleta", False)
             ):
                 # Na retomada, "concluída" no relatório não prova
                 # tags/capa/letra: a faixa existente passa pelo
@@ -2466,7 +2468,7 @@ class Download:
                 if (
                     _so_estas is not None
                     and str(track.get("id", "")) not in _so_estas
-                    and not self.retomada_incompleta
+                    and not getattr(self, "retomada_incompleta", False)
                 ):
                     return "existing"
                 if str(track.get("id", "")) in completed_ids:
@@ -4589,7 +4591,7 @@ class Download:
         if (
             not candidate_stems
             and track_id_str
-            and (self.retomada_incompleta or _forcar_download)
+            and (getattr(self, "retomada_incompleta", False) or _forcar_download)
             and not await rodar("scan", os.path.exists, final_file)
         ):
             # Mesma faixa já entregue com outro nome/extensão (ex.:
@@ -4618,7 +4620,7 @@ class Download:
         if (
             not candidate_stems
             and track_id_str
-            and (self.retomada_incompleta or _forcar_download)
+            and (getattr(self, "retomada_incompleta", False) or _forcar_download)
             and await rodar("scan", os.path.exists, final_file)
         ):
             # Mesmo nome de outra faixa (ex.: dois "Intro" com
@@ -4859,7 +4861,7 @@ class Download:
                     )
             if _integridade_ok:
                 _q_existente = await _existente_com_qualidade_real()
-                if self.retomada_incompleta:
+                if getattr(self, "retomada_incompleta", False):
                     # Existente não prova completude: completa
                     # tags/capa embutida/letra no mesmo arquivo,
                     # sem baixar o áudio de novo nem rebaixar.
@@ -5503,7 +5505,7 @@ class Download:
                             await rodar("escrita", remove_com_retry, filename)
                         except OSError:
                             pass
-                        if self.retomada_incompleta:
+                        if getattr(self, "retomada_incompleta", False):
                             _completou = await self._completar_faixa_existente(
                                 final_file,
                                 root_dir,

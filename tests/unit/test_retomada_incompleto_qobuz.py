@@ -594,10 +594,12 @@ async def test_completar_passa_idioma_gravada(monkeypatch, tmp_path):
     assert chamadas["current_language"] == "es+en"
 
 
-def test_ajuste_windows_preserva_id_distinto(tmp_path):
+def test_ajuste_windows_preserva_id_distinto():
     from qobuz_dl.auxiliares.plataforma import ajustar_nome_faixa
 
-    pasta = str(tmp_path / ("p" * 170))
+    # Pasta fixa (não tmp_path): no runner Windows o tmp já é longo
+    # e estourava o limite antes do ajuste que o teste quer provar.
+    pasta = "C:\\Musica\\" + "p" * 170
     a = ajustar_nome_faixa(
         pasta, "MúsicaA [111111111].flac", track_id="111111111", sistema="win32"
     )
