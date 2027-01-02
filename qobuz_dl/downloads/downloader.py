@@ -3026,12 +3026,14 @@ class Download:
                 except Exception as _exc:
                     logger.debug(f"Sentinela nao gravada: {_exc}")
 
-            if _completo:
+            if results and not aborted_by_user:
                 # Agregado real no report (bits/taxa só uniforme) na mesma
                 # gravação do finalize: uma leitura/gravação só, HTML incluído.
+                # Parcial também finaliza (completo=False): HTML/evento
+                # de encerramento honestos, sem índice de completo.
                 await postprocess.finalize_report(
                     final_dirn,
-                    completo=True,
+                    completo=_completo,
                     qualidade_atingida=_quality_met_final,
                     qualidade_real={
                         "formato": _formato_agregado,
@@ -3040,7 +3042,7 @@ class Download:
                         "agregado": agregado_para_dict(_agregado_real),
                     },
                 )
-                if self.download_db:
+                if _completo and self.download_db:
                     postprocess.generate_index_entry(
                         self.download_db,
                         self.item_id,
@@ -4531,6 +4533,7 @@ class Download:
             letra_ausencia_provada=letra_ausencia_provada,
             idioma_alvo=idioma_alvo
             or str(getattr(self.settings, "lyrics_translation_lang", "") or "pt-BR"),
+            settings=getattr(self, "settings", None),
         )
 
     async def _download_and_tag_impl(
@@ -4898,7 +4901,6 @@ class Download:
         if (
             not candidate_stems
             and track_id_str
-            and (getattr(self, "retomada_incompleta", False) or _forcar_download)
             and not await rodar("scan", os.path.exists, final_file)
         ):
             # Mesma faixa já entregue com outro nome/extensão (ex.:
@@ -4927,7 +4929,6 @@ class Download:
         if (
             not candidate_stems
             and track_id_str
-            and (getattr(self, "retomada_incompleta", False) or _forcar_download)
             and await rodar("scan", os.path.exists, final_file)
         ):
             # Mesmo nome de outra faixa (ex.: dois "Intro" com
@@ -6203,21 +6204,6 @@ class Download:
                 except OSError as e:
                     logger.debug(f"Renomear pela qualidade real falhou: {e}")
 
-        emit_progress_json(
-            self.settings,
-            "faixa_concluida",
-            track_id=self.item_id,
-            titulo=_get_title(track_metadata),
-            caminho=final_file,
-            qualidade=rotulo_resumo(_qualidade_final),
-            bytes=await rodar(
-                "scan",
-                lambda: (
-                    os.path.getsize(final_file) if os.path.isfile(final_file) else None
-                ),
-            ),
-        )
-
         delay_time = getattr(self.settings, "delay", 0)
         if delay_time == 0 and "--delay" in sys.argv:
             try:
@@ -6282,6 +6268,22 @@ class Download:
             and "letras" not in _faltando_final
         ):
             _faltando_final.insert(0, "letras")
+        emit_progress_json(
+            self.settings,
+            "faixa_parcial" if _faltando_final else "faixa_concluida",
+            track_id=self.item_id,
+            titulo=_get_title(track_metadata),
+            caminho=final_file,
+            qualidade=rotulo_resumo(_qualidade_final),
+            parcial=bool(_faltando_final),
+            motivo=motivo_incompletudes(_faltando_final) or None,
+            bytes=await rodar(
+                "scan",
+                lambda: (
+                    os.path.getsize(final_file) if os.path.isfile(final_file) else None
+                ),
+            ),
+        )
         if _faltando_final:
             _anotar_motivo(motivo_incompletudes(_faltando_final))
             _registrar_resultado(

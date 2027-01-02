@@ -174,6 +174,43 @@ def _primeiro(tags: dict[str, list[str]], chave: str) -> str:
     return valores[0].strip() if valores else ""
 
 
+def _letra_nos_destinos(
+    caminho: str, tags: dict[str, list[str]], settings: Any
+) -> bool:
+    """Letra sincronizada em cada destino pedido (formato x local)."""
+    if settings is None:
+        return True
+    formato = str(getattr(settings, "lyrics_format", "lrc") or "lrc").lower()
+    local = str(getattr(settings, "lyrics_location", "embutida") or "embutida").lower()
+    formatos = ("lrc", "ttml") if formato == "ambos" else (formato,)
+    locais = ("embutida", "arquivo") if local == "ambos" else (local,)
+    base = os.path.splitext(caminho)[0]
+    for fmt in formatos:
+        for onde in locais:
+            if onde == "embutida":
+                if fmt == "ttml":
+                    texto = _primeiro(tags, "LYRICS_TTML")
+                    ok = "begin=" in texto
+                else:
+                    texto = _primeiro(tags, "LYRICS")
+                    ok = bool(re.search(r"\[\d+:\d+\.\d+\]", texto))
+            else:
+                sidecar = f"{base}.{fmt}"
+                try:
+                    with open(sidecar, encoding="utf-8", errors="ignore") as arquivo:
+                        texto = arquivo.read()
+                except OSError:
+                    return False
+                ok = (
+                    "begin=" in texto
+                    if fmt == "ttml"
+                    else bool(re.search(r"\[\d+:\d+\.\d+\]", texto))
+                )
+            if not ok:
+                return False
+    return True
+
+
 def auditar_faixa_existente(
     caminho: str,
     track_id: Any = "",
@@ -182,6 +219,7 @@ def auditar_faixa_existente(
     fetch_lyrics: bool = True,
     letra_ausencia_provada: bool = False,
     idioma_alvo: str = "pt-BR",
+    settings: Any = None,
 ) -> tuple[str, ...]:
     """Incompletudes da faixa existente, na ordem letras/tags/capa/ordenação.
 
@@ -198,14 +236,29 @@ def auditar_faixa_existente(
             from qobuz_dl.letras.retro_tagger import inspect_existing_lyrics
 
             estado = inspect_existing_lyrics(caminho, idioma_alvo)
-            if not estado.get("has_synced"):
+            if not estado.get("has_synced") or not _letra_nos_destinos(
+                caminho, tags, settings
+            ):
                 faltando.append("letras")
         except Exception:
             faltando.append("letras")
-    essenciais = ("TITLE", "ALBUM", "TRACKNUMBER")
-    if any(not _primeiro(tags, chave) for chave in essenciais) or not (
-        _primeiro(tags, "ARTIST") or _primeiro(tags, "ALBUMARTIST")
-    ):
+
+    def _desligada(nome: str) -> bool:
+        return bool(getattr(settings, nome, False))
+
+    essenciais = tuple(
+        chave
+        for chave, toggle in (
+            ("TITLE", "no_track_title_tag"),
+            ("ALBUM", "no_album_title_tag"),
+            ("TRACKNUMBER", "no_track_number_tag"),
+        )
+        if not _desligada(toggle)
+    )
+    artista_ok = (
+        _desligada("no_track_artist_tag") and _desligada("no_album_artist_tag")
+    ) or bool(_primeiro(tags, "ARTIST") or _primeiro(tags, "ALBUMARTIST"))
+    if any(not _primeiro(tags, chave) for chave in essenciais) or not artista_ok:
         faltando.append("tags")
     if track_id and _primeiro(tags, "QOBUZTRACKID") != str(track_id):
         if "tags" not in faltando:
@@ -221,9 +274,17 @@ def auditar_faixa_existente(
         faltando.append("capa")
     titulo = _primeiro(tags, "TITLE")
     album = _primeiro(tags, "ALBUM")
-    if titulo and _primeiro(tags, "TITLESORT") != titulo:
+    if (
+        titulo
+        and not getattr(settings, "no_track_title_tag", False)
+        and _primeiro(tags, "TITLESORT") != titulo
+    ):
         faltando.append("ordenação")
-    elif album and _primeiro(tags, "ALBUMSORT") != album:
+    elif (
+        album
+        and not getattr(settings, "no_album_title_tag", False)
+        and _primeiro(tags, "ALBUMSORT") != album
+    ):
         faltando.append("ordenação")
     return tuple(faltando)
 

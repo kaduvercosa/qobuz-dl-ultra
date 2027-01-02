@@ -226,3 +226,238 @@ def test_dados_resumo_parcial_com_motivo():
     texto = json.dumps(dados, default=str, ensure_ascii=False)
     assert "Faixa" in texto
     assert "por completar: letras" in texto
+
+
+def test_auditoria_respeita_tags_desligadas(tmp_path):
+    from types import SimpleNamespace
+
+    caminho = _faixa(tmp_path, completa=True)
+    audio = FLAC(caminho)
+    del audio["TITLE"]
+    del audio["TITLESORT"]
+    audio.save()
+    settings = SimpleNamespace(
+        no_track_title_tag=True,
+        lyrics_format="lrc",
+        lyrics_location="embutida",
+    )
+    assert auditar_faixa_existente(caminho, "track-1", settings=settings) == ()
+    assert "tags" in auditar_faixa_existente(caminho, "track-1")
+
+
+def test_auditoria_exige_formato_e_local_pedidos(tmp_path):
+    from types import SimpleNamespace
+
+    caminho = _faixa(tmp_path, completa=True)
+    ttml = SimpleNamespace(lyrics_format="ttml", lyrics_location="embutida")
+    assert "letras" in auditar_faixa_existente(caminho, "track-1", settings=ttml)
+    arquivo = SimpleNamespace(lyrics_format="lrc", lyrics_location="arquivo")
+    assert "letras" in auditar_faixa_existente(caminho, "track-1", settings=arquivo)
+    (tmp_path / "01. Faixa.lrc").write_text("[00:01.000]Verso\n", encoding="utf-8")
+    assert auditar_faixa_existente(caminho, "track-1", settings=arquivo) == ()
+
+
+def test_renderer_local_e_gate_atalho():
+    renderer = ui.renderer()
+    assert renderer is not None
+    assert ui.Bloco.faixa(["", "Baixando", "", "Concluído"]).texto == (
+        "Baixando\nConcluído"
+    )
+    assert ui.respiro_entre(ui.TipoBloco.PAINEL, ui.TipoBloco.FAIXA)
+    assert not ui.respiro_entre(ui.TipoBloco.FAIXA, ui.TipoBloco.FAIXA)
+    assert ui.juntar_blocos(ui.Bloco.linha("a"), ui.Bloco.linha("b")) == "a\nb"
+    ui.definir_atalho(True)
+    try:
+        assert ui.estado.atalho is True
+    finally:
+        ui.definir_atalho(False)
+
+
+def test_retry_sentinela_invalida_e_sem_parcial(tmp_path):
+    pasta = tmp_path / "Album"
+    pasta.mkdir()
+    (pasta / ".streamrip.json").write_text("{quebrado", encoding="utf-8")
+    assert retry_missing.read_pending(str(pasta)) is None
+    (pasta / ".streamrip.json").write_text(
+        json.dumps(
+            {
+                "album_id": "album-1",
+                "tracks": [{"id": "1", "title": "Faixa", "success": True}],
+            }
+        ),
+        encoding="utf-8",
+    )
+    assert retry_missing.read_pending(str(pasta)) is None
+
+
+def test_eventos_resumo_conta_parciais():
+    events.reiniciar()
+    try:
+        resumo = events.resumo_sessao()
+        assert resumo["faixas_parciais"] == 0
+    finally:
+        events.reiniciar()
+
+
+def test_ponte_local_renderer_e_faixa(monkeypatch):
+    chamadas = []
+
+    class TerminalFake:
+        def configure(self, **kwargs):
+            chamadas.append(("configure", kwargs))
+
+        def apresentacao(self):
+            return self
+
+        def painel(self, titulo, **kwargs):
+            return [f"painel {titulo}"]
+
+        def emitir_blocos(self, *blocos, sempre=False):
+            chamadas.append(("emitir", [b.texto for b in blocos], sempre))
+
+        def header(self, *args, **kwargs):
+            chamadas.append(("header", args))
+
+        def summary(self, *args, **kwargs):
+            chamadas.append(("summary", args))
+
+        def summary_downloads(self, *args, **kwargs):
+            chamadas.append(("summary_downloads", args, kwargs))
+
+        def separator(self):
+            chamadas.append(("separator",))
+
+        def set_track_index(self, indice):
+            return indice
+
+        def begin_track_view(self, parallel=False):
+            return "vista"
+
+        def end_track_view(self, token):
+            chamadas.append(("end", token))
+
+        def reset_track_index(self, token):
+            chamadas.append(("reset", token))
+
+        def step_inline(self, mensagem):
+            chamadas.append(("step_inline", mensagem))
+
+        def emit(self, mensagem):
+            chamadas.append(("emit", mensagem))
+
+        def emit_always(self, mensagem):
+            chamadas.append(("emit_always", mensagem))
+
+        def step(self, mensagem):
+            chamadas.append(("step", mensagem))
+
+        def ok(self, mensagem):
+            chamadas.append(("ok", mensagem))
+
+        def warn(self, mensagem):
+            chamadas.append(("warn", mensagem))
+
+        def error(self, mensagem):
+            chamadas.append(("error", mensagem))
+
+        def detail(self, mensagem, indent=4):
+            chamadas.append(("detail", mensagem, indent))
+
+        def progress(self, mensagem):
+            chamadas.append(("progress", mensagem))
+
+        def anotar_ramo(self, rotulo, *itens):
+            chamadas.append(("ramo", rotulo, itens))
+
+        def lyrics(self, mensagem):
+            chamadas.append(("lyrics", mensagem))
+
+        def done(self, mensagem):
+            chamadas.append(("done", mensagem))
+
+        def skip(self, mensagem):
+            chamadas.append(("skip", mensagem))
+
+        def finish_track_view(self, titulo, sucesso=True):
+            chamadas.append(("finish", titulo, sucesso))
+
+    renderer = ui._RendererLocal(TerminalFake())
+    renderer.configure(quiet=False)
+    renderer.painel("Album", pares=[("Faixas", "7")])
+    renderer.cabecalho("album", [])
+    renderer.resumo("Resumo", [])
+    renderer.resumo_downloads("album", "Album", 6, 7, partial=1)
+    renderer.separador()
+    with renderer.bloco_faixa("01/07") as faixa:
+        faixa.baixando("Baixando")
+        faixa.etapa("Tags")
+        faixa.anotar_ramo("Letras", "PT")
+        faixa.letras("Letra")
+        faixa.audio_transferido("Audio")
+        faixa.existente("Já existe")
+        faixa.concluir("Faixa", False)
+    renderer.linha_viva("viva")
+    renderer.limpar_linha_viva()
+    renderer.permanente("linha")
+    renderer.permanente("sempre", sempre=True)
+    renderer.etapa("etapa")
+    renderer.ok("ok")
+    renderer.aviso("aviso")
+    renderer.erro("erro")
+    renderer.detalhe("detalhe")
+    assert ("summary_downloads", ("album", "Album", 6, 7), {"partial": 1}) in chamadas
+    assert ("finish", "Faixa", False) in chamadas
+
+
+def test_marcador_destino_ocupado_e_pasta_ausente(tmp_path, monkeypatch):
+    from qobuz_dl.downloads import completude
+
+    monkeypatch.setattr(completude, "_marcar_nucleo", None)
+    monkeypatch.setattr(completude, "_finalizar_nucleo", None)
+    monkeypatch.setattr(completude, "_CompletudeNucleo", None)
+    assert completude.marcar_pasta_incompleta(str(tmp_path / "nada")) == str(
+        tmp_path / "nada"
+    )
+    origem = tmp_path / "[INCOMPLETE] Album"
+    origem.mkdir()
+    destino = tmp_path / "Album"
+    destino.mkdir()
+    (destino / "outro.flac").write_bytes(b"x")
+    final, completo = completude.finalizar_pasta_album(
+        str(origem),
+        CompletudeAlbum(letras=True, tags=True, capa=True, booklet=True),
+    )
+    assert not completo
+    assert final == str(origem)
+    assert completude.marcar_pasta_incompleta(str(origem)) == str(origem)
+    limpa = tmp_path / "Limpa"
+    limpa.mkdir()
+    assert completude.marcar_pasta_incompleta(str(limpa)) == str(
+        tmp_path / "[INCOMPLETE] Limpa"
+    )
+
+
+def test_auditoria_mp3_e_sem_capa_quando_desligada(tmp_path):
+    from mutagen.id3 import APIC, COMM, ID3, TALB, TIT2, TPE1, TRCK, TXXX
+
+    caminho = tmp_path / "faixa.mp3"
+    caminho.write_bytes(b"\xff\xfb" + b"\x00" * 200)
+    tags = ID3()
+    tags.add(TIT2(encoding=3, text="Faixa"))
+    tags.add(TALB(encoding=3, text="Album"))
+    tags.add(TPE1(encoding=3, text="Artista"))
+    tags.add(TRCK(encoding=3, text="1"))
+    tags.add(TXXX(encoding=3, desc="QOBUZTRACKID", text="track-1"))
+    tags.add(TXXX(encoding=3, desc="TITLESORT", text="Faixa"))
+    tags.add(TXXX(encoding=3, desc="ALBUMSORT", text="Album"))
+    tags.add(
+        COMM(
+            encoding=3,
+            lang="por",
+            desc="",
+            text="Qualidade: MP3\nhttps://open.qobuz.com/track/1",
+        )
+    )
+    tags.add(APIC(encoding=3, mime="image/png", type=3, desc="cover", data=_png(8, 8)))
+    tags.save(caminho)
+    assert auditar_faixa_existente(str(caminho), "track-1", fetch_lyrics=False) == ()

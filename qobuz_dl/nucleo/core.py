@@ -63,6 +63,7 @@ from qobuz_dl.biblioteca.faixa_existente import (
 )
 from qobuz_dl.configuracao.settings import QobuzDLSettings
 from qobuz_dl.downloads import downloader
+from qobuz_dl.downloads.completude import auditar_faixa_existente
 from qobuz_dl.downloads.executors import rodar
 from qobuz_dl.downloads.pipeline import build_slots, resolve_pending, run_in_pipeline
 from qobuz_dl.nucleo.exceptions import NonStreamable
@@ -2243,6 +2244,27 @@ class QobuzDL:
         # NÃO pule com base apenas no registro: o diretório pode existir com
         # uma ou mais faixas removidas. Deixe o downloader reconciliar cada
         # ID individualmente e baixar somente o que estiver faltando.
+        if _row and not album:
+            # Parcial gravado no banco não pula: auditoria local do
+            # arquivo decide; faltando, cai p/ completar no lugar.
+            _caminho_row = (
+                str(_row[1])
+                if isinstance(_row, (tuple, list)) and len(_row) > 1
+                else ""
+            )
+            if _caminho_row and os.path.isfile(_caminho_row):
+                _faltando_row = await rodar(
+                    "scan",
+                    auditar_faixa_existente,
+                    _caminho_row,
+                    item_id,
+                    embed_art=bool(getattr(self, "embed_art", True)),
+                    fetch_lyrics=bool(getattr(self, "fetch_lyrics", False)),
+                    settings=self.settings,
+                )
+                if _faltando_row:
+                    _row = None
+                    existente = None
         if _row and not album:
             # Faixa de playlist que já existe em outra pasta (álbum ou outra
             # playlist): não baixa de novo, mas a playlist passa a apontar
