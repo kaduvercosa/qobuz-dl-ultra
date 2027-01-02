@@ -392,3 +392,11 @@ async def test_album_parcial_corrige_pasta(monkeypatch, tmp_path, no_http_sessio
     assert any("[INCOMPLETE]" in p and p.endswith("[FLAC 24／96]") for p in pastas), (
         pastas
     )
+
+
+def test_vazio_formatavel_preserva_preenchimento():
+    from qobuz_dl.tags.qualidade_real import VazioFormatavel
+
+    # Preenchimento que str vazia aceita vale; numérico rende vazio.
+    assert "{isrc:0>12}".format(isrc=VazioFormatavel()) == "000000000000"
+    assert "{sampling_rate:.1f}".format(sampling_rate=VazioFormatavel()) == ""

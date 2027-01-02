@@ -51,7 +51,13 @@ class VazioFormatavel(str):
     """
 
     def __format__(self, spec: str) -> str:
-        return ""
+        # Especificador que string vazia aceita (preenchimento,
+        # alinhamento) vale normalmente; só o numérico incompatível
+        # rende vazio.
+        try:
+            return super().__format__(spec)
+        except ValueError:
+            return ""
 
 
 def _vazios_formataveis(valores: dict[str, Any]) -> dict[str, Any]:
