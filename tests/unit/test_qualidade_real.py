@@ -400,3 +400,10 @@ def test_vazio_formatavel_preserva_preenchimento():
     # Preenchimento que str vazia aceita vale; numérico rende vazio.
     assert "{isrc:0>12}".format(isrc=VazioFormatavel()) == "000000000000"
     assert "{sampling_rate:.1f}".format(sampling_rate=VazioFormatavel()) == ""
+
+
+def test_vazio_numerico_nao_vira_zero():
+    from qobuz_dl.tags.qualidade_real import vazio_para_campo
+
+    assert "{bit_depth:02}".format(bit_depth=vazio_para_campo("bit_depth")) == ""
+    assert "{isrc:0>12}".format(isrc=vazio_para_campo("isrc")) == "000000000000"

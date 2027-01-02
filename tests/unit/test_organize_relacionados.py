@@ -657,6 +657,36 @@ def test_album_misto_sampling_rate_numerico_nao_bloqueia(tmp_path, monkeypatch):
     assert not pasta.exists()
 
 
+def test_album_misto_bit_depth_numerico_sem_subpasta_zero(tmp_path, monkeypatch):
+    # {bit_depth:02} em álbum misto rende vazio e a parte some do
+    # caminho -- nunca subpasta "00" de qualidade fictícia.
+    from ultra_core.qualidade import QualidadeReal
+
+    mapa = {
+        "velha1.flac": {
+            **_attrs("Um", "01"),
+            "_qualidade_real": QualidadeReal(formato="FLAC", bits=24, taxa_hz=96000),
+        },
+        "velha2.flac": {
+            **_attrs("Dois", "02"),
+            "_qualidade_real": QualidadeReal(formato="FLAC", bits=16, taxa_hz=44100),
+        },
+    }
+    _metadata(monkeypatch, mapa)
+    raiz, pasta = _biblioteca(tmp_path)
+    resultado = _organizar(
+        raiz,
+        tmp_path,
+        folder_format="{album_artist}/{album_title}/{bit_depth:02}",
+    )
+    assert resultado["errors"] == 0
+    destino = raiz / "Artista" / "Meu álbum"
+    assert (destino / "01 - Um.flac").is_file()
+    assert (destino / "02 - Dois.flac").is_file()
+    assert not (destino / "00").exists()
+    assert not pasta.exists()
+
+
 def test_troca_prefixo_disco_ativo_segue_as_faixas(tmp_path, monkeypatch):
     # devin PR #95: cover em CD 01 recriava CD 01 ao lado de Disco 01.
     _metadata(

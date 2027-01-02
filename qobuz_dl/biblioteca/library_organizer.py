@@ -91,7 +91,7 @@ from qobuz_dl.qualidade_real import (
     valores_template_agregado,
     valores_template_faixa,
 )
-from qobuz_dl.tags.qualidade_real import VazioFormatavel
+from qobuz_dl.tags.qualidade_real import vazio_para_campo
 
 logger = logging.getLogger(__name__)
 AUDIO_EXTENSIONS = (".flac", ".mp3")
@@ -555,7 +555,7 @@ def _formatar(template: str, attrs: dict[str, Any]) -> str:
     """
     return template.format(
         **{
-            chave: VazioFormatavel() if valor == "" else valor
+            chave: vazio_para_campo(chave) if valor == "" else valor
             for chave, valor in attrs.items()
         }
     )

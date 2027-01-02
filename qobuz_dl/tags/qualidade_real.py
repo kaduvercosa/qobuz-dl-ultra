@@ -60,15 +60,36 @@ class VazioFormatavel(str):
             return ""
 
 
+class VazioNumerico(VazioFormatavel):
+    """Qualidade numérica ausente: vazia com qualquer especificador.
+
+    ``{bit_depth:02}`` em álbum misto rende vazio (a parte some do
+    caminho), nunca ``00`` -- subpasta de qualidade fictícia.
+    """
+
+    def __format__(self, spec: str) -> str:
+        return ""
+
+
+_CAMPOS_NUMERICOS = frozenset({"bit_depth", "sampling_rate", "bitrate_kbps", "quality"})
+
+
+def vazio_para_campo(chave: str) -> VazioFormatavel:
+    """Vazio certo p/ o campo: numérico de qualidade x textual."""
+    return VazioNumerico() if chave in _CAMPOS_NUMERICOS else VazioFormatavel()
+
+
 def _vazios_formataveis(valores: dict[str, Any]) -> dict[str, Any]:
     return {
-        chave: VazioFormatavel() if valor == "" else valor
+        chave: vazio_para_campo(chave) if valor == "" else valor
         for chave, valor in valores.items()
     }
 
 
 __all__ = [
     "VazioFormatavel",
+    "VazioNumerico",
+    "vazio_para_campo",
     "AgregadoQualidade",
     "QualidadeReal",
     "agregado_de_arquivos",
