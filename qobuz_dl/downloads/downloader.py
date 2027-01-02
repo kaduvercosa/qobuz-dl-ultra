@@ -130,6 +130,7 @@ from qobuz_dl.playlists.playlist_links import (
     absorb_playlist_copies,
     read_track_id,
     scan_dest_folder,
+    scan_track_paths,
 )
 from qobuz_dl.rede.concurrency import falha_de_item_nao_eh_fatal, run_bounded
 from qobuz_dl.rede.http_download import (
@@ -4719,6 +4720,56 @@ class Download:
                         "baixando novamente."
                     )
                     _integridade_ok = False
+                    # Outra cópia íntegra da mesma faixa na pasta:
+                    # completa no lugar, nunca destino de escrita
+                    # da reposição (sobrescreveria a cópia boa).
+                    try:
+                        _copias = await rodar("scan", scan_track_paths, root_dir)
+                    except Exception:
+                        _copias = {}
+                    _lista_copias = (
+                        _copias.get(track_id_str)
+                        or _copias.get(
+                            int(track_id_str)
+                            if track_id_str.isdigit()
+                            else track_id_str
+                        )
+                        or []
+                    )
+                    for _copia in _lista_copias:
+                        if not os.path.isfile(_copia):
+                            continue
+                        _ok_copia, _msg_copia = await loop.run_in_executor(
+                            heavy_executor(getattr(self.settings, "max_workers", 1)),
+                            lambda c=_copia: verify_audio_integrity(c),
+                        )
+                        if _ok_copia is False:
+                            continue
+                        final_file = _copia
+                        _completou = await self._completar_faixa_existente(
+                            final_file,
+                            root_dir,
+                            track_metadata,
+                            album_or_track_metadata,
+                            is_track=is_track,
+                            embed_cover_path=embed_cover_path,
+                            cover_source=cover_source,
+                            cover_task=cover_task,
+                            letras_out=letras_out,
+                            is_parallel=is_parallel,
+                        )
+                        if not _completou:
+                            _anotar_motivo("falha ao completar cópia existente")
+                            return False
+                        _q_copia = await _existente_com_qualidade_real()
+                        self.last_downloaded_file = final_file
+                        _registrar_resultado(
+                            "existing",
+                            final_file,
+                            qualidade_real=_q_copia,
+                            tier_entregue=tier_da_qualidade(_q_copia),
+                        )
+                        return True
                     if os.path.splitext(final_file)[1].lower() != extension:
                         # Reposição sai na extensão do formato
                         # entregue, nunca no caminho .flac antigo
@@ -5397,6 +5448,60 @@ class Download:
                     track_id_str,
                     _claimed,
                 )
+                if _estado_ent == STATE_EXISTING and not _forcar_download:
+                    # Cópia existente da mesma faixa: sem
+                    # sobrescrita explícita, reaproveita (verifica
+                    # conforme config) e descarta o temporário.
+                    _ok_ent: Any = True
+                    if getattr(self.settings, "verify_after_download", False):
+                        _ok_ent, _msg_ent = await loop.run_in_executor(
+                            heavy_executor(getattr(self.settings, "max_workers", 1)),
+                            lambda: verify_audio_integrity(final_file),
+                        )
+                    if _ok_ent is not False:
+                        try:
+                            await rodar("escrita", remove_com_retry, filename)
+                        except OSError:
+                            pass
+                        if self.retomada_incompleta:
+                            _completou = await self._completar_faixa_existente(
+                                final_file,
+                                root_dir,
+                                track_metadata,
+                                album_or_track_metadata,
+                                is_track=is_track,
+                                embed_cover_path=embed_cover_path,
+                                cover_source=cover_source,
+                                cover_task=cover_task,
+                                letras_out=letras_out,
+                                is_parallel=is_parallel,
+                            )
+                            if not _completou:
+                                _anotar_motivo("falha ao completar cópia existente")
+                                return False
+                        _q_ent = (
+                            await rodar("scan", qualidade_do_arquivo, final_file)
+                            or QualidadeReal()
+                        )
+                        self.last_downloaded_file = final_file
+                        _registrar_resultado(
+                            "existing",
+                            final_file,
+                            qualidade_real=_q_ent,
+                            tier_entregue=tier_da_qualidade(_q_ent),
+                        )
+                        return True
+                    # Cópia corrompida: isola e publica a reposição
+                    # já baixada no mesmo caminho.
+                    try:
+                        await rodar(
+                            "escrita",
+                            replace_atomic,
+                            final_file,
+                            f"{final_file}.corrupt",
+                        )
+                    except OSError as e:
+                        logger.debug("Isolar cópia corrompida falhou: %s", e)
 
         tag_function = metadata.tag_mp3 if is_mp3 else metadata.tag_flac
         # Faixa avulsa/playlist: busca a lista de faixas do álbum para a
