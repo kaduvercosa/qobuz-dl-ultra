@@ -593,7 +593,12 @@ def _habilitar_vt_windows() -> bool:
     try:
         import ctypes
 
-        kernel32 = ctypes.windll.kernel32  # type: ignore[attr-defined]
+        # ``ctypes.windll`` só existe no Windows: acesso dinâmico
+        # (getattr) tipa em qualquer plataforma, sem ignore.
+        windll = getattr(ctypes, "windll", None)
+        if windll is None:
+            return False
+        kernel32 = windll.kernel32
         for handle_id in (-11, -12):
             handle = kernel32.GetStdHandle(handle_id)
             modo = ctypes.c_ulong()

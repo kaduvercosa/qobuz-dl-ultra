@@ -414,6 +414,12 @@ class _TerminalQobuz(TerminalUI):
     _cor_forcada = _propriedade_estado("color_enabled")
     _unicode_forcado = _propriedade_estado("unicode_enabled")
 
+    # Captura da escrita única da caixa (emit_box): enquanto não é
+    # None, emit/emit_always só coletam (texto, end, sempre) aqui,
+    # sem trocar método da instância. Quem reemite é o emit_box,
+    # já com o branco de depois fundido na mesma escrita.
+    _captura_caixa: list[tuple[Any, str, bool]] | None = None
+
     @property
     def cor_ligada(self) -> bool:
         funcao = globals().get("color_enabled")
@@ -512,6 +518,9 @@ class _TerminalQobuz(TerminalUI):
 
     # -- saída: monkeypatch de emit/emit_always/_write_locked --------------
     def emit(self, texto: Any = "", end: str = "\n") -> None:
+        if self._captura_caixa is not None:
+            self._captura_caixa.append((texto, end, False))
+            return
         if (
             str(texto) == ""
             and end == "\n"
@@ -530,6 +539,9 @@ class _TerminalQobuz(TerminalUI):
         super().emit(texto, end=end)
 
     def emit_always(self, texto: Any = "", end: str = "\n") -> None:
+        if self._captura_caixa is not None:
+            self._captura_caixa.append((texto, end, True))
+            return
         if (
             str(texto) == ""
             and end == "\n"
@@ -589,33 +601,23 @@ class _TerminalQobuz(TerminalUI):
         # depois nela (núcleo antigo não o põe): uma escrita só,
         # como sempre foi, sem branco solto capturado à parte.
         coletadas: list[tuple[Any, str, bool]] = []
-        emit_original = self.emit
-        emit_always_original = self.emit_always
-
-        def _coletar(texto: Any = "", end: str = "\n") -> None:
-            coletadas.append((texto, end, False))
-
-        def _coletar_always(texto: Any = "", end: str = "\n") -> None:
-            coletadas.append((texto, end, True))
-
-        self.emit = _coletar  # type: ignore[method-assign]
-        self.emit_always = _coletar_always  # type: ignore[method-assign]
+        captura_anterior = self._captura_caixa
+        self._captura_caixa = coletadas
         try:
             super().emit_box(
                 title, lines, cols=cols, color=color, always=always, lead=lead
             )
         finally:
-            self.emit = emit_original  # type: ignore[method-assign]
-            self.emit_always = emit_always_original  # type: ignore[method-assign]
+            self._captura_caixa = captura_anterior
         if coletadas and not self._em_bloco_aberto_local():
             texto, end, sempre = coletadas[-1]
             if not str(texto).endswith("\n"):
                 coletadas[-1] = (str(texto) + "\n", end, sempre)
         for texto, end, sempre in coletadas:
             if sempre:
-                emit_always_original(texto, end=end)
+                self.emit_always(texto, end=end)
             else:
-                emit_original(texto, end=end)
+                self.emit(texto, end=end)
 
     def separator(self) -> None:
         # Branco já impresso (ex.: o de depois do painel) não ganha
@@ -629,9 +631,17 @@ class _TerminalQobuz(TerminalUI):
             return
         super().blank()
 
-    # Núcleo novo já chama com ``avancar``; o publicado, sem. O
-    # parâmetro com padrão aceita os dois (mypy vê só o publicado).
-    def _limpar_pendente(self, *, avancar: bool = False) -> bool:  # type: ignore[override]
+    # Ponte de assinatura entre núcleos: o publicado declara
+    # ``_limpar_pendente() -> None``, o pin do CI
+    # ``(*, avancar=True) -> None`` e o novo ``() -> bool`` (quem
+    # chama lê se havia slot). Nenhum retorno único tipa os três
+    # sem ``type: ignore`` (usado num núcleo, "unused" no outro):
+    # o override é a ponte (``Any``) e a lógica mora tipada em
+    # ``_limpar_pendente_qobuz`` -- é ela que o código daqui chama.
+    def _limpar_pendente(self, *, avancar: bool = False) -> Any:
+        return self._limpar_pendente_qobuz(avancar=avancar)
+
+    def _limpar_pendente_qobuz(self, *, avancar: bool = False) -> bool:
         # Não delega a etapa pendente ao núcleo: no núcleo novo o
         # padrão avança de linha a cada redesenho (salto + branco
         # repetido) e no publicado nem existe ``avancar``. Aqui:
@@ -675,7 +685,7 @@ class _TerminalQobuz(TerminalUI):
             return
         with self.print_lock:
             primeira = not self._pending_status
-            apagou_viva = self._limpar_pendente(avancar=False)
+            apagou_viva = self._limpar_pendente_qobuz(avancar=False)
             linha = self._tagged(globals()["HIGHLIGHT"], "*", mensagem)[0]
             # Um branco antes só na primeira vez e se já houve
             # saída acima; atualização (ou troca com a viva da

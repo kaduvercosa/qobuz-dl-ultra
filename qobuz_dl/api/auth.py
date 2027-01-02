@@ -419,13 +419,9 @@ def limpar_segredos_ini(
     removidas: list[str] = []
     for secao in _secoes(config, section):
         for chave in CHAVES_SEGREDO_INI:
-            if secao == "DEFAULT":
-                padroes = config.defaults()
-                if chave in padroes:
-                    # defaults() devolve o dict interno (mutável) do parser.
-                    del padroes[chave]  # type: ignore[attr-defined]
-                    removidas.append(chave)
-            elif config.remove_option(secao, chave):
+            # remove_option também remove do DEFAULT (API pública,
+            # sem mexer no dict interno de defaults()).
+            if config.remove_option(secao, chave):
                 removidas.append(chave)
     return removidas
 

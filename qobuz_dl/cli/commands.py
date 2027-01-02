@@ -6,7 +6,7 @@
 
 import argparse
 import os
-from typing import Any
+from typing import Any, NoReturn
 
 from qobuz_dl import __version__, ui
 from qobuz_dl.color import ANSI_BOLD
@@ -75,7 +75,7 @@ class ColoredArgumentParser(argparse.ArgumentParser):
         kwargs["formatter_class"] = CustomHelpFormatter
         super().__init__(*args, **kwargs)
 
-    def error(self, message: str) -> None:  # type: ignore[override]
+    def error(self, message: str) -> NoReturn:
         """Erro de uso no desenho único: uso curto, [!] e lista legível.
 
         Mesmo formato nos dois programas: rótulo/comandos em accent,
@@ -1176,7 +1176,13 @@ def add_conexao_args(parser: Any, suppress: bool = False) -> Any:
 class _DestinoExplicito(argparse.Action):
     """`-d` digitado marca destino_explicito (default do config não)."""
 
-    def __call__(self, parser, namespace, values, _option_string=None):  # type: ignore[no-untyped-def]
+    def __call__(
+        self,
+        parser: argparse.ArgumentParser,
+        namespace: argparse.Namespace,
+        values: Any,
+        _option_string: str | None = None,
+    ) -> None:
         setattr(namespace, self.dest, values)
         namespace.destino_explicito = True
 

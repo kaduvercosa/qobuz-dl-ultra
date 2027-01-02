@@ -30,6 +30,7 @@ import inspect as _inspect
 import re as _re
 import sys as _sys
 import types as _types
+from collections.abc import Mapping
 from typing import Any, ClassVar
 
 from ultra_core.letras import engine as _nucleo
@@ -2086,10 +2087,11 @@ class LyricsEngine(_nucleo.LyricsEngine):
         if _novos:
             import inspect as _inspect
 
+            _params: Mapping[str, _inspect.Parameter]
             try:
                 _params = _inspect.signature(super().fetch_and_inject).parameters
             except (TypeError, ValueError):  # pragma: no cover
-                _params = {}  # type: ignore[assignment]
+                _params = {}
             for nome, valor in _novos.items():
                 if nome in _params:
                     kwargs[nome] = valor

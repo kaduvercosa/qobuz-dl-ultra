@@ -4744,7 +4744,8 @@ class Download:
                             continue
                         _ok_copia, _msg_copia = await loop.run_in_executor(
                             heavy_executor(getattr(self.settings, "max_workers", 1)),
-                            lambda c=_copia: verify_audio_integrity(c),
+                            verify_audio_integrity,
+                            _copia,
                         )
                         if _ok_copia is False:
                             continue
@@ -5099,7 +5100,9 @@ class Download:
         # baixa normal.
         formato_reaproveitado: Optional[int] = None
         if not getattr(self, "is_playlist", False):
-            _base = getattr(getattr(self, "settings", None), "library_root", None)
+            _raiz_biblioteca = getattr(
+                getattr(self, "settings", None), "library_root", None
+            )
 
             async def _integridade(caminho: str) -> Any:
                 return await loop.run_in_executor(
@@ -5116,13 +5119,13 @@ class Download:
                 filename,
                 esperado_do_qobuz(track_url_dict, track_metadata),
                 _integridade,
-                raiz_biblioteca=_base,
+                raiz_biblioteca=_raiz_biblioteca,
             )
             if reaproveitada.formato is not None:
                 formato_reaproveitado = reaproveitada.formato
                 ui.step(
                     f"{_skip_pfx}Reaproveitando: {os.path.basename(final_file)} "
-                    f"(já baixada em {pasta_de_origem(reaproveitada.origem, _base)}; "
+                    f"(já baixada em {pasta_de_origem(reaproveitada.origem, _raiz_biblioteca)}; "
                     f"{reaproveitada.detalhes}; sem novo download)"
                 )
                 success = True
@@ -5130,7 +5133,7 @@ class Download:
             elif reaproveitada.motivo:
                 ui.warn(
                     f"{_skip_pfx}Faixa já existe em "
-                    f"{pasta_de_origem(reaproveitada.origem, _base)}, mas não foi "
+                    f"{pasta_de_origem(reaproveitada.origem, _raiz_biblioteca)}, mas não foi "
                     f"reaproveitada: {reaproveitada.motivo}. Baixando do Qobuz."
                 )
 
@@ -5159,14 +5162,12 @@ class Download:
             # antes de baixar era uma chamada inteira jogada fora por
             # faixa. URL fresca só em fallback de tier, no segmentado ou
             # se o download com a reaproveitada falhar (renova uma vez).
-            _reaproveitou_inicial = (
-                attempt_fmt == int(self.quality)
-                and isinstance(track_url_dict, dict)
-                and bool(
-                    track_url_dict.get("url")
-                    or track_url_dict.get("url_template")
-                    or track_url_dict.get("sample")
-                )
+            # ``track_url_dict`` já foi provado dict na guarda de
+            # disponibilidade acima (sem reatribuição até aqui).
+            _reaproveitou_inicial = attempt_fmt == int(self.quality) and bool(
+                track_url_dict.get("url")
+                or track_url_dict.get("url_template")
+                or track_url_dict.get("sample")
             )
 
             async def _renovar_e_baixar(_fmt: Any = attempt_fmt) -> Any:

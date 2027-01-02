@@ -11,15 +11,17 @@ import os
 import re
 import threading
 import time
+from collections.abc import Mapping
 from typing import Any
 
 import mutagen.id3 as id3
 from mutagen.flac import FLAC
 from mutagen.mp3 import MP3
 
-from qobuz_dl import lyrics_comment, ui
+from qobuz_dl import ui
 from qobuz_dl.concurrency import run_bounded
 from qobuz_dl.executors import MAX_LYRICS_WORKERS, rodar
+from qobuz_dl.letras import lyrics_comment
 from qobuz_dl.lyrics_engine import (
     LYRICS_NETWORK_BUDGET,
     RANK_BINILYRICS,
@@ -1346,6 +1348,7 @@ def _aplicar_derivados_sem_trava(
         layout = _layout_traducao(settings)
         criar_campo = aplicar_derivados_letra is None and layout == "separadas"
         if aplicar_derivados_letra is not None:
+            parametros: Mapping[str, inspect.Parameter]
             try:
                 parametros = inspect.signature(aplicar_derivados_letra).parameters
                 criar_campo = layout == "separadas" and not (
@@ -1411,7 +1414,7 @@ def _aplicar_derivados_sem_trava(
                     for parametro in parametros.values()
                 )
             except (TypeError, ValueError):
-                parametros = {}  # type: ignore[assignment]
+                parametros = {}
                 suporta_word_sync = False
             if not suporta_only_synced:
                 # Núcleo antigo sem a restrição copiaria TTML/sidecar

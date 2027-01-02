@@ -34,7 +34,16 @@ publicar, renomeie a seção para a nova versão e a data.
   `classe_atual` (provedor/candidata/final) e `_deliver` explícito:
   classe do alvo sobe em qualquer rank, gravada melhor nunca
   rebaixa, plain nunca vence; núcleo publicado antigo continua
-  servindo sem receber argumento que não declara.
+  servindo sem receber argumento que não declara. Mypy completo
+  verde (134 arquivos) contra núcleo publicado, pin do CI e núcleo
+  novo, sem nenhum `type: ignore` no pacote e baseline vazio:
+  causas corrigidas nos tipos/assinaturas (import canônico do
+  `lyrics_comment`, lambda/`_base`/`isinstance` redundante no
+  downloader, captura da caixa sem trocar método, ponte
+  `_limpar_pendente` tipada no helper, `windll` dinâmico,
+  `remove_option` no DEFAULT, guarda do `download_fn`,
+  `error -> NoReturn`, `Action.__call__` tipado e `parametros`
+  como `Mapping`).
 
 - **Layout da tradução juntas/separadas (sem publicar; PyPI segue
   2.8.3):** `lyrics_translation_layout = juntas|separadas`, padrão
