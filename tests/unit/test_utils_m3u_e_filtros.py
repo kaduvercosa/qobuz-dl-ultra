@@ -137,6 +137,54 @@ def test_make_m3u_usa_tags_flac_e_id3(tmp_path, monkeypatch):
     assert texto.index("y.mp3") < texto.index("x.flac")
 
 
+@pytest.mark.parametrize("remoto", [False, True])
+@pytest.mark.parametrize(
+    ("flac_ok", "esperada"),
+    [(False, "Faixa.mp3"), (True, "Faixa.flac"), (None, "Faixa.mp3")],
+)
+def test_make_m3u_copias_mesmo_id_prefere_integra(
+    tmp_path, monkeypatch, remoto, flac_ok, esperada
+):
+    # Mesmo ID: FLAC corrompido (tag legível) não descarta o MP3
+    # íntegro; confirmada vence não verificada e, entre
+    # confirmadas, FLAC desempata.
+    import mutagen
+    import mutagen.flac
+    import mutagen.id3
+
+    _audio(tmp_path, "Faixa.flac")
+    _audio(tmp_path, "Faixa.mp3")
+
+    class FakeFLAC(dict):
+        def __init__(self, _p):
+            super().__init__(QOBUZTRACKID=["42"], TITLE=["Faixa"], ARTIST=["Art"])
+
+    class Frame:
+        def __init__(self, text, desc=""):
+            self.text = [text]
+            self.desc = desc
+
+    class FakeID3(dict):
+        def __init__(self, _p):
+            super().__init__(TIT2=Frame("Faixa"), TPE1=Frame("Art"))
+
+        def getall(self, _k):
+            return [Frame("42", "qobuztrackid")]
+
+    monkeypatch.setattr(mutagen, "File", lambda _p: None)
+    monkeypatch.setattr(mutagen.flac, "FLAC", FakeFLAC)
+    monkeypatch.setattr(mutagen.id3, "ID3", FakeID3)
+    monkeypatch.setattr(
+        utils,
+        "verify_audio_integrity",
+        lambda caminho: (flac_ok if str(caminho).endswith(".flac") else True, ""),
+    )
+
+    utils.make_m3u(str(tmp_path), [{"id": 42, "title": "Faixa"}] if remoto else None)
+    linhas = (tmp_path / f"{tmp_path.name}.m3u8").read_text("utf-8").splitlines()
+    assert [x for x in linhas if not x.startswith("#")] == [esperada]
+
+
 def _alb(titulo, bit, taxa, artista="Banda", versao="", id_=None):
     return {
         "id": id_ or titulo + versao,
