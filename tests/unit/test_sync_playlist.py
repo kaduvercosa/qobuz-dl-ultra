@@ -108,3 +108,38 @@ async def test_sync_falha_quando_lixeira_e_remocao_direta_falham(tmp_path, monke
     assert result is False
     assert orphan.exists()
     assert orphan_lrc.exists()
+
+
+async def test_sync_retoma_vinculada_incompleta(tmp_path, monkeypatch):
+    """Vínculo existente não prova completude: sync tenta completar de novo."""
+    biblioteca = tmp_path / "album" / "faixa.flac"
+    biblioteca.parent.mkdir()
+    biblioteca.write_bytes(b"audio")
+    chamadas = []
+
+    async def fetch_remote(*args):
+        return "Playlist", [{"id": "7", "title": "Sete", "album": {}}]
+
+    async def download_from_id(tid, **kwargs):
+        chamadas.append(tid)
+        return True
+
+    monkeypatch.setattr(sync_module, "_fetch_remote_tracks", fetch_remote)
+    monkeypatch.setattr(sync_module, "_scan_local_tracks", lambda _d: ({}, []))
+    monkeypatch.setattr(sync_module, "valid_links", lambda _d: {"7": str(biblioteca)})
+    monkeypatch.setattr(
+        sync_module, "auditar_faixa_existente", lambda *a, **k: ("letras",)
+    )
+    monkeypatch.setattr(utils, "make_m3u", lambda *args, **kwargs: None)
+    app = _app(True)
+    app.download_from_id = download_from_id
+
+    result = await sync_module.sync_playlist(
+        app,
+        "https://play.qobuz.com/playlist/123",
+        str(tmp_path),
+        auto_confirm=True,
+    )
+
+    assert result is True
+    assert chamadas == ["7"]
