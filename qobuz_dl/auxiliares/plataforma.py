@@ -489,10 +489,17 @@ def ajustar_nome_faixa(
     if _colisao and _colisao.group(1).strip():
         raiz_base = _colisao.group(1)
         sufixo_colisao = _colisao.group(2)
-    # Candidato de playlist já traz o ``[id]`` no stem: não duplicar.
-    sufixo_id = (
-        f" [{track_id}]" if track_id and f"[{track_id}]" not in raiz_base else ""
-    )
+    # Candidato já traz o ``[id]`` no stem (playlist/retomada):
+    # ele é identidade reservada fora do trecho truncável, nunca
+    # cortado -- cortar apagava o que distingue homônimas.
+    sufixo_id = ""
+    if track_id:
+        _marca_id = f"[{track_id}]"
+        if raiz_base.rstrip().endswith(_marca_id):
+            raiz_base = raiz_base.rstrip()[: -len(_marca_id)].rstrip()
+            sufixo_id = f" {_marca_id}"
+        elif _marca_id not in raiz_base:
+            sufixo_id = f" {_marca_id}"
     prefixo = os.path.join(pasta, subpasta) if subpasta else pasta
 
     def orcamento_para(sufixo: str) -> int:

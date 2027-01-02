@@ -4663,18 +4663,18 @@ class Download:
                             track_id=track_id_str,
                         )
 
-                    _distinto = _candidato(f" [{track_id_str}]")
-                    _n = 2
-                    while os.path.exists(_distinto):
-                        try:
-                            _id_distinto = await rodar("scan", read_track_id, _distinto)
-                        except Exception:
-                            _id_distinto = None
-                        if not _id_distinto or str(_id_distinto) == track_id_str:
-                            break
-                        _distinto = _candidato(f" [{track_id_str}] ({_n})")
-                        _n += 1
-                    final_file = _distinto
+                    _candidatos = [_candidato(f" [{track_id_str}]")] + [
+                        _candidato(f" [{track_id_str}] ({_n})") for _n in range(2, 12)
+                    ]
+                    # Reserva atômica (paralelo): homônimas não
+                    # escolhem o mesmo destino ainda livre.
+                    final_file, _estado_nome = await rodar(
+                        "scan",
+                        resolve_output_path,
+                        _candidatos,
+                        track_id_str,
+                        _claimed,
+                    )
 
         async def _existente_com_qualidade_real() -> QualidadeReal:
             """Probe do arquivo que já existe: rótulo é o gravado, sem teto."""
@@ -4709,6 +4709,34 @@ class Download:
                         "baixando novamente."
                     )
                     _integridade_ok = False
+                    if os.path.splitext(final_file)[1].lower() != extension:
+                        # Reposição sai na extensão do formato
+                        # entregue, nunca no caminho .flac antigo
+                        # recebendo áudio MP3 (nem vice-versa):
+                        # destino livre/reservado, ocupante intacto.
+                        from qobuz_dl.auxiliares.plataforma import (
+                            ajustar_nome_faixa,
+                        )
+
+                        _base_rep, _ext_rep = os.path.splitext(final_file)
+                        _cands_rep = [
+                            ajustar_nome_faixa(
+                                root_dir,
+                                os.path.relpath(
+                                    f"{_base_rep}{sufixo}{extension}", root_dir
+                                ),
+                                track_id=track_id_str,
+                            )
+                            for sufixo in ["", f" [{track_id_str}]"]
+                            + [f" [{track_id_str}] ({_n})" for _n in range(2, 12)]
+                        ]
+                        final_file, _estado_rep = await rodar(
+                            "scan",
+                            resolve_output_path,
+                            _cands_rep,
+                            track_id_str,
+                            _claimed,
+                        )
                 elif ok is None:
                     ui.warn(
                         "Integridade não verificada (ffmpeg indisponível); "
