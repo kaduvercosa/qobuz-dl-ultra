@@ -4129,6 +4129,9 @@ class Download:
             if final_file.lower().endswith(".mp3")
             else metadata.tag_flac
         )
+        # Numeração contínua (faixa avulsa/playlist) precisa da
+        # lista completa do álbum, como no pós normal.
+        track_metadata = await self._com_lista_completa_de_faixas(track_metadata)
         events.fase(
             root_dir,
             "",
@@ -4744,6 +4747,21 @@ class Download:
                             lambda c=_copia: verify_audio_integrity(c),
                         )
                         if _ok_copia is False:
+                            continue
+                        _q_copia_check = await rodar(
+                            "scan", qualidade_do_arquivo, _copia
+                        )
+                        _tier_copia = tier_da_qualidade(_q_copia_check)
+                        _tier_stream = tier_da_qualidade(_qualidade_stream)
+                        if (
+                            _tier_copia is not None
+                            and _tier_stream is not None
+                            and _tier_copia < _tier_stream
+                        ):
+                            # Cópia inferior ao stream disponível
+                            # (MP3 íntegro x FLAC pedido): não
+                            # encerra o reparo; reposição baixa sem
+                            # sobrescrever a cópia.
                             continue
                         final_file = _copia
                         _completou = await self._completar_faixa_existente(
